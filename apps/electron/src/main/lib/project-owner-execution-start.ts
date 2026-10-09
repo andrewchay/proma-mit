@@ -59,8 +59,13 @@ export function recordOwnerCommandHandoffIntent(executionId: string, commandId: 
   if (!Number.isSafeInteger(now) || now < 0) throw new Error('Owner交接时钟无效')
   const database = store.getProjectDb()
   database.transaction(() => {
+    const execution = store.getAgentExecution(executionId)
+    const attempt = database.prepare('SELECT session_id FROM project_owner_execution_start_attempts WHERE execution_id=? AND command_id=?').get(executionId, commandId) as { session_id: string } | undefined
+    if (!execution || execution.status !== 'running' || execution.ownerCommandId !== commandId || execution.sessionId !== sessionId || attempt?.session_id !== sessionId) {
+      throw new Error('Owner交接意向会话与已认领执行不匹配')
+    }
     assertOwnerCommandStartRecordLocked(executionId, commandId, 0, sessionId, now)
-    const updated = database.prepare('UPDATE project_owner_execution_start_attempts SET handoff_intent_at=? WHERE execution_id=? AND command_id=? AND handoff_intent_at IS NULL AND claimed_at<=?').run(now, executionId, commandId, now)
+    const updated = database.prepare('UPDATE project_owner_execution_start_attempts SET handoff_intent_at=? WHERE execution_id=? AND command_id=? AND session_id=? AND handoff_intent_at IS NULL AND claimed_at<=?').run(now, executionId, commandId, sessionId, now)
     if (updated.changes !== 1) throw new Error('Owner交接意向状态已变化')
   })()
 }
@@ -78,7 +83,7 @@ export function recordOwnerRuntimeStarted(executionId: string, commandId: string
     if (!execution || execution.ownerCommandId !== commandId || execution.projectId !== projectId || execution.sessionId !== sessionId || execution.status !== 'running'
       || !command || command.project_id !== projectId || command.execution_id !== executionId || command.state !== 'running'
       || !attempt || attempt.project_id !== projectId || attempt.session_id !== sessionId || attempt.handoff_intent_at === null
-      || attempt.claimed_at > startedAt || startedAt > now) {
+      || attempt.claimed_at > attempt.handoff_intent_at || attempt.handoff_intent_at > startedAt || startedAt > now) {
       throw new Error('Owner启动回执与已认领交接记录不匹配')
     }
     database.prepare('INSERT INTO project_owner_execution_start_receipts(execution_id,command_id,project_id,session_id,runner_name,process_id,started_at,received_at) VALUES(?,?,?,?,?,?,?,?)').run(executionId, commandId, projectId, sessionId, runnerName.trim(), processId, startedAt, now)
