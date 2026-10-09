@@ -542,3 +542,50 @@ export interface AcknowledgeOwnerExecutionCommandRequest extends PreviewOwnerExe
   confirmedFingerprint: string
   acknowledgeModelCosts: boolean
 }
+export interface OwnerExecutionCommandReservationInput {
+  requestId: string
+  grantId: string
+  taskId: string
+  role: OwnerExecutionCommandRole
+  reworkOrdinal: number
+  expectedRevalidationRevision: number
+}
+export interface OwnerExecutionCommandAcknowledgement {
+  input: PreviewOwnerExecutionCommandAckRequest['input']
+  preview: OwnerExecutionCommandAckPreview
+  confirmedFingerprint: string
+  acknowledgeModelCosts: boolean
+}
+export interface QueueOwnerExecutionCommandRequest extends ProjectOwnerGoalSubject {
+  input: OwnerExecutionCommandReservationInput
+  acknowledgement: OwnerExecutionCommandAcknowledgement
+}
+export interface OwnerExecutionCommandView {
+  commandId: string
+  grantId: string
+  taskId: string
+  taskTitle: string
+  employeeId: string
+  role: OwnerExecutionCommandRole
+  reworkOrdinal: number
+  state: 'reserved' | 'queued' | 'running' | 'settled' | 'released' | 'needs_reconcile' | 'unknown' | 'failed' | 'cancelled'
+  executionId: string | null
+  executionStatus: string | null
+  reservedCostMicros: number
+  actualCostMicros: number | null
+  ackFingerprint: string
+  createdAt: number
+  updatedAt: number
+}
+export interface DispatchOwnerExecutionCommandRequest {
+  commandId: string
+  ackFingerprint: string
+  acknowledgeExecution: boolean
+}
+export interface ProjectOwnerExecutionCommandApi {
+  previewOwnerExecutionCommandAck: (request: PreviewOwnerExecutionCommandAckRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionCommandAckPreview>>
+  queueOwnerExecutionCommand: (request: QueueOwnerExecutionCommandRequest) => Promise<ProjectOwnerGoalResult<{ commandId: string; executionId: string }>>
+  listOwnerExecutionCommands: (subject: ProjectOwnerGoalSubject) => Promise<ProjectOwnerGoalResult<OwnerExecutionCommandView[]>>
+  dispatchOwnerExecutionCommand: (request: DispatchOwnerExecutionCommandRequest) => Promise<ProjectOwnerGoalResult<{ commandId: string; executionId: string; started: boolean }>>
+  cancelQueuedOwnerExecutionCommand: (request: { commandId: string }) => Promise<ProjectOwnerGoalResult<{ commandId: string }>>
+}

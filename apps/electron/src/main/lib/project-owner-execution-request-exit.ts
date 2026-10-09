@@ -51,6 +51,7 @@ function reserveOwnerRequest(input: { requestId: string; commandId: string; exec
     }
     if (database.prepare('SELECT 1 FROM project_owner_execution_request_reservations WHERE request_id=?').get(input.requestId)) throw new Error('Owner请求ID已预留，不得重复发送')
     if (database.prepare('SELECT 1 FROM project_owner_execution_request_reservations WHERE execution_id=? AND request_evidence_id=?').get(input.executionId, input.envelope.requestEvidenceId)) throw new Error('Owner请求体指纹已预留，不得重复发送')
+    if (database.prepare("SELECT 1 FROM project_owner_execution_request_reservations WHERE command_id=? AND state='needs_reconcile' LIMIT 1").get(input.commandId)) throw new Error('Owner已有请求用量未知并需对账，拒绝继续调用模型')
     reserved = Math.ceil(input.envelope.inputTokenCeiling * evidence.inputMicrosPerMillion / 1_000_000)
       + Math.ceil(input.envelope.outputTokenCeiling * evidence.outputMicrosPerMillion / 1_000_000)
       + input.envelope.extraCostCeilingMicros
@@ -71,13 +72,53 @@ function verifyOwnerRequestBody(requestId: string, body: string, priceEvidenceId
   const row = store.getProjectDb().prepare('SELECT request_evidence_id FROM project_owner_execution_request_reservations WHERE request_id=?').get(requestId) as { request_evidence_id: string } | undefined
   if (!row || row.request_evidence_id !== evidenceId) throw new Error('Owner请求体与预留指纹不一致，拒绝发送')
 }
-async function settleOwnerAfterResponse(requestId: string, response: Response): Promise<Response> {
-  const row = store.getProjectDb().prepare('SELECT reserved_cost_micros FROM project_owner_execution_request_reservations WHERE request_id=?').get(requestId) as { reserved_cost_micros: number } | undefined
-  if (!response.ok) {
-    store.getProjectDb().prepare("UPDATE project_owner_execution_request_reservations SET state='needs_reconcile' WHERE request_id=? AND state='reserved'").run(requestId)
-    return response
+function parseOpenAIUsage(responseBody: string): { promptTokens: number; completionTokens: number } | null {
+  const parseUsage = (value: unknown): { promptTokens: number; completionTokens: number } | null => {
+    if (!value || typeof value !== 'object') return null
+    const usage = (value as { usage?: unknown }).usage
+    if (!usage || typeof usage !== 'object') return null
+    const row = usage as { prompt_tokens?: unknown; completion_tokens?: unknown }
+    return Number.isSafeInteger(row.prompt_tokens) && Number.isSafeInteger(row.completion_tokens)
+      && Number(row.prompt_tokens) >= 0 && Number(row.completion_tokens) >= 0
+      ? { promptTokens: Number(row.prompt_tokens), completionTokens: Number(row.completion_tokens) } : null
   }
-  store.getProjectDb().prepare("UPDATE project_owner_execution_request_reservations SET state='settled', settled_cost_micros=? WHERE request_id=? AND state='reserved'").run(row?.reserved_cost_micros ?? 0, requestId)
+  try {
+    const json = JSON.parse(responseBody) as unknown
+    const usage = parseUsage(json)
+    if (usage) return usage
+  } catch { /* SSE response; below */ }
+  for (const line of responseBody.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue
+    const data = line.slice(5).trim()
+    if (!data || data === '[DONE]') continue
+    try { const usage = parseUsage(JSON.parse(data) as unknown); if (usage) return usage } catch { /* 忽略非JSON SSE帧，最终无usage即unknown */ }
+  }
+  return null
+}
+function settleOwnerRequestUsage(requestId: string, usage: { promptTokens: number; completionTokens: number }): void {
+  const database = store.getProjectDb()
+  database.transaction(() => {
+    const row = database.prepare('SELECT reserved_cost_micros, price_evidence_id, state FROM project_owner_execution_request_reservations WHERE request_id=?').get(requestId) as { reserved_cost_micros: number; price_evidence_id: string; state: string } | undefined
+    if (!row) throw new Error('Owner请求预留不存在，不能结算')
+    if (row.state === 'settled') return
+    if (row.state !== 'reserved') throw new Error('Owner请求已进入对账，不能自动改判')
+    const price = getPilotReviewedPriceEvidence(row.price_evidence_id)
+    if (!price) throw new Error('Owner价格证据不可用')
+    const cost = (BigInt(usage.promptTokens) * BigInt(price.inputMicrosPerMillion) + BigInt(usage.completionTokens) * BigInt(price.outputMicrosPerMillion) + 999_999n) / 1_000_000n + BigInt(price.extraCostCeilingMicros)
+    if (cost > BigInt(row.reserved_cost_micros)) throw new Error('Owner实际响应费用超过请求预留上界')
+    database.prepare("UPDATE project_owner_execution_request_reservations SET state='settled', settled_cost_micros=? WHERE request_id=? AND state='reserved'").run(Number(cost), requestId)
+  })()
+}
+async function settleOwnerAfterResponse(requestId: string, response: Response): Promise<Response> {
+  const markUnknown = (): void => { store.getProjectDb().prepare("UPDATE project_owner_execution_request_reservations SET state='needs_reconcile' WHERE request_id=? AND state='reserved'").run(requestId) }
+  if (!response.ok || !response.body) { markUnknown(); return response }
+  try {
+    const body = await response.clone().text()
+    if (body.length > 4_000_000) { markUnknown(); return response }
+    const usage = parseOpenAIUsage(body)
+    if (!usage) { markUnknown(); return response }
+    settleOwnerRequestUsage(requestId, usage)
+  } catch { markUnknown() }
   return response
 }
 /** Owner受控出口：字符串body fail-closed、include_usage注入、预留→核验→发送→结算。 */
@@ -91,7 +132,12 @@ export function createOwnerRequestFetch(input: OwnerRequestFetchInput): typeof g
     reserveOwnerRequest({ requestId, commandId: input.commandId, executionId: input.executionId, sessionId: input.sessionId, envelope })
     verifyOwnerRequestBody(requestId, finalBody, input.priceEvidenceId ?? PILOT_DEFAULT_PRICE_EVIDENCE_ID)
     // Owner出口一律redirect:'error'：发送前核验出口origin属冻结渠道（调用方在参数比对集内完成）。
-    const response = await input.baseFetch(rawInput, { ...init, body: finalBody, redirect: 'error' })
+    let response: Response
+    try { response = await input.baseFetch(rawInput, { ...init, body: finalBody, redirect: 'error' }) }
+    catch (error) {
+      store.getProjectDb().prepare("UPDATE project_owner_execution_request_reservations SET state='needs_reconcile' WHERE request_id=? AND state='reserved'").run(requestId)
+      throw error
+    }
     return settleOwnerAfterResponse(requestId, response)
   }
   return Object.assign(ownerFetch, { preconnect: () => {} })

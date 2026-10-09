@@ -1,20 +1,24 @@
 /** Owner命令启动链：claim单事务+handoff intent+启动回执；独立链不经tryStartExecution。 */
 import type { AgentExecution } from './project-types'
 import * as store from './project-sqlite-store'
-import { admitOwnerExecutionGateSession } from './project-owner-execution-gates'
+import { admitOwnerExecutionGateSession, resolveOwnerExecutionGateSession } from './project-owner-execution-gates'
 import { getOwnerExecutionRevalidation } from './project-owner-execution-revalidation'
+import { getPilotPolicy } from './project-pilot-policy'
 import { ownerExecutionHash, parseOwnerExecutionSubject } from './project-owner-execution-source'
+import { ownerTaskSpecificationHash } from './project-owner-task-materialization'
+import { hashOwnerCommandSource } from './project-owner-execution-command'
 
 function assertOwnerCommandStartRecordLocked(executionId: string, commandId: string, expectedRevalidationRevision: number, sessionId: string, now: number): void {
   const database = store.getProjectDb()
   const execution = store.getAgentExecution(executionId)
-  const command = database.prepare('SELECT * FROM project_owner_execution_commands WHERE id=? AND project_id=?').get(commandId, execution?.projectId ?? '') as { grant_id: string; execution_id: string | null; state: string; source_task_id: string; employee_id: string } | undefined
+  const command = database.prepare('SELECT * FROM project_owner_execution_commands WHERE id=? AND project_id=?').get(commandId, execution?.projectId ?? '') as { grant_id: string; execution_id: string | null; state: string; source_task_id: string; employee_id: string; source_hash: string; source_version: number; source_step_link_id: string; role: string } | undefined
   if (!execution || !execution.ownerCommandId || execution.ownerCommandId !== commandId || !command
     || command.execution_id !== executionId || !['queued', 'running'].includes(command.state)) {
     throw new Error('Owner启动归属或命令状态无法核验')
   }
-  const grant = database.prepare('SELECT * FROM project_owner_execution_grants WHERE id=? AND project_id=?').get(command.grant_id, execution.projectId) as { state: string; revalidation_id: string; revalidation_revision: number; revalidation_integrity_hash: string; materialization_id: string; materialization_integrity_hash: string } | undefined
-  if (!grant || grant.state !== 'active') throw new Error('Owner启动授权不存在或非活动')
+  const grant = database.prepare('SELECT * FROM project_owner_execution_grants WHERE id=? AND project_id=?').get(command.grant_id, execution.projectId) as { state: string; revalidation_id: string; revalidation_revision: number; revalidation_integrity_hash: string; materialization_id: string; materialization_integrity_hash: string; policy_revision: number; expires_at: number } | undefined
+  const policy = getPilotPolicy(execution.projectId)
+  if (!grant || grant.state !== 'active' || grant.expires_at <= now || !policy || policy.revision !== grant.policy_revision) throw new Error('Owner启动授权不存在、过期或策略已变化')
   // 用grant冻结的上游三元组精确比对v2记录；expectedRevalidationRevision<=0时跳过revision数值校验（handoff intent场景）。
   const viewAny = getOwnerExecutionRevalidation(parseOwnerExecutionSubject({ projectId: execution.projectId }))
   if (viewAny.status !== 'current' || !viewAny.revalidation) throw new Error('Owner启动来源非current')
@@ -25,15 +29,54 @@ function assertOwnerCommandStartRecordLocked(executionId: string, commandId: str
     || record.source.materialization.integrityHash !== grant.materialization_integrity_hash) {
     throw new Error('Owner启动冻结引用与当前v2不一致，请重新确认')
   }
+  const task = store.getTask(command.source_task_id)
+  const link = task?.ownerStepLinkId ? database.prepare('SELECT id, integrity_hash, payload FROM project_owner_task_step_links WHERE id=? AND task_id=? AND project_id=?').get(task.ownerStepLinkId, task.id, execution.projectId) as { id: string; integrity_hash: string; payload: string } | undefined : undefined
+  const frozenTask = record.source.tasks.find(item => item.taskId === command.source_task_id)
+  const dependencies = task ? store.listTaskDependencies(execution.projectId).filter(edge => edge.taskId === task.id).map(({ id, dependsOnTaskId, type }) => ({ id, dependsOnTaskId, type })) : []
+  let frozenLink: { taskSpecificationHash?: string } | null = null
+  try { frozenLink = link ? JSON.parse(link.payload) as { taskSpecificationHash?: string } : null } catch { frozenLink = null }
+  const rebuiltSourceHash = task && link && frozenLink?.taskSpecificationHash
+    ? hashOwnerCommandSource({ taskId: task.id, taskSpecificationHash: frozenLink.taskSpecificationHash, linkIntegrityHash: link.integrity_hash, dependencies })
+    : ''
+  if (!task || task.projectId !== execution.projectId || task.ownerStepLinkId !== command.source_step_link_id || task.status !== 'paused'
+    || store.listTaskBlockers(execution.projectId).some(blocker => blocker.taskId === task.id)
+    || !link || link.id !== command.source_step_link_id || !frozenTask || !frozenLink?.taskSpecificationHash
+    || ownerTaskSpecificationHash(task) !== frozenLink.taskSpecificationHash
+    || frozenTask.linkId !== link.id || frozenTask.taskSpecificationHash !== frozenLink.taskSpecificationHash
+    || rebuiltSourceHash !== command.source_hash || command.source_version !== record.source.materialization.revision
+    || ownerExecutionHash(dependencies.slice().sort((a, b) => a.id.localeCompare(b.id))) !== ownerExecutionHash(frozenTask.dependencies.slice().sort((a, b) => a.id.localeCompare(b.id)))) {
+    throw new Error('Owner启动Task/依赖/步骤来源与命令冻结摘要不一致')
+  }
   if (execution.agentId !== command.employee_id || execution.entityId !== command.source_task_id) throw new Error('Owner启动执行与命令不匹配')
-  const frozenEmployee = record.source.executor.id === command.employee_id ? record.source.executor
-    : record.source.reviewer.id === command.employee_id ? record.source.reviewer : null
+  const roleEmployeeId = command.role === 'executor' ? record.source.executor.id
+    : command.role === 'reviewer' ? record.source.reviewer.id : null
+  const frozenEmployee = roleEmployeeId === command.employee_id
+    ? (command.role === 'executor' ? record.source.executor : record.source.reviewer)
+    : null
   const employee = store.getAgentEmployee(command.employee_id)
   if (!frozenEmployee || !employee?.enabled
     || ownerExecutionHash({ id: employee.id, enabled: employee.enabled, name: employee.name, role: employee.role, executionProfile: employee.executionProfile, runtime: employee.runtime, permissionMode: employee.permissionMode, workspaceId: employee.workspaceId, workspaceIds: employee.workspaceIds, channelId: employee.channelId, modelId: employee.modelId, workflowId: employee.workflowId, systemPrompt: employee.systemPrompt, skills: employee.skills, capabilityVersions: store.getActiveAgentEmployeeCapabilityVersions(employee.id, record.source.workspaceId) }) !== frozenEmployee.configurationHash) {
     throw new Error('Owner启动员工配置与已确认版本不一致，请重新验证')
   }
 }
+export function assertOwnerCommandRuntimeContext(executionId: string, commandId: string, sessionId: string, requireHandoffIntent = false, now = Date.now()): void {
+  const execution = store.getAgentExecution(executionId)
+  const database = store.getProjectDb()
+  const link = database.prepare('SELECT revalidation_revision FROM project_owner_execution_command_links WHERE execution_id=? AND command_id=?').get(executionId, commandId) as { revalidation_revision: number } | undefined
+  if (!execution || !link || execution.sessionId !== sessionId || execution.status !== 'running' || execution.ownerCommandId !== commandId) {
+    throw new Error('Owner Runtime handoff execution/session身份不匹配')
+  }
+  assertOwnerCommandStartRecordLocked(executionId, commandId, link.revalidation_revision, sessionId, now)
+  const attempt = database.prepare('SELECT session_id, handoff_intent_at FROM project_owner_execution_start_attempts WHERE execution_id=? AND command_id=?').get(executionId, commandId) as { session_id: string; handoff_intent_at: number | null } | undefined
+  if (!attempt || attempt.session_id !== sessionId || (requireHandoffIntent && (attempt.handoff_intent_at === null || attempt.handoff_intent_at > now))) {
+    throw new Error('Owner Runtime handoff intent缺失或身份不匹配')
+  }
+  const gate = resolveOwnerExecutionGateSession(sessionId)
+  if (gate.kind !== 'owner_business' || gate.executionId !== executionId || gate.gate?.sessionId !== sessionId) {
+    throw new Error('Owner Runtime handoff未通过资料与会话门禁准入')
+  }
+}
+
 export function claimOwnerCommandStart(executionId: string, commandId: string, expectedRevalidationRevision: number, sessionId: string, now = Date.now()): { execution: AgentExecution } {
   if (!Number.isSafeInteger(now) || now < 0) throw new Error('Owner启动时钟无效')
   if (!sessionId?.trim()) throw new Error('Owner启动会话无效')

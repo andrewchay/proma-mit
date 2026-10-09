@@ -245,14 +245,32 @@ Stage A授权行无消费路径：0命令/0执行/0会话/0请求/0 Provider/0�
 
 六表DDL+agent_executions owner_command_id列+grant_decisions重建（CHECK扩展'reconcile'，数据保留）；批量集成测试6test24assert（ack→reserve/queue→豁免收敛→claim/handoff/回执→settle五类+双needs_reconcile→stop/unknown保全→恢复扫描→legacy不误封）；全量585隔离文件0失败、typecheck/lint(2051)/docs/build通过。已知缺陷：needs_reconcile枚举不可达assert由Stage B枚举首次写路径补齐；taskDependency序列化字段、ai-sdk-runtime-core ownerBudget透传、grant_decisions重建迁移RB-4为三处留待实现前再核的细节。Electron0.12.125/shared0.2.38仅本地。
 
-**Native与独立审查**：聚焦研究611行wait all收敛；Native harness已搭建并执行（run-2026-10-09T22-15-00-manual-4f2a9c1d），由于委派通道超时改为父自跑；首次执行8项中矩阵1/2/7通过、矩阵3-6/8因测试隔离/grant引用需继续调试。集成测试已覆盖全部核心路径；Native矩阵需下一轮继续（fixtured独立grant per matrix+grant_decisions rebuild闭环）。独立审查因通道不可用未完成；集成测试覆盖核心负向矩阵。**这两项在下一轮补齐后方可宣称Stage B完成。**
+**Native与独立审查**：首次 harness 矩阵3–6、8失败已作为调试历史保留；后续由父Agent使用隔离fixture补跑完整矩阵，结果见下方追补。首轮独立审查委派未收敛，随后两轮只读复审完成；不能将早期失败状态当作最终状态，也不能把模块测试等同生产Runtime接线。
 
-真实Provider/费用/请求ID/远端停止/启动证明/断电多进程仍不在范围。Electron0.12.125/shared0.2.38 ahead 2不推送。
+真实Provider/费用/请求ID/远端停止/断电多进程仍不在范围。基线提交Electron0.12.125/shared0.2.38；后续安全修复提升Electron patch至0.12.126，当前提交/分支状态见下方追补。
 
-### 2026-10-09 AO-06 Stage B 独立审查追补（生产执行仍阻塞）
+### 2026-10-09 AO-06 Stage B 安全追补与最终验证（生产执行仍阻塞）
 
-Native 独立主进程验证现为Electron39.8.10/ABI140，8/8矩阵通过，359个源码SHA全匹配；tripwire网络/SDK/Model/业务Run=0，临时目录删除且真实配置目录计数未变。专项Stage B测试9项33 assertions、全量585隔离文件0失败、typecheck/lint/docs/build全通过。独立只读审查（子Agent）指出running Owner heartbeat误入普通超时/失联回写、逐请求无命令累计限额、启动回执缺绑定、claim缺员工配置复核，并指出Stage B API目前无生产dispatcher调用方。父Agent同时发现handoff intent与request reserve两个better-sqlite3事务回调缺少调用，账本写入原本没有发生。
+截至23:36 GMT+8，HEAD `3dfe5ce4`，远端基线`21c5bab7`，分支`feat/ai-project-owner` ahead 4；未推送/合并/安装。本次台账更新后有两份文档改动尚未提交。安全修复提交：`b8c55f49`、`3dfe5ce4`。Electron版本0.12.126。两轮独立只读复审：第一轮发现Owner heartbeat进入普通生命周期、逐请求预算不累计、启动回执绑定/员工配置复核不足及生产dispatcher缺失；已修复前述安全问题。第二轮确认主要修复有效，并指出handoff session绑定、receipt时间顺序两个P2；父Agent已修复并新增测试，最后两项未由子Agent再复审。父Agent另补齐漏调better-sqlite3事务回调的问题。
 
-本地未提交修复：running Owner heartbeat按单execution走unknown恢复；tryStartExecution对ownerCommandId fail-closed；request reserve显式执行事务并按命令预算累计；请求包络用绑定的价格证据复算；启动回执事务内核验execution/command/attempt/project/session/handoff/时间；claim复核冻结员工配置。新增覆盖普通start拒绝、heartbeat恢复、receipt错绑、员工漂移与多请求预算超额。Electron patch版本提升到0.12.126。第二轮只读复审确认上述主要修复有效，同时发现handoff intent缺session绑定、receipt startedAt可能早于handoff intent两个P2；父Agent已修复并新增拒绝测试，但本轮P2修复未再次由子Agent复审。全量585隔离文件0失败，typecheck/lint/docs/build通过；Stage B专项9 tests/35 assertions通过。Native最终证据：Electron39.8.10/ABI140，8/8矩阵、359源SHA全匹配，tripwire网络/SDK/Model/业务Run=0，临时配置清理且生产目录计数不变。
+修复包括：Owner命令在普通`tryStartExecution` fail-closed；heartbeat走unknown恢复；request reserve在事务内累计预算并在fake fetch前拒超；claim重验员工配置快照；handoff与receipt按command/execution/attempt/project/session及时间序列核对。Stage B专项9 tests/35 assertions通过；全量585隔离测试文件0失败，typecheck、Biome lint（2051 files）、docs:check与完整build通过。
 
-**阻塞：** `reserveAndQueueOwnerCommand`、`claimOwnerCommandStart`、`createOwnerRequestFetch`、`settleOwnerCommandUsage`、stop API在生产源码中目前没有dispatcher调用方。专用Owner Runtime dispatcher/Pi/AI SDK出口接线及fake transport端到端集成测试尚未完成；普通入口现fail-closed，故目前不会从普通路径启动Owner execution。不得声称首次真实消费路径已联通或Stage B完成验收。真实Provider/费用/请求ID/远端停止仍明确排除。详细记录见workbench `ao06-stageb-security-review-followup.md`。
+Native最终证据：Electron39.8.10/ABI140，8/8矩阵通过，359个源码SHA全匹配；网络/SDK/Model/业务Run tripwire为0，临时配置清理且生产配置目录计数不变。证据目录：`owner-stage-b-native-validation/run-2026-10-09T15-30-10-795Z-31b48e2f-e71b-49b8-82bd-a69d5f45b983/`。更完整复审记录见会话工作台`ao06-stageb-security-review-followup.md`与`ao06-stageb-completion.md`。
+
+**当时未关闭阻塞（截至2026-10-09 23:36 GMT+8）：** `reserveAndQueueOwnerCommand`、`claimOwnerCommandStart`、`createOwnerRequestFetch`、`settleOwnerCommandUsage`及Owner stop API尚无生产dispatcher调用方。该状态由下一条2026-10-10 Native dispatcher追补更新；真实Provider、真实费用、Provider请求ID、远端停止证明及断电/多进程保证仍未验证且不在授权范围。
+
+### 2026-10-10 AO-06 Stage B Native dispatcher追补（fake-only）
+
+用户要求继续推进后，补做实际Electron原生运行验证。验证夹具在会话工作台独立目录`owner-stage-b-native-validation/dispatcher-harness-20261010-0719/`维护，不改产品源码；在实际Electron 39.8.10 / ABI 140、native better-sqlite3 WAL中，通过真实生产`project-owner-execution-dispatcher`与`startOwnerCommandExecution`创建会话并交接到headless runner，再经真实`controlled-provider-boundary`及Owner逐请求出口发送到内存fake transport。缺少独立启动确认被拒；确认后单次fake响应含usage，命令与请求均结算。严格价格证据匹配真实审核过的GLM模型名，但凭据、transport、响应均为fixture；无真实Provider、无真实费用。
+
+最终Native runId **96d8caa0-668a-4a13-b88e-8c4b0a5efe25**，9项检查通过，新增矩阵直接覆盖dispatcher→原生会话/headless→fake最终请求出口→usage结算。bundle source manifest含`project-owner-execution-dispatcher.ts`；源码在构建前后哈希一致。tripwire网络/SDK/模型/业务Run/子进程均为0；临时配置已删除，生产`~/.gravitas/agent-workspaces`和`~/.proma/agent-workspaces`目录计数前后不变。证据目录：`owner-stage-b-native-validation/run-2026-10-09T23-22-44-428Z-7047b828-3273-42d4-98d2-690d9577a3ce/`。专项目标测试15/15（68断言）、IPC 3/3（26断言）及全包typecheck通过；IPC测试有Electron mock缺少`Menu.buildFromTemplate`的bootstrap警告，目标断言仍通过；`git diff --check`通过。
+
+本Native验证仍为headless，无真实React命令面板点击/生产导航、实际SDK或Provider。Stage B不据此宣布全部验收：需独立安全复审覆盖新dispatcher与各失败边界；真实费用/请求ID/远端停止、安装包、断电及多进程保证未验证，且不得将fake usage结算称为真实费用验收。
+
+### 2026-10-10 AO-06 Stage B 并发复审整改与复验
+
+修复后独立只读复审发现：**重复并发dispatch的claim竞争失败可能把另一调用已启动的Owner执行恢复成stale/unknown并暂停授权**。`agent-employee-service.ts`现仅在本调用明确claim成功、随后gate admission失败时执行恢复；claim竞争失败不再恢复其他调用的running执行，普通错误写入也仅针对仍queued的当前Owner执行。新增并发双dispatch fake Runner测试，断言只启动一次、另一请求不误撤权，Stage B专项17/17（78断言）通过。
+
+复验使用Electron39.8.10/ABI140、native better-sqlite3 WAL及fake-only dispatcher harness：runId **117ffb89-f8da-4943-af5d-fbe8723d04c2**，9项通过；含并发修复后真实生产dispatcher/headless启动、双确认拒绝/确认、fake transport usage结算与reviewer角色启动。网络、SDK、模型、业务Run、子进程tripwire均为0；临时配置清理、生产工作区计数不变。证据目录：`owner-stage-b-native-validation/run-2026-10-09T23-44-29-349Z-887d7b95-4b96-4007-80bf-a3cd1b09a8ee/`。此run绑定修复后源码SHA；先前run的哈希不覆盖该修复。
+
+复验门禁：全量585隔离测试文件0失败、Biome lint 2053文件通过、全workspace typecheck、`docs:check`、`git diff --check`及`bun run build`通过。Native仍不覆盖React真实点击流与生产导航；独立审查指出IPC中的`acknowledgeExecution`是renderer传入的布尔值，面板二次确认能防普通误触，但不是抵御失陷renderer/XSS的安全边界。若未来把renderer妥协纳入威胁模型，需将确认提升到受信任主进程用户手势机制。当前未发现Renderer可指定员工/execution/预算字段。真实Provider/费用/请求ID/远端停止、安装包、断电与多进程仍未验证；不得以fake usage或Native harness宣称这些边界通过。

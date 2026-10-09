@@ -1967,6 +1967,11 @@ export interface ElectronAPI {
       listOwnerExecutionPreparationHistory: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['listOwnerExecutionPreparationHistory']
       previewOwnerExecutionPreparation: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['previewOwnerExecutionPreparation']
       saveOwnerExecutionPreparation: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['saveOwnerExecutionPreparation']
+      previewOwnerExecutionCommandAck: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['previewOwnerExecutionCommandAck']
+      queueOwnerExecutionCommand: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['queueOwnerExecutionCommand']
+      listOwnerExecutionCommands: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['listOwnerExecutionCommands']
+      dispatchOwnerExecutionCommand: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['dispatchOwnerExecutionCommand']
+      cancelQueuedOwnerExecutionCommand: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['cancelQueuedOwnerExecutionCommand']
       getOwnerExecutionRevalidation: import('@gravitas/shared').ProjectOwnerExecutionRevalidationApi['getOwnerExecutionRevalidation']
       listOwnerExecutionRevalidationHistory: import('@gravitas/shared').ProjectOwnerExecutionRevalidationApi['listOwnerExecutionRevalidationHistory']
       previewOwnerExecutionRevalidation: import('@gravitas/shared').ProjectOwnerExecutionRevalidationApi['previewOwnerExecutionRevalidation']
@@ -4742,6 +4747,11 @@ const electronAPI: ElectronAPI = {
       listOwnerExecutionPreparationHistory: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_PREPARATION_HISTORY, request),
       previewOwnerExecutionPreparation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_PREPARATION, request),
       saveOwnerExecutionPreparation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_EXECUTION_PREPARATION, request),
+      previewOwnerExecutionCommandAck: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_COMMAND_ACK, request),
+      queueOwnerExecutionCommand: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.QUEUE_OWNER_EXECUTION_COMMAND, request),
+      listOwnerExecutionCommands: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_COMMANDS, request),
+      dispatchOwnerExecutionCommand: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.DISPATCH_OWNER_EXECUTION_COMMAND, request),
+      cancelQueuedOwnerExecutionCommand: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CANCEL_QUEUED_OWNER_EXECUTION_COMMAND, request),
       getOwnerExecutionRevalidation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_EXECUTION_REVALIDATION, request),
       listOwnerExecutionRevalidationHistory: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_REVALIDATION_HISTORY, request),
       previewOwnerExecutionRevalidation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_REVALIDATION, request),

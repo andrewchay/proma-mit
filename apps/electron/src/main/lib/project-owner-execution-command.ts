@@ -1,6 +1,6 @@
-/** Owner命令账本API（Stage B）：ack→reserve/queue；当前尚未接入生产Runtime dispatcher，禁止据此声称真实消费链已联通。 */
+/** Owner命令账本API（Stage B）：ack→reserve/queue；运行仅由独立显式dispatcher触发。 */
 import { randomUUID } from 'node:crypto'
-import type { OwnerExecutionCommandAckPreview, OwnerExecutionCommandRole, ProjectOwnerGoalSubject } from '@gravitas/shared'
+import type { OwnerExecutionCommandAckPreview, OwnerExecutionCommandRole, OwnerExecutionCommandView, ProjectOwnerGoalSubject } from '@gravitas/shared'
 import type { Task } from './project-types'
 import * as store from './project-sqlite-store'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
@@ -63,6 +63,18 @@ function resolveCommandChain(subject: ProjectOwnerGoalSubject, input: AckInput):
   if (usage.runs >= (grant.max_runs as number) || remainingCostMicros <= 0 || derivedReservationMicros <= 0) fail('费用或次数额度不足')
   return { task, linkId: linkRow.id, sourceHash, sourceVersion: record.source.materialization.revision, derivedReservationMicros, remainingCostMicros, remainingRuns, record }
 }
+// 执行提示由已核验任务来源构造，调用方不能覆盖冻结任务规格。
+function buildOwnerCommandPrompt(task: Task, role: OwnerExecutionCommandRole, reworkOrdinal: number): string {
+  const roleInstruction = role === 'executor'
+    ? '请完成下述任务，给出可核验的结果摘要与依据；不要自行修改项目任务状态、创建交付验收或启动其他员工。'
+    : '请对执行结果进行独立技术评审，明确对照任务描述与验收标准给出通过或返工建议；不要自行修改项目任务状态、创建交付验收或启动其他员工。'
+  return [
+    `Owner业务任务；角色=${role === 'executor' ? 'executor' : 'reviewer'}；返工轮次=${reworkOrdinal}。`,
+    `任务：${task.title}`,
+    `任务描述：${task.description}`,
+    roleInstruction,
+  ].join('\n\n')
+}
 // 员工角色绑定由resolveCommandChain内expectedEmployee校验保证（输入无employeeId字段，防止任意员工注入）。
 export function previewOwnerExecutionCommandAck(rawSubject: unknown, rawInput: unknown): OwnerExecutionCommandAckPreview {
   assertLocalActorEnabled()
@@ -89,11 +101,13 @@ export function acknowledgeOwnerExecutionCommand(rawSubject: unknown, rawRequest
   return { ok: true }
 }
 export interface OwnerCommandReservationInput { commandId: string; grantId: string; taskId: string; role: OwnerExecutionCommandRole; reworkOrdinal: number; expectedRevalidationRevision: number; idempotencyKey: string }
-export function reserveAndQueueOwnerCommand(rawSubject: unknown, rawInput: unknown, rawAck: unknown, queue: { executionId: string; prompt: string }): { commandId: string; executionId: string } {
+export function reserveAndQueueOwnerCommand(rawSubject: unknown, rawInput: unknown, rawAck: unknown, rawQueue: unknown): { commandId: string; executionId: string } {
   assertLocalActorEnabled()
+  const queue = ownerExecutionObject(rawQueue, ['executionId']) as { executionId: string }
+  if (typeof queue.executionId !== 'string' || !queue.executionId.trim()) fail('executionId无效')
   const subject = parseOwnerExecutionSubject(rawSubject)
   const input = ownerExecutionObject(rawInput, ['commandId', 'grantId', 'taskId', 'role', 'reworkOrdinal', 'expectedRevalidationRevision', 'idempotencyKey']) as unknown as OwnerCommandReservationInput
-  if (!input.commandId?.trim() || !input.idempotencyKey?.trim() || !queue.executionId?.trim() || !queue.prompt?.trim()) fail('命令或排队参数无效')
+  if (!input.commandId?.trim() || !input.idempotencyKey?.trim()) fail('命令或排队参数无效')
   const ack = ownerExecutionObject(rawAck, ['input', 'preview', 'confirmedFingerprint', 'acknowledgeModelCosts']) as { input: AckInput; preview: OwnerExecutionCommandAckPreview; confirmedFingerprint: string; acknowledgeModelCosts: boolean }
   if (ack.acknowledgeModelCosts !== true) fail('请明确确认本次模型费用；创建命令不等于执行授权')
   const database = store.getProjectDb()
@@ -123,10 +137,30 @@ export function reserveAndQueueOwnerCommand(rawSubject: unknown, rawInput: unkno
     const updated = database.prepare("UPDATE project_owner_execution_commands SET state='queued', execution_id=?, updated_at=? WHERE id=? AND state='reserved' AND execution_id IS NULL").run(queue.executionId, Date.now(), input.commandId)
     if (updated.changes !== 1) fail('命令排队状态已变化')
     // 先写命令行+execution_id回写，再建execution（豁免依赖此顺序）
-    store.createAgentExecution({ id: queue.executionId, projectId: subject.projectId, entityType: 'task', entityId: input.taskId, agentId: input.role === 'executor' ? chain.record.source.executor.id : chain.record.source.reviewer.id, sessionId: '', executor: 'headless', ownerCommandId: input.commandId, prompt: queue.prompt, status: 'queued', startedAt: Date.now() })
+    store.createAgentExecution({ id: queue.executionId, projectId: subject.projectId, entityType: 'task', entityId: input.taskId, agentId: input.role === 'executor' ? chain.record.source.executor.id : chain.record.source.reviewer.id, sessionId: '', executor: 'headless', ownerCommandId: input.commandId, prompt: buildOwnerCommandPrompt(chain.task, input.role, input.reworkOrdinal), status: 'queued', startedAt: Date.now() })
     database.prepare('INSERT INTO project_owner_execution_command_links(command_id,project_id,execution_id,revalidation_revision,created_at) VALUES(?,?,?,?,?)').run(input.commandId, subject.projectId, queue.executionId, input.expectedRevalidationRevision, Date.now())
     result = { commandId: input.commandId, executionId: queue.executionId }
   })()
   if (!result) fail('命令排队未完成')
   return result
+}
+
+export function listOwnerExecutionCommands(rawSubject: unknown): OwnerExecutionCommandView[] {
+  assertLocalActorEnabled()
+  const subject = parseOwnerExecutionSubject(rawSubject)
+  const rows = store.getProjectDb().prepare(`SELECT c.id AS command_id, c.grant_id, c.source_task_id AS task_id, t.title AS task_title,
+      c.employee_id, c.role, c.rework_ordinal, c.state, c.execution_id, e.status AS execution_status,
+      c.reserved_cost_micros, c.actual_cost_micros, c.ack_fingerprint, c.created_at, c.updated_at
+    FROM project_owner_execution_commands c JOIN tasks t ON t.id=c.source_task_id
+    LEFT JOIN agent_executions e ON e.id=c.execution_id
+    WHERE c.project_id=? AND (? IS NULL OR c.source_task_id=?) ORDER BY c.created_at DESC`).all(subject.projectId, subject.taskId ?? null, subject.taskId ?? null) as Array<{
+      command_id: string; grant_id: string; task_id: string; task_title: string; employee_id: string; role: OwnerExecutionCommandRole; rework_ordinal: number
+      state: string; execution_id: string | null; execution_status: string | null; reserved_cost_micros: number; actual_cost_micros: number | null
+      ack_fingerprint: string; created_at: number; updated_at: number
+    }>
+  const states = new Set<OwnerExecutionCommandView['state']>(['reserved', 'queued', 'running', 'settled', 'released', 'needs_reconcile', 'unknown', 'failed', 'cancelled'])
+  return rows.map(row => {
+    if (!states.has(row.state as OwnerExecutionCommandView['state'])) throw new Error('Owner命令包含未知状态，拒绝展示')
+    return { commandId: row.command_id, grantId: row.grant_id, taskId: row.task_id, taskTitle: row.task_title, employeeId: row.employee_id, role: row.role, reworkOrdinal: row.rework_ordinal, state: row.state as OwnerExecutionCommandView['state'], executionId: row.execution_id, executionStatus: row.execution_status, reservedCostMicros: row.reserved_cost_micros, actualCostMicros: row.actual_cost_micros, ackFingerprint: row.ack_fingerprint, createdAt: row.created_at, updatedAt: row.updated_at }
+  })
 }

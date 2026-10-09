@@ -158,6 +158,18 @@ export function confirmOwnerExecutionGrantIssue(rawSubject: unknown, rawRequest:
     return saved
   })
 }
+function ownerGrantRevokeImpact(grantId: string): { impact: OwnerExecutionGrantRevokePreview['impact']; blockers: string[] } {
+  const database = store.getProjectDb()
+  const commands = database.prepare("SELECT COUNT(*) AS command_count, SUM(CASE WHEN state='running' THEN 1 ELSE 0 END) AS running_count, SUM(CASE WHEN state='queued' THEN 1 ELSE 0 END) AS queued_count FROM project_owner_execution_commands WHERE grant_id=? AND state!='released'").get(grantId) as { command_count: number; running_count: number | null; queued_count: number | null }
+  const pending = database.prepare("SELECT COUNT(*) AS count FROM project_owner_execution_request_reservations r JOIN project_owner_execution_commands c ON c.id=r.command_id WHERE c.grant_id=? AND r.state IN ('reserved','needs_reconcile')").get(grantId) as { count: number }
+  const impact = { commandCount: commands.command_count, runningCount: commands.running_count ?? 0, pendingRequestCount: pending.count }
+  const blockers = [
+    ...(commands.queued_count ? [`有${commands.queued_count}条未启动命令；请先取消并释放队列占额`] : []),
+    ...(impact.runningCount ? [`有${impact.runningCount}条运行中命令；请先逐项请求停止，停止未证实前保持unknown`] : []),
+    ...(impact.pendingRequestCount ? [`有${impact.pendingRequestCount}条请求占额仍待对账；撤权不会清除占额`] : []),
+  ]
+  return { impact, blockers }
+}
 export function previewOwnerExecutionGrantRevoke(rawSubject: unknown, rawRequest: unknown): OwnerExecutionGrantRevokePreview {
   assertLocalActorEnabled()
   const subject = parseOwnerExecutionSubject(rawSubject)
@@ -167,8 +179,9 @@ export function previewOwnerExecutionGrantRevoke(rawSubject: unknown, rawRequest
   if (!row) fail('授权不存在或不属于当前主体')
   const grant = rowToGrant(row)
   if (grant.state !== 'active') fail('授权已不在活动状态')
-  const fingerprint = ownerExecutionHash({ grantId: grant.grantId, state: grant.state, revalidationId: grant.revalidationId, approvalFingerprint: grant.approvalFingerprint })
-  return { grantId: grant.grantId, projectId: subject.projectId, fingerprint, impact: { commandCount: 0, runningCount: 0, pendingRequestCount: 0 }, blockers: [] }
+  const { impact, blockers } = ownerGrantRevokeImpact(grant.grantId)
+  const fingerprint = ownerExecutionHash({ grantId: grant.grantId, state: grant.state, revalidationId: grant.revalidationId, approvalFingerprint: grant.approvalFingerprint, impact, blockers })
+  return { grantId: grant.grantId, projectId: subject.projectId, fingerprint, impact, blockers }
 }
 export function confirmOwnerExecutionGrantRevoke(rawSubject: unknown, rawRequest: unknown): OwnerExecutionGrant {
   assertLocalActorEnabled()
@@ -184,11 +197,13 @@ export function confirmOwnerExecutionGrantRevoke(rawSubject: unknown, rawRequest
       if (!row) fail('授权不存在或不属于当前主体')
       const grant = rowToGrant(row)
       if (grant.state !== 'active') fail('授权已不在活动状态')
-      const fingerprint = ownerExecutionHash({ grantId: grant.grantId, state: grant.state, revalidationId: grant.revalidationId, approvalFingerprint: grant.approvalFingerprint })
-      if (fingerprint !== value.confirmedFingerprint) fail('撤权指纹不符，请重新预览')
+      const { impact, blockers } = ownerGrantRevokeImpact(grant.grantId)
+      const fingerprint = ownerExecutionHash({ grantId: grant.grantId, state: grant.state, revalidationId: grant.revalidationId, approvalFingerprint: grant.approvalFingerprint, impact, blockers })
+      if (fingerprint !== value.confirmedFingerprint) fail('撤权影响面已变化，请重新预览')
+      if (blockers.length) fail(`撤权前需收敛未结命令：${blockers.join('；')}`)
       const result = database.prepare("UPDATE project_owner_execution_grants SET state='paused' WHERE id=? AND state='active'").run(grant.grantId)
       if (result.changes !== 1) fail('撤权状态变更失败，请保留证据核查')
-      database.prepare('INSERT INTO project_owner_execution_grant_decisions(grant_id,project_id,action,fingerprint,impact,actor,created_at) VALUES(?,?,?,?,?,?,?)').run(grant.grantId, subject.projectId, 'revoke', fingerprint, JSON.stringify({ commandCount: 0, runningCount: 0, pendingRequestCount: 0 }), 'local-user', Date.now())
+      database.prepare('INSERT INTO project_owner_execution_grant_decisions(grant_id,project_id,action,fingerprint,impact,actor,created_at) VALUES(?,?,?,?,?,?,?)').run(grant.grantId, subject.projectId, 'revoke', fingerprint, JSON.stringify({ commandCount: impact.commandCount, runningCount: impact.runningCount, pendingRequestCount: impact.pendingRequestCount }), 'local-user', Date.now())
       saved = { ...grant, state: 'paused' }
     })()
     if (!saved) fail('事务未保存撤权结果')

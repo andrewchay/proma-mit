@@ -27,6 +27,7 @@ import {
   getOwnerExecutionEditor,
   ownerExecutionEditorsAtom,
 } from '../../atoms/project-owner-execution-atoms'
+import { ProjectOwnerExecutionCommandPanel } from './ProjectOwnerExecutionCommandPanel'
 const button = 'rounded-md bg-muted px-3 py-2 text-sm disabled:opacity-50'
 function GrantFacts({ grant }: { grant: OwnerExecutionGrant }): React.ReactElement {
   return (
@@ -107,8 +108,7 @@ function RevokeFacts({
       <p className="mb-2 font-medium">撤权影响面核对（只读预览，未落库）</p>
       <p className="text-xs">
         授权 {revokePreview.grantId} · 影响面：命令 {revokePreview.impact.commandCount} 条 · 运行中{' '}
-        {revokePreview.impact.runningCount} 条 · 未决占额 {revokePreview.impact.pendingRequestCount}{' '}
-        条（Stage A账本无消费路径，恒为零值）
+        {revokePreview.impact.runningCount} 条 · 未决请求占额 {revokePreview.impact.pendingRequestCount} 条
       </p>
       <p className="text-xs">撤权指纹：{revokePreview.fingerprint}</p>
       {revokePreview.blockers.length ? (
@@ -161,11 +161,12 @@ export function ProjectOwnerExecutionGrantPanel({
           canPreviewIssue,
           policyRevision,
           revalidationRevision: revalidation.view?.revision ?? null,
+          revalidationRecord: revalidation.view?.status === 'current' ? revalidation.view.revalidation : null,
         }
       }),
     [subject],
   )
-  const { editor: e, activeGrant, canPreviewIssue, policyRevision, revalidationRevision } = useAtomValue(derived)
+  const { editor: e, activeGrant, canPreviewIssue, policyRevision, revalidationRevision, revalidationRecord } = useAtomValue(derived)
   const load = useSetAtom(loadOwnerGrantAtom)
   const history = useSetAtom(loadOwnerGrantHistoryAtom)
   const previewIssue = useSetAtom(previewOwnerGrantIssueAtom)
@@ -264,7 +265,7 @@ export function ProjectOwnerExecutionGrantPanel({
           <button
             type="button"
             className={button}
-            disabled={e.revoking || e.revokePreview.fingerprint === ''}
+            disabled={e.revoking || e.revokePreview.fingerprint === '' || e.revokePreview.blockers.length > 0}
             onClick={() =>
               void confirmRevoke({
                 subject,
@@ -306,6 +307,7 @@ export function ProjectOwnerExecutionGrantPanel({
           {!e.history.length && <p className="text-sm">暂无授权历史</p>}
         </section>
       )}
+      <ProjectOwnerExecutionCommandPanel subject={subject} grant={activeGrant} revalidation={revalidationRecord} />
     </section>
   )
 }

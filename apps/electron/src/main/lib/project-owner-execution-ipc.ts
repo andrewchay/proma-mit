@@ -1,4 +1,5 @@
-/** 四个业务准备入口，全部无收费/授权发行/任务派发副作用。 */
+/** Owner业务准备与显式命令入口；dispatch仅由用户确认通道触发。 */
+import { randomUUID } from 'node:crypto'
 import { PROJECT_IPC_CHANNELS, type ProjectOwnerGoalResult } from '@gravitas/shared'
 import {
   getOwnerExecutionPreparation,
@@ -11,6 +12,11 @@ import {
   ownerExecutionObject,
   parseOwnerExecutionSubject,
 } from './project-owner-execution-source'
+import { listOwnerExecutionCommands, previewOwnerExecutionCommandAck, reserveAndQueueOwnerCommand } from './project-owner-execution-command'
+import { dispatchOwnerCommandExecution } from './project-owner-execution-dispatcher'
+import { cancelQueuedOwnerCommand } from './project-owner-execution-stop'
+import { assertLocalActorEnabled } from './project-owner-plan-service'
+import * as store from './project-sqlite-store'
 interface Registrar {
   handle: (channel: string, handler: (event: unknown, request: unknown) => unknown) => void
 }
@@ -69,4 +75,39 @@ export function registerProjectOwnerExecutionIpcHandlers(ipc: Registrar): void {
       )
     }),
   )
+  ipc.handle(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_COMMAND_ACK, (_, request) =>
+    result(() => {
+      const value = ownerExecutionObject(request, ['projectId', 'taskId', 'input'])
+      return previewOwnerExecutionCommandAck({ projectId: value.projectId, ...(value.taskId === undefined ? {} : { taskId: value.taskId }) }, value.input)
+    }),
+  )
+  ipc.handle(PROJECT_IPC_CHANNELS.QUEUE_OWNER_EXECUTION_COMMAND, (_, request) =>
+    result(() => {
+      const value = ownerExecutionObject(request, ['projectId', 'taskId', 'input', 'acknowledgement'])
+      const input = ownerExecutionObject(value.input, ['requestId', 'grantId', 'taskId', 'role', 'reworkOrdinal', 'expectedRevalidationRevision'])
+      if (typeof input.requestId !== 'string' || !input.requestId.trim()) throw new Error('Owner命令requestId无效')
+      const grantId = input.grantId
+      if (typeof grantId !== 'string' || !grantId.trim()) throw new Error('Owner命令grantId无效')
+      const previous = store.getProjectDb().prepare('SELECT id, execution_id FROM project_owner_execution_commands WHERE grant_id=? AND idempotency_key=?').get(grantId, input.requestId) as { id: string; execution_id: string | null } | undefined
+      return reserveAndQueueOwnerCommand(
+        { projectId: value.projectId, ...(value.taskId === undefined ? {} : { taskId: value.taskId }) },
+        { commandId: previous?.id ?? randomUUID(), grantId, taskId: input.taskId, role: input.role, reworkOrdinal: input.reworkOrdinal, expectedRevalidationRevision: input.expectedRevalidationRevision, idempotencyKey: input.requestId },
+        value.acknowledgement,
+        { executionId: previous?.execution_id ?? randomUUID() },
+      )
+    }),
+  )
+  ipc.handle(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_COMMANDS, (_, request) =>
+    result(() => listOwnerExecutionCommands(parseOwnerExecutionSubject(request))),
+  )
+  ipc.handle(PROJECT_IPC_CHANNELS.DISPATCH_OWNER_EXECUTION_COMMAND, (_, request) =>
+    result(() => dispatchOwnerCommandExecution(ownerExecutionObject(request, ['commandId', 'ackFingerprint', 'acknowledgeExecution']))),
+  )
+  ipc.handle(PROJECT_IPC_CHANNELS.CANCEL_QUEUED_OWNER_EXECUTION_COMMAND, (_, request) => result(() => {
+    assertLocalActorEnabled()
+    const value = ownerExecutionObject(request, ['commandId'])
+    if (typeof value.commandId !== 'string' || !value.commandId.trim()) throw new Error('Owner命令ID无效')
+    cancelQueuedOwnerCommand(value.commandId)
+    return { commandId: value.commandId }
+  }))
 }
