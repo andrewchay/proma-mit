@@ -515,3 +515,30 @@ export interface ProjectOwnerExecutionGrantApi {
   previewOwnerExecutionGrantRevoke: (request: PreviewOwnerExecutionGrantRevokeRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionGrantRevokePreview>>
   confirmOwnerExecutionGrantRevoke: (request: ConfirmOwnerExecutionGrantRevokeRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionGrant>>
 }
+
+
+/** Owner命令链（Stage B）：ack→reserve/queue→claim/start→逐请求→结算。默认无真实Provider。 */
+export type OwnerExecutionCommandRole = 'executor' | 'reviewer'
+export interface OwnerExecutionCommandAckPreview extends ProjectOwnerGoalSubject {
+  grantId: string
+  taskId: string
+  stepLinkId: string
+  role: OwnerExecutionCommandRole
+  reworkOrdinal: number
+  sourceVersion: number
+  sourceHash: string
+  derivedReservationMicros: number
+  remainingCostMicros: number
+  remainingRuns: number
+  expiresAt: number
+  blockers: string[]
+  ackFingerprint: string
+}
+export interface PreviewOwnerExecutionCommandAckRequest extends ProjectOwnerGoalSubject {
+  input: { grantId: string; taskId: string; role: OwnerExecutionCommandRole; reworkOrdinal: number; expectedRevalidationRevision: number }
+}
+export interface AcknowledgeOwnerExecutionCommandRequest extends PreviewOwnerExecutionCommandAckRequest {
+  preview: OwnerExecutionCommandAckPreview
+  confirmedFingerprint: string
+  acknowledgeModelCosts: boolean
+}

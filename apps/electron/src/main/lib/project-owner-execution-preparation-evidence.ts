@@ -41,6 +41,12 @@ export function assertOwnerExecutionBoundaryIdle(projectId: string): void {
       .get(projectId) ||
     db
       .prepare("SELECT id FROM project_owner_execution_grants WHERE project_id=? AND state IN ('active','needs_reconcile') LIMIT 1")
+      .get(projectId) ||
+    db
+      .prepare("SELECT id FROM project_owner_execution_commands WHERE project_id=? AND state IN ('reserved','queued','running','needs_reconcile') LIMIT 1")
+      .get(projectId) ||
+    db
+      .prepare('SELECT escalation_id FROM project_owner_execution_stop_escalations WHERE project_id=? AND resolved_at IS NULL LIMIT 1')
       .get(projectId)
   )
     throw new Error('项目存在活动授权、未决占额或停止对账，请先经原入口暂停和核查')

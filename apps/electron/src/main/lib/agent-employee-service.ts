@@ -1428,6 +1428,8 @@ export function scanAgentEmployeeHeartbeat(maxDurationMs: number = DEFAULT_MAX_D
 
   // 1. 先调度 queued 执行（并发额度释放后启动）
   for (const execution of running.filter((e) => e.status === 'queued')) {
+    // Owner命令执行由dispatchOwnerExecutionCommand独立链启动，不得进入普通调度（R3）。
+    if (execution.ownerCommandId) continue
     if (isOwnerBusinessExecutionRestricted(execution)) continue
     void tryStartExecution(execution.id).catch((error: unknown) => handleExecutionError(execution.id, error instanceof Error ? error.message : '调度失败', now))
   }

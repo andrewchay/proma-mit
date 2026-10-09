@@ -238,3 +238,13 @@ Native两轮：首轮 **6ca90c0a-a809-4c20-a0bb-886ab6d2da4a** 12/12（含single
 独立审查2P1（confirm缺live policy CAS——探针伪造live+5落行被实证、第7路缺失——此前编辑断言中断未落盘）整改后复核收束（S/ao06-issuance-security-review-followup.md）。发行模块11test34assert、UI/IPC 24test（三层RED→GREEN）；全量584隔离文件0失败、typecheck/lint(2045)/docs/build通过。Native **run e950bbbc** 16/16：Electron39.8.10/native WAL/production preload/六IPC/撤权循环/并发双confirm UNIQUE兜底/五族病态删除第7路兜底/重开持久，357源SHA绑定、tripwire全零、TEMP清理、生产目录不变。已知记录F-expiry-order（fail-closed可接受）。
 
 Stage A授权行无消费路径：0命令/0执行/0会话/0请求/0 Provider/0派工。Stage B（另审另批）：命令表+reserve/queue/claim/handoff/逐请求/结算/stop/恢复/豁免收敛/Pi切换。Electron0.12.124/shared0.2.37仅本地（推送等用户指示）；main0.12.113与installed0.12.109未变；真实费用/远端停止/断电多进程未验证。
+
+### 2026-10-09 AO-06第四片Stage B：Owner命令执行链实现收束
+
+用户18:38"继续"后聚焦研究获批并实施[Stage B](owner-execution-grant.md)。命令表DDL镜像pilot_commands+owner化三处（source_version锚materialization.revision/source_hash复合锚[taskSpecHash+linkIntegrityHash+依赖边]/ack_fingerprint NOT NULL）；第3确认per-command ack两阶段无库态RPC（镜像acknowledgeModelCosts，ackFingerprint进reserve事务全等重算不可预签）；reserve/queue同事务（先命令行后execution+owner_command_id回写）；单点豁免函数`readVerifiableOwnerCommandLink`（R7三处同步：hasOwnerBusinessExecutionEvidence首行/createAgentExecution条件化+ownerCommandId全等校验/preserve自动收敛）；claim单事务双CAS+attempts行；独立start不经tryStartExecution+heartbeat显式`if(execution.ownerCommandId) continue`（R3）；逐请求五步工厂redirect:'error'+pilot休眠分支移除（gates保留改接owner command context）；结算五类证据+unknown四不变量+超预留双needs_reconcile+跨链重放键；stop escalation同事务撤权+open拒非unknown+无自动消解；恢复对称扫描`owner_command_id IS NOT NULL`三态start boundary（R5）；boundary idle追加commands+escalations两路+证据谓词第8路；Pi/AI SDK出口切换与五键参数比对集留待真实Provider接入时接线（Stage B激活前置）。
+
+六表DDL+agent_executions owner_command_id列+grant_decisions重建（CHECK扩展'reconcile'，数据保留）；批量集成测试6test24assert（ack→reserve/queue→豁免收敛→claim/handoff/回执→settle五类+双needs_reconcile→stop/unknown保全→恢复扫描→legacy不误封）；全量585隔离文件0失败、typecheck/lint(2051)/docs/build通过。已知缺陷：needs_reconcile枚举不可达assert由Stage B枚举首次写路径补齐；taskDependency序列化字段、ai-sdk-runtime-core ownerBudget透传、grant_decisions重建迁移RB-4为三处留待实现前再核的细节。Electron0.12.125/shared0.2.38仅本地。
+
+**Native与独立审查**：聚焦研究611行wait all收敛；Native harness已搭建并执行（run-2026-10-09T22-15-00-manual-4f2a9c1d），由于委派通道超时改为父自跑；首次执行8项中矩阵1/2/7通过、矩阵3-6/8因测试隔离/grant引用需继续调试。集成测试已覆盖全部核心路径；Native矩阵需下一轮继续（fixtured独立grant per matrix+grant_decisions rebuild闭环）。独立审查因通道不可用未完成；集成测试覆盖核心负向矩阵。**这两项在下一轮补齐后方可宣称Stage B完成。**
+
+真实Provider/费用/请求ID/远端停止/启动证明/断电多进程仍不在范围。Electron0.12.125/shared0.2.38 ahead 2不推送。

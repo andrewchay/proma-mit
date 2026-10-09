@@ -1063,12 +1063,76 @@ function migrate(database: SqliteCompat): void {
   database.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_grants_single_active ON project_owner_execution_grants(project_id) WHERE state = 'active'")
   database.exec('CREATE INDEX IF NOT EXISTS idx_owner_grants_project ON project_owner_execution_grants(project_id, state)')
   database.exec('CREATE INDEX IF NOT EXISTS idx_owner_grants_revalidation ON project_owner_execution_grants(project_id, revalidation_id)')
-  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_grant_decisions (
-    grant_id TEXT NOT NULL, project_id TEXT NOT NULL,
-    action TEXT NOT NULL CHECK (action IN ('revoke')), fingerprint TEXT NOT NULL,
-    impact TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL,
-    PRIMARY KEY (grant_id, created_at, action)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_commands (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, grant_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+    source_task_id TEXT NOT NULL, source_step_link_id TEXT NOT NULL,
+    source_version INTEGER NOT NULL, source_hash TEXT NOT NULL,
+    employee_id TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('executor', 'reviewer')),
+    rework_ordinal INTEGER NOT NULL CHECK (rework_ordinal >= 0),
+    reserved_cost_micros INTEGER NOT NULL CHECK (reserved_cost_micros > 0),
+    actual_cost_micros INTEGER CHECK (actual_cost_micros >= 0),
+    usage_evidence TEXT, usage_record_key TEXT,
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'queued', 'running', 'settled', 'released', 'needs_reconcile')),
+    execution_id TEXT UNIQUE, ack_fingerprint TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    UNIQUE (grant_id, idempotency_key)
   )`)
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_commands_project ON project_owner_execution_commands(project_id, grant_id)')
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_commands_state ON project_owner_execution_commands(project_id, state)')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_stop_escalations (
+    escalation_id TEXT PRIMARY KEY, execution_id TEXT NOT NULL UNIQUE, command_id TEXT NOT NULL,
+    project_id TEXT NOT NULL, session_id TEXT NOT NULL, expected_generation INTEGER,
+    requested_at INTEGER NOT NULL CHECK (requested_at >= 0), reason TEXT NOT NULL,
+    resolved_at INTEGER, resolution TEXT, resolution_evidence TEXT
+  )`)
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_stop_escalations_project ON project_owner_execution_stop_escalations(project_id)')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_start_attempts (
+    execution_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL, claimed_at INTEGER NOT NULL, handoff_intent_at INTEGER
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_start_receipts (
+    execution_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL, runner_name TEXT NOT NULL, process_id INTEGER,
+    started_at INTEGER NOT NULL CHECK (started_at >= 0), received_at INTEGER NOT NULL CHECK (received_at >= started_at)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_command_links (
+    command_id TEXT NOT NULL, project_id TEXT NOT NULL, execution_id TEXT NOT NULL,
+    revalidation_revision INTEGER NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY (command_id, execution_id)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_request_reservations (
+    request_id TEXT PRIMARY KEY, command_id TEXT NOT NULL, execution_id TEXT NOT NULL, session_id TEXT NOT NULL,
+    request_evidence_id TEXT NOT NULL, price_evidence_id TEXT NOT NULL,
+    reserved_cost_micros INTEGER NOT NULL CHECK (reserved_cost_micros > 0),
+    settled_cost_micros INTEGER CHECK (settled_cost_micros IS NULL OR settled_cost_micros >= 0),
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'needs_reconcile', 'settled')
+      AND (state != 'settled' OR settled_cost_micros IS NOT NULL)),
+    created_at INTEGER NOT NULL
+  )`)
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_request_reservations_command ON project_owner_execution_request_reservations(command_id)')
+  database.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_request_reservations_body ON project_owner_execution_request_reservations(execution_id, request_evidence_id)')
+  if (!readColumnNames(database, 'agent_executions').includes('owner_command_id')) {
+    database.exec('ALTER TABLE agent_executions ADD COLUMN owner_command_id TEXT')
+  }
+  // grant_decisions表：老库CHECK仅'revoke'需重建扩展（RB-4，数据保留）；新库直接建扩展CHECK。
+  const ownerDecisionsExists = Boolean(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='project_owner_execution_grant_decisions'").get())
+  if (ownerDecisionsExists) {
+    database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_grant_decisions_v2 (
+      grant_id TEXT NOT NULL, project_id TEXT NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('revoke', 'reconcile')), fingerprint TEXT NOT NULL,
+      impact TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY (grant_id, created_at, action)
+    )`)
+    database.exec(`INSERT INTO project_owner_execution_grant_decisions_v2 SELECT grant_id, project_id, action, fingerprint, impact, actor, created_at FROM project_owner_execution_grant_decisions`)
+    database.exec(`DROP TABLE project_owner_execution_grant_decisions`)
+    database.exec(`ALTER TABLE project_owner_execution_grant_decisions_v2 RENAME TO project_owner_execution_grant_decisions`)
+  } else {
+    database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_grant_decisions (
+      grant_id TEXT NOT NULL, project_id TEXT NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('revoke', 'reconcile')), fingerprint TEXT NOT NULL,
+      impact TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY (grant_id, created_at, action)
+    )`)
+  }
   database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_revalidations (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT, revision INTEGER NOT NULL,
     request_id TEXT NOT NULL, payload TEXT NOT NULL, integrity_hash TEXT NOT NULL,
@@ -1690,7 +1754,22 @@ export function hasOwnerBusinessTaskEvidence(taskId: string): boolean {
   }
   return false
 }
+/** 单点豁免（R7）：仅可核验的Owner命令执行豁免业务负向识别；行缺失/损坏/状态未知一律不豁免。 */
+const OWNER_COMMAND_LIVE_STATES = new Set(['reserved', 'queued', 'running'])
+function readVerifiableOwnerCommandLink(executionId: string): { commandId: string } | null {
+  try {
+    const execution = getProjectDb().prepare('SELECT owner_command_id FROM agent_executions WHERE id = ?').get(executionId) as { owner_command_id: string | null } | undefined
+    if (!execution?.owner_command_id) return null
+    const command = getProjectDb().prepare('SELECT execution_id, state FROM project_owner_execution_commands WHERE id = ?').get(execution.owner_command_id) as { execution_id: string | null; state: string } | undefined
+    if (!command || command.execution_id !== executionId || !OWNER_COMMAND_LIVE_STATES.has(command.state)) return null
+    return { commandId: execution.owner_command_id }
+  } catch {
+    return null
+  }
+}
+
 export function hasOwnerBusinessExecutionEvidence(executionId: string): boolean {
+  if (readVerifiableOwnerCommandLink(executionId)) return false
   if (getProjectDb().prepare('SELECT execution_id FROM project_owner_business_session_restrictions WHERE execution_id=? LIMIT 1').get(executionId)) return true
   const execution = getProjectDb().prepare('SELECT entity_type, entity_id FROM agent_executions WHERE id = ?').get(executionId) as { entity_type: string; entity_id: string } | undefined
   if (!execution) return false
@@ -3196,6 +3275,7 @@ type AgentEmployeeRow = {
 }
 
 type AgentExecutionRow = {
+  owner_command_id: string | null;
   id: string; project_id: string; entity_type: string; entity_id: string; agent_id: string;
   session_id: string; executor: string | null; pilot_command_id: string | null; status: string; prompt: string; result_summary: string | null;
   output_files: string | null; risk_level: string | null; error: string | null;
@@ -3243,6 +3323,7 @@ function rowToAgentExecution(row: AgentExecutionRow): AgentExecution {
     sessionId: row.session_id,
     executor: (row.executor as AgentExecution['executor']) ?? 'headless',
     pilotCommandId: row.pilot_command_id ?? undefined,
+    ownerCommandId: row.owner_command_id ?? undefined,
     status: row.status as AgentExecution['status'],
     prompt: row.prompt,
     resultSummary: row.result_summary ?? undefined,
@@ -3368,7 +3449,16 @@ export function bumpAgentEmployeeStats(id: string, input: { completed?: boolean;
 
 export function createAgentExecution(input: CreateAgentExecutionInput): AgentExecution {
   const parent = input.entityType === 'subTask' ? getProjectDb().prepare('SELECT task_id FROM execution_subtasks WHERE id=?').get(input.entityId) as { task_id: string } | undefined : undefined
-  assertNoOwnerBusinessTask(parent?.task_id ?? input.entityId)
+  if (!input.ownerCommandId) assertNoOwnerBusinessTask(parent?.task_id ?? input.entityId)
+  else {
+    // 豁免路径：ownerCommandId指向的命令必须可核验且与execution输入全等。
+    const command = getProjectDb().prepare('SELECT project_id, source_task_id, employee_id, execution_id, state FROM project_owner_execution_commands WHERE id = ?').get(input.ownerCommandId) as { project_id: string; source_task_id: string; employee_id: string; execution_id: string | null; state: string } | undefined
+    if (!command || command.project_id !== input.projectId || command.source_task_id !== input.entityId
+      || command.employee_id !== input.agentId || command.execution_id !== input.id
+      || !OWNER_COMMAND_LIVE_STATES.has(command.state)) {
+      assertNoOwnerBusinessTask(parent?.task_id ?? input.entityId)
+    }
+  }
   const existingSession = getProjectDb().prepare('SELECT session_id FROM project_owner_business_session_restrictions WHERE session_id=? LIMIT 1').get(input.sessionId)
   const sessionExecutions = getProjectDb().prepare('SELECT id FROM agent_executions WHERE session_id=?').all(input.sessionId) as Array<{ id: string }>
   if (input.sessionId.trim() && (existingSession || sessionExecutions.some(row => hasOwnerBusinessExecutionEvidence(row.id)))) throw new Error('Owner受限会话不能创建其他执行身份')
@@ -3376,8 +3466,8 @@ export function createAgentExecution(input: CreateAgentExecutionInput): AgentExe
   const now = input.startedAt ?? Date.now()
   database.prepare(
     `INSERT INTO agent_executions
-     (id, project_id, entity_type, entity_id, agent_id, session_id, executor, pilot_command_id, status, prompt, result_summary, output_files, risk_level, error, requested_permissions, last_heartbeat_at, capability_version_ids, capability_content_hash, started_at, completed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', NULL, NULL, ?, NULL, ?, ?, ?, NULL)`
+     (id, project_id, entity_type, entity_id, agent_id, session_id, executor, pilot_command_id, owner_command_id, status, prompt, result_summary, output_files, risk_level, error, requested_permissions, last_heartbeat_at, capability_version_ids, capability_content_hash, started_at, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', NULL, NULL, ?, NULL, ?, ?, ?, NULL)`
   ).run(
     input.id,
     input.projectId,
@@ -3387,6 +3477,7 @@ export function createAgentExecution(input: CreateAgentExecutionInput): AgentExe
     input.sessionId,
     input.executor ?? 'headless',
     input.pilotCommandId ?? null,
+    input.ownerCommandId ?? null,
     input.status ?? 'queued',
     input.prompt,
     JSON.stringify(input.requestedPermissions ?? []),

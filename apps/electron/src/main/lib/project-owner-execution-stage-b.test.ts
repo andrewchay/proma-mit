@@ -1,0 +1,149 @@
+import { afterAll, beforeAll, expect, mock, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { buildElectronMock } from './testing/electron-mock'
+const directory = mkdtempSync(join(tmpdir(), 'owner-stage-b-')), previous = process.env.PROMA_TEST_CONFIG_DIR
+process.env.PROMA_TEST_CONFIG_DIR = directory
+mock.module('electron', () => buildElectronMock())
+mock.module('./agent-service', () => ({ isAgentSessionActive: () => false }))
+const store = await import('./project-sqlite-store')
+const employees = await import('./agent-employee-service')
+const { createAgentWorkspace } = await import('./agent-workspace-manager')
+const { createChannel } = await import('./channel-manager')
+const { bindWorkspaceToProject } = await import('./project-workspace-bindings')
+const { saveProjectOwnerGoalDraft } = await import('./project-owner-goal-service')
+const plans = await import('./project-owner-plan-service')
+const prep = await import('./project-owner-execution-preparation')
+const materialization = await import('./project-owner-task-materialization')
+const revalidation = await import('./project-owner-execution-revalidation')
+const grantIssue = await import('./project-owner-execution-grant-issue')
+const command = await import('./project-owner-execution-command')
+const settlement = await import('./project-owner-execution-settlement')
+const stopModule = await import('./project-owner-execution-stop')
+const startModule = await import('./project-owner-execution-start')
+const evidence = await import('./project-owner-execution-preparation-evidence')
+let policy: typeof import('./project-pilot-policy')
+beforeAll(async () => { await store.initProjectDb(); policy = await import('./project-pilot-policy') })
+afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
+function fixture() {
+  const project = store.createProject({ title: 'StageB fixture', description: '' })
+  const workspace = createAgentWorkspace(`owner-stageb-${randomUUID()}`)
+  bindWorkspaceToProject(project.id, workspace.id)
+  const channel = createChannel({ name: 'fake', provider: 'openai', baseUrl: 'https://example.invalid', apiKey: 'fake', enabled: true, models: [{ id: 'model', name: 'model', enabled: true }] })
+  const employee = (name: string) => employees.createAgentEmployee({ name, role: '研究', description: '', executionProfile: 'controlled', permissionMode: 'safe', runtime: 'ai-sdk', channelId: channel.id, modelId: 'model', workspaceIds: [workspace.id] })
+  const executor = employee('执行者'), reviewer = employee('技术评审')
+  saveProjectOwnerGoalDraft(project.id, 0, { objective: '目标' })
+  const context = plans.getProjectOwnerPlanningContext(project.id)
+  const steps = [{ key: 'brief', title: '研究', outcome: '材料', acceptanceCriteria: ['范围'], dependencies: [], roleKey: context.sources.roles[0]!.key }]
+  plans.saveProjectOwnerPlanDraft(project.id, 1, 0, { expectedContextFingerprint: context.fingerprint, summary: '计划', assumptions: [], risks: [], steps, changeReason: '建立' })
+  plans.confirmProjectOwnerPlanDraft(project.id, 1, 1)
+  const subject = { projectId: project.id }
+  const preparationInput = { requestId: randomUUID(), expectedPreparationRevision: 0, expectedPolicyRevision: null, expectedGoalRevision: 1, expectedPlanRevision: 2, selectedStepKeys: ['brief'], executionKind: 'controlled' as const, executorEmployeeId: executor.id, reviewerEmployeeId: reviewer.id, workspaceId: workspace.id, knowledgeSourceIds: [], maxCostMicros: 1000000, maxRuns: 2, maxRework: 0, expiresAt: Date.now() + 3600000, changeReason: '准备' }
+  const pv = prep.previewOwnerExecutionPreparation(subject, preparationInput), preparation = prep.saveOwnerExecutionPreparation(subject, preparationInput, pv.previewFingerprint)
+  const materialInput = { requestId: randomUUID(), expectedMaterializationRevision: 0, expectedPreparationId: preparation.id, expectedPreparationRevision: preparation.revision, expectedPreparationHash: preparation.integrityHash, expectedPolicyRevision: preparation.policyRevision }
+  const mpv = materialization.previewOwnerTaskMaterialization(subject, materialInput), batch = materialization.materializeOwnerTasks(subject, materialInput, mpv.previewFingerprint)
+  const revalInput = { requestId: randomUUID(), expectedRevalidationRevision: 0, expectedMaterializationId: batch.id, expectedMaterializationRevision: batch.revision, expectedMaterializationHash: batch.integrityHash, expectedPolicyRevision: batch.input.expectedPolicyRevision, changeReason: '重验证' }
+  const rpv = revalidation.previewOwnerExecutionRevalidation(subject, revalInput), record = revalidation.saveOwnerExecutionRevalidation(subject, revalInput, rpv.previewFingerprint)
+  const issueInput = { requestId: randomUUID(), expectedRevalidationRevision: record.revision, expectedPolicyRevision: policy.getPilotPolicy(project.id)!.revision }
+  const ip = grantIssue.previewOwnerExecutionGrantIssue(subject, issueInput), grant = grantIssue.confirmOwnerExecutionGrantIssue(subject, { input: issueInput, preview: ip, confirmedFingerprint: ip.approvalFingerprint })
+  const task = store.listTasks(project.id)[0]!
+  return { project, subject, record, batch, grant, task, workspace, channel }
+}
+function ackFixture(f: ReturnType<typeof fixture>) {
+  const input = { grantId: f.grant.grantId, taskId: f.task.id, role: 'executor' as const, reworkOrdinal: 0, expectedRevalidationRevision: f.record.revision }
+  const preview = command.previewOwnerExecutionCommandAck(f.subject, input)
+  const ack = { input, preview, confirmedFingerprint: preview.ackFingerprint, acknowledgeModelCosts: true }
+  return { input, preview, ack }
+}
+
+test('Given ack+reserve/queue When 全链 Then 命令queued+execution豁免创建，boundary idle含commands+escalations', () => {
+  const f = fixture(), { input, preview, ack } = ackFixture(f)
+  expect(preview.derivedReservationMicros).toBe(500000)
+  command.acknowledgeOwnerExecutionCommand(f.subject, ack)
+  const commandId = randomUUID(), executionId = randomUUID()
+  const queued = command.reserveAndQueueOwnerCommand(f.subject, { commandId, grantId: input.grantId, taskId: input.taskId, role: input.role, reworkOrdinal: 0, expectedRevalidationRevision: input.expectedRevalidationRevision, idempotencyKey: randomUUID() }, ack, { executionId, prompt: 'fake transport prompt' })
+  expect(queued.commandId).toBe(commandId)
+  const execution = store.getAgentExecution(executionId)!
+  expect(execution.ownerCommandId).toBe(commandId)
+  // 豁免收敛：不再被业务负向谓词限制
+  expect(store.hasOwnerBusinessExecutionEvidence(executionId)).toBe(false)
+  expect(() => evidence.assertOwnerExecutionBoundaryIdle(f.project.id)).toThrow('活动授权')
+})
+test('Given queued命令 When claim/start Then 单事务running+attempts行+handoff intent', () => {
+  const f = fixture(), { input, ack } = ackFixture(f)
+  const commandId = randomUUID(), executionId = randomUUID()
+  command.reserveAndQueueOwnerCommand(f.subject, { commandId, grantId: input.grantId, taskId: input.taskId, role: input.role, reworkOrdinal: 0, expectedRevalidationRevision: input.expectedRevalidationRevision, idempotencyKey: randomUUID() }, ack, { executionId, prompt: 'p' })
+  const sessionId = randomUUID()
+  const claimed = startModule.claimOwnerCommandStart(executionId, commandId, input.expectedRevalidationRevision, sessionId)
+  expect(claimed.execution.status).toBe('running')
+  startModule.admitOwnerGateForClaim(executionId, sessionId)
+  startModule.recordOwnerCommandHandoffIntent(executionId, commandId, sessionId)
+  expect(startModule.isOwnerStartProven(executionId, commandId)).toBe(false)
+  startModule.recordOwnerRuntimeStarted(executionId, commandId, f.project.id, sessionId, 'fake-runner', Date.now(), null)
+  expect(startModule.isOwnerStartProven(executionId, commandId)).toBe(true)
+  expect(() => startModule.claimOwnerCommandStart(executionId, commandId, input.expectedRevalidationRevision, randomUUID())).toThrow()
+})
+test('Given running命令 When settle traceable_estimate Then settled按实结；超预留→双needs_reconcile', () => {
+  const f = fixture(), { input, ack } = ackFixture(f)
+  const commandId = randomUUID(), executionId = randomUUID()
+  command.reserveAndQueueOwnerCommand(f.subject, { commandId, grantId: input.grantId, taskId: input.taskId, role: input.role, reworkOrdinal: 0, expectedRevalidationRevision: input.expectedRevalidationRevision, idempotencyKey: randomUUID() }, ack, { executionId, prompt: 'p' })
+  const sessionId = randomUUID()
+  startModule.claimOwnerCommandStart(executionId, commandId, input.expectedRevalidationRevision, sessionId)
+  store.updateAgentExecution(executionId, { status: 'completed', completedAt: Date.now() })
+  const settled = settlement.settleOwnerCommandUsage(commandId, { source: 'traceable_estimate', priceSource: 'registry', inputTokens: 100, outputTokens: 50, costMicros: 5000, executionId, sessionId, channelId: f.channel.id, modelId: 'model', capturedAt: Date.now() })
+  expect(settled.state).toBe('settled')
+  expect(settled.actualCostMicros).toBe(5000)
+  expect(settlement.readOwnerGrantUsage(input.grantId).committedCostMicros).toBe(5000)
+  // 第二个命令超预留→needs_reconcile双写
+  const input2 = { ...input, reworkOrdinal: 0 }
+  const preview2 = command.previewOwnerExecutionCommandAck(f.subject, input2)
+  const ack2 = { input: input2, preview: preview2, confirmedFingerprint: preview2.ackFingerprint, acknowledgeModelCosts: true }
+  const commandId2 = randomUUID(), executionId2 = randomUUID()
+  command.reserveAndQueueOwnerCommand(f.subject, { commandId: commandId2, grantId: input2.grantId, taskId: input2.taskId, role: input2.role, reworkOrdinal: 0, expectedRevalidationRevision: input2.expectedRevalidationRevision, idempotencyKey: randomUUID() }, ack2, { executionId: executionId2, prompt: 'p2' })
+  startModule.claimOwnerCommandStart(executionId2, commandId2, input2.expectedRevalidationRevision, randomUUID())
+  store.updateAgentExecution(executionId2, { status: 'completed', completedAt: Date.now() })
+  const over = settlement.settleOwnerCommandUsage(commandId2, { source: 'traceable_estimate', priceSource: 'registry', inputTokens: 100, outputTokens: 50, costMicros: 99999999, executionId: executionId2, sessionId: store.getAgentExecution(executionId2)!.sessionId, channelId: f.channel.id, modelId: 'model', capturedAt: Date.now() })
+  expect(over.state).toBe('needs_reconcile')
+  expect(over.grantNeedsReconcile).toBe(true)
+  expect(store.getProjectDb().prepare("SELECT state FROM project_owner_execution_grants WHERE id=?").get(input.grantId)).toEqual({ state: 'needs_reconcile' })
+})
+test('Given running命令 When stop escalation Then 同事务撤权+open escalation拒非unknown结算', () => {
+  const f = fixture(), { input, ack } = ackFixture(f)
+  const commandId = randomUUID(), executionId = randomUUID()
+  command.reserveAndQueueOwnerCommand(f.subject, { commandId, grantId: input.grantId, taskId: input.taskId, role: input.role, reworkOrdinal: 0, expectedRevalidationRevision: input.expectedRevalidationRevision, idempotencyKey: randomUUID() }, ack, { executionId, prompt: 'p' })
+  const sessionId = randomUUID()
+  startModule.claimOwnerCommandStart(executionId, commandId, input.expectedRevalidationRevision, sessionId)
+  const escalation = stopModule.recordOwnerCommandStopEscalation(executionId, '用户要求停止', Date.now())
+  expect(escalation.commandId).toBe(commandId)
+  expect(store.getProjectDb().prepare('SELECT state FROM project_owner_execution_grants WHERE id=?').get(input.grantId)).toEqual({ state: 'paused' })
+  // open escalation拒非unknown结算，unknown接受且占额保留
+  store.updateAgentExecution(executionId, { status: 'stale', completedAt: Date.now() })
+  expect(() => settlement.settleOwnerCommandUsage(commandId, { source: 'traceable_estimate', priceSource: 'r', inputTokens: 1, outputTokens: 1, costMicros: 1, executionId, sessionId, channelId: f.channel.id, modelId: 'model', capturedAt: Date.now() })).toThrow('对账')
+  const unknown = settlement.settleOwnerCommandUsage(commandId, { source: 'unknown', reason: '停止后终态未知', executionId, sessionId, channelId: f.channel.id, modelId: 'model', capturedAt: Date.now() })
+  expect(unknown.state).toBe('needs_reconcile')
+})
+test('Given 遗留running owner执行 When 恢复对称扫描 Then 撤权+stale+unknown结算+边界识别', async () => {
+  const f = fixture(), { input, ack } = ackFixture(f)
+  const commandId = randomUUID(), executionId = randomUUID()
+  command.reserveAndQueueOwnerCommand(f.subject, { commandId, grantId: input.grantId, taskId: input.taskId, role: input.role, reworkOrdinal: 0, expectedRevalidationRevision: input.expectedRevalidationRevision, idempotencyKey: randomUUID() }, ack, { executionId, prompt: 'p' })
+  const sessionId = randomUUID()
+  startModule.claimOwnerCommandStart(executionId, commandId, input.expectedRevalidationRevision, sessionId)
+  store.closeProjectDb()
+  await store.initProjectDb()
+  // 模拟重启：无启动回执，execution遗留running。
+  const results = stopModule.recoverInterruptedOwnerRuntimeExecutions()
+  expect(results.some(item => item.executionId === executionId && item.state === 'unknown_recorded')).toBe(true)
+  const after = store.getAgentExecution(executionId)!
+  expect(after.status).toBe('stale')
+  expect(store.getProjectDb().prepare("SELECT state FROM project_owner_execution_commands WHERE id=?").get(commandId)).toEqual({ state: 'needs_reconcile' })
+})
+test('Given legacy无关任务 When 全链 Then 不误封：普通dispatch/排队按原门禁', async () => {
+  const f = fixture()
+  const legacy = store.createTask(f.project.id, { title: '无关任务', description: '' })
+  const legacyEmployee = employees.createAgentEmployee({ name: '普通员工', role: '研究', description: '', executionProfile: 'general', permissionMode: 'safe', runtime: 'ai-sdk', channelId: f.channel.id, modelId: 'model', workspaceIds: [f.workspace.id] })
+  expect(store.hasOwnerBusinessTaskEvidence(legacy.id)).toBe(false)
+  const queued = store.createAgentExecution({ id: randomUUID(), projectId: f.project.id, entityType: 'task', entityId: legacy.id, agentId: legacyEmployee.id, sessionId: '', prompt: '普通排队', status: 'queued' })
+  expect(queued.status).toBe('queued')
+})

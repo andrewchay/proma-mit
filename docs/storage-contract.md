@@ -64,3 +64,8 @@ AO06第三片additive：`pilot_runtime_grants`/`pilot_commands`加`purpose`（�
 ### Owner执行授权账本（2026-10-09 Stage A）
 
 AO06第四片additive：`project_owner_execution_grants`（purpose单值owner_business_execution、状态机active/paused、needs_reconcile枚举预留、上游双三元组+policy revision冻结引用、budget原样复制）与`project_owner_execution_grant_decisions`（撤权决策行）。授权行是静态许可记录：与Pilot账本、Owner准备/材料化/重验证、Task/dep和人员配置一起一致备份；撤权只改state不删行，paused无复活路径，同项目至多一行active（partial UNIQUE索引）。**Stage A结束时账本行无任何消费路径**——首次消费（reserve/claim/逐请求）属Stage B另行审批；真实费用/远端停止/断电多进程仍未验证。详见[发行Stage A](plans/2026-10-07-ai-project-owner/owner-execution-grant.md)。
+
+
+### Owner命令执行链（2026-10-09 Stage B）
+
+AO06第四片Stage B additive：`project_owner_execution_commands`（六态CHECK、幂等键UNIQUE(grant_id,idempotency_key)、source三件套锚v2冻结、ack_fingerprint）、`project_owner_execution_stop_escalations`、`project_owner_execution_start_attempts`（不可变trigger）、`project_owner_execution_start_receipts`（不可变trigger）、`project_owner_execution_command_links`（锚v2 revision）、`project_owner_execution_request_reservations`；`agent_executions`加`owner_command_id`列；`project_owner_execution_grant_decisions`重建（CHECK扩展reconcile，数据保留）。豁免收敛：agent_executions.owner_command_id→commands表三活态→execution_id全等才豁免，缺失/损坏/终态一律不豁免；restriction残余不灭；先命令行后execution。pilot_runtime_usage_receipts与价格证据注册表复用。首次真实消费路径默认fake transport零真实Provider/费用/请求ID；真实Runtime启动与远端停止另审另批。详见[Stage B](plans/2026-10-07-ai-project-owner/owner-execution-grant.md) Stage B节。

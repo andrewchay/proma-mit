@@ -44,8 +44,8 @@ export type OwnerSessionGateContext =
 type OwnerBusinessChain = { kind: 'owner_business'; subject: { projectId: string; taskId?: string }; record: OwnerExecutionRevalidationRecord; executionId: string; gate: OwnerGateSessionRow | null }
 function resolveOwnerBusinessChain(sessionId: string): { kind: 'restricted'; reason: string } | OwnerBusinessChain {
   try {
-    const execution = (store.getProjectDb().prepare("SELECT id, entity_id FROM agent_executions WHERE session_id = ? AND status = 'running' ORDER BY started_at DESC").all(sessionId) as Array<{ id: string; entity_id: string }>)
-      .find(row => store.hasOwnerBusinessExecutionEvidence(row.id))
+    const execution = (store.getProjectDb().prepare("SELECT id, entity_id, owner_command_id FROM agent_executions WHERE session_id = ? AND status = 'running' ORDER BY started_at DESC").all(sessionId) as Array<{ id: string; entity_id: string; owner_command_id: string | null }>)
+      .find(row => store.hasOwnerBusinessExecutionEvidence(row.id) || Boolean(row.owner_command_id))
     if (!execution) return { kind: 'restricted', reason: 'Owner业务会话无运行中execution，工具执行拒绝' }
     const task = store.getTask(execution.entity_id)
     if (!task?.ownerStepLinkId) return { kind: 'restricted', reason: 'Owner任务标记缺失，工具执行拒绝' }
@@ -93,8 +93,10 @@ export function computeOwnerKnowledgeSnapshotHash(sourceIds: readonly string[]):
 export function admitOwnerExecutionGateSession(executionId: string, sessionId: string): OwnerGateSessionRow {
   const database = store.getProjectDb()
   if (database.isTransactionActive()) throw new Error('Owner门禁准入拒绝未提交外层事务')
-  if (!hasOwnerBusinessSessionEvidence(sessionId)) throw new Error('会话无Owner业务用途，不需要门禁准入')
+  // 无Owner证据且无owner命令执行时chain返回unrestricted；可核验owner命令执行（豁免）同样走准入。
+  const hasEvidence = hasOwnerBusinessSessionEvidence(sessionId)
   const context = resolveOwnerBusinessChain(sessionId)
+  if (!hasEvidence && context.kind !== 'owner_business') throw new Error('会话无Owner业务用途，不需要门禁准入')
   if (context.kind === 'restricted') throw new Error(`Owner门禁准入失败：${context.reason}`)
   if (context.gate) {
     if (context.gate.executionId !== executionId) throw new Error('Owner门禁已准入其他执行身份')
