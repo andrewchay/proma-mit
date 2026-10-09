@@ -1046,6 +1046,29 @@ function migrate(database: SqliteCompat): void {
   )`)
   database.exec('CREATE INDEX IF NOT EXISTS idx_owner_gate_execution ON project_owner_execution_gate_sessions(execution_id)')
   database.exec('CREATE INDEX IF NOT EXISTS idx_owner_knowledge_reads_session ON project_owner_execution_knowledge_reads(session_id)')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_grants (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT,
+    purpose TEXT NOT NULL CHECK (purpose = 'owner_business_execution'),
+    state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'needs_reconcile')),
+    revalidation_id TEXT NOT NULL, revalidation_revision INTEGER NOT NULL, revalidation_integrity_hash TEXT NOT NULL,
+    materialization_id TEXT NOT NULL, materialization_revision INTEGER NOT NULL, materialization_integrity_hash TEXT NOT NULL,
+    policy_revision INTEGER NOT NULL, executor_employee_id TEXT NOT NULL, reviewer_employee_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL, channel_id TEXT NOT NULL, model_id TEXT NOT NULL, runtime TEXT NOT NULL,
+    max_cost_micros INTEGER NOT NULL CHECK (max_cost_micros > 0), max_runs INTEGER NOT NULL CHECK (max_runs > 0),
+    max_rework INTEGER NOT NULL CHECK (max_rework >= 0), expires_at INTEGER NOT NULL,
+    approval_fingerprint TEXT NOT NULL, source_hash TEXT NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL,
+    issued_at INTEGER NOT NULL
+  )`)
+  // expiresAt过期阻断新预留/新发行（Stage B），不阻断对账结算与占额保留。
+  database.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_grants_single_active ON project_owner_execution_grants(project_id) WHERE state = 'active'")
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_grants_project ON project_owner_execution_grants(project_id, state)')
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_grants_revalidation ON project_owner_execution_grants(project_id, revalidation_id)')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_grant_decisions (
+    grant_id TEXT NOT NULL, project_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('revoke')), fingerprint TEXT NOT NULL,
+    impact TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY (grant_id, created_at, action)
+  )`)
   database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_revalidations (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT, revision INTEGER NOT NULL,
     request_id TEXT NOT NULL, payload TEXT NOT NULL, integrity_hash TEXT NOT NULL,

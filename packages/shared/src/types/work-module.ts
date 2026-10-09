@@ -174,6 +174,12 @@ export const PROJECT_IPC_CHANNELS = {
   LIST_PROJECTS: 'project:list-projects',
   GET_PROJECT: 'project:get-project',
   /** 无费用规划草案入口：读取/保存都不创建执行授权或派发。 */
+  GET_OWNER_EXECUTION_GRANT: 'project:get-owner-execution-grant',
+  LIST_OWNER_EXECUTION_GRANT_HISTORY: 'project:list-owner-execution-grant-history',
+  PREVIEW_OWNER_EXECUTION_GRANT_ISSUE: 'project:preview-owner-execution-grant-issue',
+  CONFIRM_OWNER_EXECUTION_GRANT_ISSUE: 'project:confirm-owner-execution-grant-issue',
+  PREVIEW_OWNER_EXECUTION_GRANT_REVOKE: 'project:preview-owner-execution-grant-revoke',
+  CONFIRM_OWNER_EXECUTION_GRANT_REVOKE: 'project:confirm-owner-execution-grant-revoke',
   GET_OWNER_EXECUTION_REVALIDATION: 'project:get-owner-execution-revalidation',
   LIST_OWNER_EXECUTION_REVALIDATION_HISTORY: 'project:list-owner-execution-revalidation-history',
   PREVIEW_OWNER_EXECUTION_REVALIDATION: 'project:preview-owner-execution-revalidation',

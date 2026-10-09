@@ -464,3 +464,54 @@ export interface ProjectOwnerExecutionRevalidationApi {
   previewOwnerExecutionRevalidation: (request: PreviewOwnerExecutionRevalidationRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionRevalidationPreview>>
   saveOwnerExecutionRevalidation: (request: SaveOwnerExecutionRevalidationRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionRevalidationRecord>>
 }
+
+/** Owner执行授权账本：发行记录是"允许按账本消费"的静态许可，不创建命令/执行/会话，不调用Provider。 */
+export interface OwnerExecutionGrantBudget { maxCostMicros: number; maxRuns: number; maxRework: number; expiresAt: number }
+export interface OwnerExecutionGrantIssuePreview extends ProjectOwnerGoalSubject {
+  policyRevision: number
+  revalidationId: string
+  revalidationRevision: number
+  revalidationIntegrityHash: string
+  materializationId: string
+  materializationRevision: number
+  materializationIntegrityHash: string
+  sourceHash: string
+  executorEmployeeId: string
+  reviewerEmployeeId: string
+  workspaceId: string
+  channelId: string
+  modelId: string
+  runtime: string
+  budget: OwnerExecutionGrantBudget
+  blockers: string[]
+  approvalFingerprint: string
+}
+export interface OwnerExecutionGrant extends OwnerExecutionGrantIssuePreview {
+  grantId: string
+  state: 'active' | 'paused' | 'needs_reconcile'
+  issuedAt: number
+}
+export interface OwnerExecutionGrantRevokePreview {
+  grantId: string
+  projectId: string
+  fingerprint: string
+  impact: { commandCount: number; runningCount: number; pendingRequestCount: number }
+  blockers: string[]
+}
+export interface PreviewOwnerExecutionGrantIssueRequest extends ProjectOwnerGoalSubject {
+  input: { requestId: string; expectedRevalidationRevision: number; expectedPolicyRevision: number }
+}
+export interface ConfirmOwnerExecutionGrantIssueRequest extends PreviewOwnerExecutionGrantIssueRequest {
+  preview: OwnerExecutionGrantIssuePreview
+  confirmedFingerprint: string
+}
+export interface PreviewOwnerExecutionGrantRevokeRequest extends ProjectOwnerGoalSubject { grantId: string }
+export interface ConfirmOwnerExecutionGrantRevokeRequest extends PreviewOwnerExecutionGrantRevokeRequest { confirmedFingerprint: string }
+export interface ProjectOwnerExecutionGrantApi {
+  getOwnerExecutionGrant: (subject: ProjectOwnerGoalSubject) => Promise<ProjectOwnerGoalResult<OwnerExecutionGrant | null>>
+  listOwnerExecutionGrantHistory: (subject: ProjectOwnerGoalSubject) => Promise<ProjectOwnerGoalResult<OwnerExecutionGrant[]>>
+  previewOwnerExecutionGrantIssue: (request: PreviewOwnerExecutionGrantIssueRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionGrantIssuePreview>>
+  confirmOwnerExecutionGrantIssue: (request: ConfirmOwnerExecutionGrantIssueRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionGrant>>
+  previewOwnerExecutionGrantRevoke: (request: PreviewOwnerExecutionGrantRevokeRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionGrantRevokePreview>>
+  confirmOwnerExecutionGrantRevoke: (request: ConfirmOwnerExecutionGrantRevokeRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionGrant>>
+}

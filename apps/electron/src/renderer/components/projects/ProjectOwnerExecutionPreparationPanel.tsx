@@ -22,6 +22,7 @@ import {
 } from '../../atoms/project-owner-execution-atoms'
 import { ProjectOwnerTaskMaterializationPanel } from './ProjectOwnerTaskMaterializationPanel'
 import { ProjectOwnerRevalidationPanel } from './ProjectOwnerRevalidationPanel'
+import { ProjectOwnerExecutionGrantPanel } from './ProjectOwnerExecutionGrantPanel'
 const field = 'mt-1 w-full min-w-0 rounded-md border bg-background p-2 text-sm'
 const button = 'rounded-md bg-muted px-3 py-2 text-sm disabled:opacity-50'
 /** 完整冻结事实；历史只读，没有恢复、发行或执行入口。 */
@@ -464,6 +465,7 @@ export function ProjectOwnerExecutionPreparationPanel({
       )}
       <ProjectOwnerTaskMaterializationPanel projectId={projectId} taskId={taskId} />
       <ProjectOwnerRevalidationPanel projectId={projectId} taskId={taskId} />
+      <ProjectOwnerExecutionGrantPanel projectId={projectId} taskId={taskId} />
     </section>
   )
 }

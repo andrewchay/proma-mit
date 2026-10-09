@@ -230,3 +230,11 @@ Native两轮：首轮 **6ca90c0a-a809-4c20-a0bb-886ab6d2da4a** 12/12（含single
 最终gates 12test23assert、旧回归逐文件全过；全量580隔离文件0失败、typecheck/lint(2037)/docs/build通过。Native **b4f9defe-96d3-4ebd-b8a1-595b9a2eac81** 18/18：Electron39.8.10/ABI140/native WAL/production preload/真实UI，349源SHA与最终树一致（5ee7dfa6…ab9c2），tripwire全零、账本归零、gate行仅TEMP产物、360px截图、rerun脚本；早期中间态run目录诚实保留。Electron0.12.123/shared0.2.36仅本地，未push/merge/install。
 
 未来发行片（另审另批）才实现：新命令账本与boundary idle扩展、独立启动/claim豁免收敛、runner/回执、owner逐请求fetch工厂、stop/恢复对称扫描、四确认序列、Pi beforeToolCall切换与激活前置清单。真实费用/远端停止/断电多进程/完整导航/安装仍未验证。
+
+### 2026-10-09 AO-06第四片Stage A：Owner执行授权账本与发行确认收束
+
+用户17:09"推送并且开始未来发行片"：推送21c5bab7至origin后，聚焦研究获批并实施[发行Stage A](owner-execution-grant.md)。独立新表`project_owner_execution_grants`（purpose单值CHECK、状态机active/paused可达+needs_reconcile枚举预留、上游双三元组+policy revision冻结引用、budget原样复制不顺延、partial active唯一索引）+撤权决策表；发行指纹以v2 integrityHash为根+sourceHash+budget+绑定身份（无时间戳/无命令摘要，grant冻结"谁可以在什么预算边界内消费"非"跑哪条命令"）。发行四前置（v2 current/idle/期限/员工启用）+confirm live policy CAS+active幂等input_hash+三重指纹全等+partial UNIQUE兜底；撤权两阶段CAS+决策行+paused无复活+撤权后重验证恢复（发行→撤权→重验证→再发行循环，研究确定性grantId契约作废、改随机后缀，已登记Stage B决策点）。boundary idle扩第5路（active/needs_reconcile阻断新发行与新重验证preview）；证据谓词第7路（grants任意state兜底）。policy JSON零写入；旧七处AO05 guard/16入口一行不改；pilot账本无owner purpose行。
+
+独立审查2P1（confirm缺live policy CAS——探针伪造live+5落行被实证、第7路缺失——此前编辑断言中断未落盘）整改后复核收束（S/ao06-issuance-security-review-followup.md）。发行模块11test34assert、UI/IPC 24test（三层RED→GREEN）；全量584隔离文件0失败、typecheck/lint(2045)/docs/build通过。Native **run e950bbbc** 16/16：Electron39.8.10/native WAL/production preload/六IPC/撤权循环/并发双confirm UNIQUE兜底/五族病态删除第7路兜底/重开持久，357源SHA绑定、tripwire全零、TEMP清理、生产目录不变。已知记录F-expiry-order（fail-closed可接受）。
+
+Stage A授权行无消费路径：0命令/0执行/0会话/0请求/0 Provider/0派工。Stage B（另审另批）：命令表+reserve/queue/claim/handoff/逐请求/结算/stop/恢复/豁免收敛/Pi切换。Electron0.12.124/shared0.2.37仅本地（推送等用户指示）；main0.12.113与installed0.12.109未变；真实费用/远端停止/断电多进程未验证。
