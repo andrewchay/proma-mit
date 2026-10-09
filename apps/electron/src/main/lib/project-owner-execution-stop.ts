@@ -69,10 +69,10 @@ function readOwnerStartBoundary(executionId: string, commandId: string): OwnerRe
   return 'started_proven'
 }
 /** 恢复对称扫描（R5）：重启后对遗留running的owner命令执行撤权+stale+unknown结算；升级保持open待人工对账。 */
-export function recoverInterruptedOwnerRuntimeExecutions(now = Date.now()): OwnerRecoveryResult[] {
+export function recoverInterruptedOwnerRuntimeExecutions(now = Date.now(), onlyExecutionId?: string): OwnerRecoveryResult[] {
   if (!Number.isSafeInteger(now) || now < 0) throw new Error('Owner恢复时钟无效')
   const database = store.getProjectDb()
-  const candidates = database.prepare(`SELECT id, project_id, owner_command_id FROM agent_executions WHERE status = 'running' AND owner_command_id IS NOT NULL ORDER BY started_at, id`).all() as Array<{ id: string; project_id: string; owner_command_id: string }>
+  const candidates = database.prepare(`SELECT id, project_id, owner_command_id FROM agent_executions WHERE status = 'running' AND owner_command_id IS NOT NULL AND (? IS NULL OR id = ?) ORDER BY started_at, id`).all(onlyExecutionId ?? null, onlyExecutionId ?? null) as Array<{ id: string; project_id: string; owner_command_id: string }>
   const results: OwnerRecoveryResult[] = []
   for (const candidate of candidates) {
     let result: OwnerRecoveryResult | undefined

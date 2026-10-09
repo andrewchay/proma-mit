@@ -41,7 +41,7 @@ function reserveOwnerRequest(input: { requestId: string; commandId: string; exec
   const database = store.getProjectDb()
   let reserved = 0
   database.transaction(() => {
-    const command = database.prepare("SELECT project_id, grant_id, state FROM project_owner_execution_commands WHERE id=? AND execution_id=?").get(input.commandId, input.executionId) as { project_id: string; grant_id: string; state: string } | undefined
+    const command = database.prepare("SELECT project_id, grant_id, state, reserved_cost_micros FROM project_owner_execution_commands WHERE id=? AND execution_id=?").get(input.commandId, input.executionId) as { project_id: string; grant_id: string; state: string; reserved_cost_micros: number } | undefined
     const execution = store.getAgentExecution(input.executionId)
     const grant = command && database.prepare("SELECT state, expires_at FROM project_owner_execution_grants WHERE id=? AND project_id=?").get(command.grant_id, command.project_id) as { state: string; expires_at: number } | undefined
     if (!command || !execution || !grant || command.state !== 'running' || grant.state !== 'active'
@@ -54,14 +54,20 @@ function reserveOwnerRequest(input: { requestId: string; commandId: string; exec
     reserved = Math.ceil(input.envelope.inputTokenCeiling * evidence.inputMicrosPerMillion / 1_000_000)
       + Math.ceil(input.envelope.outputTokenCeiling * evidence.outputMicrosPerMillion / 1_000_000)
       + input.envelope.extraCostCeilingMicros
+    const alreadyReserved = database.prepare(`SELECT COALESCE(SUM(CASE WHEN state='settled' THEN settled_cost_micros ELSE reserved_cost_micros END), 0) AS total
+      FROM project_owner_execution_request_reservations WHERE command_id=?`).get(input.commandId) as { total: number }
+    if (!Number.isSafeInteger(command.reserved_cost_micros) || command.reserved_cost_micros <= 0
+      || !Number.isSafeInteger(alreadyReserved.total) || alreadyReserved.total + reserved > command.reserved_cost_micros) {
+      throw new Error('Owner请求预留超过命令授权额度，拒绝发送')
+    }
     database.prepare(`INSERT INTO project_owner_execution_request_reservations
       (request_id, command_id, execution_id, session_id, request_evidence_id, price_evidence_id, reserved_cost_micros, settled_cost_micros, state, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'reserved', ?)`).run(input.requestId, input.commandId, input.executionId, input.sessionId, input.envelope.requestEvidenceId, input.envelope.priceEvidenceId, reserved, Date.now())
-  })
+  })()
   return reserved
 }
-function verifyOwnerRequestBody(requestId: string, body: string): void {
-  const evidenceId = derivePilotRequestEnvelope({ body, priceEvidenceId: PILOT_DEFAULT_PRICE_EVIDENCE_ID }).requestEvidenceId
+function verifyOwnerRequestBody(requestId: string, body: string, priceEvidenceId: string): void {
+  const evidenceId = derivePilotRequestEnvelope({ body, priceEvidenceId }).requestEvidenceId
   const row = store.getProjectDb().prepare('SELECT request_evidence_id FROM project_owner_execution_request_reservations WHERE request_id=?').get(requestId) as { request_evidence_id: string } | undefined
   if (!row || row.request_evidence_id !== evidenceId) throw new Error('Owner请求体与预留指纹不一致，拒绝发送')
 }
@@ -83,7 +89,7 @@ export function createOwnerRequestFetch(input: OwnerRequestFetchInput): typeof g
     const envelope = derivePilotRequestEnvelope({ body: finalBody, priceEvidenceId: input.priceEvidenceId ?? PILOT_DEFAULT_PRICE_EVIDENCE_ID })
     const requestId = `owner-${randomUUID()}`
     reserveOwnerRequest({ requestId, commandId: input.commandId, executionId: input.executionId, sessionId: input.sessionId, envelope })
-    verifyOwnerRequestBody(requestId, finalBody)
+    verifyOwnerRequestBody(requestId, finalBody, input.priceEvidenceId ?? PILOT_DEFAULT_PRICE_EVIDENCE_ID)
     // Owner出口一律redirect:'error'：发送前核验出口origin属冻结渠道（调用方在参数比对集内完成）。
     const response = await input.baseFetch(rawInput, { ...init, body: finalBody, redirect: 'error' })
     return settleOwnerAfterResponse(requestId, response)

@@ -1,4 +1,4 @@
-/** Owner命令执行链（Stage B）：ack→reserve/queue→claim/start→逐请求→结算→stop/恢复。默认fake transport，无真实Provider。 */
+/** Owner命令账本API（Stage B）：ack→reserve/queue；当前尚未接入生产Runtime dispatcher，禁止据此声称真实消费链已联通。 */
 import { randomUUID } from 'node:crypto'
 import type { OwnerExecutionCommandAckPreview, OwnerExecutionCommandRole, ProjectOwnerGoalSubject } from '@gravitas/shared'
 import type { Task } from './project-types'

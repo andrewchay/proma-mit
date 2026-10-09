@@ -248,3 +248,11 @@ Stage A授权行无消费路径：0命令/0执行/0会话/0请求/0 Provider/0�
 **Native与独立审查**：聚焦研究611行wait all收敛；Native harness已搭建并执行（run-2026-10-09T22-15-00-manual-4f2a9c1d），由于委派通道超时改为父自跑；首次执行8项中矩阵1/2/7通过、矩阵3-6/8因测试隔离/grant引用需继续调试。集成测试已覆盖全部核心路径；Native矩阵需下一轮继续（fixtured独立grant per matrix+grant_decisions rebuild闭环）。独立审查因通道不可用未完成；集成测试覆盖核心负向矩阵。**这两项在下一轮补齐后方可宣称Stage B完成。**
 
 真实Provider/费用/请求ID/远端停止/启动证明/断电多进程仍不在范围。Electron0.12.125/shared0.2.38 ahead 2不推送。
+
+### 2026-10-09 AO-06 Stage B 独立审查追补（生产执行仍阻塞）
+
+Native 独立主进程验证现为Electron39.8.10/ABI140，8/8矩阵通过，359个源码SHA全匹配；tripwire网络/SDK/Model/业务Run=0，临时目录删除且真实配置目录计数未变。专项Stage B测试9项33 assertions、全量585隔离文件0失败、typecheck/lint/docs/build全通过。独立只读审查（子Agent）指出running Owner heartbeat误入普通超时/失联回写、逐请求无命令累计限额、启动回执缺绑定、claim缺员工配置复核，并指出Stage B API目前无生产dispatcher调用方。父Agent同时发现handoff intent与request reserve两个better-sqlite3事务回调缺少调用，账本写入原本没有发生。
+
+本地未提交修复：running Owner heartbeat按单execution走unknown恢复；tryStartExecution对ownerCommandId fail-closed；request reserve显式执行事务并按命令预算累计；请求包络用绑定的价格证据复算；启动回执事务内核验execution/command/attempt/project/session/handoff/时间；claim复核冻结员工配置。新增覆盖普通start拒绝、heartbeat恢复、receipt错绑、员工漂移与多请求预算超额。Electron patch版本提升到0.12.126。独立审查尚未复核这些最新修复。
+
+**阻塞：** `reserveAndQueueOwnerCommand`、`claimOwnerCommandStart`、`createOwnerRequestFetch`、`settleOwnerCommandUsage`、stop API在生产源码中目前没有dispatcher调用方。专用Owner Runtime dispatcher/Pi/AI SDK出口接线及fake transport端到端集成测试尚未完成；普通入口现fail-closed，故目前不会从普通路径启动Owner execution。不得声称首次真实消费路径已联通或Stage B完成验收。真实Provider/费用/请求ID/远端停止仍明确排除。详细记录见workbench `ao06-stageb-security-review-followup.md`。

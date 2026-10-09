@@ -57,6 +57,7 @@ import { registerTodoProvider } from './project-sync-service'
 import { createAgentSession, updateAgentSessionMeta, getAgentSessionMeta, getAgentSessionMessages } from './agent-session-manager'
 import { runRegisteredHeadlessAgent, stopRegisteredAgent } from './agent-headless-runner-registry'
 import { isAgentSessionActive } from './agent-service'
+import { recoverInterruptedOwnerRuntimeExecutions } from './project-owner-execution-stop'
 import { updateTask, getTask, updateExecutionSubTask } from './project-service'
 import { getSettings } from './settings-service'
 import { createWorkflowRun, getWorkflowRun, cancelWorkflowRun } from './workflow-service'
@@ -696,6 +697,8 @@ export async function dispatchTaskToAgentIfIdle(task: Task): Promise<{ taskId: s
 export async function tryStartExecution(executionId: string): Promise<boolean> {
   const execution = store.getAgentExecution(executionId)
   if (!execution || execution.status !== 'queued') return false
+  // Owner命令只能由专用Runtime dispatcher启动；专用dispatcher接入前，普通入口必须fail-closed。
+  if (execution.ownerCommandId) return false
   if (isOwnerBusinessExecutionRestricted(execution)) return false
   let pilotReservedCostMicros: number | undefined
   if (!execution.pilotCommandId && getActivePilotGrant(execution.projectId)) {
@@ -1428,7 +1431,7 @@ export function scanAgentEmployeeHeartbeat(maxDurationMs: number = DEFAULT_MAX_D
 
   // 1. 先调度 queued 执行（并发额度释放后启动）
   for (const execution of running.filter((e) => e.status === 'queued')) {
-    // Owner命令执行由dispatchOwnerExecutionCommand独立链启动，不得进入普通调度（R3）。
+    // Owner命令执行尚无生产dispatcher，不得从普通调度入口启动（R3）。
     if (execution.ownerCommandId) continue
     if (isOwnerBusinessExecutionRestricted(execution)) continue
     void tryStartExecution(execution.id).catch((error: unknown) => handleExecutionError(execution.id, error instanceof Error ? error.message : '调度失败', now))
@@ -1436,6 +1439,14 @@ export function scanAgentEmployeeHeartbeat(maxDurationMs: number = DEFAULT_MAX_D
 
   // 2. 探测 running 执行
   for (const execution of running.filter((e) => e.status === 'running')) {
+    // Stage B Owner执行不能进入普通超时/失联回写与Pilot用量路径；会话失活或探测异常时按unknown恢复并撤权。
+    if (execution.ownerCommandId) {
+      let active = false
+      try { active = isAgentSessionActive(execution.sessionId) } catch { /* 探测异常按unknown保全，绝不普通重试 */ }
+      if (active) store.updateAgentExecution(execution.id, { lastHeartbeatAt: now })
+      else recoverInterruptedOwnerRuntimeExecutions(now, execution.id)
+      continue
+    }
     if (quarantineOwnerBusinessExecution(execution)) continue
     if (execution.entityType === 'task' && ownerPlanningPurposeExists(execution.entityId, execution.id)) {
       let active = false
