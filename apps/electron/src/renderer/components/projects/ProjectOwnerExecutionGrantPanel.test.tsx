@@ -18,6 +18,7 @@ const key = '["a",null]'
 const budget = { maxCostMicros: 1000001, maxRuns: 2, maxRework: 0, expiresAt: 4070952000000 }
 const grant: OwnerExecutionGrant = {
   ...subject,
+  dispatchMode: 'manual',
   policyRevision: 2,
   revalidationId: 'rev-1',
   revalidationRevision: 1,
@@ -105,8 +106,9 @@ function render(seeds?: {
 test('Given 未加载 When SSR Then 三条硬约束可见、按钮禁用且不冒充许可', () => {
   const html = render()
   for (const text of [
-    '发行不等于派工启动',
-    '确认发行不代表同意单次费用',
+    '人工模式仍逐条确认费用和启动',
+    '主进程原生确认框',
+    '本地预算不是 Provider 端硬性费用上限',
     '重验证被阻断属预期',
     '预览发行影响面',
     'min-w-0',
@@ -115,7 +117,6 @@ test('Given 未加载 When SSR Then 三条硬约束可见、按钮禁用且不�
     expect(html).toContain(text)
   expect(html).toContain('disabled=""')
   expect(html).toContain('aria-label="Owner 执行授权账本"')
-  expect(html).not.toContain('启动执行')
   expect(html).not.toContain('已授权')
 })
 test('Given v2 current+无active grant When SSR Then 预览发行影响面可用、确认发行禁用', () => {

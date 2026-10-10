@@ -1,6 +1,7 @@
 /** Owner命令结算：五类证据+unknown保全+双needs_reconcile；跨链重放键。镜像Pilot语义。 */
 import type { PilotUsageEvidence } from './project-pilot-budget-ledger'
 import * as store from './project-sqlite-store'
+import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
 import { assertPilotRuntimeUsageReceipt } from './project-pilot-budget-ledger'
 
 type OwnerUsageEvidence = PilotUsageEvidence
@@ -31,9 +32,11 @@ export function settleOwnerCommandUsage(commandId: string, evidence: OwnerUsageE
   const recordKey = usageRecordKey(evidence)
   const database = store.getProjectDb()
   let result: OwnerCommandSettlement | undefined
+  let projectId: string | undefined
   database.transaction(() => {
     const command = database.prepare('SELECT * FROM project_owner_execution_commands WHERE id = ?').get(commandId) as CommandRow | undefined
     if (!command || !command.execution_id) throw new Error('Owner命令或执行不存在')
+    projectId = command.project_id
     const grant = database.prepare('SELECT * FROM project_owner_execution_grants WHERE id = ? AND project_id = ?').get(command.grant_id, command.project_id) as GrantRow | undefined
     const execution = store.getAgentExecution(command.execution_id)
     if (!grant || !execution || execution.projectId !== command.project_id
@@ -82,6 +85,7 @@ export function settleOwnerCommandUsage(commandId: string, evidence: OwnerUsageE
     result = { commandId, state: nextState, actualCostMicros, grantNeedsReconcile }
   })()
   if (!result) throw new Error('Owner结算未完成')
+  if (projectId) requestOwnerAutonomousScheduleWake(projectId)
   return result
 }
 /** 只读占额：与预算核验同口径（settled实结、其余含unknown按预留）。 */

@@ -30,7 +30,7 @@
 | AO-03 | N1 | 项目/任务目标和必要约束可保存；缺配置不丢目标；模型规划前核验费用/资料授权 | AO-01、AO-02 | 进行中 | 已接SQLite草案服务→shared/IPC/preload/Jotai→项目概览；新增IPC5/5（含真实服务进程内集成）、状态9/9、组件SSR3/3。构建与模拟API浏览器保存走查通过；单任务TaskItem已接目标入口（无员工/Git/工作区也可保存）；规划费用门禁与单请求出口已由A–D接通，Native D验证真实preload/启动/SDK内存transport；真实Provider与代表性完整目标验收待补 |
 | AO-04 | N1 | Owner 从目标主动提出结构化计划：任务、依赖、角色、成果、标准、风险和预算建议；可解释/修订 | AO-03 | 进行中（规划A–D子片已完成） | [受控启动全链](owner-planning-controlled-start.md)已接必要澄清、可信Run/生成提案、编辑/版本/历史/冲突保护；真实SDK内存transport与Native D已验收，不再记模型出口缺失。真实Provider、代表性目标样例与主动业务编排仍待补 |
 | AO-05 | N2 | 计划确认、执行授权分离并绑定版本；上下文继承可核对；新增命令契约补审 | AO-02、AO-04 | 进行中（暂停准备切片已完成） | 2026-10-09用户要求开始并批准[暂停执行准备](owner-execution-preparation.md)契约：冻结confirmed revision/version、步骤/实际人员/资料配置与拟议预算，复用paused Pilot并拒绝旧发行旁路。没有active grant；exact业务任务关联及完整执行/资料/请求来源门禁完成后另审发行，不记整个AO-05完成 |
-| AO-06 | N2 | 计划合法后在授权内创建权威任务、组织白名单角色、依赖推进，无重复和旧入口绕过 | AO-05 | 进行中（暂停Task关联首片已完成） | 已批准并完成[paused材料化](owner-task-materialization.md)：真实Task/step/dep/人员/源版本、幂等与同库原子回滚，全部旧入口负向拒绝。原准备自然stale而不改原件；575文件、Native45checks与复审通过。没有active许可、自主角色调度或依赖推进，20模板不等员工授权 |
+| AO-06 | N2 | 计划合法后在授权内创建权威任务、组织白名单角色、依赖推进，无重复和旧入口绕过 | AO-05 | 进行中（自主调度实现/单Task fake-only Native通过；依赖续派与产品/授权原生确认完整验收未完成） | 已完成[paused材料化](owner-task-materialization.md)、Stage A授权账本、Stage B显式执行链及自主调度基础：autonomous grant与manual隔离、主进程Scheduler串行Executor/Reviewer、settlement/Task/项目链事件唤醒、启动扫描、unknown保留占额且不重试。2026-10-10 Native run `c4fcf846-c9fe-42c7-ac4d-3a62033a5698`覆盖实际Electron/生产preload/真实React面板与fake-only两角色事件续派；原生确认摘要使用fake dialog adapter，物理原生对话框未点击验证。单元测试覆盖依赖与权威Task完成门槛；真实依赖续派Native、完整产品导航、真实Provider/费用仍未验收；AO-G0～G3未通过。详见本台账2026-10-10自主调度追补 |
 | AO-07 | N2 | Owner 后台跟进执行，组织技术评审/有限返工，主动发现卡点并提出下一步 | AO-06 | 待开始 | 不靠页面 mount 或人工逐条点开始 |
 | AO-08 | N2 | 必要问题主动送达；答复绑定请求/源版本，批准后自动恢复，拒绝/过期正确停等 | AO-07 | 待开始 | 不能把收件箱显示存在当作通知与续跑完成 |
 | AO-09 | N3 | 成果 Review 统一入口：成果/标准/证据/风险；代码附 Diff，非代码使用对应审阅类型 | AO-07 | 待开始 | 人工验收与技术评审/执行成功分开 |
@@ -55,7 +55,7 @@
 | AO-A03 | 目标缺决定性信息；Owner 集中提出必要问题；充分上下文不重复问，不把可继承配置转为必填 | 正/反向澄清测试和用户走查 | 离线澄清/正常分支测试通过；模型判断与用户走查待补 |
 | AO-A04 | 可用项目默认值；Owner 推荐有效员工/工作区/工具；冲突时询问，不能静默跨项目访问 | 主进程范围、身份及上下文拒绝测试 | 未执行 |
 | AO-A05 | 未批准计划/无付费规划或执行授权；保存目标可以，付费调用/派发不可以；不同确认不能互相冒充 | 新命令/预算契约、反向测试 | 未执行 |
-| AO-A06 | 计划/授权有效；Owner 自动落任务、安排执行/评审、依赖解除后续派；用户离开页面仍推进，正常样例人工催办次数为 0 | 固定构建后台端到端记录 | 未执行 |
+| AO-A06 | 计划/授权有效；Owner 自动落任务、安排执行/评审、依赖解除后续派；用户离开页面仍推进，正常样例人工催办次数为 0 | 固定构建后台端到端记录 | 部分fake-only单Task执行/评审通过；依赖Native续派、无UI长时推进、产品主窗口与用户授权确认未验收 |
 | AO-A07 | 技术评审发现缺陷；授权内有限返工并重新评审，新交付版本不沿用旧验收；次数耗尽升级人类 | 返工/版本/预算账本证据 | 未执行 |
 | AO-A08 | 缺关键决策或超范围；主动询问、停等；有效答复后自动继续，重复/旧答复不重派 | 通知、审批版本与续跑证据 | 未执行 |
 | AO-A09 | 交付可审阅；人直接看到成果、标准和验证依据；模型自述不冒充验证；明确区分执行/技术评审/业务验收 | 通用 Review＋代码适配器走查 | 未执行 |
@@ -274,3 +274,21 @@ Native最终证据：Electron39.8.10/ABI140，8/8矩阵通过，359个源码SHA�
 复验使用Electron39.8.10/ABI140、native better-sqlite3 WAL及fake-only dispatcher harness：runId **117ffb89-f8da-4943-af5d-fbe8723d04c2**，9项通过；含并发修复后真实生产dispatcher/headless启动、双确认拒绝/确认、fake transport usage结算与reviewer角色启动。网络、SDK、模型、业务Run、子进程tripwire均为0；临时配置清理、生产工作区计数不变。证据目录：`owner-stage-b-native-validation/run-2026-10-09T23-44-29-349Z-887d7b95-4b96-4007-80bf-a3cd1b09a8ee/`。此run绑定修复后源码SHA；先前run的哈希不覆盖该修复。
 
 复验门禁：全量585隔离测试文件0失败、Biome lint 2053文件通过、全workspace typecheck、`docs:check`、`git diff --check`及`bun run build`通过。Native仍不覆盖React真实点击流与生产导航；独立审查指出IPC中的`acknowledgeExecution`是renderer传入的布尔值，面板二次确认能防普通误触，但不是抵御失陷renderer/XSS的安全边界。若未来把renderer妥协纳入威胁模型，需将确认提升到受信任主进程用户手势机制。当前未发现Renderer可指定员工/execution/预算字段。真实Provider/费用/请求ID/远端停止、安装包、断电与多进程仍未验证；不得以fake usage或Native harness宣称这些边界通过。
+
+### 2026-10-10 AO-06 Stage B UI fake-only Native验收
+
+在真实Electron Renderer挂载产品`ProjectOwnerExecutionCommandPanel`，使用生产preload、真实Owner IPC与native better-sqlite3 WAL；以React DOM控件事件执行任务选择、预览、费用勾选/排队、再单独勾选并点击“本次执行”。排队后runner和请求均为0；第二次确认后只启动一次，经fake Runner→真实受控请求出口→fake HTTP usage结算，UI显示`settled / completed`，command/request均结算4微美元（fixture核算，不是真实费用）。只触网tripwire为0，SDK/模型/业务Run/子进程为0；临时配置删除，生产工作区目录计数不变。Native结果runId **9310e86e-67bb-489a-ab83-128627b5dc52**，4项通过，bundle版本Electron0.12.128；源码SHA与bundle及截图见`owner-stage-b-native-validation/ui-harness-20261010/runs/9310e86e-67bb-489a-ab83-128627b5dc52/`。
+
+验收期间发现并修复一个真实IPC缺陷：成功dispatch handler将Promise作为`value`包进同步`{ok:true}`，Electron IPC无法clone Promise，虽然主进程已启动，Renderer报错且无法正常刷新。`project-owner-execution-ipc.ts`的统一结果封装现await同步或异步operation并把异常规范化为可序列化错误；IPC专项3/3通过。Electron版本升为0.12.128。当前Native UI是实际React组件、生产preload/IPC，但由DOM控件事件驱动，未用物理鼠标/键盘，也未覆盖完整产品主窗口导航；真实Provider、真实费用、Provider请求ID、远端停止、打包安装、断电及跨进程保证仍未验证。
+
+### 2026-10-10 AO-06 Autonomous Scheduling fake-only Native验收（增量，不代表AO-G*通过）
+
+实现并接入默认关闭的`manual`/`autonomous` grant模式；历史grant仍为manual，模式进入grant审批指纹。自主grant确认摘要在主进程原生dialog服务路径生成；Scheduler仅在主进程内部消费自主命令，Renderer dispatch IPC明确拒绝autonomous命令。事件调度只监听Task权威更新、已提交项目链变更与命令结算，应用完成SQLite恢复后做一次启动扫描；project维度single-flight，命令键按grant/Task/link/role/source revision确定，SQLite唯一约束兜底。仅在current冻结来源、授权active、员工/Runtime/工作区/渠道/模型有效、预算未耗尽、无权威blockers时安排；单Task串行Executor→Reviewer，Reviewer成功不自动完成Task，依赖只在权威Task完成/handoff接受后解锁。任何执行/费用/停止未知均保留`needs_reconcile`和占额，不自动重试。
+
+BDD专项覆盖Renderer人工ack/dispatch不能消费autonomous命令、主进程fake Scheduler单次派发、unknown后不重试、依赖阻塞直至`updateTask`权威完成。测试期间发现并修复命令/启动侧对Task依赖的冻结比对仅覆盖入边、与重验证快照收集的关联边集合不一致；现按同一权威边集合比较。定向Stage B/IPCs通过；`bun run typecheck`通过。
+
+Native runId **c4fcf846-c9fe-42c7-ac4d-3a62033a5698**，Electron39.8.10/ABI140/native SQLite3.53.4 WAL，真实生产preload、实际React `ProjectOwnerExecutionCommandPanel`和主进程Scheduler事件生命周期；fake Runner+fake final transport两次调用，Executor/Reviewer各一条command与execution均settled/completed、fixture费用各4微美元，Task仍paused，调度状态waiting，网络/SDK/model/business Run/child-process tripwire为0；临时配置清理且生产工作区目录计数不变。Native三项检查与source/bundle SHA、运行回执见`owner-stage-b-native-validation/autonomous-harness-20261011/runs/c4fcf846-c9fe-42c7-ac4d-3a62033a5698/`。该Harness通过依赖注入的fake dialog adapter核验主进程授权摘要，不是OS原生dialog点击；用户物理确认、完整生产导航、依赖续派Native、真实Provider/费用、远端停止、安装包及断电/多进程未验证。此片不代表业务Task完成或产品Owner闭环，AO-G0～G3仍未通过。
+
+### 2026-10-10 AO-06 自主授权IPC与依赖续派 fake-only Native复验
+
+Native runId **19617a5e-b709-4e0c-83f1-9e75e2a8f298**（Electron39.8.10/ABI140/native SQLite3.53.4 WAL）通过生产preload在Renderer触发grant preview/confirm IPC，主进程grant handler经fake `dialog.showMessageBox` adapter返回用户确认并生成autonomous grant。Harness构造两个冻结依赖Task：前置Task的Executor/Reviewer各结算后，下游Task仍无命令；通过权威`updateTask`完成前置Task后，Scheduler事件续派下游Executor/Reviewer；额外发出两个重复wake后账本仍仅4条命令/4次fake runner与transport调用。最终前置Task completed、下游Task仍paused，角色完成不冒充业务验收；fake usage累计16微美元（fixture计算，不是真实费用）。网络/SDK/model/business Run/child-process tripwire均为0；临时配置清理，生产工作区计数不变，Harness未改产品文件。证据目录`owner-stage-b-native-validation/autonomous-dependency-harness-20261010/runs/19617a5e-b709-4e0c-83f1-9e75e2a8f298/`；227个源码SHA均与当前树匹配（result sourceSHA `b0201a150efecdb97d69b307fa423ea0c99316be7740db668f99cfbb36b89e2c`）。确认使用fake dialog adapter，不是OS原生对话框或物理点击；无真实Provider、费用、远端停止、完整产品导航、安装包及断电/跨进程保证。此结果补足依赖释放后的Native续派证据，但不代表AO-06完整产品闭环或AO-G0～G3通过。

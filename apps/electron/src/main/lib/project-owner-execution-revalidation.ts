@@ -11,6 +11,7 @@ import type {
 } from '@gravitas/shared'
 import * as store from './project-sqlite-store'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
+import { isCompletedStatus } from './task-status-logic'
 import { getOwnerExecutionPreparation } from './project-owner-execution-preparation'
 import { assertOwnerExecutionBoundaryIdle } from './project-owner-execution-preparation-evidence'
 import {
@@ -48,7 +49,8 @@ function buildRevalidationSource(subject: ProjectOwnerGoalSubject, input: OwnerE
   const v1 = buildOwnerExecutionSource(subject, frozenPreparation.input)
   const tasks: OwnerExecutionRevalidationTask[] = materialization.links.map(link => {
     const task = store.getTask(link.taskId)
-    if (!task || task.projectId !== subject.projectId || task.ownerStepLinkId !== link.id || task.status !== 'paused') fail('权威任务已不处于冻结暂停状态，不能重新验证')
+    const statusRemainsInScope = task && (task.status === 'paused' || isCompletedStatus(task.status, store.listTaskStatuses(subject.projectId)))
+    if (!task || task.projectId !== subject.projectId || task.ownerStepLinkId !== link.id || !statusRemainsInScope) fail('权威任务不再处于冻结暂停/已完成状态，不能重新验证')
     if (ownerTaskSpecificationHash(task) !== link.taskSpecificationHash) fail('权威任务规格已变化，请先核查漂移')
     const dependencies = edgesFor(task.id, subject.projectId).map(({ id, taskId, dependsOnTaskId, type }) => ({ id, taskId, dependsOnTaskId, type }))
     if (ownerExecutionHash(dependencies.slice().sort((a, b) => a.id.localeCompare(b.id))) !== ownerExecutionHash(link.dependencies.slice().sort((a, b) => a.id.localeCompare(b.id)))) fail('权威依赖已变化，不能沿用关联')

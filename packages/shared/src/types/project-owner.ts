@@ -467,7 +467,9 @@ export interface ProjectOwnerExecutionRevalidationApi {
 
 /** Owner执行授权账本：发行记录是"允许按账本消费"的静态许可，不创建命令/执行/会话，不调用Provider。 */
 export interface OwnerExecutionGrantBudget { maxCostMicros: number; maxRuns: number; maxRework: number; expiresAt: number }
+export type OwnerExecutionDispatchMode = 'manual' | 'autonomous'
 export interface OwnerExecutionGrantIssuePreview extends ProjectOwnerGoalSubject {
+  dispatchMode: OwnerExecutionDispatchMode
   policyRevision: number
   revalidationId: string
   revalidationRevision: number
@@ -499,7 +501,7 @@ export interface OwnerExecutionGrantRevokePreview {
   blockers: string[]
 }
 export interface PreviewOwnerExecutionGrantIssueRequest extends ProjectOwnerGoalSubject {
-  input: { requestId: string; expectedRevalidationRevision: number; expectedPolicyRevision: number }
+  input: { requestId: string; expectedRevalidationRevision: number; expectedPolicyRevision: number; dispatchMode?: OwnerExecutionDispatchMode }
 }
 export interface ConfirmOwnerExecutionGrantIssueRequest extends PreviewOwnerExecutionGrantIssueRequest {
   preview: OwnerExecutionGrantIssuePreview
@@ -582,7 +584,20 @@ export interface DispatchOwnerExecutionCommandRequest {
   ackFingerprint: string
   acknowledgeExecution: boolean
 }
+export type OwnerExecutionAutonomousScheduleState = 'no_grant' | 'manual' | 'paused' | 'needs_reconcile' | 'expired' | 'stale' | 'ready' | 'running' | 'waiting'
+export interface OwnerExecutionAutonomousScheduleStatus {
+  projectId: string
+  state: OwnerExecutionAutonomousScheduleState
+  grantId?: string
+  taskId?: string
+  role?: OwnerExecutionCommandRole
+  reservedCostMicros: number
+  committedCostMicros: number
+  runReservations: number
+  reason: string
+}
 export interface ProjectOwnerExecutionCommandApi {
+  getOwnerAutonomousScheduleStatus: (subject: ProjectOwnerGoalSubject) => Promise<ProjectOwnerGoalResult<OwnerExecutionAutonomousScheduleStatus>>
   previewOwnerExecutionCommandAck: (request: PreviewOwnerExecutionCommandAckRequest) => Promise<ProjectOwnerGoalResult<OwnerExecutionCommandAckPreview>>
   queueOwnerExecutionCommand: (request: QueueOwnerExecutionCommandRequest) => Promise<ProjectOwnerGoalResult<{ commandId: string; executionId: string }>>
   listOwnerExecutionCommands: (subject: ProjectOwnerGoalSubject) => Promise<ProjectOwnerGoalResult<OwnerExecutionCommandView[]>>

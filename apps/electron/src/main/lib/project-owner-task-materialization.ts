@@ -4,6 +4,7 @@ import type { OwnerTaskMaterializationInput, OwnerTaskMaterializationPreview, Ow
 import type { Task } from './project-types'
 import * as store from './project-sqlite-store'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
+import { isCompletedStatus } from './task-status-logic'
 import { getOwnerExecutionPreparation, listOwnerExecutionPreparationHistory } from './project-owner-execution-preparation'
 import { assertOwnerExecutionBoundaryIdle } from './project-owner-execution-preparation-evidence'
 import { withPilotPolicySnapshot, getPilotPolicy } from './project-pilot-policy'
@@ -82,7 +83,8 @@ export function getOwnerTaskMaterialization(rawSubject: unknown): OwnerTaskMater
     if (ownerExecutionHash({ ...current, ...(subject.taskId ? { targetTaskHash: frozen.source.targetTaskHash } : {}) }) !== ownerExecutionHash(frozen.source)) fail('目标、计划、人员或资料来源已变化')
     for (const link of record.links) {
       const task = store.getTask(link.taskId)
-      if (!task || task.projectId !== subject.projectId || task.ownerStepLinkId !== link.id || task.status !== 'paused' || ownerTaskSpecificationHash(task) !== link.taskSpecificationHash || ownerExecutionHash(edgesFor(task.id, subject.projectId).map(({ id, taskId, dependsOnTaskId, type }) => ({ id, taskId, dependsOnTaskId, type })).sort((a,b) => a.id.localeCompare(b.id))) !== ownerExecutionHash(link.dependencies.slice().sort((a,b) => a.id.localeCompare(b.id)))) fail('权威任务或依赖已变化，不能沿用关联')
+      const statusRemainsInScope = task && (task.status === 'paused' || isCompletedStatus(task.status, store.listTaskStatuses(subject.projectId)))
+      if (!task || task.projectId !== subject.projectId || task.ownerStepLinkId !== link.id || !statusRemainsInScope || ownerTaskSpecificationHash(task) !== link.taskSpecificationHash || ownerExecutionHash(edgesFor(task.id, subject.projectId).map(({ id, taskId, dependsOnTaskId, type }) => ({ id, taskId, dependsOnTaskId, type })).sort((a,b) => a.id.localeCompare(b.id))) !== ownerExecutionHash(link.dependencies.slice().sort((a,b) => a.id.localeCompare(b.id)))) fail('权威任务或依赖已变化，不能沿用关联')
     }
     return view
   } catch (error) { return { ...view, status: 'stale', blockers: [error instanceof Error ? error.message : 'Owner来源无法核验', ...view.blockers] } }

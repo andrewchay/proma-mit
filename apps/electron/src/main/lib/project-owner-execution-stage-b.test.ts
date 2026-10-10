@@ -31,10 +31,11 @@ const stopModule = await import('./project-owner-execution-stop')
 const startModule = await import('./project-owner-execution-start')
 const runnerRegistry = await import('./agent-headless-runner-registry')
 const evidence = await import('./project-owner-execution-preparation-evidence')
+const scheduler = await import('./project-owner-autonomous-scheduler')
 let policy: typeof import('./project-pilot-policy')
 beforeAll(async () => { await store.initProjectDb(); policy = await import('./project-pilot-policy') })
 afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
-function fixture(modelId = 'model') {
+function fixture(modelId = 'model', dispatchMode: 'manual' | 'autonomous' = 'manual', withDependentTask = false) {
   const project = store.createProject({ title: 'StageB fixture', description: '' })
   const workspace = createAgentWorkspace(`owner-stageb-${randomUUID()}`)
   bindWorkspaceToProject(project.id, workspace.id)
@@ -43,20 +44,23 @@ function fixture(modelId = 'model') {
   const executor = employee('执行者'), reviewer = employee('技术评审')
   saveProjectOwnerGoalDraft(project.id, 0, { objective: '目标' })
   const context = plans.getProjectOwnerPlanningContext(project.id)
-  const steps = [{ key: 'brief', title: '研究', outcome: '材料', acceptanceCriteria: ['范围'], dependencies: [], roleKey: context.sources.roles[0]!.key }]
+  const steps = [
+    { key: 'brief', title: '研究', outcome: '材料', acceptanceCriteria: ['范围'], dependencies: [] as string[], roleKey: context.sources.roles[0]!.key },
+    ...(withDependentTask ? [{ key: 'delivery', title: '交付', outcome: '提交', acceptanceCriteria: ['完成'], dependencies: ['brief'], roleKey: context.sources.roles[0]!.key }] : []),
+  ]
   plans.saveProjectOwnerPlanDraft(project.id, 1, 0, { expectedContextFingerprint: context.fingerprint, summary: '计划', assumptions: [], risks: [], steps, changeReason: '建立' })
   plans.confirmProjectOwnerPlanDraft(project.id, 1, 1)
   const subject = { projectId: project.id }
-  const preparationInput = { requestId: randomUUID(), expectedPreparationRevision: 0, expectedPolicyRevision: null, expectedGoalRevision: 1, expectedPlanRevision: 2, selectedStepKeys: ['brief'], executionKind: 'controlled' as const, executorEmployeeId: executor.id, reviewerEmployeeId: reviewer.id, workspaceId: workspace.id, knowledgeSourceIds: [], maxCostMicros: 1000000, maxRuns: 2, maxRework: 0, expiresAt: Date.now() + 3600000, changeReason: '准备' }
+  const preparationInput = { requestId: randomUUID(), expectedPreparationRevision: 0, expectedPolicyRevision: null, expectedGoalRevision: 1, expectedPlanRevision: 2, selectedStepKeys: steps.map(step => step.key), executionKind: 'controlled' as const, executorEmployeeId: executor.id, reviewerEmployeeId: reviewer.id, workspaceId: workspace.id, knowledgeSourceIds: [], maxCostMicros: 1000000, maxRuns: steps.length * 2, maxRework: 0, expiresAt: Date.now() + 3600000, changeReason: '准备' }
   const pv = prep.previewOwnerExecutionPreparation(subject, preparationInput), preparation = prep.saveOwnerExecutionPreparation(subject, preparationInput, pv.previewFingerprint)
   const materialInput = { requestId: randomUUID(), expectedMaterializationRevision: 0, expectedPreparationId: preparation.id, expectedPreparationRevision: preparation.revision, expectedPreparationHash: preparation.integrityHash, expectedPolicyRevision: preparation.policyRevision }
   const mpv = materialization.previewOwnerTaskMaterialization(subject, materialInput), batch = materialization.materializeOwnerTasks(subject, materialInput, mpv.previewFingerprint)
   const revalInput = { requestId: randomUUID(), expectedRevalidationRevision: 0, expectedMaterializationId: batch.id, expectedMaterializationRevision: batch.revision, expectedMaterializationHash: batch.integrityHash, expectedPolicyRevision: batch.input.expectedPolicyRevision, changeReason: '重验证' }
   const rpv = revalidation.previewOwnerExecutionRevalidation(subject, revalInput), record = revalidation.saveOwnerExecutionRevalidation(subject, revalInput, rpv.previewFingerprint)
-  const issueInput = { requestId: randomUUID(), expectedRevalidationRevision: record.revision, expectedPolicyRevision: policy.getPilotPolicy(project.id)!.revision }
+  const issueInput = { requestId: randomUUID(), expectedRevalidationRevision: record.revision, expectedPolicyRevision: policy.getPilotPolicy(project.id)!.revision, dispatchMode }
   const ip = grantIssue.previewOwnerExecutionGrantIssue(subject, issueInput), grant = grantIssue.confirmOwnerExecutionGrantIssue(subject, { input: issueInput, preview: ip, confirmedFingerprint: ip.approvalFingerprint })
-  const task = store.listTasks(project.id)[0]!
-  return { project, subject, record, batch, grant, task, workspace, channel, executor, reviewer }
+  const tasks = store.listTasks(project.id), task = tasks[0]!
+  return { project, subject, record, batch, grant, task, tasks, workspace, channel, executor, reviewer }
 }
 function ackFixture(f: ReturnType<typeof fixture>) {
   const input = { grantId: f.grant.grantId, taskId: f.task.id, role: 'executor' as const, reworkOrdinal: 0, expectedRevalidationRevision: f.record.revision }
@@ -64,6 +68,94 @@ function ackFixture(f: ReturnType<typeof fixture>) {
   const ack = { input, preview, confirmedFingerprint: preview.ackFingerprint, acknowledgeModelCosts: true }
   return { input, preview, ack }
 }
+
+test('Given自主grant When读取Scheduler Then只显示当前冻结Executor资格，Renderer人工ack/dispatch入口拒绝', async () => {
+  const f = fixture('model', 'autonomous')
+  expect(scheduler.getOwnerAutonomousScheduleStatus(f.project.id)).toMatchObject({ state: 'ready', taskId: f.task.id, role: 'executor', grantId: f.grant.grantId })
+  const input = { grantId: f.grant.grantId, taskId: f.task.id, role: 'executor' as const, reworkOrdinal: 0, expectedRevalidationRevision: f.record.revision }
+  expect(() => command.previewOwnerExecutionCommandAck(f.subject, input)).toThrow('自主授权命令只能由主进程调度器消费')
+  const queued = command.reserveAndQueueAutonomousOwnerCommand(f.subject, input)
+  await expect(dispatcher.dispatchOwnerCommandExecution({ commandId: queued.commandId, ackFingerprint: queued.ackFingerprint, acknowledgeExecution: true })).rejects.toThrow('自主命令只能由主进程Scheduler派发')
+  expect(store.getAgentExecution(queued.executionId)?.status).toBe('queued')
+})
+
+test('Given自主授权与fake Provider When执行/评审依次结算 Then只运行冻结角色且等待权威业务完成', async () => {
+  const f = fixture('glm-5.3-flash', 'autonomous')
+  let transportCalls = 0
+  const finished: Promise<void>[] = [], finishers: Array<() => void> = []
+  runnerRegistry.setHeadlessAgentRunner(async (agentInput, callbacks) => {
+    const done = new Promise<void>(resolve => { finishers.push(resolve) }); finished.push(done)
+    callbacks.onRuntimeStarted?.()
+    try {
+      const baseUrl = resolveAgentRuntimeBaseUrl('openai', 'ai-sdk', f.channel.baseUrl)
+      const fetch = Object.assign(async (_request: Parameters<typeof globalThis.fetch>[0], init?: Parameters<typeof globalThis.fetch>[1]) => {
+        transportCalls++
+        expect(init?.redirect).toBe('error')
+        return new Response(JSON.stringify({ id: `fake-${transportCalls}`, choices: [{ message: { content: 'fake result' } }], usage: { prompt_tokens: 2, completion_tokens: 3 } }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }, { preconnect: () => {} }) as typeof globalThis.fetch
+      const guarded = boundary.createControlledProviderFetch(agentInput.sessionId, () => ({ runtime: 'ai-sdk', cwd: getAgentWorkspaceCwd(f.workspace, agentInput.sessionId), modelId: agentInput.modelId ?? '', permissionMode: 'safe' }), fetch)
+      await guarded(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: agentInput.modelId ?? '', max_tokens: 100, messages: [{ role: 'user', content: 'fake-only' }] }) })
+      callbacks.onComplete([{ id: randomUUID(), role: 'assistant', content: 'fake result', createdAt: Date.now() }])
+    } catch (error) { callbacks.onError(error instanceof Error ? error.message : String(error)) }
+    finally { finishers[finishers.length - 1]?.() }
+  })
+  expect((await scheduler.runOwnerAutonomousSchedule(f.project.id)).state).toBe('running')
+  await finished[0]
+  expect(store.getProjectDb().prepare('SELECT role, state FROM project_owner_execution_commands WHERE grant_id=?').all(f.grant.grantId)).toEqual([{ role: 'executor', state: 'settled' }])
+  expect(scheduler.getOwnerAutonomousScheduleStatus(f.project.id)).toMatchObject({ state: 'ready', taskId: f.task.id, role: 'reviewer' })
+  const reviewerStart = await scheduler.runOwnerAutonomousSchedule(f.project.id)
+  // Reviewer在Executor已知结算后才被主进程安排。
+  expect(reviewerStart).toMatchObject({ state: 'running' })
+  await finished[1]
+  expect(transportCalls).toBe(2)
+  expect(store.getProjectDb().prepare('SELECT role, state FROM project_owner_execution_commands WHERE grant_id=? ORDER BY created_at').all(f.grant.grantId)).toEqual([{ role: 'executor', state: 'settled' }, { role: 'reviewer', state: 'settled' }])
+  expect(store.getTask(f.task.id)?.status).toBe('paused')
+  expect((await scheduler.runOwnerAutonomousSchedule(f.project.id)).state).toBe('waiting')
+  expect(store.getProjectDb().prepare('SELECT COUNT(*) AS count FROM project_owner_execution_commands WHERE grant_id=?').get(f.grant.grantId)).toEqual({ count: 2 })
+})
+
+test('Given冻结Task有依赖 When前置角色完成但Task未完成 Then不越过blocker；权威完成后才选择下游', () => {
+  const f = fixture('model', 'autonomous', true), dependency = store.listTaskDependencies(f.project.id)[0]!
+  const upstream = f.tasks.find(task => task.id === dependency.dependsOnTaskId)!, downstream = f.tasks.find(task => task.id === dependency.taskId)!
+  // 固定前置与下游Task，不依赖数据库列表排序。
+  const settleRole = (role: 'executor' | 'reviewer'): void => {
+    const input = { grantId: f.grant.grantId, taskId: upstream.id, role, reworkOrdinal: 0, expectedRevalidationRevision: f.record.revision }
+    const queued = command.reserveAndQueueAutonomousOwnerCommand(f.subject, input), sessionId = randomUUID()
+    startModule.claimOwnerCommandStart(queued.executionId, queued.commandId, f.record.revision, sessionId)
+    store.updateAgentExecution(queued.executionId, { status: 'completed', completedAt: Date.now() })
+    settlement.settleOwnerCommandUsage(queued.commandId, { source: 'traceable_estimate', priceSource: 'fixture', inputTokens: 1, outputTokens: 1, costMicros: 1, executionId: queued.executionId, sessionId, channelId: f.channel.id, modelId: 'model', capturedAt: Date.now() })
+  }
+  settleRole('executor'); settleRole('reviewer')
+  expect(scheduler.getOwnerAutonomousScheduleStatus(f.project.id)).toMatchObject({ state: 'waiting', reason: expect.stringContaining('依赖') })
+  expect(store.getTask(upstream.id)?.status).toBe('paused')
+  store.updateTask(upstream.id, { status: 'completed' })
+  expect(scheduler.getOwnerAutonomousScheduleStatus(f.project.id)).toMatchObject({ state: 'ready', taskId: downstream.id, role: 'executor' })
+})
+
+test('Given自主Scheduler When派发一次后状态未知 Then保留needs_reconcile且后续唤醒不重试', async () => {
+  const f = fixture('model', 'autonomous')
+  let dispatches = 0, sessionId = ''
+  const driver = {
+    queue: command.reserveAndQueueAutonomousOwnerCommand,
+    dispatch: async (raw: unknown) => {
+      dispatches++
+      const { commandId } = raw as { commandId: string }
+      const row = store.getProjectDb().prepare('SELECT execution_id FROM project_owner_execution_commands WHERE id=?').get(commandId) as { execution_id: string }
+      sessionId = randomUUID()
+      startModule.claimOwnerCommandStart(row.execution_id, commandId, f.record.revision, sessionId)
+      return { commandId, executionId: row.execution_id, started: true }
+    },
+  }
+  expect((await scheduler.runOwnerAutonomousSchedule(f.project.id, driver)).state).toBe('running')
+  expect((await scheduler.runOwnerAutonomousSchedule(f.project.id, driver)).state).toBe('running')
+  expect(dispatches).toBe(1)
+  const row = store.getProjectDb().prepare('SELECT id, execution_id FROM project_owner_execution_commands WHERE grant_id=?').get(f.grant.grantId) as { id: string; execution_id: string }
+  store.updateAgentExecution(row.execution_id, { status: 'stale', completedAt: Date.now() })
+  settlement.settleOwnerCommandUsage(row.id, { source: 'unknown', reason: 'fake-only unknown terminal', executionId: row.execution_id, sessionId, channelId: f.channel.id, modelId: 'model', capturedAt: Date.now() })
+  expect(scheduler.getOwnerAutonomousScheduleStatus(f.project.id).state).toBe('needs_reconcile')
+  expect((await scheduler.runOwnerAutonomousSchedule(f.project.id, driver)).state).toBe('needs_reconcile')
+  expect(dispatches).toBe(1)
+})
 
 test('Given ack+reserve/queue When 全链 Then 命令queued+execution豁免创建，普通start入口拒绝且boundary idle含commands+escalations', async () => {
   const f = fixture(), { input, preview, ack } = ackFixture(f)

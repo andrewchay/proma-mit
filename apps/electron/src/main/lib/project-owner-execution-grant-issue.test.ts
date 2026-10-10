@@ -46,8 +46,8 @@ function fixture() {
   const rpv = revalidation.previewOwnerExecutionRevalidation(subject, revalInput), record = revalidation.saveOwnerExecutionRevalidation(subject, revalInput, rpv.previewFingerprint)
   return { project, subject, record, batch, preparation }
 }
-function issueInput(f: ReturnType<typeof fixture>) {
-  return { requestId: randomUUID(), expectedRevalidationRevision: f.record.revision, expectedPolicyRevision: policy.getPilotPolicy(f.project.id)!.revision }
+function issueInput(f: ReturnType<typeof fixture>, dispatchMode: 'manual' | 'autonomous' = 'manual') {
+  return { requestId: randomUUID(), expectedRevalidationRevision: f.record.revision, expectedPolicyRevision: policy.getPilotPolicy(f.project.id)!.revision, dispatchMode }
 }
 function issue(f: ReturnType<typeof fixture>) {
   const input = issueInput(f), preview = service.previewOwnerExecutionGrantIssue(f.subject, input)
@@ -67,6 +67,18 @@ test('Given v2 current+idle+未过期+员工启用 When preview→confirm Then �
   // 发行后旧SourceGate七处仍拒（代表性两处）
   expect(() => grants.previewPilotGrantIssue(f.project.id, policy.getPilotPolicy(f.project.id)!.revision)).toThrow('Owner')
   expect(() => materialization.materializeOwnerTasks(f.subject, { requestId: randomUUID(), expectedMaterializationRevision: 1, expectedPreparationId: f.preparation.id, expectedPreparationRevision: f.preparation.revision, expectedPreparationHash: f.preparation.integrityHash, expectedPolicyRevision: f.preparation.input.expectedPolicyRevision }, 'x'.repeat(64))).toThrow()
+})
+test('Given legacy mode omitted or explicit autonomous When preview and confirm Then legacy is manual and mode is fingerprint-bound/persistent', () => {
+  const f = fixture(), legacyInput = { requestId: randomUUID(), expectedRevalidationRevision: f.record.revision, expectedPolicyRevision: policy.getPilotPolicy(f.project.id)!.revision }
+  const manual = service.previewOwnerExecutionGrantIssue(f.subject, legacyInput)
+  const autonomousInput = issueInput(f, 'autonomous')
+  const autonomous = service.previewOwnerExecutionGrantIssue(f.subject, autonomousInput)
+  expect(manual.dispatchMode).toBe('manual')
+  expect(autonomous.dispatchMode).toBe('autonomous')
+  expect(autonomous.approvalFingerprint).not.toBe(manual.approvalFingerprint)
+  const grant = service.confirmOwnerExecutionGrantIssue(f.subject, { input: autonomousInput, preview: autonomous, confirmedFingerprint: autonomous.approvalFingerprint })
+  expect(grant.dispatchMode).toBe('autonomous')
+  expect((store.getProjectDb().prepare('SELECT dispatch_mode FROM project_owner_execution_grants WHERE id=?').get(grant.grantId) as { dispatch_mode: string }).dispatch_mode).toBe('autonomous')
 })
 test('Given active grant When v2重验证preview Then boundary idle拒；撤权后恢复', () => {
   const f = fixture(); issue(f)

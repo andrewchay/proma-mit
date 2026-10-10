@@ -1967,6 +1967,7 @@ export interface ElectronAPI {
       listOwnerExecutionPreparationHistory: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['listOwnerExecutionPreparationHistory']
       previewOwnerExecutionPreparation: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['previewOwnerExecutionPreparation']
       saveOwnerExecutionPreparation: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['saveOwnerExecutionPreparation']
+      getOwnerAutonomousScheduleStatus: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['getOwnerAutonomousScheduleStatus']
       previewOwnerExecutionCommandAck: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['previewOwnerExecutionCommandAck']
       queueOwnerExecutionCommand: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['queueOwnerExecutionCommand']
       listOwnerExecutionCommands: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['listOwnerExecutionCommands']
@@ -4747,6 +4748,7 @@ const electronAPI: ElectronAPI = {
       listOwnerExecutionPreparationHistory: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_PREPARATION_HISTORY, request),
       previewOwnerExecutionPreparation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_PREPARATION, request),
       saveOwnerExecutionPreparation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_EXECUTION_PREPARATION, request),
+      getOwnerAutonomousScheduleStatus: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_AUTONOMOUS_SCHEDULE_STATUS, request),
       previewOwnerExecutionCommandAck: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_COMMAND_ACK, request),
       queueOwnerExecutionCommand: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.QUEUE_OWNER_EXECUTION_COMMAND, request),
       listOwnerExecutionCommands: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_COMMANDS, request),

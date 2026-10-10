@@ -26,13 +26,14 @@ function parseAckInput(raw: unknown): AckInput {
   return value as unknown as AckInput
 }
 /** 权威链重建：不信任传入；漂移即拒。返回frozen锚与派生预留。 */
-function resolveCommandChain(subject: ProjectOwnerGoalSubject, input: AckInput): { task: Task; linkId: string; sourceHash: string; sourceVersion: number; derivedReservationMicros: number; remainingCostMicros: number; remainingRuns: number; record: NonNullable<ReturnType<typeof getOwnerExecutionRevalidation>['revalidation']> } {
+function resolveCommandChain(subject: ProjectOwnerGoalSubject, input: AckInput): { task: Task; linkId: string; sourceHash: string; sourceVersion: number; derivedReservationMicros: number; remainingCostMicros: number; remainingRuns: number; dispatchMode: 'manual' | 'autonomous'; record: NonNullable<ReturnType<typeof getOwnerExecutionRevalidation>['revalidation']> } {
   const view = getOwnerExecutionRevalidation(subject)
   if (view.status !== 'current' || !view.revalidation) fail(`重验证来源非current（${view.status}）`)
   const record = view.revalidation
   if (record.revision !== input.expectedRevalidationRevision) fail('重验证版本已更新')
   const grant = store.getProjectDb().prepare("SELECT * FROM project_owner_execution_grants WHERE id=? AND state='active' AND expires_at>?").get(input.grantId, Date.now()) as Record<string, unknown> | undefined
   if (!grant || grant.project_id !== subject.projectId || grant.revalidation_id !== record.id || grant.revalidation_integrity_hash !== record.integrityHash || grant.materialization_id !== record.source.materialization.id || grant.materialization_integrity_hash !== record.source.materialization.integrityHash) fail('授权与v2来源不一致或已失效')
+  const dispatchMode = grant.dispatch_mode === 'autonomous' ? 'autonomous' : grant.dispatch_mode === 'manual' || grant.dispatch_mode === undefined ? 'manual' : fail('授权派发模式无效')
   const expectedEmployee = input.role === 'executor' ? record.source.executor.id : record.source.reviewer.id
   const employee = store.getAgentEmployee(expectedEmployee)
   if (!employee?.enabled) fail('冻结员工已停用')
@@ -41,11 +42,12 @@ function resolveCommandChain(subject: ProjectOwnerGoalSubject, input: AckInput):
   if (input.reworkOrdinal > (grant.max_rework as number)) fail('返工次数超出授权')
   const task = store.getTask(input.taskId)
   if (!task || task.projectId !== subject.projectId || !task.ownerStepLinkId) fail('任务不属于当前主体或无Owner标记')
+  if (task.status !== 'paused') fail('Owner命令只允许针对仍处于暂停状态的冻结Task排队')
   const linkRow = store.getProjectDb().prepare('SELECT id, materialization_id, integrity_hash, payload FROM project_owner_task_step_links WHERE id=? AND task_id=?').get(task.ownerStepLinkId, task.id) as { id: string; materialization_id: string; integrity_hash: string; payload: string } | undefined
   if (!linkRow || linkRow.materialization_id !== record.source.materialization.id) fail('步骤关联与v2来源不一致')
   const linkFrozen = JSON.parse(linkRow.payload) as { taskSpecificationHash?: string }
   if (ownerTaskSpecificationHash(task) !== linkFrozen.taskSpecificationHash) fail('任务规格已漂移')
-  const deps = store.listTaskDependencies(subject.projectId).filter(edge => edge.taskId === task.id).map(({ id, taskId, dependsOnTaskId, type }) => ({ id, taskId, dependsOnTaskId, type }))
+  const deps = store.listTaskDependencies(subject.projectId).filter(edge => edge.taskId === task.id || edge.dependsOnTaskId === task.id).map(({ id, taskId, dependsOnTaskId, type }) => ({ id, taskId, dependsOnTaskId, type }))
   const frozenTask = record.source.tasks.find(item => item.taskId === task.id)
   if (!frozenTask || ownerExecutionHash(deps.slice().sort((a, b) => a.id.localeCompare(b.id))) !== ownerExecutionHash(frozenTask.dependencies.slice().sort((a, b) => a.id.localeCompare(b.id)))) fail('依赖集合与v2冻结不一致')
   const sourceHash = hashOwnerCommandSource({ taskId: task.id, taskSpecificationHash: linkFrozen.taskSpecificationHash ?? '', linkIntegrityHash: linkRow.integrity_hash, dependencies: deps })
@@ -61,7 +63,7 @@ function resolveCommandChain(subject: ProjectOwnerGoalSubject, input: AckInput):
   const remainingRuns = (grant.max_runs as number) - usage.runs
   const derivedReservationMicros = Math.ceil(remainingCostMicros / remainingRuns)
   if (usage.runs >= (grant.max_runs as number) || remainingCostMicros <= 0 || derivedReservationMicros <= 0) fail('费用或次数额度不足')
-  return { task, linkId: linkRow.id, sourceHash, sourceVersion: record.source.materialization.revision, derivedReservationMicros, remainingCostMicros, remainingRuns, record }
+  return { task, linkId: linkRow.id, sourceHash, sourceVersion: record.source.materialization.revision, derivedReservationMicros, remainingCostMicros, remainingRuns, dispatchMode, record }
 }
 // 执行提示由已核验任务来源构造，调用方不能覆盖冻结任务规格。
 function buildOwnerCommandPrompt(task: Task, role: OwnerExecutionCommandRole, reworkOrdinal: number): string {
@@ -76,15 +78,17 @@ function buildOwnerCommandPrompt(task: Task, role: OwnerExecutionCommandRole, re
   ].join('\n\n')
 }
 // 员工角色绑定由resolveCommandChain内expectedEmployee校验保证（输入无employeeId字段，防止任意员工注入）。
+function buildCommandAckPreview(subject: ProjectOwnerGoalSubject, input: AckInput, expectedMode: 'manual' | 'autonomous'): OwnerExecutionCommandAckPreview {
+  const chain = resolveCommandChain(subject, input)
+  if (chain.dispatchMode !== expectedMode) fail(expectedMode === 'manual' ? '自主授权命令只能由主进程调度器消费' : '命令不属于自主授权模式')
+  const grantApprovalRow = store.getProjectDb().prepare('SELECT approval_fingerprint FROM project_owner_execution_grants WHERE id=?').get(input.grantId) as { approval_fingerprint: string } | undefined
+  if (!grantApprovalRow) fail('授权不存在或已失效')
+  const ackFingerprint = ownerExecutionHash({ grantApproval: grantApprovalRow.approval_fingerprint, sourceHash: chain.sourceHash, role: input.role, reworkOrdinal: input.reworkOrdinal, derivedReservationMicros: chain.derivedReservationMicros })
+  return { ...subject, grantId: input.grantId, taskId: input.taskId, stepLinkId: chain.linkId, role: input.role, reworkOrdinal: input.reworkOrdinal, sourceVersion: chain.sourceVersion, sourceHash: chain.sourceHash, derivedReservationMicros: chain.derivedReservationMicros, remainingCostMicros: chain.remainingCostMicros, remainingRuns: chain.remainingRuns, expiresAt: chain.record.source.budget.expiresAt, blockers: [], ackFingerprint }
+}
 export function previewOwnerExecutionCommandAck(rawSubject: unknown, rawInput: unknown): OwnerExecutionCommandAckPreview {
   assertLocalActorEnabled()
-  const subject = parseOwnerExecutionSubject(rawSubject), input = parseAckInput(rawInput)
-  const chain = resolveCommandChain(subject, input)
-  const grant = store.getProjectDb().prepare("SELECT id FROM project_owner_execution_grants WHERE id=? AND state='active'").get(input.grantId) as { id: string } | undefined
-  if (!grant) fail('授权不存在或已失效')
-  const grantApprovalRow = store.getProjectDb().prepare('SELECT approval_fingerprint FROM project_owner_execution_grants WHERE id=?').get(input.grantId) as { approval_fingerprint: string } | undefined
-  const ackFingerprint = ownerExecutionHash({ grantApproval: grantApprovalRow!.approval_fingerprint, sourceHash: chain.sourceHash, role: input.role, reworkOrdinal: input.reworkOrdinal, derivedReservationMicros: chain.derivedReservationMicros })
-  return { ...subject, grantId: input.grantId, taskId: input.taskId, stepLinkId: chain.linkId, role: input.role, reworkOrdinal: input.reworkOrdinal, sourceVersion: chain.sourceVersion, sourceHash: chain.sourceHash, derivedReservationMicros: chain.derivedReservationMicros, remainingCostMicros: chain.remainingCostMicros, remainingRuns: chain.remainingRuns, expiresAt: chain.record.source.budget.expiresAt, blockers: [], ackFingerprint }
+  return buildCommandAckPreview(parseOwnerExecutionSubject(rawSubject), parseAckInput(rawInput), 'manual')
 }
 export function acknowledgeOwnerExecutionCommand(rawSubject: unknown, rawRequest: unknown): { ok: true } {
   assertLocalActorEnabled()
@@ -94,6 +98,7 @@ export function acknowledgeOwnerExecutionCommand(rawSubject: unknown, rawRequest
   const preview = value.preview as OwnerExecutionCommandAckPreview
   if (value.acknowledgeModelCosts !== true) fail('请明确确认本次模型费用；ack不等于执行授权，消耗在启动时发生')
   const chain = resolveCommandChain(subject, input)
+  if (chain.dispatchMode !== 'manual') fail('自主授权命令只能由主进程调度器消费')
   const grantRow = store.getProjectDb().prepare('SELECT approval_fingerprint FROM project_owner_execution_grants WHERE id=?').get(input.grantId) as { approval_fingerprint: string } | undefined
   const rebuilt = ownerExecutionHash({ grantApproval: grantRow!.approval_fingerprint, sourceHash: chain.sourceHash, role: input.role, reworkOrdinal: input.reworkOrdinal, derivedReservationMicros: chain.derivedReservationMicros })
   if (value.confirmedFingerprint !== rebuilt || value.confirmedFingerprint !== preview.ackFingerprint) fail('ack指纹已更新，请重新预览')
@@ -101,7 +106,7 @@ export function acknowledgeOwnerExecutionCommand(rawSubject: unknown, rawRequest
   return { ok: true }
 }
 export interface OwnerCommandReservationInput { commandId: string; grantId: string; taskId: string; role: OwnerExecutionCommandRole; reworkOrdinal: number; expectedRevalidationRevision: number; idempotencyKey: string }
-export function reserveAndQueueOwnerCommand(rawSubject: unknown, rawInput: unknown, rawAck: unknown, rawQueue: unknown): { commandId: string; executionId: string } {
+function reserveAndQueueOwnerCommandForMode(rawSubject: unknown, rawInput: unknown, rawAck: unknown, rawQueue: unknown, expectedMode: 'manual' | 'autonomous'): { commandId: string; executionId: string } {
   assertLocalActorEnabled()
   const queue = ownerExecutionObject(rawQueue, ['executionId']) as { executionId: string }
   if (typeof queue.executionId !== 'string' || !queue.executionId.trim()) fail('executionId无效')
@@ -115,6 +120,7 @@ export function reserveAndQueueOwnerCommand(rawSubject: unknown, rawInput: unkno
   let result: { commandId: string; executionId: string } | null = null
   database.transaction(() => {
     const chain = resolveCommandChain(subject, input)
+    if (chain.dispatchMode !== expectedMode) fail(expectedMode === 'manual' ? '自主授权命令只能由主进程调度器消费' : '命令不属于自主授权模式')
     const grantRow = database.prepare('SELECT approval_fingerprint, max_cost_micros, max_runs FROM project_owner_execution_grants WHERE id=? AND state=?').get(input.grantId, 'active') as { approval_fingerprint: string; max_cost_micros: number; max_runs: number } | undefined
     if (!grantRow) fail('授权不存在或已失效')
     // ack指纹全等重算：v2漂移/预算变化/命令内容变化→拒（不可预签下一轮）
@@ -143,6 +149,42 @@ export function reserveAndQueueOwnerCommand(rawSubject: unknown, rawInput: unkno
   })()
   if (!result) fail('命令排队未完成')
   return result
+}
+
+export function reserveAndQueueOwnerCommand(rawSubject: unknown, rawInput: unknown, rawAck: unknown, rawQueue: unknown): { commandId: string; executionId: string } {
+  return reserveAndQueueOwnerCommandForMode(rawSubject, rawInput, rawAck, rawQueue, 'manual')
+}
+
+export interface OwnerAutonomousCommandQueueResult {
+  commandId: string
+  executionId: string
+  ackFingerprint: string
+  alreadyQueued: boolean
+}
+/** 仅供 main scheduler 使用；内部生成费用/启动确认，不接受来自 Renderer 的确认值。 */
+export function reserveAndQueueAutonomousOwnerCommand(rawSubject: unknown, rawInput: unknown): OwnerAutonomousCommandQueueResult {
+  assertLocalActorEnabled()
+  const subject = parseOwnerExecutionSubject(rawSubject), input = parseAckInput(rawInput)
+  if (input.reworkOrdinal !== 0) fail('AO-06自主调度不自动返工')
+  const task = store.getTask(input.taskId)
+  if (!task?.ownerStepLinkId || task.projectId !== subject.projectId) fail('自主调度Task/步骤关联无效')
+  const idempotencyKey = `owner-auto-v1-${ownerExecutionHash({ grantId: input.grantId, taskId: task.id, stepLinkId: task.ownerStepLinkId, role: input.role, reworkOrdinal: input.reworkOrdinal, expectedRevalidationRevision: input.expectedRevalidationRevision })}`
+  const existing = store.getProjectDb().prepare('SELECT id, execution_id, source_task_id, source_step_link_id, role, rework_ordinal, state, ack_fingerprint FROM project_owner_execution_commands WHERE grant_id=? AND idempotency_key=?').get(input.grantId, idempotencyKey) as { id: string; execution_id: string | null; source_task_id: string; source_step_link_id: string; role: string; rework_ordinal: number; state: string; ack_fingerprint: string } | undefined
+  if (existing) {
+    if (existing.source_task_id !== task.id || existing.source_step_link_id !== task.ownerStepLinkId || existing.role !== input.role || existing.rework_ordinal !== 0 || existing.state !== 'queued' || !existing.execution_id) fail('自主命令已有终态/未知记录，不自动重试')
+    return { commandId: existing.id, executionId: existing.execution_id, ackFingerprint: existing.ack_fingerprint, alreadyQueued: true }
+  }
+  const preview = buildCommandAckPreview(subject, input, 'autonomous')
+  const commandId = `owner-auto-command-${ownerExecutionHash({ idempotencyKey }).slice(0, 48)}`
+  const executionId = `owner-auto-execution-${ownerExecutionHash({ idempotencyKey }).slice(0, 48)}`
+  const queueResult = reserveAndQueueOwnerCommandForMode(subject, {
+    commandId, grantId: input.grantId, taskId: input.taskId, role: input.role,
+    reworkOrdinal: input.reworkOrdinal, expectedRevalidationRevision: input.expectedRevalidationRevision,
+    idempotencyKey,
+  }, {
+    input, preview, confirmedFingerprint: preview.ackFingerprint, acknowledgeModelCosts: true,
+  }, { executionId }, 'autonomous')
+  return { ...queueResult, ackFingerprint: preview.ackFingerprint, alreadyQueued: false }
 }
 
 export function listOwnerExecutionCommands(rawSubject: unknown): OwnerExecutionCommandView[] {

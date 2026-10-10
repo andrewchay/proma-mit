@@ -1224,4 +1224,5 @@ export function registerWorkModuleIpcHandlers(): void {
     return marketingService.updatePaidRule(id, patch)
   })
 
+  // 主进程完成SQLite恢复后再启动Owner Scheduler（见main/index.ts）。
 }

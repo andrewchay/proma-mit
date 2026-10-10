@@ -1,7 +1,5 @@
-/** Owner执行授权账本六入口：读取/发行preview+confirm/撤权preview+confirm。
- * 发行确认是"允许按账本消费"的许可动作，不创建命令/执行/会话，不调用Provider。
- * 不注册任何active派工、命令、占额或停止类通道。 */
-import { PROJECT_IPC_CHANNELS, type ProjectOwnerGoalResult } from '@gravitas/shared'
+/** Owner执行授权账本入口。自主模式只有在主进程原生确认后才可由主进程Scheduler派发。 */
+import { PROJECT_IPC_CHANNELS, type OwnerExecutionGrantIssuePreview, type ProjectOwnerGoalResult } from '@gravitas/shared'
 import {
   confirmOwnerExecutionGrantIssue,
   confirmOwnerExecutionGrantRevoke,
@@ -13,14 +11,17 @@ import {
 import {
   OwnerExecutionPreparationConflictError,
   ownerExecutionObject,
+  ownerExecutionHash,
   parseOwnerExecutionSubject,
 } from './project-owner-execution-source'
+import { requestOwnerAutonomousGrantApproval } from './project-owner-autonomous-approval'
+import { runOwnerAutonomousSchedule } from './project-owner-autonomous-scheduler'
 interface Registrar {
   handle: (channel: string, handler: (event: unknown, request: unknown) => unknown) => void
 }
-function result<T>(operation: () => T): ProjectOwnerGoalResult<T> {
+async function result<T>(operation: () => T | Promise<T>): Promise<ProjectOwnerGoalResult<Awaited<T>>> {
   try {
-    return { ok: true, value: operation() }
+    return { ok: true, value: await operation() }
   } catch (error) {
     return {
       ok: false,
@@ -51,7 +52,7 @@ export function registerProjectOwnerExecutionGrantIpcHandlers(ipc: Registrar): v
     }),
   )
   ipc.handle(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_EXECUTION_GRANT_ISSUE, (_, request) =>
-    result(() => {
+    result(async () => {
       const value = ownerExecutionObject(request, [
         'projectId',
         'taskId',
@@ -59,7 +60,27 @@ export function registerProjectOwnerExecutionGrantIpcHandlers(ipc: Registrar): v
         'preview',
         'confirmedFingerprint',
       ])
-      return confirmOwnerExecutionGrantIssue(subjectOf(value), {
+      const subject = subjectOf(value)
+      if (typeof value.confirmedFingerprint !== 'string') throw new Error('Owner发行确认指纹无效')
+      if (typeof value.input !== 'object' || value.input === null || Array.isArray(value.input)) throw new Error('Owner发行输入无效')
+      const input = value.input as Record<string, unknown>
+      if ((input.dispatchMode ?? 'manual') === 'autonomous') {
+        const current = previewOwnerExecutionGrantIssue(subject, input) as OwnerExecutionGrantIssuePreview
+        if (typeof value.preview !== 'object' || value.preview === null || Array.isArray(value.preview)
+          || ownerExecutionHash(current) !== ownerExecutionHash(value.preview)
+          || value.confirmedFingerprint !== current.approvalFingerprint) {
+          throw new Error('自主调度授权摘要已变化，请重新预览')
+        }
+        await requestOwnerAutonomousGrantApproval(subject, current)
+        const grant = confirmOwnerExecutionGrantIssue(subject, {
+          input,
+          preview: current,
+          confirmedFingerprint: value.confirmedFingerprint,
+        })
+        await runOwnerAutonomousSchedule(subject.projectId)
+        return grant
+      }
+      return confirmOwnerExecutionGrantIssue(subject, {
         input: value.input,
         preview: value.preview,
         confirmedFingerprint: value.confirmedFingerprint,

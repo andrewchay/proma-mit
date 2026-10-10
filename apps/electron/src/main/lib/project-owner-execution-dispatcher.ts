@@ -24,6 +24,7 @@ interface OwnerDispatchCommandRow {
 }
 interface OwnerDispatchGrantRow {
   state: string
+  dispatch_mode: string
   revalidation_id: string
   revalidation_revision: number
   revalidation_integrity_hash: string
@@ -40,7 +41,7 @@ interface OwnerDispatchGrantRow {
 }
 
 /** 唯一派发入口只接受 command 身份、确认指纹与独立执行确认；其余运行参数全部从权威库重建。 */
-export async function dispatchOwnerCommandExecution(raw: unknown): Promise<{ commandId: string; executionId: string; started: boolean }> {
+async function dispatchOwnerCommandExecutionForMode(raw: unknown, expectedMode: 'manual' | 'autonomous'): Promise<{ commandId: string; executionId: string; started: boolean }> {
   assertLocalActorEnabled()
   const input = ownerExecutionObject(raw, ['commandId', 'ackFingerprint', 'acknowledgeExecution'])
   if (typeof input.commandId !== 'string' || !input.commandId.trim()
@@ -61,6 +62,7 @@ export async function dispatchOwnerCommandExecution(raw: unknown): Promise<{ com
     || execution.agentId !== command.employee_id || !grant || grant.state !== 'active' || grant.expires_at <= Date.now()) {
     throw new Error('Owner命令、执行或活动授权归属无法核验')
   }
+  if (grant.dispatch_mode !== expectedMode) throw new Error(expectedMode === 'manual' ? '自主命令只能由主进程Scheduler派发' : '此命令不属于自主授权模式')
   if (grant.runtime !== 'ai-sdk') throw new Error('Owner dispatcher当前只支持AI SDK Runtime')
   const roleEmployeeId = command.role === 'executor' ? grant.executor_employee_id : command.role === 'reviewer' ? grant.reviewer_employee_id : ''
   const employee = store.getAgentEmployee(command.employee_id)
@@ -93,4 +95,12 @@ export async function dispatchOwnerCommandExecution(raw: unknown): Promise<{ com
     reservedCostMicros: command.reserved_cost_micros,
   })
   return { commandId: command.id, executionId: execution.id, started }
+}
+/** IPC 人工派发入口：不能消费 autonomous command。 */
+export function dispatchOwnerCommandExecution(raw: unknown): Promise<{ commandId: string; executionId: string; started: boolean }> {
+  return dispatchOwnerCommandExecutionForMode(raw, 'manual')
+}
+/** 仅供 main Scheduler 使用，不注册为 Renderer IPC。 */
+export function dispatchAutonomousOwnerCommandExecution(raw: unknown): Promise<{ commandId: string; executionId: string; started: boolean }> {
+  return dispatchOwnerCommandExecutionForMode(raw, 'autonomous')
 }

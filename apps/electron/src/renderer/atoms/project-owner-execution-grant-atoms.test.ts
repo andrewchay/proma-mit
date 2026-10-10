@@ -24,6 +24,7 @@ const key = '["a",null]'
 const budget = { maxCostMicros: 1000001, maxRuns: 2, maxRework: 0, expiresAt: 4070952000000 }
 const preview: OwnerExecutionGrantIssuePreview = {
   ...subject,
+  dispatchMode: 'manual',
   policyRevision: 2,
   revalidationId: 'rev-1',
   revalidationRevision: 1,

@@ -68,6 +68,14 @@ test('Given v2存在 When v1准备视图/材料化视图 Then v1非current，材
   expect(() => grants.previewPilotGrantIssue(f.project.id, policy.getPilotPolicy(f.project.id)!.revision)).toThrow('Owner')
   expect(() => materialization.materializeOwnerTasks(f.subject, { requestId: randomUUID(), expectedMaterializationRevision: 1, expectedPreparationId: f.preparation.id, expectedPreparationRevision: f.preparation.revision, expectedPreparationHash: f.preparation.integrityHash, expectedPolicyRevision: f.preparation.input.expectedPolicyRevision }, 'x'.repeat(64))).toThrow()
 })
+test('Given 已材料化前置Task经正常完成路径完成 When 查询v2与依赖 Then 冻结来源保持current且解除下游blocker', () => {
+  const f = fixture(), saved = save(f), prerequisite = store.listTasks(f.project.id)[0]!
+  expect(store.updateTask(prerequisite.id, { status: 'completed', completionNotes: '按既有项目完成流程确认' })).not.toBeNull()
+  expect(saved.source.tasks.find(task => task.taskId === prerequisite.id)?.status).toBe('paused')
+  expect(service.getOwnerExecutionRevalidation(f.subject).status).toBe('current')
+  expect(materialization.getOwnerTaskMaterialization(f.subject).status).toBe('needs_revalidation')
+  expect(store.listTaskBlockers(f.project.id)).toEqual([])
+})
 test('Given 任务描述被普通漂移 When 读取v2 Then stale且记录逐字节不变', () => {
   const f = fixture(), saved = save(f)
   const before = store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_execution_revalidations WHERE id=?').get(saved.id)

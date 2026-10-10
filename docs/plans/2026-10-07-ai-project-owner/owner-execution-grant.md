@@ -1,6 +1,6 @@
 # AO-06第四片Stage A：Owner执行授权账本与发行确认
 
-截至2026-10-09 18:35 GMT+8，Electron0.12.124/shared0.2.37。本片交付"允许按账本消费"的许可动作能力。Stage A结束时账本行存在但没有任何代码能消费它——0命令/0执行/0会话/0请求/0 Provider；第一次消费（reserve/claim/逐请求）属Stage B另行审批。
+Stage A授权发行契约（2026-10-09 18:35 GMT+8，Electron0.12.124/shared0.2.37）保留以下历史口径：当时发行行没有消费者。Stage B与2026-10-10自主调度增量见文末；原始阶段边界和证据不改写。
 
 ## 数据（研究§2/§9钉死）
 
@@ -28,4 +28,13 @@
 - 发行模块11test34assert（发行/撤权循环/幂等/CAS含伪造live+5/外层事务/needs_reconcile不可达/第7路病态删除兜底/重开持久）；UI/IPC 24test（三层各RED→GREEN）；全量584隔离文件0失败、typecheck/lint(2045)/docs/build通过。
 - 独立审查2P1（confirm缺live policy CAS、第7路缺失）整改后复核收束（S/ao06-issuance-security-review-followup.md）。
 - Native **run e950bbbc-2e2e-4f8d-9447-ace6be29b136** 16/16：Electron39.8.10/ABI140/native WAL/production preload/六IPC/UI，357源SHA绑定、tripwire全零、并发双confirm partial UNIQUE兜底、重开持久、TEMP清理、生产目录不变。已知记录F-expiry-order（时钟前移下v2先于grant显式过期分支、fail-closed方向可接受）。
-- Stage B（另审另批）：命令表+reserve/queue/claim/handoff/逐请求/结算/stop/恢复/豁免收敛（R3R5R7R8）/Pi切换/idle的commands与escalation两路/占额派生。真实费用/远端停止/断电多进程/完整导航/安装仍不在范围。
+- Stage B（另审另批）后已实现：命令表+reserve/queue/claim/handoff/逐请求/结算/stop/恢复/豁免收敛（R3R5R7R8）/idle的commands与escalation两路/占额派生；2026-10-10自主调度实现详见下节。真实费用/Provider请求ID/远端停止/断电多进程/完整导航/安装仍不在范围。
+
+## 2026-10-10 自主调度模式增量（实现切片，AO-G*仍未通过）
+
+- Grant新增默认`manual`的`dispatchMode`；旧记录迁移为manual，`autonomous`进入审批指纹。UI区分逐命令人工确认与自主授权；自主模式须由主进程重新计算摘要并走Electron原生dialog服务，取消/无可见窗口拒绝创建active grant。该信任边界只抵御Renderer单独失陷，不抵御主进程/应用被篡改或本地有权限数据库修改。
+- 主进程Scheduler只消费active autonomous grant。人工IPC ack/dispatch入口均拒绝消费自主命令；Scheduler内部以确定性grant/task/link/role/source revision幂等键调用既有费用预留/command/dispatcher/settlement链。应用启动在既有Owner recovery之后执行一次reconcile；Task权威更新、已提交项目链修订、用量结算触发事件唤醒，Renderer mount不是派发源。
+- Scheduler重验current revalidation、材料化Task/link集合、员工/Runtime绑定、policy revision、grant期限、预算/次数与`listTaskBlockers()`。每Task固定Executor→Reviewer串行；成功不自动完成业务Task、不自动返工/重试；只在权威Task完成或handoff接受后推进依赖。unknown/stop未核验保留`needs_reconcile`与占额，不创建新命令。
+- fake-only BDD覆盖manual/autonomous隔离、unknown不重试、依赖在权威Task完成前阻塞；实际Electron/ABI140/native SQLite WAL/生产preload/React命令面板的Native run **c4fcf846-c9fe-42c7-ac4d-3a62033a5698**覆盖一次授权范围内Executor与Reviewer顺序运行、fake transport usage结算与waiting UI。证据：`owner-stage-b-native-validation/autonomous-harness-20261011/runs/c4fcf846-c9fe-42c7-ac4d-3a62033a5698/`。该Harness使用fake dialog adapter而非实际OS原生点击，且单Task无依赖；依赖Native续派随后由下条run补验。
+- Native run **19617a5e-b709-4e0c-83f1-9e75e2a8f298**通过生产preload调用grant preview/confirm IPC，并以fake dialog adapter响应主进程确认；前置Task Executor/Reviewer结算后下游仍为0命令，权威`updateTask`完成前置Task后只续派下游Executor/Reviewer各一次，重复wake不增派。共4条settled命令、4次fake Runner/transport请求、fixture usage合计16微美元；tripwire全零、227个源文件SHA均匹配当前树、TEMP清理且生产工作区计数未变。证据：`owner-stage-b-native-validation/autonomous-dependency-harness-20261010/runs/19617a5e-b709-4e0c-83f1-9e75e2a8f298/`。fake dialog adapter不是OS原生对话框或物理点击；真实依赖语义测试通过，但非真实Provider/费用，也不证明完整主窗口导航与用户闭环。
+- 生产Provider、真实费用、实际账单硬上限、Provider请求ID、远端停止、物理原生对话框点击、断电/跨进程/安装包仍未验证。AO-G0～G3与AO-A06完整闭环不因本增量通过。

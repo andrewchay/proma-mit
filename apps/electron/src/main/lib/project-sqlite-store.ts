@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { assertTaskCompletionAllowed, emptyProjectChain } from './project-chain'
 import type { ProjectChain, OwnerTaskStepLink, OwnerTaskMaterializationRecord } from '@gravitas/shared'
+import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
 
 // better-sqlite3 类型（仅类型引用；运行时在 loadNativeSqlite 中延迟 require，Bun 下不会加载）
 type SqliteNativeConstructor = typeof import('better-sqlite3')
@@ -1054,11 +1055,16 @@ function migrate(database: SqliteCompat): void {
     materialization_id TEXT NOT NULL, materialization_revision INTEGER NOT NULL, materialization_integrity_hash TEXT NOT NULL,
     policy_revision INTEGER NOT NULL, executor_employee_id TEXT NOT NULL, reviewer_employee_id TEXT NOT NULL,
     workspace_id TEXT NOT NULL, channel_id TEXT NOT NULL, model_id TEXT NOT NULL, runtime TEXT NOT NULL,
+    dispatch_mode TEXT NOT NULL DEFAULT 'manual' CHECK (dispatch_mode IN ('manual', 'autonomous')),
     max_cost_micros INTEGER NOT NULL CHECK (max_cost_micros > 0), max_runs INTEGER NOT NULL CHECK (max_runs > 0),
     max_rework INTEGER NOT NULL CHECK (max_rework >= 0), expires_at INTEGER NOT NULL,
     approval_fingerprint TEXT NOT NULL, source_hash TEXT NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL,
     issued_at INTEGER NOT NULL
   )`)
+  // 旧授权一律保持人工模式；历史行不能因迁移获得自主派发权限。
+  if (!readColumnNames(database, 'project_owner_execution_grants').includes('dispatch_mode')) {
+    database.exec("ALTER TABLE project_owner_execution_grants ADD COLUMN dispatch_mode TEXT NOT NULL DEFAULT 'manual' CHECK (dispatch_mode IN ('manual', 'autonomous'))")
+  }
   // expiresAt过期阻断新预留/新发行（Stage B），不阻断对账结算与占额保留。
   database.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_grants_single_active ON project_owner_execution_grants(project_id) WHERE state = 'active'")
   database.exec('CREATE INDEX IF NOT EXISTS idx_owner_grants_project ON project_owner_execution_grants(project_id, state)')
@@ -1970,7 +1976,8 @@ function updateTaskInternal(id: string, updates: Partial<Omit<Task, 'id' | 'proj
   if (Object.hasOwn(updates, 'ownerStepLinkId') && updates.ownerStepLinkId !== undefined) throw new Error('Owner用途标记不可普通编辑')
   if (!ownerMaterialization && hasOwnerBusinessTaskEvidence(id)) {
     const allowed = new Set(['status', 'completionNotes'])
-    if (Object.keys(updates).some(key => !allowed.has(key)) || (updates.status !== undefined && !['paused', 'cancelled'].includes(updates.status))) assertNoOwnerBusinessTask(id)
+    const canCompleteThroughNormalFlow = updates.status !== undefined && isCompletedStatus(updates.status, listTaskStatuses(existing.project_id))
+    if (Object.keys(updates).some(key => !allowed.has(key)) || (updates.status !== undefined && !['paused', 'cancelled'].includes(updates.status) && !canCompleteThroughNormalFlow)) assertNoOwnerBusinessTask(id)
   }
   const statuses = listTaskStatuses(existing.project_id)
   const statusChanged = updates.status !== undefined && updates.status !== existing.status
@@ -2052,7 +2059,9 @@ function updateTaskInternal(id: string, updates: Partial<Omit<Task, 'id' | 'proj
     action: 'updated',
     summary: `更新任务「${next.title}」`,
   })
-  return rowToTask(next)
+  const updated = rowToTask(next)
+  requestOwnerAutonomousScheduleWake(next.project_id)
+  return updated
 }
 
 export function deleteTask(id: string): boolean {

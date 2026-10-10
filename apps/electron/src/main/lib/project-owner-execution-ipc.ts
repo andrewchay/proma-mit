@@ -1,4 +1,4 @@
-/** Owner业务准备与显式命令入口；dispatch仅由用户确认通道触发。 */
+/** Owner业务准备与显式命令入口；人工模式逐条确认，自主模式仅由主进程Scheduler派发。 */
 import { randomUUID } from 'node:crypto'
 import { PROJECT_IPC_CHANNELS, type ProjectOwnerGoalResult } from '@gravitas/shared'
 import {
@@ -16,13 +16,14 @@ import { listOwnerExecutionCommands, previewOwnerExecutionCommandAck, reserveAnd
 import { dispatchOwnerCommandExecution } from './project-owner-execution-dispatcher'
 import { cancelQueuedOwnerCommand } from './project-owner-execution-stop'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
+import { getOwnerAutonomousScheduleStatus } from './project-owner-autonomous-scheduler'
 import * as store from './project-sqlite-store'
 interface Registrar {
   handle: (channel: string, handler: (event: unknown, request: unknown) => unknown) => void
 }
-function result<T>(operation: () => T): ProjectOwnerGoalResult<T> {
+async function result<T>(operation: () => T | Promise<T>): Promise<ProjectOwnerGoalResult<Awaited<T>>> {
   try {
-    return { ok: true, value: operation() }
+    return { ok: true, value: await operation() }
   } catch (error) {
     return {
       ok: false,
@@ -74,6 +75,9 @@ export function registerProjectOwnerExecutionIpcHandlers(ipc: Registrar): void {
         value.previewFingerprint as string,
       )
     }),
+  )
+  ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_AUTONOMOUS_SCHEDULE_STATUS, (_, request) =>
+    result(() => getOwnerAutonomousScheduleStatus(parseOwnerExecutionSubject(request).projectId)),
   )
   ipc.handle(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_COMMAND_ACK, (_, request) =>
     result(() => {

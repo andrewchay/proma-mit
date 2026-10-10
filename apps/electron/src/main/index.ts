@@ -532,6 +532,10 @@ async function bootstrap(): Promise<void> {
       log(`[Pilot] 重启恢复 execution=${recovery.executionId} command=${recovery.commandId} startBoundary=${recovery.startBoundary}: ${recovery.reason}`)
     }
   })
+  await safeAwait('startOwnerAutonomousScheduler', async () => {
+    const { startOwnerAutonomousScheduler } = await import('./lib/project-owner-autonomous-scheduler')
+    startOwnerAutonomousScheduler()
+  })
   await safeAwait('startPilotBackgroundReconcile', async () => {
     const { startPilotBackgroundReconcile } = await import('./lib/project-pilot-background-reconcile')
     stopPilotBackgroundReconcile = startPilotBackgroundReconcile()

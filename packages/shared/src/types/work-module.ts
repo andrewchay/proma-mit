@@ -192,6 +192,7 @@ export const PROJECT_IPC_CHANNELS = {
   LIST_OWNER_EXECUTION_PREPARATION_HISTORY: 'project:list-owner-execution-preparation-history',
   PREVIEW_OWNER_EXECUTION_PREPARATION: 'project:preview-owner-execution-preparation',
   SAVE_OWNER_EXECUTION_PREPARATION: 'project:save-owner-execution-preparation',
+  GET_OWNER_AUTONOMOUS_SCHEDULE_STATUS: 'project:get-owner-autonomous-schedule-status',
   PREVIEW_OWNER_EXECUTION_COMMAND_ACK: 'project:preview-owner-execution-command-ack',
   QUEUE_OWNER_EXECUTION_COMMAND: 'project:queue-owner-execution-command',
   LIST_OWNER_EXECUTION_COMMANDS: 'project:list-owner-execution-commands',

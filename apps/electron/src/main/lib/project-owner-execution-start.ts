@@ -32,11 +32,11 @@ function assertOwnerCommandStartRecordLocked(executionId: string, commandId: str
   const task = store.getTask(command.source_task_id)
   const link = task?.ownerStepLinkId ? database.prepare('SELECT id, integrity_hash, payload FROM project_owner_task_step_links WHERE id=? AND task_id=? AND project_id=?').get(task.ownerStepLinkId, task.id, execution.projectId) as { id: string; integrity_hash: string; payload: string } | undefined : undefined
   const frozenTask = record.source.tasks.find(item => item.taskId === command.source_task_id)
-  const dependencies = task ? store.listTaskDependencies(execution.projectId).filter(edge => edge.taskId === task.id).map(({ id, dependsOnTaskId, type }) => ({ id, dependsOnTaskId, type })) : []
+  const dependencies = task ? store.listTaskDependencies(execution.projectId).filter(edge => edge.taskId === task.id || edge.dependsOnTaskId === task.id).map(({ id, taskId, dependsOnTaskId, type }) => ({ id, taskId, dependsOnTaskId, type })) : []
   let frozenLink: { taskSpecificationHash?: string } | null = null
   try { frozenLink = link ? JSON.parse(link.payload) as { taskSpecificationHash?: string } : null } catch { frozenLink = null }
   const rebuiltSourceHash = task && link && frozenLink?.taskSpecificationHash
-    ? hashOwnerCommandSource({ taskId: task.id, taskSpecificationHash: frozenLink.taskSpecificationHash, linkIntegrityHash: link.integrity_hash, dependencies })
+    ? hashOwnerCommandSource({ taskId: task.id, taskSpecificationHash: frozenLink.taskSpecificationHash, linkIntegrityHash: link.integrity_hash, dependencies: dependencies.map(({ id, dependsOnTaskId, type }) => ({ id, dependsOnTaskId, type })) })
     : ''
   if (!task || task.projectId !== execution.projectId || task.ownerStepLinkId !== command.source_step_link_id || task.status !== 'paused'
     || store.listTaskBlockers(execution.projectId).some(blocker => blocker.taskId === task.id)

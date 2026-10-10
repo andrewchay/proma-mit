@@ -30,14 +30,17 @@ export function hashOwnerGrantApproval(input: {
   modelId: string
   runtime: string
   budget: { maxCostMicros: number; maxRuns: number; maxRework: number; expiresAt: number }
+  dispatchMode?: OwnerExecutionGrantIssuePreview['dispatchMode']
 }): string {
-  return ownerExecutionHash(input)
+  return ownerExecutionHash({ ...input, dispatchMode: input.dispatchMode ?? 'manual' })
 }
-function parseIssueInput(raw: unknown): { requestId: string; expectedRevalidationRevision: number; expectedPolicyRevision: number } {
-  const value = ownerExecutionObject(raw, ['requestId', 'expectedRevalidationRevision', 'expectedPolicyRevision'])
+function parseIssueInput(raw: unknown): { requestId: string; expectedRevalidationRevision: number; expectedPolicyRevision: number; dispatchMode: OwnerExecutionGrantIssuePreview['dispatchMode'] } {
+  const value = ownerExecutionObject(raw, ['requestId', 'expectedRevalidationRevision', 'expectedPolicyRevision', 'dispatchMode'])
   if (typeof value.requestId !== 'string' || !value.requestId.trim() || value.requestId.length > 200) fail('请求ID无效')
   for (const [key, min] of [['expectedRevalidationRevision', 0], ['expectedPolicyRevision', 1]] as const) if (!Number.isSafeInteger(value[key]) || Number(value[key]) < min) fail('版本无效')
-  return value as { requestId: string; expectedRevalidationRevision: number; expectedPolicyRevision: number }
+  const dispatchMode = value.dispatchMode ?? 'manual'
+  if (dispatchMode !== 'manual' && dispatchMode !== 'autonomous') fail('派发模式无效')
+  return { requestId: value.requestId as string, expectedRevalidationRevision: Number(value.expectedRevalidationRevision), expectedPolicyRevision: Number(value.expectedPolicyRevision), dispatchMode }
 }
 function rowToGrant(row: Record<string, unknown>): OwnerExecutionGrant {
   return {
@@ -57,6 +60,7 @@ function rowToGrant(row: Record<string, unknown>): OwnerExecutionGrant {
     channelId: row.channel_id as string,
     modelId: row.model_id as string,
     runtime: row.runtime as string,
+    dispatchMode: (row.dispatch_mode as OwnerExecutionGrantIssuePreview['dispatchMode'] | undefined) ?? 'manual',
     budget: { maxCostMicros: row.max_cost_micros as number, maxRuns: row.max_runs as number, maxRework: row.max_rework as number, expiresAt: row.expires_at as number },
     blockers: [],
     approvalFingerprint: row.approval_fingerprint as string,
@@ -72,7 +76,7 @@ export function listOwnerExecutionGrantHistory(rawSubject: unknown): OwnerExecut
 export function getOwnerExecutionGrant(rawSubject: unknown): OwnerExecutionGrant | null {
   return listOwnerExecutionGrantHistory(rawSubject).at(-1) ?? null
 }
-function resolveCurrentChain(subject: ProjectOwnerGoalSubject, input: { expectedRevalidationRevision: number; expectedPolicyRevision: number }): { record: OwnerExecutionRevalidationRecord; sourceHash: string; preview: OwnerExecutionGrantIssuePreview } {
+function resolveCurrentChain(subject: ProjectOwnerGoalSubject, input: { expectedRevalidationRevision: number; expectedPolicyRevision: number; dispatchMode: OwnerExecutionGrantIssuePreview['dispatchMode'] }): { record: OwnerExecutionRevalidationRecord; sourceHash: string; preview: OwnerExecutionGrantIssuePreview } {
   const view = getOwnerExecutionRevalidation(subject)
   if (view.status !== 'current' || !view.revalidation) fail(`重验证来源非current（${view.status}），不能发行`)
   const record = view.revalidation
@@ -82,8 +86,8 @@ function resolveCurrentChain(subject: ProjectOwnerGoalSubject, input: { expected
   if (budget.expiresAt <= Date.now()) fail('预算期限已过期，不能发行；不顺延')
   const executor = getAgentEmployee(record.source.executor.id), reviewer = getAgentEmployee(record.source.reviewer.id)
   if (!executor?.enabled || !reviewer?.enabled) fail('发行前置失败：冻结员工已停用')
-  const body = { ...subject, policyRevision: input.expectedPolicyRevision, revalidationId: record.id, revalidationRevision: record.revision, revalidationIntegrityHash: record.integrityHash, materializationId: record.source.materialization.id, materializationRevision: record.source.materialization.revision, materializationIntegrityHash: record.source.materialization.integrityHash, sourceHash, executorEmployeeId: record.source.executor.id, reviewerEmployeeId: record.source.reviewer.id, workspaceId: record.source.workspaceId, channelId: record.source.channelId, modelId: record.source.modelId, runtime: record.source.runtime, budget: { ...budget }, blockers: [], approvalFingerprint: '' }
-  const approvalFingerprint = hashOwnerGrantApproval({ subject, revalidation: { id: record.id, revision: record.revision, integrityHash: record.integrityHash }, sourceHash, policyRevision: input.expectedPolicyRevision, executorEmployeeId: body.executorEmployeeId, reviewerEmployeeId: body.reviewerEmployeeId, workspaceId: body.workspaceId, channelId: body.channelId, modelId: body.modelId, runtime: body.runtime, budget: { ...budget } })
+  const body = { ...subject, policyRevision: input.expectedPolicyRevision, revalidationId: record.id, revalidationRevision: record.revision, revalidationIntegrityHash: record.integrityHash, materializationId: record.source.materialization.id, materializationRevision: record.source.materialization.revision, materializationIntegrityHash: record.source.materialization.integrityHash, sourceHash, executorEmployeeId: record.source.executor.id, reviewerEmployeeId: record.source.reviewer.id, workspaceId: record.source.workspaceId, channelId: record.source.channelId, modelId: record.source.modelId, runtime: record.source.runtime, dispatchMode: input.dispatchMode, budget: { ...budget }, blockers: [], approvalFingerprint: '' }
+  const approvalFingerprint = hashOwnerGrantApproval({ subject, revalidation: { id: record.id, revision: record.revision, integrityHash: record.integrityHash }, sourceHash, policyRevision: input.expectedPolicyRevision, executorEmployeeId: body.executorEmployeeId, reviewerEmployeeId: body.reviewerEmployeeId, workspaceId: body.workspaceId, channelId: body.channelId, modelId: body.modelId, runtime: body.runtime, budget: { ...budget }, dispatchMode: input.dispatchMode })
   return { record, sourceHash, preview: { ...body, approvalFingerprint } }
 }
 export function previewOwnerExecutionGrantIssue(rawSubject: unknown, rawInput: unknown): OwnerExecutionGrantIssuePreview {
@@ -143,13 +147,13 @@ export function confirmOwnerExecutionGrantIssue(rawSubject: unknown, rawRequest:
       database.prepare(`INSERT INTO project_owner_execution_grants
         (id, project_id, task_id, purpose, state, revalidation_id, revalidation_revision, revalidation_integrity_hash,
          materialization_id, materialization_revision, materialization_integrity_hash, policy_revision,
-         executor_employee_id, reviewer_employee_id, workspace_id, channel_id, model_id, runtime,
+         executor_employee_id, reviewer_employee_id, workspace_id, channel_id, model_id, runtime, dispatch_mode,
          max_cost_micros, max_runs, max_rework, expires_at, approval_fingerprint, source_hash, request_id, input_hash, issued_at)
-        VALUES (?,?,?,'owner_business_execution','active',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        VALUES (?,?,?,'owner_business_execution','active',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         id, subject.projectId, subject.taskId ?? null, record.id, record.revision, record.integrityHash,
         record.source.materialization.id, record.source.materialization.revision, record.source.materialization.integrityHash,
         input.expectedPolicyRevision, rebuilt.executorEmployeeId, rebuilt.reviewerEmployeeId, rebuilt.workspaceId,
-        rebuilt.channelId, rebuilt.modelId, rebuilt.runtime, rebuilt.budget.maxCostMicros, rebuilt.budget.maxRuns,
+        rebuilt.channelId, rebuilt.modelId, rebuilt.runtime, rebuilt.dispatchMode, rebuilt.budget.maxCostMicros, rebuilt.budget.maxRuns,
         rebuilt.budget.maxRework, rebuilt.budget.expiresAt, rebuilt.approvalFingerprint, rebuilt.sourceHash, input.requestId, String(inputHash), Date.now(),
       )
       saved = rowToGrant(database.prepare('SELECT * FROM project_owner_execution_grants WHERE id=?').get(id) as Record<string, unknown>)

@@ -6,6 +6,7 @@ import type {
   OwnerExecutionGrant,
   OwnerExecutionGrantIssuePreview,
   OwnerExecutionGrantRevokePreview,
+  OwnerExecutionDispatchMode,
 } from '@gravitas/shared'
 import {
   confirmOwnerGrantIssueAtom,
@@ -33,7 +34,7 @@ function GrantFacts({ grant }: { grant: OwnerExecutionGrant }): React.ReactEleme
   return (
     <div className="min-w-0 space-y-2 rounded-lg bg-muted/40 p-3 text-sm [overflow-wrap:anywhere]">
       <p className="font-medium">
-        账本行 {grant.grantId} · 状态 {grant.state} · 发行于 {new Date(grant.issuedAt).toLocaleString()}
+        账本行 {grant.grantId} · 状态 {grant.state} · 派发模式 {grant.dispatchMode === 'autonomous' ? '自主调度' : '人工逐条确认'} · 发行于 {new Date(grant.issuedAt).toLocaleString()}
       </p>
       <p className="text-xs">
         上游双三元组（冻结引用，不回写）：
@@ -79,6 +80,8 @@ function IssueFacts({ preview }: { preview: OwnerExecutionGrantIssuePreview }): 
         {preview.budget.maxRuns} · 最大返工 {preview.budget.maxRework} · 期限{' '}
         {new Date(preview.budget.expiresAt).toLocaleString()}
       </p>
+      <p>派发模式：{preview.dispatchMode === 'autonomous' ? '自主调度（主进程原生确认后，在冻结范围/额度内后台推进）' : '人工逐条确认'}</p>
+      {preview.dispatchMode === 'autonomous' && <p className="text-xs">本地预算台账不是 Provider 端硬性费用上限；费用或停止状态未知时暂停并保留占额。</p>}
       <p className="text-xs">发行指纹：{preview.approvalFingerprint}</p>
       <div role="status">
         <p>发行blockers（空=可确认）：</p>
@@ -175,6 +178,7 @@ export function ProjectOwnerExecutionGrantPanel({
   const confirmRevoke = useSetAtom(confirmOwnerGrantRevokeAtom)
   // 发行输入随每次预览重新生成requestId；确认必须复用产生当前预览的同一输入。
   const [issueInput, setIssueInput] = useState<OwnerGrantIssueInput | null>(null)
+  const [dispatchMode, setDispatchMode] = useState<OwnerExecutionDispatchMode>('manual')
   const busy = e.loading || e.previewing || e.confirming || e.revoking
   useEffect(() => {
     void load(subject)
@@ -186,6 +190,7 @@ export function ProjectOwnerExecutionGrantPanel({
       requestId: crypto.randomUUID(),
       expectedRevalidationRevision: revalidationRevision,
       expectedPolicyRevision: policyRevision,
+      dispatchMode,
     }
     setIssueInput(input)
     void previewIssue({ subject, input })
@@ -197,7 +202,7 @@ export function ProjectOwnerExecutionGrantPanel({
     >
       <h3 className="font-semibold">执行授权账本（发行与撤权）</h3>
       <p className="mt-2 text-xs text-muted-foreground">
-        账本记录"允许按账本消费"的静态许可。发行不等于派工启动：发行不创建命令、执行、会话，不调用模型。确认发行不代表同意单次费用，单次费用同意在启动时另有确认。活动授权期间重验证被阻断属预期，退出路径是撤权。
+        账本记录"允许按账本消费"的静态许可。人工模式仍逐条确认费用和启动；自主模式必须经过 Electron 主进程原生确认框，确认后在冻结任务/角色/预算范围内后台派发。授权不会自动重试或扩大范围；本地预算不是 Provider 端硬性费用上限。活动授权期间重验证被阻断属预期，退出路径是撤权。
       </p>
       <p role="status" className="mt-2 text-sm">
         {e.loading
@@ -215,6 +220,14 @@ export function ProjectOwnerExecutionGrantPanel({
           活动授权存在：新发行被阻断（同源重放除外）、重验证被阻断均属预期；如需修订事实请先撤权。
         </p>
       )}
+      <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        派发模式
+        <select className="rounded-md bg-background px-2 py-1" value={dispatchMode} disabled={busy || Boolean(e.preview)} onChange={(event) => setDispatchMode(event.target.value as OwnerExecutionDispatchMode)}>
+          <option value="manual">人工逐条确认（默认）</option>
+          <option value="autonomous">自主调度（需主进程原生确认）</option>
+        </select>
+      </label>
+      {dispatchMode === 'autonomous' && <p className="mt-2 text-xs text-destructive">启用后会在额度和冻结范围内后台自动派发，不逐条等待点击；本地费用台账不保证 Provider 最终账单绝不超额。</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button
           type="button"
@@ -247,7 +260,7 @@ export function ProjectOwnerExecutionGrantPanel({
             })
           }
         >
-          {e.confirming ? '正在确认发行…' : '确认发行'}
+          {e.confirming ? '正在确认发行…' : dispatchMode === 'autonomous' ? '请求原生确认并启用自主调度' : '确认发行'}
         </button>
         {activeGrant && (
           <button
