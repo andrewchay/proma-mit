@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +12,7 @@ mock.module('./agent-service', () => ({ isAgentSessionActive: () => false }))
 const store = await import('./project-sqlite-store')
 const employees = await import('./agent-employee-service')
 const { createAgentWorkspace } = await import('./agent-workspace-manager')
-const { createChannel } = await import('./channel-manager')
+const { createChannel, decryptApiKey } = await import('./channel-manager')
 const { getAgentWorkspaceCwd } = await import('./agent-workspace-manager')
 const boundary = await import('./controlled-provider-boundary')
 const { resolveAgentRuntimeBaseUrl } = await import('@gravitas/shared')
@@ -35,11 +36,11 @@ const scheduler = await import('./project-owner-autonomous-scheduler')
 let policy: typeof import('./project-pilot-policy')
 beforeAll(async () => { await store.initProjectDb(); policy = await import('./project-pilot-policy') })
 afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
-function fixture(modelId = 'glm-5.3-flash', dispatchMode: 'manual' | 'autonomous' = 'manual', withDependentTask = false) {
+function fixture(modelId = 'glm-5.3-flash', dispatchMode: 'manual' | 'autonomous' = 'manual', withDependentTask = false, baseUrl = 'https://example.invalid') {
   const project = store.createProject({ title: 'StageB fixture', description: '' })
   const workspace = createAgentWorkspace(`owner-stageb-${randomUUID()}`)
   bindWorkspaceToProject(project.id, workspace.id)
-  const channel = createChannel({ name: 'fake', provider: 'openai', baseUrl: 'https://example.invalid', apiKey: 'fake', enabled: true, models: [{ id: modelId, name: modelId, enabled: true }] })
+  const channel = createChannel({ name: 'fake', provider: 'openai', baseUrl, apiKey: 'fake', enabled: true, models: [{ id: modelId, name: modelId, enabled: true }] })
   const employee = (name: string) => employees.createAgentEmployee({ name, role: '研究', description: '', executionProfile: 'controlled', permissionMode: 'safe', runtime: 'ai-sdk', channelId: channel.id, modelId, workspaceIds: [workspace.id] })
   const executor = employee('执行者'), reviewer = employee('技术评审')
   saveProjectOwnerGoalDraft(project.id, 0, { objective: '目标' })
@@ -68,6 +69,64 @@ function ackFixture(f: ReturnType<typeof fixture>) {
   const ack = { input, preview, confirmedFingerprint: preview.ackFingerprint, acknowledgeModelCosts: true }
   return { input, preview, ack }
 }
+
+test('Given Owner命令由真实AI SDK发起 When经loopback OpenAI SSE Then收到文本并逐请求结算', async () => {
+  let transportCalls = 0, responseSequence = 0
+  const requestBodies: Array<Record<string, unknown>> = []
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Uint8Array) => chunks.push(Buffer.from(chunk)))
+    request.on('end', () => {
+      transportCalls++
+      responseSequence++
+      requestBodies.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>)
+      const created = Math.floor(Date.now() / 1000)
+      const chunk = (content: Record<string, unknown>, usage?: Record<string, unknown>) => ({
+        id: `ao06-integration-${responseSequence}`, object: 'chat.completion.chunk', created,
+        model: 'glm-5.3-flash', choices: [content], ...(usage ? { usage } : {}),
+      })
+      const events = [
+        chunk({ index: 0, delta: { role: 'assistant', content: 'loopback fake result' }, finish_reason: null }),
+        chunk({ index: 0, delta: {}, finish_reason: 'stop' }),
+        { id: `ao06-integration-${responseSequence}`, object: 'chat.completion.chunk', created, model: 'glm-5.3-flash', choices: [], usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 } },
+      ]
+      response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close', 'cache-control': 'no-cache' })
+      const sse = `${events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`
+      response.end(sse)
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('loopback Fake Provider 未启动')
+  const baseUrl = `http://127.0.0.1:${address.port}/v1`
+  const f = fixture('glm-5.3-flash', 'manual', false, baseUrl)
+  const { input, ack } = ackFixture(f)
+  const commandId = randomUUID(), executionId = randomUUID(), sessionId = randomUUID()
+  command.reserveAndQueueOwnerCommand(f.subject, { commandId, grantId: input.grantId, taskId: input.taskId, role: input.role, reworkOrdinal: 0, expectedRevalidationRevision: input.expectedRevalidationRevision, idempotencyKey: randomUUID() }, ack, { executionId })
+  startModule.claimOwnerCommandStart(executionId, commandId, f.record.revision, sessionId)
+  startModule.admitOwnerGateForClaim(executionId, sessionId)
+  startModule.recordOwnerCommandHandoffIntent(executionId, commandId, sessionId)
+  const { AISDKAgentAdapter } = await import('./adapters/ai-sdk-agent-adapter')
+  const adapter = new AISDKAgentAdapter()
+  const messages: import('@gravitas/shared').SDKMessage[] = []
+  const runtimeEvents: import('@gravitas/shared').AgentEvent[] = []
+  try {
+    for await (const message of adapter.query({
+      sessionId, prompt: '仅验证本机 fake 文本响应', provider: 'openai', apiKey: decryptApiKey(f.channel.id),
+      baseUrl: f.channel.baseUrl, model: 'glm-5.3-flash', cwd: getAgentWorkspaceCwd(f.workspace, sessionId),
+      agentRuntime: 'ai-sdk', permissionMode: 'safe', maxTurns: 1, maxRetries: 0,
+      onAgentEvent: event => runtimeEvents.push(event),
+    })) messages.push(message)
+  } finally {
+    adapter.dispose()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+  expect(transportCalls).toBe(1)
+  expect(requestBodies[0]).toMatchObject({ model: 'glm-5.3-flash', stream: true, stream_options: { include_usage: true } })
+  expect([requestBodies[0]?.max_tokens, requestBodies[0]?.max_completion_tokens].some(value => typeof value === 'number' && value > 0)).toBe(true)
+  expect(messages.some(message => message.type === 'assistant' && JSON.stringify(message).includes('loopback fake result'))).toBe(true)
+  expect(store.getProjectDb().prepare('SELECT state, settled_cost_micros FROM project_owner_execution_request_reservations WHERE command_id=?').get(commandId)).toMatchObject({ state: 'settled', settled_cost_micros: expect.any(Number) })
+})
 
 test('Given自主grant When读取Scheduler Then只显示当前冻结Executor资格，Renderer人工ack/dispatch入口拒绝', async () => {
   const f = fixture('glm-5.3-flash', 'autonomous')

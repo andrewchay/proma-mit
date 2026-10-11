@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import * as store from './project-sqlite-store'
 import { derivePilotRequestEnvelope, getPilotReviewedPriceEvidence } from './project-pilot-request-evidence'
+import type { ProviderType } from '@gravitas/shared'
 import { PILOT_DEFAULT_PRICE_EVIDENCE_ID } from './project-pilot-request-exit'
 
 const REQUEST_EVIDENCE_PATTERN = /^[a-f0-9]{64}$/
@@ -21,6 +22,26 @@ export interface OwnerRequestFetchInput {
   sessionId: string
   priceEvidenceId?: string
   baseFetch: typeof globalThis.fetch
+}
+
+/** Owner 命令必须在 AI SDK 组装请求前设置审核模型可接受的输出上限。 */
+export function resolveOwnerExecutionMaxOutputTokens(sessionId: string, modelId: string, provider: ProviderType): number | undefined {
+  const execution = store.getAgentExecutionBySessionId(sessionId)
+  if (!execution?.ownerCommandId) return undefined
+  const row = store.getProjectDb().prepare(`SELECT c.state AS command_state, c.execution_id,
+      g.state AS grant_state, g.model_id, g.runtime
+    FROM project_owner_execution_commands c
+    JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id
+    WHERE c.id=? AND c.project_id=?`).get(execution.ownerCommandId, execution.projectId) as {
+      command_state: string; execution_id: string | null; grant_state: string; model_id: string; runtime: string
+    } | undefined
+  const price = getPilotReviewedPriceEvidence(PILOT_DEFAULT_PRICE_EVIDENCE_ID)
+  if (!row || row.execution_id !== execution.id || row.command_state !== 'running' || execution.status !== 'running'
+    || row.grant_state !== 'active' || row.runtime !== 'ai-sdk' || row.model_id !== modelId
+    || !price || price.model !== modelId || price.providerKind !== provider) {
+    throw new Error('Owner 命令输出上限与运行授权/审核价格证据不匹配')
+  }
+  return Math.min(4096, price.maxModelOutputTokens)
 }
 function reserveOwnerRequest(input: { requestId: string; commandId: string; executionId: string; sessionId: string; envelope: ReturnType<typeof derivePilotRequestEnvelope> }) {
   if ([input.requestId, input.commandId, input.executionId, input.sessionId].some(id => typeof id !== 'string' || !id.trim())
@@ -112,14 +133,17 @@ function settleOwnerRequestUsage(requestId: string, usage: { promptTokens: numbe
 async function settleOwnerAfterResponse(requestId: string, response: Response): Promise<Response> {
   const markUnknown = (): void => { store.getProjectDb().prepare("UPDATE project_owner_execution_request_reservations SET state='needs_reconcile' WHERE request_id=? AND state='reserved'").run(requestId) }
   if (!response.ok || !response.body) { markUnknown(); return response }
+  let clientResponse = response
   try {
-    const body = await response.clone().text()
-    if (body.length > 4_000_000) { markUnknown(); return response }
+    const [clientBody, accountingBody] = response.body.tee()
+    clientResponse = new Response(clientBody, { status: response.status, statusText: response.statusText, headers: response.headers })
+    const body = await new Response(accountingBody).text()
+    if (body.length > 4_000_000) { markUnknown(); return clientResponse }
     const usage = parseOpenAIUsage(body)
-    if (!usage) { markUnknown(); return response }
+    if (!usage) { markUnknown(); return clientResponse }
     settleOwnerRequestUsage(requestId, usage)
   } catch { markUnknown() }
-  return response
+  return clientResponse
 }
 /** Owner受控出口：字符串body fail-closed、include_usage注入、预留→核验→发送→结算。 */
 export function createOwnerRequestFetch(input: OwnerRequestFetchInput): typeof globalThis.fetch {
