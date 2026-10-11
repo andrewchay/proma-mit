@@ -22,15 +22,16 @@ const policy = await import('./project-pilot-policy')
 const grants = await import('./project-pilot-grant-issue')
 const evidence = await import('./project-owner-execution-preparation-evidence')
 const { ownerExecutionHash } = await import('./project-owner-execution-source') as { ownerExecutionHash: (v: unknown) => string }
+const priceEvidence = await import('./project-pilot-request-evidence')
 let service: typeof import('./project-owner-execution-grant-issue')
 beforeAll(async () => { await store.initProjectDb(); service = await import('./project-owner-execution-grant-issue') })
 afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
-function fixture() {
+function fixture(modelId = 'glm-5.3-flash') {
   const project = store.createProject({ title: 'Owner发行fixture', description: '' })
   const workspace = createAgentWorkspace(`owner-grant-${randomUUID()}`)
   bindWorkspaceToProject(project.id, workspace.id)
-  const channel = createChannel({ name: 'fake', provider: 'openai', baseUrl: 'https://example.invalid', apiKey: 'fake', enabled: true, models: [{ id: 'model', name: 'model', enabled: true }] })
-  const employee = (name: string) => employees.createAgentEmployee({ name, role: '研究', description: '', executionProfile: 'controlled', permissionMode: 'safe', runtime: 'ai-sdk', channelId: channel.id, modelId: 'model', workspaceIds: [workspace.id] })
+  const channel = createChannel({ name: 'fake', provider: 'openai', baseUrl: 'https://example.invalid', apiKey: 'fake', enabled: true, models: [{ id: modelId, name: modelId, enabled: true }] })
+  const employee = (name: string) => employees.createAgentEmployee({ name, role: '研究', description: '', executionProfile: 'controlled', permissionMode: 'safe', runtime: 'ai-sdk', channelId: channel.id, modelId, workspaceIds: [workspace.id] })
   const executor = employee('执行者'), reviewer = employee('技术评审')
   saveProjectOwnerGoalDraft(project.id, 0, { objective: '形成方案' })
   const context = plans.getProjectOwnerPlanningContext(project.id)
@@ -67,6 +68,23 @@ test('Given v2 current+idle+未过期+员工启用 When preview→confirm Then �
   // 发行后旧SourceGate七处仍拒（代表性两处）
   expect(() => grants.previewPilotGrantIssue(f.project.id, policy.getPilotPolicy(f.project.id)!.revision)).toThrow('Owner')
   expect(() => materialization.materializeOwnerTasks(f.subject, { requestId: randomUUID(), expectedMaterializationRevision: 1, expectedPreparationId: f.preparation.id, expectedPreparationRevision: f.preparation.revision, expectedPreparationHash: f.preparation.integrityHash, expectedPolicyRevision: f.preparation.input.expectedPolicyRevision }, 'x'.repeat(64))).toThrow()
+})
+test('Given模型未匹配审核价格证据 When预览Owner grant Then拒绝且不写入grant', () => {
+  const f = fixture('ao06-fake-only-model'), input = issueInput(f)
+  expect(() => service.previewOwnerExecutionGrantIssue(f.subject, input)).toThrow(/价格证据|审核模型/)
+  expect(service.listOwnerExecutionGrantHistory(f.subject)).toHaveLength(0)
+  expect((store.getProjectDb().prepare('SELECT COUNT(*) AS count FROM project_owner_execution_grants WHERE project_id=?').get(f.project.id) as { count: number }).count).toBe(0)
+})
+test('Given preview后审核价格证据模型变化 When confirm Then重新校验拒绝且不写入grant', () => {
+  const f = fixture(), input = issueInput(f), preview = service.previewOwnerExecutionGrantIssue(f.subject, input)
+  const original = priceEvidence.getPilotReviewedPriceEvidence('zai-glm-5.3-flash-2026-09-28')!
+  try {
+    priceEvidence.registerPilotPriceEvidenceForTests({ ...original, model: 'changed-reviewed-model' })
+    expect(() => service.confirmOwnerExecutionGrantIssue(f.subject, { input, preview, confirmedFingerprint: preview.approvalFingerprint })).toThrow()
+    expect(service.listOwnerExecutionGrantHistory(f.subject)).toHaveLength(0)
+  } finally {
+    priceEvidence.registerPilotPriceEvidenceForTests(original)
+  }
 })
 test('Given legacy mode omitted or explicit autonomous When preview and confirm Then legacy is manual and mode is fingerprint-bound/persistent', () => {
   const f = fixture(), legacyInput = { requestId: randomUUID(), expectedRevalidationRevision: f.record.revision, expectedPolicyRevision: policy.getPilotPolicy(f.project.id)!.revision }

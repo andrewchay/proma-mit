@@ -1,7 +1,10 @@
 /** Owner执行授权账本：发行/撤权；发行是"允许按账本消费"的静态许可，无任何消费路径。 */
 import { randomUUID } from 'node:crypto'
-import type { OwnerExecutionGrant, OwnerExecutionGrantIssuePreview, OwnerExecutionGrantRevokePreview, OwnerExecutionRevalidationRecord, ProjectOwnerGoalSubject } from '@gravitas/shared'
+import { getAgentProviderProtocol, type OwnerExecutionGrant, type OwnerExecutionGrantIssuePreview, type OwnerExecutionGrantRevokePreview, type OwnerExecutionRevalidationRecord, type ProjectOwnerGoalSubject } from '@gravitas/shared'
 import * as store from './project-sqlite-store'
+import { getChannelById } from './channel-manager'
+import { PILOT_DEFAULT_PRICE_EVIDENCE_ID } from './project-pilot-request-exit'
+import { getPilotReviewedPriceEvidence } from './project-pilot-request-evidence'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
 import { getAgentEmployee } from './project-sqlite-store'
 import { assertOwnerExecutionBoundaryIdle } from './project-owner-execution-preparation-evidence'
@@ -86,6 +89,14 @@ function resolveCurrentChain(subject: ProjectOwnerGoalSubject, input: { expected
   if (budget.expiresAt <= Date.now()) fail('预算期限已过期，不能发行；不顺延')
   const executor = getAgentEmployee(record.source.executor.id), reviewer = getAgentEmployee(record.source.reviewer.id)
   if (!executor?.enabled || !reviewer?.enabled) fail('发行前置失败：冻结员工已停用')
+  const evidence = getPilotReviewedPriceEvidence(PILOT_DEFAULT_PRICE_EVIDENCE_ID)
+  const channel = getChannelById(record.source.channelId)
+  if (!evidence) fail('发行前置失败：已审核价格证据不可用')
+  if (!channel) fail('发行前置失败：冻结渠道不可用')
+  const protocol = getAgentProviderProtocol(channel.provider, 'ai-sdk')
+  const evidenceProviderKind = protocol === 'openai-chat' ? 'openai' : protocol === 'anthropic-messages' ? 'anthropic' : 'google'
+  if (evidenceProviderKind !== evidence.providerKind) fail(`发行前置失败：渠道协议与已审核价格证据不匹配（${evidenceProviderKind} / ${evidence.providerKind}）`)
+  if (record.source.modelId !== evidence.model) fail(`发行前置失败：模型 ${record.source.modelId} 与已审核价格证据模型 ${evidence.model} 不匹配`)
   const body = { ...subject, policyRevision: input.expectedPolicyRevision, revalidationId: record.id, revalidationRevision: record.revision, revalidationIntegrityHash: record.integrityHash, materializationId: record.source.materialization.id, materializationRevision: record.source.materialization.revision, materializationIntegrityHash: record.source.materialization.integrityHash, sourceHash, executorEmployeeId: record.source.executor.id, reviewerEmployeeId: record.source.reviewer.id, workspaceId: record.source.workspaceId, channelId: record.source.channelId, modelId: record.source.modelId, runtime: record.source.runtime, dispatchMode: input.dispatchMode, budget: { ...budget }, blockers: [], approvalFingerprint: '' }
   const approvalFingerprint = hashOwnerGrantApproval({ subject, revalidation: { id: record.id, revision: record.revision, integrityHash: record.integrityHash }, sourceHash, policyRevision: input.expectedPolicyRevision, executorEmployeeId: body.executorEmployeeId, reviewerEmployeeId: body.reviewerEmployeeId, workspaceId: body.workspaceId, channelId: body.channelId, modelId: body.modelId, runtime: body.runtime, budget: { ...budget }, dispatchMode: input.dispatchMode })
   return { record, sourceHash, preview: { ...body, approvalFingerprint } }
