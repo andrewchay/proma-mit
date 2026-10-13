@@ -98,3 +98,21 @@ AO-01 已产出 [离线原型 v1](prototype/index.html)，15/15 模拟状态分�
 新增[规划协议与审阅](planning-protocol-review.md)的无I/O请求/响应边界与已有计划编辑UI。生成/澄清、可信Run回执仍待接。已核验现成控制面没有项目级无工具Owner execution捷径；推荐controlled目的特化、明确Owner/carrier、同库source-link、最终单请求/无工具/无隐藏上下文约束，不使用bare LLMCaller，不新造grant。
 
 补正早期预算能力判断：当前shared/types/agent.ts的ai-sdk supportsBudgetStopThreshold=true，Pi=false，实际费用出口却仅在真实Pilot command归属下工作。普通Owner/controlled的费用确认并非金额硬上限。文档旧结论保留历史，新判断按本次源码证据；未擅改AGENTS/README。
+
+## 2026-10-11：同步后 AO-02 当前源码矩阵
+
+核验基线：`feat/ai-project-owner` HEAD `b0558c30c300793927d473d99b7f29d96150b50c`，相对 `origin/main` merge-base `e2ec78f2481497986aeba27be69960c38465fbd7`。本节只更新当前源码判断；2026-10-07/08各批状态保留为历史，不倒改。
+
+| 能力 | 当前代码/测试证据 | 结论与边界 |
+|---|---|---|
+| 项目/单任务 Goal 历史 | `project-owner-goal-service.ts`、`project-owner-goal-service.test.ts`；同库附属revision，项目与任务主体分开，旧目标不被改写 | 目标草案存储不是缺口；不复制权威任务、Goal Todo或执行账本 |
+| Plan历史及Goal关系 | `project-owner-plan-service.ts`、`project-owner-plan-service.test.ts`、`plan-version-service.md`；Plan追加revision/version，绑定Goal revision/version、项目/任务、proposal及来源指纹，双CAS、stale派生、proposed/confirmed合法历史 | 计划版本持久化、人工内容确认与来源漂移拒绝已有证据；confirmed不是执行授权 |
+| 规划输入来源 | `getProjectOwnerPlanningContext()`读取同项目Goal、项目/任务元信息和岗位建议目录；`project-owner-planning-source.ts`冻结快照、严格校验link/目的标记、发送来源和当前配置，并在漂移/停止/关联损坏时拒绝续发；对应`project-owner-planning-source.test.ts`、`project-owner-planning-admission.test.ts` | 规划来源可核对但范围有限；不包含本地文件正文、外部网页、渠道凭据或执行资料授权 |
+| Owner身份与carrier | `project-owner-runtime-binding.ts`及`owner-runtime-binding.md`：项目级`project_owner`职责名绑定到明确启用的AI SDK controlled carrier，历史CAS与配置指纹；操作者固定`local-user` | 有明确的本地Owner/carrier绑定；没有远端Owner身份认证或多用户权限系统。carrier是实现载体，不等同业务Owner，也不因此获得额外权限 |
+| 岗位池 | `project-owner-role-catalog.ts`、20份岗位模板、计划服务测试；计划输入校验模板key/版本与规则摘要 | 是能力建议目录，不是员工实例、员工授权或动态岗位—员工匹配；真实Executor/Reviewer仍须显式选取并重验 |
+| 配置/授权继承 | `project-owner-execution-preparation.ts`与`owner-execution-preparation.md`冻结明确选择的Executor/Reviewer、共同workspace/channel/model/Runtime、员工/Skill/MCP配置摘要、项目绑定知识来源及计划版本；准备状态为`pending_task_links`，不发行grant | 有显式选择、快照与漂移拒绝，不等于从项目默认配置自动继承；准备视图只返回项目作用域候选项。AO-A04仍缺“推荐/默认值来源、冲突时如何询问”的产品契约，不能凭模板顺序或全局首项推断 |
+| 项目范围候选隔离 | 新增BDD覆盖于`project-owner-execution-preparation.test.ts`：两项目独立workspace/员工/知识源及未绑定workspace，读取当前项目选项只返回当前显式关联资源，且无task/grant/command/execution/request副作用 | 当前测试命令`bun test apps/electron/src/main/lib/project-owner-execution-preparation.test.ts`：28项通过（含新增用例），101断言；只证明隔离候选列表，不证明自动推荐或默认继承 |
+| 任务/步骤链接与运行时授权 | `project-owner-task-materialization.ts`、`owner-task-materialization.md`以及后续Stage A/B ledger：从已确认版本材料化暂停权威Task并绑定准确step/依赖；grant/command/请求/预算/stop/recovery另行复核 | 证明已有受控执行底座，不可把Goal/Plan/准备确认视为grant或请求许可；费用unknown仍保留占额 |
+| 非代码执行与Review | `noncode-project-entry.md`记录既有人工受控非代码入口；Owner preparation支持controlled非代码模式但源码blocker仍指出非代码Pilot发行/资料适配器未接通 | 不代表Owner可自治执行任意非代码成果，也没有证明通用非代码Review/业务验收适配器完成 |
+
+AO-02仍为进行中：目标/Plan存储及多数来源版本断口已有代码，不应再列为未实现；待补的具体项是默认/配置来源优先级与冲突问答契约、真实角色匹配及授权主体定义、非代码Review/异常能力的全仓来源核验。AO-A04仍保留未通过项；本轮新增测试只收束项目作用域候选隔离，不冒称推荐/继承/冲突询问完成。真实Provider、实际账单、运行费用与生产授权均不是本节测试的结论。

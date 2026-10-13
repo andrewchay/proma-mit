@@ -1047,10 +1047,10 @@ function migrate(database: SqliteCompat): void {
   )`)
   database.exec('CREATE INDEX IF NOT EXISTS idx_owner_gate_execution ON project_owner_execution_gate_sessions(execution_id)')
   database.exec('CREATE INDEX IF NOT EXISTS idx_owner_knowledge_reads_session ON project_owner_execution_knowledge_reads(session_id)')
-  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_grants (
+  const ownerGrantTableSql = `CREATE TABLE IF NOT EXISTS project_owner_execution_grants (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT,
     purpose TEXT NOT NULL CHECK (purpose = 'owner_business_execution'),
-    state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'needs_reconcile')),
+    state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'needs_reconcile', 'archived')),
     revalidation_id TEXT NOT NULL, revalidation_revision INTEGER NOT NULL, revalidation_integrity_hash TEXT NOT NULL,
     materialization_id TEXT NOT NULL, materialization_revision INTEGER NOT NULL, materialization_integrity_hash TEXT NOT NULL,
     policy_revision INTEGER NOT NULL, executor_employee_id TEXT NOT NULL, reviewer_employee_id TEXT NOT NULL,
@@ -1060,10 +1060,24 @@ function migrate(database: SqliteCompat): void {
     max_rework INTEGER NOT NULL CHECK (max_rework >= 0), expires_at INTEGER NOT NULL,
     approval_fingerprint TEXT NOT NULL, source_hash TEXT NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL,
     issued_at INTEGER NOT NULL
-  )`)
+  )`
+  database.exec(ownerGrantTableSql)
   // 旧授权一律保持人工模式；历史行不能因迁移获得自主派发权限。
   if (!readColumnNames(database, 'project_owner_execution_grants').includes('dispatch_mode')) {
     database.exec("ALTER TABLE project_owner_execution_grants ADD COLUMN dispatch_mode TEXT NOT NULL DEFAULT 'manual' CHECK (dispatch_mode IN ('manual', 'autonomous'))")
+  }
+  const grantSchema = database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='project_owner_execution_grants'").get() as { sql?: string } | undefined
+  if (grantSchema?.sql && !grantSchema.sql.includes("'archived'")) {
+    database.transaction(() => {
+      database.exec('DROP INDEX IF EXISTS idx_owner_grants_single_active')
+      database.exec('DROP INDEX IF EXISTS idx_owner_grants_project')
+      database.exec('DROP INDEX IF EXISTS idx_owner_grants_revalidation')
+      database.exec('ALTER TABLE project_owner_execution_grants RENAME TO project_owner_execution_grants_before_archive')
+      database.exec(ownerGrantTableSql.replace('CREATE TABLE IF NOT EXISTS project_owner_execution_grants', 'CREATE TABLE project_owner_execution_grants'))
+      const columns = readColumnNames(database, 'project_owner_execution_grants').join(',')
+      database.exec(`INSERT INTO project_owner_execution_grants (${columns}) SELECT ${columns} FROM project_owner_execution_grants_before_archive`)
+      database.exec('DROP TABLE project_owner_execution_grants_before_archive')
+    })()
   }
   // expiresAt过期阻断新预留/新发行（Stage B），不阻断对账结算与占额保留。
   database.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_grants_single_active ON project_owner_execution_grants(project_id) WHERE state = 'active'")

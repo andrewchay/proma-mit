@@ -69,7 +69,9 @@ test('Given v2存在 When v1准备视图/材料化视图 Then v1非current，材
   expect(() => materialization.materializeOwnerTasks(f.subject, { requestId: randomUUID(), expectedMaterializationRevision: 1, expectedPreparationId: f.preparation.id, expectedPreparationRevision: f.preparation.revision, expectedPreparationHash: f.preparation.integrityHash, expectedPolicyRevision: f.preparation.input.expectedPolicyRevision }, 'x'.repeat(64))).toThrow()
 })
 test('Given 已材料化前置Task经正常完成路径完成 When 查询v2与依赖 Then 冻结来源保持current且解除下游blocker', () => {
-  const f = fixture(), saved = save(f), prerequisite = store.listTasks(f.project.id)[0]!
+  const f = fixture(), saved = save(f)
+  const prerequisiteId = saved.source.tasks.find(task => task.stepKey === 'brief')!.taskId
+  const prerequisite = store.getTask(prerequisiteId)!
   expect(store.updateTask(prerequisite.id, { status: 'completed', completionNotes: '按既有项目完成流程确认' })).not.toBeNull()
   expect(saved.source.tasks.find(task => task.taskId === prerequisite.id)?.status).toBe('paused')
   expect(service.getOwnerExecutionRevalidation(f.subject).status).toBe('current')

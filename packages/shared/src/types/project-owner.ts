@@ -490,7 +490,7 @@ export interface OwnerExecutionGrantIssuePreview extends ProjectOwnerGoalSubject
 }
 export interface OwnerExecutionGrant extends OwnerExecutionGrantIssuePreview {
   grantId: string
-  state: 'active' | 'paused' | 'needs_reconcile'
+  state: 'active' | 'paused' | 'needs_reconcile' | 'archived'
   issuedAt: number
 }
 export interface OwnerExecutionGrantRevokePreview {
@@ -584,7 +584,7 @@ export interface DispatchOwnerExecutionCommandRequest {
   ackFingerprint: string
   acknowledgeExecution: boolean
 }
-export type OwnerExecutionAutonomousScheduleState = 'no_grant' | 'manual' | 'paused' | 'needs_reconcile' | 'expired' | 'stale' | 'ready' | 'running' | 'waiting'
+export type OwnerExecutionAutonomousScheduleState = 'no_grant' | 'manual' | 'paused' | 'needs_reconcile' | 'expired' | 'archived' | 'stale' | 'ready' | 'running' | 'waiting'
 export interface OwnerExecutionAutonomousScheduleStatus {
   projectId: string
   state: OwnerExecutionAutonomousScheduleState

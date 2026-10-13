@@ -29,7 +29,7 @@
 | AO-02 | N0 | 源码/契约缺口核验：Owner 上下文、目标与计划持久化、角色池、非代码执行、授权继承、审批续跑、Review/异常 | AO-00 | 进行中 | [第一批能力核验](capability-audit.md)；已读两套 Goal/项目链/Pilot 入口；[存储设计](planning-storage-design.md) 的目标草案表/服务已实现；[计划版本服务](plan-version-service.md)已补同库附属计划历史、来源指纹与岗位能力建议；Owner身份、真实员工/代码角色、配置/授权继承及完整来源映射仍待补 |
 | AO-03 | N1 | 项目/任务目标和必要约束可保存；缺配置不丢目标；模型规划前核验费用/资料授权 | AO-01、AO-02 | 进行中 | 已接SQLite草案服务→shared/IPC/preload/Jotai→项目概览；新增IPC5/5（含真实服务进程内集成）、状态9/9、组件SSR3/3。构建与模拟API浏览器保存走查通过；单任务TaskItem已接目标入口（无员工/Git/工作区也可保存）；规划费用门禁与单请求出口已由A–D接通，Native D验证真实preload/启动/SDK内存transport；真实Provider与代表性完整目标验收待补 |
 | AO-04 | N1 | Owner 从目标主动提出结构化计划：任务、依赖、角色、成果、标准、风险和预算建议；可解释/修订 | AO-03 | 进行中（规划A–D子片已完成） | [受控启动全链](owner-planning-controlled-start.md)已接必要澄清、可信Run/生成提案、编辑/版本/历史/冲突保护；真实SDK内存transport与Native D已验收，不再记模型出口缺失。真实Provider、代表性目标样例与主动业务编排仍待补 |
-| AO-05 | N2 | 计划确认、执行授权分离并绑定版本；上下文继承可核对；新增命令契约补审 | AO-02、AO-04 | 进行中（暂停准备切片已完成） | 2026-10-09用户要求开始并批准[暂停执行准备](owner-execution-preparation.md)契约：冻结confirmed revision/version、步骤/实际人员/资料配置与拟议预算，复用paused Pilot并拒绝旧发行旁路。没有active grant；exact业务任务关联及完整执行/资料/请求来源门禁完成后另审发行，不记整个AO-05完成 |
+| AO-05 | N2 | 计划确认、执行授权分离并绑定版本；上下文继承可核对；新增命令契约补审 | AO-02、AO-04 | 进行中（暂停准备、任务材料化及Stage A/B实现切片已有证据） | [暂停执行准备](owner-execution-preparation.md)冻结confirmed版本、步骤/人员/资料配置与拟议预算；AO-06准确Task/step材料化、Stage A/B grant/command/request门禁与Scheduler已实现并有fake-only Native证据，过期unknown授权有不可复活归档路径。仅证明隔离实现；无生产active grant、Provider账单、真实费用/停止或AO-A05用户验收，不记AO-05整体完成 |
 | AO-06 | N2 | 计划合法后在授权内创建权威任务、组织白名单角色、依赖推进，无重复和旧入口绕过 | AO-05 | 已完成（自主调度实现切片；产品级验收另列） | 已完成paused材料化、Stage A授权账本、Stage B执行链与自主调度实现。Native run `97382472-6dfa-43f8-8f3f-4a89b6e117ad`以fake dialog adapter验证取消不落grant、确认后两Task依赖续派；Renderer关闭后主进程继续完成角色运行，权威Task完成后仅续派下游一次。fixture执行全为fake、tripwire全零。AO-A06完整产品用户验收仍未完成；物理原生对话框点击、完整产品导航、真实Provider/费用、AO-G0～G3另行标记，未被本切片宣称通过 |
 | AO-07 | N2 | Owner 后台跟进执行，组织技术评审/有限返工，主动发现卡点并提出下一步 | AO-06 | 待开始 | 不靠页面 mount 或人工逐条点开始 |
 | AO-08 | N2 | 必要问题主动送达；答复绑定请求/源版本，批准后自动恢复，拒绝/过期正确停等 | AO-07 | 待开始 | 不能把收件箱显示存在当作通知与续跑完成 |
@@ -53,8 +53,8 @@
 | AO-A01 | 非代码项目，仅给“梳理产品定位，产出可评审方案”；Owner 提出必要资料、任务、依赖/角色与成果标准；不要求 py 文件、Git 或手工拆完任务 | 目标到计划的固定样例/原型走查，后续真实模型 | 固定原型走查，真实模型未验收 |
 | AO-A02 | 代码单任务，仅给“修复负数量报价，保留正常行为”；Owner 定位代码并提出修改/验证范围；人确认范围而非先提供全部路径 | 仓库检索与计划来源、范围确认记录 | 固定原型目标/计划走查；真实仓库定位与执行未验收 |
 | AO-A03 | 目标缺决定性信息；Owner 集中提出必要问题；充分上下文不重复问，不把可继承配置转为必填 | 正/反向澄清测试和用户走查 | 离线澄清/正常分支测试通过；模型判断与用户走查待补 |
-| AO-A04 | 可用项目默认值；Owner 推荐有效员工/工作区/工具；冲突时询问，不能静默跨项目访问 | 主进程范围、身份及上下文拒绝测试 | 未执行 |
-| AO-A05 | 未批准计划/无付费规划或执行授权；保存目标可以，付费调用/派发不可以；不同确认不能互相冒充 | 新命令/预算契约、反向测试 | 未执行 |
+| AO-A04 | 可用项目默认值；Owner 推荐有效员工/工作区/工具；冲突时询问，不能静默跨项目访问 | 项目范围候选隔离新增BDD：两项目员工/工作区/资料不串用，无授权/派发副作用；准备视图仍无默认推荐/冲突询问契约 | 部分离线范围测试通过；默认值来源、推荐与冲突问答及用户验收未执行 |
+| AO-A05 | 未批准计划/无付费规划或执行授权；保存目标可以，付费调用/派发不可以；不同确认不能互相冒充 | `project-owner-plan-service.test.ts`覆盖目标/计划保存与内容确认不建Task/execution/grant；`project-owner-execution-preparation.test.ts`覆盖暂停准备零grant/command/request并拒绝旧发行入口；Stage A/B与fake-only Native另验执行授权消费门禁 | 服务级fake-only边界有证据；默认继承/冲突询问和完整产品走查未完成，真实Provider/费用/停止未验收 |
 | AO-A06 | 计划/授权有效；Owner 自动落任务、安排执行/评审、依赖解除后续派；用户离开页面仍推进，正常样例人工催办次数为 0 | 固定构建后台端到端记录 | fake-only Native验证授权IPC取消/确认、两Task依赖、Renderer关闭后续派与重复事件去重；完整产品主窗口/物理原生点击与用户端到端验收未完成 |
 | AO-A07 | 技术评审发现缺陷；授权内有限返工并重新评审，新交付版本不沿用旧验收；次数耗尽升级人类 | 返工/版本/预算账本证据 | 未执行 |
 | AO-A08 | 缺关键决策或超范围；主动询问、停等；有效答复后自动继续，重复/旧答复不重派 | 通知、审批版本与续跑证据 | 未执行 |
@@ -292,3 +292,17 @@ Native runId **c4fcf846-c9fe-42c7-ac4d-3a62033a5698**，Electron39.8.10/ABI140/n
 ### 2026-10-10 AO-06 自主授权IPC与依赖续派 fake-only Native复验
 
 Native runId **97382472-6dfa-43f8-8f3f-4a89b6e117ad**（Electron39.8.10/ABI140/native SQLite3.53.4 WAL）通过生产preload在Renderer触发grant preview/confirm IPC，主进程grant handler经fake `dialog.showMessageBox` adapter先取消再确认（取消后grant行为0），随后生成autonomous grant。Harness构造两个冻结依赖Task：前置Task的Executor/Reviewer各结算后，下游Task仍无命令；销毁Renderer窗口后，通过权威`updateTask`完成前置Task，主进程Scheduler仍续派下游Executor/Reviewer；额外发出两个重复wake后账本仍仅4条命令/4次fake runner与transport调用。最终前置Task completed、下游Task仍paused，角色完成不冒充业务验收；fake usage累计16微美元（fixture计算，不是真实费用）。网络/SDK/model/business Run/child-process tripwire均为0；临时配置清理，生产工作区计数不变，Harness未改产品文件。证据目录`owner-stage-b-native-validation/autonomous-dependency-harness-20261010/runs/97382472-6dfa-43f8-8f3f-4a89b6e117ad/`；227个源码SHA均与当前树匹配（result sourceSHA `b0201a150efecdb97d69b307fa423ea0c99316be7740db668f99cfbb36b89e2c`）。确认使用fake dialog adapter，不是OS原生对话框或物理点击；无真实Provider、费用、远端停止、完整产品导航、安装包及断电/跨进程保证。此结果补足依赖释放后的Native续派证据，但不代表AO-06完整产品闭环或AO-G0～G3通过。
+
+### 2026-10-11 AO-A06 固定构建验收与过期 unknown 账本归档
+
+用户说明没有Provider账单后，未将旧unknown费用清零或释放占额；按获批计划，仅对两份已过期隔离run新增可审计的Owner grant `archived`终态。Run `d6378f68-b9b7-4c9d-a7e8-ac97dc0c1de3` 与 `e810032d-db91-42c9-9982-42e76ccbc61c` 的grant均为archived，每条关联command仍为 `needs_reconcile`、reserved `166667` 微美元、`actual_cost_micros=null`；无request reservation/start receipt，执行记录仍failed。每份数据库均经一致性备份及归档原语处理，前后integrity均为`ok`，全库核对未见非目标表数据变化；回执见各run目录 `ledger-archive-result.json`，原始验收回执与fixture manifest保持未改。Fake-only harness记录不等于Provider账单，实际费用仍unknown。
+
+此归档维护片的代码版本为Electron0.12.131/shared0.2.40；全量586个测试文件失败0，typecheck、lint、docs:check、完整build通过。代码尚未commit，未push/merge/install。之前AO-A06修复提交`e2ecbbcb`及其Fake-only固定构建验收run `f90108c5-e0eb-4e7d-88fa-ad15e747ee41` 状态不变；本次归档不代表真实Provider/费用验收或AO-G0～G3通过。
+
+### 2026-10-11 AO-02～AO-05 当前证据梳理（offline-only）
+
+当前同步worktree的核验基线为HEAD `b0558c30c300793927d473d99b7f29d96150b50c`、merge-base `e2ec78f2481497986aeba27be69960c38465fbd7`。新增 [AO-02当前源码矩阵](capability-audit.md#2026-10-11-同步后-ao-02-当前源码矩阵)，更正旧日期段落中已被后续实现替代的“计划版本/模型调用缺失”等描述：目标/计划版本、来源指纹、受控规划协议/Run、编辑与Native D证据已存在；仍缺身份/真实角色、配置默认继承与冲突询问、非代码Owner Review/异常的完整能力映射。
+
+`project-owner-execution-preparation.test.ts`新增BDD：两个项目的workspace、员工与知识源隔离，当前项目读取只返回显式项目绑定项，且无任务、grant、command、execution或request写入。定向执行 `bun test apps/electron/src/main/lib/project-owner-execution-preparation.test.ts` 结果28项通过、101断言通过（含新增用例），测试配置位于临时`PROMA_TEST_CONFIG_DIR`并由afterAll清理。该证据只覆盖候选范围隔离；AO-A04默认推荐/继承和冲突询问仍未实现/验收，因此AO-02、AO-03/04未整体关闭。
+
+AO-05仍是进行中：暂停准备、AO-06准确Task/step关联、Stage A/B/Scheduler及两个过期unknown grant归档均有隔离实现/测试证据；本轮未触发生产grant、派发、Provider或真实目标数据库写入。两个归档command的费用unknown、166667微美元reservation及actual null不变；fake usage不是Provider账单。真实费用、Provider回执、预算硬封顶、远端停止、用户完整产品验收仍阻塞，AO-A05/AO-G0～G3不得标记通过。最终全量`bun run test`为637个测试文件失败0，`bun run typecheck`全部包通过，`bun run lint`检查2143个文件无错误，`bun run docs:check`、`git diff --check`与完整`bun run build`通过（含macOS Computer Use与Dynamic Island原生helper）。Vite仅提示既有大chunk advisory；未调用真实Provider或修改真实账本。

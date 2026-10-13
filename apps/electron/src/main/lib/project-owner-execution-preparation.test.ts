@@ -135,6 +135,43 @@ test('Given confirmed非代码计划 When 预览并保存 Then 冻结准确计�
   ).toEqual(before)
   expect(() => grants.previewPilotGrantIssue(f.project.id, saved.policyRevision)).toThrow('Owner')
 })
+test('Given 多个项目各自绑定员工、工作区与资料 When 读取准备选项 Then 只显示当前项目的显式关联项且不创建授权', () => {
+  const f = fixture()
+  const otherProject = store.createProject({ title: '另一项目', description: '' })
+  const otherWorkspace = createAgentWorkspace(`Owner-other-${randomUUID()}`)
+  bindWorkspaceToProject(otherProject.id, otherWorkspace.id)
+  const otherEmployee = employees.createAgentEmployee({
+    name: '另一项目执行者', role: '研究', description: '', executionProfile: 'controlled',
+    permissionMode: 'safe', runtime: 'ai-sdk', channelId: f.channel.id, modelId: 'model',
+    workspaceIds: [otherWorkspace.id],
+  })
+  const unboundWorkspace = createAgentWorkspace(`Owner-unbound-${randomUUID()}`)
+  const unboundEmployee = employees.createAgentEmployee({
+    name: '未绑定执行者', role: '研究', description: '', executionProfile: 'controlled',
+    permissionMode: 'safe', runtime: 'ai-sdk', channelId: f.channel.id, modelId: 'model',
+    workspaceIds: [unboundWorkspace.id],
+  })
+  const projectSource = catalog.createSource({ name: '当前项目资料', type: 'file', locator: join(directory, 'current.txt') })
+  const projectBase = catalog.createKnowledgeBase({ name: '当前项目知识库', sourceIds: [projectSource.id] })
+  catalog.bindProject({ projectId: f.project.id, knowledgeBaseId: projectBase.id })
+  const otherSource = catalog.createSource({ name: '另一项目资料', type: 'file', locator: join(directory, 'other-project.txt') })
+  const otherBase = catalog.createKnowledgeBase({ name: '另一项目知识库', sourceIds: [otherSource.id] })
+  catalog.bindProject({ projectId: otherProject.id, knowledgeBaseId: otherBase.id })
+  const noSideEffectTables = [
+    'tasks', 'agent_executions', 'pilot_runtime_grants', 'pilot_commands', 'pilot_request_reservations',
+    'project_owner_execution_grants', 'project_owner_execution_commands', 'project_owner_execution_request_reservations',
+  ]
+  const before = noSideEffectTables.map(count)
+
+  const choices = service.getOwnerExecutionPreparation({ projectId: f.project.id }).choices
+
+  expect(choices.workspaces.map(({ id }) => id)).toEqual([f.workspace.id])
+  expect(choices.employees.map(({ id }) => id).sort()).toEqual([f.executor.id, f.reviewer.id].sort())
+  expect(choices.employees.map(({ id }) => id)).not.toContain(otherEmployee.id)
+  expect(choices.employees.map(({ id }) => id)).not.toContain(unboundEmployee.id)
+  expect(choices.knowledgeSources.map(({ id }) => id)).toEqual([projectSource.id])
+  expect(noSideEffectTables.map(count)).toEqual(before)
+})
 test('Given 未确认计划 When 预览 Then 不把内容/规划费用当执行许可', () => {
   const f = fixture(false)
   expect(() =>

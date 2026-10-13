@@ -38,3 +38,11 @@ Stage A授权发行契约（2026-10-09 18:35 GMT+8，Electron0.12.124/shared0.2.
 - fake-only BDD覆盖manual/autonomous隔离、unknown不重试、依赖在权威Task完成前阻塞；实际Electron/ABI140/native SQLite WAL/生产preload/React命令面板的Native run **c4fcf846-c9fe-42c7-ac4d-3a62033a5698**覆盖一次授权范围内Executor与Reviewer顺序运行、fake transport usage结算与waiting UI。证据：`owner-stage-b-native-validation/autonomous-harness-20261011/runs/c4fcf846-c9fe-42c7-ac4d-3a62033a5698/`。该Harness使用fake dialog adapter而非实际OS原生点击，且单Task无依赖；依赖Native续派随后由下条run补验。
 - Native run **19617a5e-b709-4e0c-83f1-9e75e2a8f298**通过生产preload调用grant preview/confirm IPC，并以fake dialog adapter响应主进程确认；前置Task Executor/Reviewer结算后下游仍为0命令，权威`updateTask`完成前置Task后只续派下游Executor/Reviewer各一次，重复wake不增派。共4条settled命令、4次fake Runner/transport请求、fixture usage合计16微美元；tripwire全零、227个源文件SHA均匹配当前树、TEMP清理且生产工作区计数未变。证据：`owner-stage-b-native-validation/autonomous-dependency-harness-20261010/runs/19617a5e-b709-4e0c-83f1-9e75e2a8f298/`。fake dialog adapter不是OS原生对话框或物理点击；真实依赖语义测试通过，但非真实Provider/费用，也不证明完整主窗口导航与用户闭环。
 - 生产Provider、真实费用、实际账单硬上限、Provider请求ID、远端停止、物理原生对话框点击、断电/跨进程/安装包仍未验证。AO-G0～G3与AO-A06完整闭环不因本增量通过。
+
+## 2026-10-11 过期 unknown grant 归档增量
+
+- Owner grant 增加不可复活的 `archived` 状态；旧SQLite表通过事务性重建扩展 `state` CHECK，保留既有grant字段与三个grant索引。Scheduler 将 archived 识别为终态，不恢复、不派发；未结算 command 的 `needs_reconcile` blocker 仍然阻止新授权，归档不释放其占额。
+- 过期归档服务只接受已过期 `needs_reconcile` grant，拒绝排队/运行命令、未结算请求预留与未解决停止升级；预览指纹绑定当前账本、runId与本地 harness receipt SHA-256。确认在同一事务内 CAS 改grant state并追加 `grant_decisions(action='reconcile')`，审计标注 `local_fake_only_harness_receipt_not_provider_bill`；不同证据重放拒绝。
+- 本次仅作用于两份隔离run：`d6378f68-b9b7-4c9d-a7e8-ac97dc0c1de3` 与 `e810032d-db91-42c9-9982-42e76ccbc61c`。每份command仍为 `needs_reconcile`，reserved=`166667` 微美元，`actual_cost_micros=null`；没有request reservation或start receipt，原execution保持failed。每份数据库均有一致性备份、归档前后SHA、receipt/manifest SHA与integrity核验；两次全库比较未发现非目标表行变化，`PRAGMA integrity_check` 均为 `ok`。详细回执分别在隔离run目录的 `ledger-archive-result.json`，原始 `acceptance-result.json` 与fixture manifest未修改。
+- Fake-only回执记录Fake调用0、外网拦截0、真实Provider调用0、actual charges 0；这不是Provider账单，unknown费用仍未知，不能据此清零。
+- 归档回归包含旧schema迁移/索引保留、unknown占额保留、运行/过期/停止升级拒绝及证据绑定幂等；完整586个隔离测试文件、typecheck、lint、docs:check与build通过。此维护增量不改变AO-G0～G3状态，也不证明真实Provider费用、远端停止或Owner闭环。

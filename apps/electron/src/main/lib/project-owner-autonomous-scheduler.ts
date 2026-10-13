@@ -16,6 +16,7 @@ export type OwnerAutonomousScheduleState =
   | 'paused'
   | 'needs_reconcile'
   | 'expired'
+  | 'archived'
   | 'stale'
   | 'ready'
   | 'running'
@@ -111,6 +112,7 @@ function evaluate(projectId: string, now = Date.now()): Evaluation {
   const grant = store.getProjectDb().prepare("SELECT * FROM project_owner_execution_grants WHERE project_id=? ORDER BY issued_at DESC LIMIT 1").get(projectId) as GrantRow | undefined
   if (!grant) return { status: status(projectId, 'no_grant', '当前无Owner执行授权') }
   const usage = usageDetails(grant.id), details = { grantId: grant.id, ...usage }
+  if (grant.state === 'archived') return { status: status(projectId, 'archived', '授权已过期并归档；unknown占额保留，不派发或释放', details) }
   if (grant.dispatch_mode !== 'autonomous') return { status: status(projectId, 'manual', '此授权为人工逐条确认模式；自主调度未启用', details) }
   if (grant.state === 'needs_reconcile') return { status: status(projectId, 'needs_reconcile', '授权处于needs_reconcile；不创建命令或重试', details) }
   if (grant.state !== 'active') return { status: status(projectId, 'paused', '自主授权已暂停；不派发新命令', details) }

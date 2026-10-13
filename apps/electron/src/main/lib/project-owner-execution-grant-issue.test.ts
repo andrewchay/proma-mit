@@ -174,3 +174,95 @@ test('Given 病态删除其余五族证据仅留grant行 When 旧issuer Then 第
   expect(() => grants.previewPilotGrantIssue(f.project.id, policy.getPilotPolicy(f.project.id)!.revision)).toThrow('Owner')
   void grant
 })
+
+test('Given 过期needs_reconcile grant When 双阶段归档 Then 只归档grant并保留未知命令占额', async () => {
+  const archive = await import('./project-owner-execution-expiry-archive')
+  const f = fixture(), db = store.getProjectDb(), now = Date.now()
+  const autonomousInput = issueInput(f, 'autonomous'), grantPreview = service.previewOwnerExecutionGrantIssue(f.subject, autonomousInput)
+  const grant = service.confirmOwnerExecutionGrantIssue(f.subject, { input: autonomousInput, preview: grantPreview, confirmedFingerprint: grantPreview.approvalFingerprint })
+  const task = db.prepare('SELECT id, owner_step_link_id FROM tasks WHERE project_id=? ORDER BY created_at LIMIT 1').get(f.project.id) as { id: string; owner_step_link_id: string }
+  const commandId = randomUUID(), runId = randomUUID(), receiptHash = 'a'.repeat(64), nowCreated = now - 10
+  db.prepare("UPDATE project_owner_execution_grants SET state='needs_reconcile', expires_at=? WHERE id=?").run(now - 1, grant.grantId)
+  db.prepare(`INSERT INTO project_owner_execution_commands
+    (id,project_id,grant_id,idempotency_key,source_task_id,source_step_link_id,source_version,source_hash,employee_id,role,rework_ordinal,
+     reserved_cost_micros,actual_cost_micros,usage_evidence,usage_record_key,state,execution_id,ack_fingerprint,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,0,166667,NULL,NULL,NULL,'needs_reconcile',NULL,?,?,?)`).run(
+      commandId, f.project.id, grant.grantId, randomUUID(), task.id, task.owner_step_link_id, grant.revalidationRevision,
+      'source-hash', grant.executorEmployeeId, 'executor', 'f'.repeat(64), nowCreated, nowCreated,
+    )
+  const input = { projectId: f.project.id, grantId: grant.grantId, runId, receiptSha256: receiptHash }
+  const preview = archive.previewExpiredOwnerExecutionGrantArchive(input)
+  expect(preview).toMatchObject({ grantId: grant.grantId, expiresAt: now - 1, reservedCostMicros: 166667, actualCostMicros: null, budgetReleasedMicros: 0 })
+  expect(() => archive.confirmExpiredOwnerExecutionGrantArchive({ ...input, expectedFingerprint: '0'.repeat(64) })).toThrow()
+  const result = archive.confirmExpiredOwnerExecutionGrantArchive({ ...input, expectedFingerprint: preview.fingerprint })
+  expect(result).toMatchObject({ state: 'archived', grantId: grant.grantId, fingerprint: preview.fingerprint })
+  expect(db.prepare('SELECT state FROM project_owner_execution_grants WHERE id=?').get(grant.grantId)).toEqual({ state: 'archived' })
+  expect(db.prepare('SELECT state, reserved_cost_micros, actual_cost_micros, usage_evidence FROM project_owner_execution_commands WHERE id=?').get(commandId)).toEqual({ state: 'needs_reconcile', reserved_cost_micros: 166667, actual_cost_micros: null, usage_evidence: null })
+  const decisions = db.prepare("SELECT action, fingerprint, actor, impact FROM project_owner_execution_grant_decisions WHERE grant_id=? AND action='reconcile'").all(grant.grantId) as Array<{ action: string; fingerprint: string; actor: string; impact: string }>
+  expect(decisions).toHaveLength(1)
+  expect(decisions[0]).toMatchObject({ action: 'reconcile', fingerprint: preview.fingerprint, actor: 'local-user' })
+  expect(JSON.parse(decisions[0]!.impact)).toMatchObject({ reason: 'expired_grant_archive', receiptSha256: receiptHash, reservedCostMicros: 166667, actualCostMicros: null, budgetReleasedMicros: 0 })
+  expect(() => evidence.assertOwnerExecutionBoundaryIdle(f.project.id)).toThrow('未决占额')
+  const scheduler = await import('./project-owner-autonomous-scheduler')
+  expect(scheduler.getOwnerAutonomousScheduleStatus(f.project.id).state).toBe('archived')
+  expect(db.prepare('SELECT COUNT(*) AS count FROM project_owner_execution_commands WHERE grant_id=?').get(grant.grantId)).toEqual({ count: 1 })
+  expect(archive.confirmExpiredOwnerExecutionGrantArchive({ ...input, expectedFingerprint: preview.fingerprint })).toMatchObject({ state: 'archived', alreadyArchived: true, fingerprint: preview.fingerprint })
+  expect(() => archive.confirmExpiredOwnerExecutionGrantArchive({ ...input, runId: randomUUID(), receiptSha256: 'a'.repeat(64), expectedFingerprint: preview.fingerprint })).toThrow(/重放证据/)
+  expect(db.prepare("SELECT COUNT(*) AS count FROM project_owner_execution_grant_decisions WHERE grant_id=? AND action='reconcile'").get(grant.grantId)).toEqual({ count: 1 })
+})
+
+test('Given 有效期内/运行命令/未解决停止升级 When 预览过期归档 Then 拒绝且不写审计', async () => {
+  const archive = await import('./project-owner-execution-expiry-archive')
+  const f = fixture(), grant = issue(f), db = store.getProjectDb(), commandId = randomUUID(), now = Date.now()
+  db.prepare("UPDATE project_owner_execution_grants SET state='needs_reconcile', expires_at=? WHERE id=?").run(now + 60000, grant.grantId)
+  const task = db.prepare('SELECT id, owner_step_link_id FROM tasks WHERE project_id=? ORDER BY created_at LIMIT 1').get(f.project.id) as { id: string; owner_step_link_id: string }
+  const createdAt = now
+  db.prepare(`INSERT INTO project_owner_execution_commands
+    (id,project_id,grant_id,idempotency_key,source_task_id,source_step_link_id,source_version,source_hash,employee_id,role,rework_ordinal,
+     reserved_cost_micros,state,execution_id,ack_fingerprint,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,0,166667,'running',NULL,?,?,?)`).run(
+      commandId, f.project.id, grant.grantId, randomUUID(), task.id, task.owner_step_link_id, grant.revalidationRevision,
+      'source-hash', grant.executorEmployeeId, 'executor', 'f'.repeat(64), createdAt, createdAt,
+    )
+  const input = { projectId: f.project.id, grantId: grant.grantId, runId: randomUUID(), receiptSha256: 'b'.repeat(64) }
+  expect(() => archive.previewExpiredOwnerExecutionGrantArchive(input)).toThrow(/过期/)
+  db.prepare('UPDATE project_owner_execution_grants SET expires_at=? WHERE id=?').run(Date.now() - 1, grant.grantId)
+  expect(() => archive.previewExpiredOwnerExecutionGrantArchive(input)).toThrow(/运行|排队/)
+  const stoppedExecutionId = randomUUID()
+  db.prepare("UPDATE project_owner_execution_commands SET state='needs_reconcile', execution_id=? WHERE id=?").run(stoppedExecutionId, commandId)
+  db.prepare(`INSERT INTO project_owner_execution_stop_escalations
+    (escalation_id,execution_id,command_id,project_id,session_id,requested_at,reason,resolved_at)
+    VALUES(?,?,?,?,?,?,?,NULL)`).run(randomUUID(), stoppedExecutionId, commandId, f.project.id, randomUUID(), now, 'user_requested_stop')
+  expect(() => archive.previewExpiredOwnerExecutionGrantArchive(input)).toThrow(/停止升级/)
+  expect(db.prepare("SELECT state FROM project_owner_execution_grants WHERE id=?").get(grant.grantId)).toEqual({ state: 'needs_reconcile' })
+  expect(db.prepare("SELECT COUNT(*) AS count FROM project_owner_execution_grant_decisions WHERE grant_id=? AND action='reconcile'").get(grant.grantId)).toEqual({ count: 0 })
+})
+
+test('Given旧grant表没有archived状态 When重开数据库 Then迁移保留行并接受终态归档', async () => {
+  const f = fixture(), grant = issue(f), db = store.getProjectDb()
+  db.prepare("DELETE FROM project_owner_execution_grant_decisions WHERE action='reconcile'").run()
+  db.prepare("DELETE FROM project_owner_execution_grants WHERE state='archived'").run()
+  const schema = (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='project_owner_execution_grants'").get() as { sql: string }).sql
+  const legacySchema = schema.replace("CHECK (state IN ('active', 'paused', 'needs_reconcile', 'archived'))", "CHECK (state IN ('active', 'paused', 'needs_reconcile'))")
+  expect(legacySchema).not.toBe(schema)
+  db.transaction(() => {
+    db.exec('DROP INDEX IF EXISTS idx_owner_grants_single_active')
+    db.exec('DROP INDEX IF EXISTS idx_owner_grants_project')
+    db.exec('DROP INDEX IF EXISTS idx_owner_grants_revalidation')
+    db.exec('ALTER TABLE project_owner_execution_grants RENAME TO project_owner_execution_grants_legacy')
+    db.exec(legacySchema)
+    const columns = (db.prepare('PRAGMA table_info(project_owner_execution_grants)').all() as Array<{ name: string }>).map(row => row.name)
+    const names = columns.join(',')
+    db.exec(`INSERT INTO project_owner_execution_grants (${names}) SELECT ${names} FROM project_owner_execution_grants_legacy`)
+    db.exec('DROP TABLE project_owner_execution_grants_legacy')
+  })()
+  store.closeProjectDb(); await store.initProjectDb()
+  const migrated = store.getProjectDb()
+  expect(migrated.prepare('SELECT state, approval_fingerprint FROM project_owner_execution_grants WHERE id=?').get(grant.grantId)).toMatchObject({ state: 'active', approval_fingerprint: grant.approvalFingerprint })
+  expect(migrated.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='project_owner_execution_grants'").get()).toMatchObject({ sql: expect.stringContaining('archived') })
+  const indexes = (migrated.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_owner_grants_%'").all() as Array<{ name: string }>).map(row => row.name)
+  expect(indexes).toContain('idx_owner_grants_single_active')
+  expect(indexes).toContain('idx_owner_grants_project')
+  expect(indexes).toContain('idx_owner_grants_revalidation')
+  expect(() => migrated.prepare("UPDATE project_owner_execution_grants SET state='archived' WHERE id=?").run(grant.grantId)).not.toThrow()
+})
