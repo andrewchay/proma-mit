@@ -64,3 +64,11 @@ apps/electron/resources/dynamic-island/macos/island.node
 
 # rebase/session scratch tooling
 .context/tmp/
+
+# Electron dev 打包产物（bun run dev 输出，约 2.9G）
+apps/electron/out-dev/
+
+# Owner 修复期临时整仓副本/克隆与探针产物（大文件，不入库）
+.context/owner-fix-copy/
+.context/plan/pr26-fix-clone/
+.context/probe/
