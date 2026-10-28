@@ -1,5 +1,27 @@
 # Gravitas 浏览器重构 · 工作日志
 
+## 2026-10-26 生产环境「文件点击不能右侧预览」诊断
+
+**症状**：Gravitas.app stable 0.13.8（10-20 安装）中，点击聊天里生成的文件（Edit/MultiEdit 类），只在聊天下方内联展开 diff，右侧预览面板不打开。
+
+**因果链（两层）**：
+1. **交互重设计（主因）**：`324d1229`（10-11，0.13.3，PR #25）新增 `TurnFileChangesSummary`——Turn 底部文件改动 chip，Edit/MultiEdit 点击改为 `toggle(expandedPath)` 内联展开 pierre diff，**不再调 revealRightWorkspacePreview**；只有 Write/NotebookEdit 整文件写入 chip 仍走 FilePathChip 打开右侧。叠加 `28e7a76e`（10-20，0.13.8）「默认折叠工具调用 trace」：trace 内工具行点击同样只是内联展开，右侧预览只剩行尾 hover 才显示的小字「预览」按钮（`PreviewOpenButton`，stopPropagation）。
+2. **自动预览盲区（放大器）**：用户 localStorage `proma-auto-preview-enabled=true`，但 `useGlobalAgentListeners.setAutoPreviewFile` 只设 `previewPanelOpenMapAtom`，**从不设 `agentSidePanelOpenAtom`**；用户 `proma-agent-sidepanel-open=false`（面板收起态持久化），故生成文件时右侧毫无动静（仅 unseen 红点）。且 git 仓库内会话 previewOnly=false，即使面板开着也只切到 'changes'（文件改动）tab 而非 preview。
+
+**已排除**：stable 与仓库 HEAD 的预览链路代码一致（asar 解包比对 `index-CwUK5ERE.js` 确认含 TurnFileChangesSummary/PreviewOpenButton/split atom）；授权链路无问题（工作区 rootPath 覆盖生成文件）；dev-feature-manifest 门禁只管业务模块不涉预览。
+
+**现存的右侧预览入口**：trace 行 hover「预览」小按钮；Write 整文件 chip；正文 FilePathChip；预览面板快捷键；文件浏览器双击（独立窗口）。
+
+**修复建议**（未实施）：① `TurnFileChangesSummary` chip 增加打开右侧预览的入口（如 ⌘-click 或行内「预览」按钮）；② `setAutoPreviewFile(openPanel=true)` 时补 `agentSidePanelOpenAtom=true`，让自动预览能展开收起的面板。
+
+**用户复核确认（10-26 12:58）**：非 bug，属交互问题——chip 行为实际按**工具类型**区分（有编辑片段→内联 diff；整文件 Write→右侧预览），而非「对话末 vs 对话中」的位置；视觉上仅靠 FileDiff 图标 + 「N 处」徽标区分，affordance 太弱，且 Edit 文件在 turn 底部彻底丢失完整预览入口。
+
+**已实施修复（10-26 13:05，未提交，等用户自查后自行 commit）**：方向 A + auto-preview 缺口，3 文件——
+1. `TurnFileChangesSummary.tsx`：Edit/MultiEdit chip 主点击改为打开右侧预览（复用 PreviewOpenButton 语义：previewOnly+readOnly+reveal），内联 diff 降级为行尾箭头按钮或 ⌘-点击；chip 由单 button 改为双 button 容器（主区 + 箭头区），加 title/aria 提示。
+2. `SDKMessageRenderer.tsx`：向汇总组件传 `sessionId`（历史会话预览定位正确）。
+3. `useGlobalAgentListeners.ts` `setAutoPreviewFile`：openPanel 且 previewFile 存在时调 `revealRightWorkspacePreviewAtom`（展开面板 + 宽度 ≥720 + 激活 preview tab），git 仓库场景由既有 tool_result 分支切到 changes（面板展开后该分支才真正生效）。
+验证：tsc --noEmit 干净、agent 相关 18 测试全过、biome 3 文件无告警。已提交 `304ce0e6`（分支 feat/design-content-pack，仅 3 文件，未推送）。
+
 ## 2026-10-07 marketing/video 分支线收尾（PR #3 + #18 合并）
 - PR #3（marketing 全链路，搁置一个月）复活：merge main 进分支解决 10 文件 15 处冲突。要点：`marketing-plugin.ts` 取 main 安全版（签名权益快照）+ 补回 `assertAnyMarketingCapability`（IPC 门控 50+ 处在用）；LeftSidebar 融合**订阅门控 × 开发门禁**两套可见性（atom 输出再过 isViewVisible）；Influencer/PaidMedia 模块视图保留 main 的 ModuleBackButton 结构 + marketing 的 SubscriptionGate/KOLDataManager/CampaignList；CapabilityCenterPanel 两代订阅机制并存（activeViewAtom 跳转 + subscriptionStateAtom 权益展示）；preload/ipc/registry 为 import 并集；2 个 package.json 版本取 main（0.12.104）。
 - 测试适配 1 处：assert 门控用例补 `grantEntitlement`（readSubscribedCapabilities 语义演进为要求签名快照，旧"仅偏好即放行"不再成立）。

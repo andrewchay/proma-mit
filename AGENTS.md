@@ -12,6 +12,50 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 - 在 UI 设计上采用更现代的方案，UI 组件推荐采用 ShadcnUI，在合适的情况下，用卡片和阴影取代边框，用符合主题的饱满色彩，设置界面要设置背景，为未来做不同主题留下空间。
 - 采用 BDD 行为驱动开发的方案。
 
+## 项目概况
+
+- 项目根目录：`/Users/chaihao/.proma/agent-workspaces/proma-mit/project`
+- 应用身份：**Gravitas**（Bundle ID `com.gravitas.app`，配置目录 `~/.gravitas/`；2026-08 由 `proma-mit`/`com.proma.mit`/`~/.proma-mit/` 全面更名而来）
+- 包名 scope：`@gravitas/*`（由 `@proma/*` 更名）
+- 本地官方上游参考：`~/LLM/Proma`（可借鉴其灵动岛/额度/规划等成熟实现）
+- 本机不应同时安装多个 Gravitas 版本（避免数据/实例冲突）
+- **开源协议：BSL 1.1**（Business Source License 1.1，见根目录 `LICENSE`）。不再使用 Apache-2.0 OR MIT 双许可。品牌名为 **Gravitas**（前称 Proma）。Change Date = 2030-06-22，Change License = Apache-2.0（转换参考见 `LICENSE-APACHE`）。**Licensor = Andrew Chai**（© 2026 Andrew Chai）；Additional Use Grant 生产规模阈值 = **10 最终用户**。**衍生声明**：本项目 fork 自上游 Proma 的 Apache-2.0 OR MIT 双许可阶段（2026-01，v0.10.x），原始上游 MIT 版权与许可完整保留于根目录 `LICENSE-PROMA-MIT`（© Erlich Liu / 2024-2026）。勿把衍生关系写成“纯 MIT”；上游 2026-05-25 后转 AGPL，AGPL 时期同步资产需单独核验来源。各 package.json license 字段统一为 `BUSL-1.1`。
+
+## 硬规则
+
+### 测试隔离（必须遵守）
+- 任何会创建 Agent 工作区/会话/写配置的测试**必须**隔离，二选一：
+  1. `process.env.PROMA_TEST_CONFIG_DIR = 临时目录`（推荐，config-paths 已支持）
+  2. `mock.module('os', () => ({ homedir: () => 临时目录 }))`
+- 禁止测试写入 `~/.gravitas/`（真实配置目录）
+- 测试后务必 `rmSync(临时目录)` 并 `delete process.env.PROMA_TEST_CONFIG_DIR`
+- 全量测试后检查：`~/.gravitas/agent-workspaces/` 不应出现新目录
+
+### 原生模块
+- `island.node` / `computer_use.node` 是编译产物，**不提交 git**（源码 .mm 才跟踪）
+- 原生模块构建：`bun run build:dynamic-island` / `build:computer-use-helper`
+- 修改 .mm 后必须重编译，且确认 `dist/resources/...` 与打包产物同步（此前因 dist 旧产物导致「测试没反应」）
+
+### 打包
+- 打包前必须完整 `bun run build`（含 renderer），避免旧 UI 产物
+- 灵动岛资源在 `Resources/dynamic-island/`（electron-builder extraResources）
+
+### Agent 网页工具路由（硬约束）
+- 绝大多数网页信息需求（天气、新闻、资料、价格等）默认走 `WebSearch` / `WebFetch`，**不要为查询信息开启 Web Bridge**
+- `WebBridge*` 仅用于用户明确要求爬取特定网站或代为操作浏览器（点击/填表/下单/登录等有状态操作），且必须先征求用户同意（导航/点击/输入触发权限确认）
+- Agent runtime 的网页工具注册在 `createCoreTools()`（tool-registry.ts）：`WebSearch`/`WebFetch` 与 `WebBridge*`/`ComputerUse*` 并存；Pi runtime 经 `pi-tool-bridge.ts` 显式注册 WebSearch/WebFetch
+- `WebSearch` 支持双后端（web-search-tool.ts）：Tavily（默认，key=`apiKey`）与 MetaSo（`metasoApiKey`，Bearer 认证，POST https://metaso.cn/api/v1/search）；`provider: 'metaso'` 可显式切换，只配 metasoApiKey 时自动用 MetaSo；凭据复用 `~/.proma/chat-tools.json` 的 `web-search`
+- Pi 的 `systemPromptOverride`（pi-agent-adapter.ts）与 AI SDK 的 `AUTOMATION_TOOL_GUIDE`（agent-runtime/prompt-builder.ts）必须保持同一路由语义；只改提示词不够，工具必须在列表中
+- Agent 记忆工具：`RecallMemory`（只读，SAFE_TOOLS 免审批）与 `AddMemory`（写，走审批）已注册进 `createCoreTools()`，Pi 经 `pi-tool-bridge.ts`（`memory: true`）；凭据复用 `~/.proma/memory.json`；所有 runtime 的 system prompt 均含记忆指引（AUTOMATION_TOOL_GUIDE / Pi systemPromptOverride 同步维护）
+- 网络请求统一走代理：WebSearch/WebFetch/memos-client 用 `getFetchFn(getEffectiveProxyUrl())`；Pi 模型经 `pi-model-registry.ts` 的 `ModelRuntime.create({ env: { HTTPS_PROXY, HTTP_PROXY } })` 跟随代理设置
+
+### 记忆维护方案
+- 长期协作记忆目录：`/Users/chaihao/.proma/agent-workspaces/proma-mit/memory`；必需索引：`memory/MEMORY.md`
+- 全局用户画像（跨项目共享）：`/Users/chaihao/.proma/memory/user_profile.md`
+- 项目级偏好覆盖：`memory/project-preferences.md`（仅当前项目覆盖全局偏好）
+- 只有稳定、会复用的偏好、纠错与决策理由才写入；每条标注来源、scope、verifiedAt，阶段性状态另标 validUntil 并在到期后复查；被替代条目保留替代关系与可恢复历史，不直接删除
+- 记忆是可修订的用户资料，不覆盖本轮明确指令与安全规则
+
 ## 项目概述
 
 Gravitas 是基于 Proma 演进的通用 AI Agent 工作台，采用 Electron 桌面应用架构。
@@ -548,3 +592,25 @@ React UI 更新
 - 打包必须包含 default-tools、default-skills 与工作流模板；`scripts/package-smoke.ts` 验证实际 Electron 的发现、执行、数据库重开、新工作区核心 Skills 和分组停用。真实 Kimi 压缩烟测只能在显式设置 `GRAVITAS_PACKAGE_SMOKE_KIMI_CHANNEL_ID` 与 `GRAVITAS_PACKAGE_SMOKE_CHANNELS_PATH` 时运行，并必须验证持久化历史、`compact_boundary`、最近 20 条保留、`pi/automatic` 审计及当前回合继续完成。原生 helper 构建失败必须向上传播。
 - 服务端 Executor 只允许 Linux bubblewrap，采用 apps/executor/seccomp.json；无 namespace 能力时拒绝执行。CI 会在托管 runner 无法创建内层 namespace 时仅运行契约测试并明确警告，完整隔离验收必须在支持该能力的 Linux runner 执行。配置与恶意代码测试见 apps/executor/SECURITY.md。
 - 存储职责、备份与恢复见 docs/storage-contract.md。新共享 Node 工具需从 packages/shared/src/utils/node.ts 导出；通用工具仍需对应 utils/index.ts 导出。
+
+## 知识索引
+
+- `.context/plan/habi-borrowing-roadmap.md` — habi 借鉴实施规划（P0/P1/P2 路线）
+- `.context/notes/habi-proma-borrowing.md` — habi 设计分析 + 灵动岛参考实现逆向
+- `.context/notes/proma-agent-island.md` — 官方 Proma 灵动岛调研
+- `docs/habi-产品设计全景.md` — habi 官方全景资料
+- `.context/notes/penguin-hermes-borrowing.md` — penguin/hermes 调研 + 可借鉴点
+- `.context/notes/newmax-cola-borrowing.md` — 竞品 NewMax（企业版分层/用量/AI 洞察）与 Cola（Awareness/Imprints/Auto model/Credits）调研 + 借鉴点
+- `.context/notes/self-evolution-eval-system.md` — 评测/自演化/agent 即目录 实现路线（权威参考）
+- `.context/plan/self-evolution-design.md` — 评测+自演化闭环 设计（M0–M8 已落地）
+- `.context/plan/agent-as-directory-design.md` — Agent 即目录 设计（D1–D4 已落地）
+- `docs/plans/2026-09-26-project-pilot/ledger.md` — Project Pilot 受控派发进度权威来源
+- `docs/plans/2026-10-07-ai-project-owner/ledger.md` — AI Project Owner 设计与进度账本
+
+<!-- proma:memory:start -->
+## 记忆维护
+
+- 项目记忆索引：[MEMORY.md](</Users/chaihao/.proma/agent-workspaces/proma-mit/memory/MEMORY.md>)；详细主题按索引按需读取，新增、移动、归档主题时同步索引。
+- 全局用户画像：[user_profile.md](</Users/chaihao/.proma/memory/user_profile.md>)，跨项目共享；本项目补充偏好存入 /Users/chaihao/.proma/agent-workspaces/proma-mit/memory/project-preferences.md 并加入项目索引，仅在本项目覆盖全局偏好。
+- 在任务中及时修订已确认的偏好、经验和决策，保留来源、适用范围和核验日期；不把临时任务进度写成永久偏好。超过一周的阶段性要求结合本轮证据复查；到期或被替代的内容移出有效入口并可恢复地归档。读取不等于核验，不编造用户事实。
+<!-- proma:memory:end -->

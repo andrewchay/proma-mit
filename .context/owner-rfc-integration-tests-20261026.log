@@ -1,0 +1,921 @@
+bun test v1.3.14 (0d9b296a)
+
+apps/electron/src/main/lib/project-owner-execution-launch.test.ts:
+[配置] 已创建项目管理目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/projects
+[配置] 已创建 Agent 工作区目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-ca9d513b-18ef-4988-8356-24885a128565
+[Agent 工作区] 已创建 plugin manifest: owner-launch-ca9d513b-18ef-4988-8356-24885a128565
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-ca9d513b-18ef-4988-8356-24885a128565
+[Agent 工作区] 已创建工作区: owner-launch-ca9d513b-18ef-4988-8356-24885a128565 (slug: owner-launch-ca9d513b-18ef-4988-8356-24885a128565)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (7dab2968-215a-4d92-b272-32e6878bc46a)
+[配置] 已创建知识库目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/knowledge
+(pass) Given最终范围摘要 When主进程确认 Then顺序登记核验签发自主许可且丢回包重提不重复 [109.05ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-aed383f7-31b0-4709-9c2a-ac78cf464f1c
+[Agent 工作区] 已创建 plugin manifest: owner-launch-aed383f7-31b0-4709-9c2a-ac78cf464f1c
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-aed383f7-31b0-4709-9c2a-ac78cf464f1c
+[Agent 工作区] 已创建工作区: owner-launch-aed383f7-31b0-4709-9c2a-ac78cf464f1c (slug: owner-launch-aed383f7-31b0-4709-9c2a-ac78cf464f1c)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (46cf1ec6-c3c5-4f7c-9ae3-7d58c884e4c1)
+(pass) Given用户只查看结果卡但没有确认 When启动入口未被调用 Then不登记任务、不签发授权也不启动员工 [44.31ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-194648f7-cc8b-4a78-8d9e-112b235fd115
+[Agent 工作区] 已创建 plugin manifest: owner-launch-194648f7-cc8b-4a78-8d9e-112b235fd115
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-194648f7-cc8b-4a78-8d9e-112b235fd115
+[Agent 工作区] 已创建工作区: owner-launch-194648f7-cc8b-4a78-8d9e-112b235fd115 (slug: owner-launch-194648f7-cc8b-4a78-8d9e-112b235fd115)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (1cdf331e-ebf0-4700-ba1e-fb3137048ec2)
+(pass) Given同一范围同时点击 When确认尚未返回 Then合并请求且拒绝不同范围 [80.66ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-1fe9daf1-e455-4696-946e-114815b5e6de
+[Agent 工作区] 已创建 plugin manifest: owner-launch-1fe9daf1-e455-4696-946e-114815b5e6de
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-1fe9daf1-e455-4696-946e-114815b5e6de
+[Agent 工作区] 已创建工作区: owner-launch-1fe9daf1-e455-4696-946e-114815b5e6de (slug: owner-launch-1fe9daf1-e455-4696-946e-114815b5e6de)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (990af846-7235-4ee6-bc6c-425de6228171)
+(pass) Given结果卡展示后目标更新 When用户确认旧范围 Then拒绝旧版本且不登记、不签发或调度 [54.90ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-145de771-b992-4efa-8c3e-949b950e7ef6
+[Agent 工作区] 已创建 plugin manifest: owner-launch-145de771-b992-4efa-8c3e-949b950e7ef6
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-145de771-b992-4efa-8c3e-949b950e7ef6
+[Agent 工作区] 已创建工作区: owner-launch-145de771-b992-4efa-8c3e-949b950e7ef6 (slug: owner-launch-145de771-b992-4efa-8c3e-949b950e7ef6)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (c3f17ac5-c9bd-464b-acb6-8943ecf18e59)
+[项目存储] 负责人身份回填完成：assignee 0 条，creator 8 条，同名消歧跳过 0 条
+(pass) Given只登记成功后进程中断 When重开继续 Then核验原批次并完成最终确认 [225.57ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-c58993cd-b444-4ea4-b591-68ece58e74fb
+[Agent 工作区] 已创建 plugin manifest: owner-launch-c58993cd-b444-4ea4-b591-68ece58e74fb
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-c58993cd-b444-4ea4-b591-68ece58e74fb
+[Agent 工作区] 已创建工作区: owner-launch-c58993cd-b444-4ea4-b591-68ece58e74fb (slug: owner-launch-c58993cd-b444-4ea4-b591-68ece58e74fb)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (b8d42d75-29dc-4c1a-be77-1891e49f4aaa)
+(pass) Given签发成功但调度返回失败 When重提 Then回读已有许可并唤醒调度且不重新签发或弹框 [81.92ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-1ec9648a-43e8-4099-8414-c0f1e3257037
+[Agent 工作区] 已创建 plugin manifest: owner-launch-1ec9648a-43e8-4099-8414-c0f1e3257037
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-1ec9648a-43e8-4099-8414-c0f1e3257037
+[Agent 工作区] 已创建工作区: owner-launch-1ec9648a-43e8-4099-8414-c0f1e3257037 (slug: owner-launch-1ec9648a-43e8-4099-8414-c0f1e3257037)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (b524fe40-cad1-4afb-a8f8-5d46d50ae29a)
+(pass) Given已撤销旧许可 When重复旧最终请求 Then不能复活原许可 [84.09ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-7ab85147-2ebb-4ef3-8bf8-0607a3243b88
+[Agent 工作区] 已创建 plugin manifest: owner-launch-7ab85147-2ebb-4ef3-8bf8-0607a3243b88
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-7ab85147-2ebb-4ef3-8bf8-0607a3243b88
+[Agent 工作区] 已创建工作区: owner-launch-7ab85147-2ebb-4ef3-8bf8-0607a3243b88 (slug: owner-launch-7ab85147-2ebb-4ef3-8bf8-0607a3243b88)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (c789eeac-3d0c-4157-9383-dd20f7919e2b)
+[Diag][agent-employee] 执行 owner-auto-execution-049743a58461eadfada4759957e4f21613c72e8a16175780 task=7f16088e-914d-4572-a11d-a177a34d922c 工作区=任务指定:0d7f3c45-432f-4206-933d-780b89ce1a6d 最终=0d7f3c45-432f-4206-933d-780b89ce1a6d
+[配置] 已创建 Agent 会话目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-sessions
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-7ab85147-2ebb-4ef3-8bf8-0607a3243b88/c2663f17-602a-4bc7-87ae-071cfb424c9c
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (c2663f17-602a-4bc7-87ae-071cfb424c9c)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (c2663f17-602a-4bc7-87ae-071cfb424c9c)
+[Diag][agent-employee] 执行 owner-auto-execution-59379cae3d8cc85d2cf6d2a17032677eac38a88e26a52ec8 task=7f16088e-914d-4572-a11d-a177a34d922c 工作区=任务指定:0d7f3c45-432f-4206-933d-780b89ce1a6d 最终=0d7f3c45-432f-4206-933d-780b89ce1a6d
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-7ab85147-2ebb-4ef3-8bf8-0607a3243b88/ada0bb98-053c-4f60-85f5-a84c2d9dd581
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (ada0bb98-053c-4f60-85f5-a84c2d9dd581)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (ada0bb98-053c-4f60-85f5-a84c2d9dd581)
+(pass) Givencontrolled员工与最终确认 When真实调度器配替身Runtime执行评审 Then准确员工会话启动且重提不重复派工 [253.22ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-4b978a96-3323-451b-9ece-bd8fb60cef98
+[Agent 工作区] 已创建 plugin manifest: owner-launch-4b978a96-3323-451b-9ece-bd8fb60cef98
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-4b978a96-3323-451b-9ece-bd8fb60cef98
+[Agent 工作区] 已创建工作区: owner-launch-4b978a96-3323-451b-9ece-bd8fb60cef98 (slug: owner-launch-4b978a96-3323-451b-9ece-bd8fb60cef98)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (b73dfc1f-5571-4571-b5f5-28b033ad977b)
+[Diag][agent-employee] 执行 owner-auto-execution-7076278982ed6e147e37449b0b686fae4d95e0b54f8ba6bf task=850f4804-81a5-4e07-bcac-d91c16211d4d 工作区=任务指定:a3a8bec7-9483-466f-9f0b-624ef1c165c5 最终=a3a8bec7-9483-466f-9f0b-624ef1c165c5
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-4b978a96-3323-451b-9ece-bd8fb60cef98/45b919c0-f603-4f64-8e7a-1540dbd78ca3
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (45b919c0-f603-4f64-8e7a-1540dbd78ca3)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (45b919c0-f603-4f64-8e7a-1540dbd78ca3)
+[Diag][agent-employee] 执行 owner-auto-execution-e7abb38afa5a2573696b561008107349e85bca68c1c01c96 task=850f4804-81a5-4e07-bcac-d91c16211d4d 工作区=任务指定:a3a8bec7-9483-466f-9f0b-624ef1c165c5 最终=a3a8bec7-9483-466f-9f0b-624ef1c165c5
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-4b978a96-3323-451b-9ece-bd8fb60cef98/2a314689-7c90-4d27-b324-acbed608a302
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (2a314689-7c90-4d27-b324-acbed608a302)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (2a314689-7c90-4d27-b324-acbed608a302)
+(pass) Givencontrolled-auto员工与最终确认 When真实调度器配替身Runtime执行评审 Then准确员工会话启动且重提不重复派工 [229.17ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-62afcede-a8cc-40a0-9d13-3f165da8fb76
+[Agent 工作区] 已创建 plugin manifest: owner-launch-62afcede-a8cc-40a0-9d13-3f165da8fb76
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-62afcede-a8cc-40a0-9d13-3f165da8fb76
+[Agent 工作区] 已创建工作区: owner-launch-62afcede-a8cc-40a0-9d13-3f165da8fb76 (slug: owner-launch-62afcede-a8cc-40a0-9d13-3f165da8fb76)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (02b506e4-1302-414d-a1e2-ffbf289334b7)
+[Diag][agent-employee] 执行 owner-auto-execution-fefa74e2021afa117a413ae1cca86e71f18321d542cd0c1f task=83d2be31-4601-4ebd-8482-c84ba7b78358 工作区=任务指定:d5ce614f-9c0b-44d9-a556-f434b58ecb19 最终=d5ce614f-9c0b-44d9-a556-f434b58ecb19
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-62afcede-a8cc-40a0-9d13-3f165da8fb76/fac20bef-1cb2-4752-b566-fbaf9a981da7
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (fac20bef-1cb2-4752-b566-fbaf9a981da7)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (fac20bef-1cb2-4752-b566-fbaf9a981da7)
+[Diag][agent-employee] 执行 owner-auto-execution-2aa92dd4adc7c248209a31d9fbdd049aeb44ab6f9101e0fa task=83d2be31-4601-4ebd-8482-c84ba7b78358 工作区=任务指定:d5ce614f-9c0b-44d9-a556-f434b58ecb19 最终=d5ce614f-9c0b-44d9-a556-f434b58ecb19
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-62afcede-a8cc-40a0-9d13-3f165da8fb76/88269267-12cc-4199-b8ff-57591e48344e
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (88269267-12cc-4199-b8ff-57591e48344e)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (88269267-12cc-4199-b8ff-57591e48344e)
+(pass) Givengeneral员工与最终确认 When真实调度器配替身Runtime执行评审 Then准确员工会话启动且重提不重复派工 [237.59ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-45dafdfa-e04c-4bfb-9ba0-181c045793fd
+[Agent 工作区] 已创建 plugin manifest: owner-launch-45dafdfa-e04c-4bfb-9ba0-181c045793fd
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-45dafdfa-e04c-4bfb-9ba0-181c045793fd
+[Agent 工作区] 已创建工作区: owner-launch-45dafdfa-e04c-4bfb-9ba0-181c045793fd (slug: owner-launch-45dafdfa-e04c-4bfb-9ba0-181c045793fd)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (03a8d7e7-f902-4866-aeb7-53cd76c2eb20)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (76f671eb-0c2d-4594-b152-76919915ead1)
+[Diag][agent-employee] 执行 owner-auto-execution-205a065835b5f96419c5c3031d3182f4c46ad6294f4914d2 task=ac2b2ecd-ea41-44fd-b87a-2681ac9a0686 工作区=任务指定:50a97ca4-273c-404c-86a9-9db153631123 最终=50a97ca4-273c-404c-86a9-9db153631123
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-45dafdfa-e04c-4bfb-9ba0-181c045793fd/cd00b1d5-9ee3-485e-b911-1e79b086d4f7
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (cd00b1d5-9ee3-485e-b911-1e79b086d4f7)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (cd00b1d5-9ee3-485e-b911-1e79b086d4f7)
+[项目存储] 负责人身份回填完成：assignee 0 条，creator 20 条，同名消歧跳过 0 条
+[Diag][agent-employee] 执行 owner-auto-execution-0950cb9e8b59798cde59ec9b2260fa2bd47f49d2e3de1e36 task=ac2b2ecd-ea41-44fd-b87a-2681ac9a0686 工作区=任务指定:50a97ca4-273c-404c-86a9-9db153631123 最终=50a97ca4-273c-404c-86a9-9db153631123
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-45dafdfa-e04c-4bfb-9ba0-181c045793fd/fe51bbd5-6b3d-4225-a77b-968109c5b17a
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (fe51bbd5-6b3d-4225-a77b-968109c5b17a)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (fe51bbd5-6b3d-4225-a77b-968109c5b17a)
+(pass) Givenmixed员工与最终确认 When真实调度器配替身Runtime执行评审 Then准确员工会话启动且重提不重复派工 [505.76ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-7b5b9fad-fa13-4258-8d71-f4891eb5e485
+[Agent 工作区] 已创建 plugin manifest: owner-launch-7b5b9fad-fa13-4258-8d71-f4891eb5e485
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-7b5b9fad-fa13-4258-8d71-f4891eb5e485
+[Agent 工作区] 已创建工作区: owner-launch-7b5b9fad-fa13-4258-8d71-f4891eb5e485 (slug: owner-launch-7b5b9fad-fa13-4258-8d71-f4891eb5e485)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (3fa6afcc-12e9-4bdc-8df2-a16f7a734c6f)
+[Diag][agent-employee] 执行 owner-auto-execution-7159c248db231b11f723c5c41501621e13e39011dbcf8f0c task=a7b23d0a-db8c-464c-b716-5ac56e7bc172 工作区=任务指定:7ea93804-8eea-4c1a-b484-20fc78c70b09 最终=7ea93804-8eea-4c1a-b484-20fc78c70b09
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-7b5b9fad-fa13-4258-8d71-f4891eb5e485/227230f5-496a-487b-a60d-3d1630043d55
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (227230f5-496a-487b-a60d-3d1630043d55)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (227230f5-496a-487b-a60d-3d1630043d55)
+[Diag][agent-employee] 执行 owner-auto-execution-ff342fc9736f867f78794822cd46650e1de8d6a1cff54a09 task=a7b23d0a-db8c-464c-b716-5ac56e7bc172 工作区=任务指定:7ea93804-8eea-4c1a-b484-20fc78c70b09 最终=7ea93804-8eea-4c1a-b484-20fc78c70b09
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-7b5b9fad-fa13-4258-8d71-f4891eb5e485/1b1fc19f-94fe-46e3-8264-757543c2f3ad
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (1b1fc19f-94fe-46e3-8264-757543c2f3ad)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (1b1fc19f-94fe-46e3-8264-757543c2f3ad)
+(pass) Givenpi员工与最终确认 When真实调度器配替身Runtime执行评审 Then准确员工会话启动且重提不重复派工 [266.33ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-1add14a1-30f9-427a-8102-1eeab60d9aab
+[Agent 工作区] 已创建 plugin manifest: owner-launch-1add14a1-30f9-427a-8102-1eeab60d9aab
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-1add14a1-30f9-427a-8102-1eeab60d9aab
+[Agent 工作区] 已创建工作区: owner-launch-1add14a1-30f9-427a-8102-1eeab60d9aab (slug: owner-launch-1add14a1-30f9-427a-8102-1eeab60d9aab)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (b9266434-4c0c-4fec-8cda-4ab4e3bb86fe)
+(pass) Given旧批次已撤权 When确认新计划和新范围 Then新批次正常发行而旧记录保留 [125.39ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-e5dbd3bd-98f8-4100-a673-42c5da6449b4
+[Agent 工作区] 已创建 plugin manifest: owner-launch-e5dbd3bd-98f8-4100-a673-42c5da6449b4
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-e5dbd3bd-98f8-4100-a673-42c5da6449b4
+[Agent 工作区] 已创建工作区: owner-launch-e5dbd3bd-98f8-4100-a673-42c5da6449b4 (slug: owner-launch-e5dbd3bd-98f8-4100-a673-42c5da6449b4)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (2e49c0bf-ae24-4e58-a0e5-ea6d0b4f6dc1)
+(pass) Given普通员工已冻结受控调用 When改工作流、模型或专业资料 Then来源失效且普通档案无隐式迁移 [52.46ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-7638e7e8-0d21-48f3-ac41-e2417c232ab3
+[Agent 工作区] 已创建 plugin manifest: owner-launch-7638e7e8-0d21-48f3-ac41-e2417c232ab3
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-7638e7e8-0d21-48f3-ac41-e2417c232ab3
+[Agent 工作区] 已创建工作区: owner-launch-7638e7e8-0d21-48f3-ac41-e2417c232ab3 (slug: owner-launch-7638e7e8-0d21-48f3-ac41-e2417c232ab3)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (15a83818-afea-4cd7-9d5e-57d979f36ed4)
+(pass) Given员工是普通配置 When仅为Owner构造收紧调用 Then保留原配置、拒绝workflow和不兼容Runtime/工作区 [42.62ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-130ceb3c-a4f0-443b-adb5-56e4fe19f7ad
+[Agent 工作区] 已创建 plugin manifest: owner-launch-130ceb3c-a4f0-443b-adb5-56e4fe19f7ad
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-130ceb3c-a4f0-443b-adb5-56e4fe19f7ad
+[Agent 工作区] 已创建工作区: owner-launch-130ceb3c-a4f0-443b-adb5-56e4fe19f7ad (slug: owner-launch-130ceb3c-a4f0-443b-adb5-56e4fe19f7ad)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (30c03f01-78ee-4d67-8683-56a5dffcfe36)
+(pass) Given Pi研发员工用于非代码Owner任务 When生成冻结调用 Then按本次授权临时降为受控safe且不改员工档案 [53.47ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-56f56fa0-4919-49d7-8c15-c612dfd127b2
+[Agent 工作区] 已创建 plugin manifest: owner-launch-56f56fa0-4919-49d7-8c15-c612dfd127b2
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-56f56fa0-4919-49d7-8c15-c612dfd127b2
+[Agent 工作区] 已创建工作区: owner-launch-56f56fa0-4919-49d7-8c15-c612dfd127b2 (slug: owner-launch-56f56fa0-4919-49d7-8c15-c612dfd127b2)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (f86096f7-a63a-4945-ba3f-d5b4d85ed8e4)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (996b748d-4842-4e52-a5bd-6945fa401ce8)
+[渠道管理] 已更新渠道: fake reviewer (996b748d-4842-4e52-a5bd-6945fa401ce8)
+(pass) Given逐员工配置已冻结 When旧单模型输入、次要员工配置或审核价格变化 Then拒绝或失效、不沿用旧范围 [58.91ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-58c6b661-050b-424c-b568-b1cd6f7735c3
+[Agent 工作区] 已创建 plugin manifest: owner-launch-58c6b661-050b-424c-b568-b1cd6f7735c3
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-58c6b661-050b-424c-b568-b1cd6f7735c3
+[Agent 工作区] 已创建工作区: owner-launch-58c6b661-050b-424c-b568-b1cd6f7735c3 (slug: owner-launch-58c6b661-050b-424c-b568-b1cd6f7735c3)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (2f97fa7b-5efc-4e68-aaa9-ae88acbcd451)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (ebfc3312-0065-476c-8fed-b7a42c6d1195)
+[Diag][agent-employee] 执行 owner-auto-execution-8e2b0d82f80c76afbb9284b48b96ec49f64b2b7cd2cfeff3 task=3264fe79-914b-4b8c-8aae-02526f4f0f8f 工作区=任务指定:4cba535f-a266-4926-9e58-7b313682301f 最终=4cba535f-a266-4926-9e58-7b313682301f
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-58c6b661-050b-424c-b568-b1cd6f7735c3/987d5a56-94b7-4821-9986-c8287982c194
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (987d5a56-94b7-4821-9986-c8287982c194)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (987d5a56-94b7-4821-9986-c8287982c194)
+[Diag][agent-employee] 执行 owner-auto-execution-647ccab2619bb43cfad4759efa8e5cd14e1cea7d2d83dd82 task=3264fe79-914b-4b8c-8aae-02526f4f0f8f 工作区=任务指定:4cba535f-a266-4926-9e58-7b313682301f 最终=4cba535f-a266-4926-9e58-7b313682301f
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-58c6b661-050b-424c-b568-b1cd6f7735c3/d5c868dc-3254-4ed6-9429-db53b45c5b50
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (d5c868dc-3254-4ed6-9429-db53b45c5b50)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (d5c868dc-3254-4ed6-9429-db53b45c5b50)
+[项目存储] 负责人身份回填完成：assignee 0 条，creator 31 条，同名消歧跳过 0 条
+(pass) Given不同模型的Reviewer运行时应用重开 When恢复与旧回调晚到 Then按Reviewer模型保留unknown和占额、不误记主模型 [545.93ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-07a1b54e-9171-4cfe-a1a9-0ed7895f4f9f
+[Agent 工作区] 已创建 plugin manifest: owner-launch-07a1b54e-9171-4cfe-a1a9-0ed7895f4f9f
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-07a1b54e-9171-4cfe-a1a9-0ed7895f4f9f
+[Agent 工作区] 已创建工作区: owner-launch-07a1b54e-9171-4cfe-a1a9-0ed7895f4f9f (slug: owner-launch-07a1b54e-9171-4cfe-a1a9-0ed7895f4f9f)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (9e08e948-4941-46b8-ad4b-dad21779cbad)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (7077dd70-d880-4609-b62d-35b81c002257)
+[Diag][agent-employee] 执行 owner-auto-execution-f1c07b6b9d19a616f2de01eb8526239fee9b275959223d64 task=d2450c4d-2e4b-4f90-80b3-ba8e53a31372 工作区=任务指定:4d3e7dec-9848-42b9-9a51-6ca260bec56a 最终=4d3e7dec-9848-42b9-9a51-6ca260bec56a
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-07a1b54e-9171-4cfe-a1a9-0ed7895f4f9f/94580ba4-5c81-455a-9ca9-ee53c5ce3bfc
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (94580ba4-5c81-455a-9ca9-ee53c5ce3bfc)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (94580ba4-5c81-455a-9ca9-ee53c5ce3bfc)
+(pass) Given已结算用量但正文截断 When终态包含早期过程文字 Then执行失败且不冻结成果或启动Reviewer [191.76ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-2f7edcfc-ddad-4c91-abb6-be55cc340015
+[Agent 工作区] 已创建 plugin manifest: owner-launch-2f7edcfc-ddad-4c91-abb6-be55cc340015
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-2f7edcfc-ddad-4c91-abb6-be55cc340015
+[Agent 工作区] 已创建工作区: owner-launch-2f7edcfc-ddad-4c91-abb6-be55cc340015 (slug: owner-launch-2f7edcfc-ddad-4c91-abb6-be55cc340015)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (cdac4a85-7f04-4e73-a649-6d82af5e3bb9)
+[Diag][agent-employee] 执行 owner-auto-execution-6d062c4e01c1ca3f923bda16c4725e4894d44dc65d9e4755 task=4e4613c2-651d-4fdc-8e61-839af31ba95f 工作区=任务指定:241f1592-ddaf-4983-aa90-092e1bb82cdc 最终=241f1592-ddaf-4983-aa90-092e1bb82cdc
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-2f7edcfc-ddad-4c91-abb6-be55cc340015/846e5267-055d-451a-ace7-9015d885ff7b
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (846e5267-055d-451a-ace7-9015d885ff7b)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (846e5267-055d-451a-ace7-9015d885ff7b)
+[Diag][agent-employee] 执行 owner-auto-execution-111ed72bed95b0ab0df250bf88e3cf6ccb759cb5f105d924 task=4e4613c2-651d-4fdc-8e61-839af31ba95f 工作区=任务指定:241f1592-ddaf-4983-aa90-092e1bb82cdc 最终=241f1592-ddaf-4983-aa90-092e1bb82cdc
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-2f7edcfc-ddad-4c91-abb6-be55cc340015/8017ec3b-e20b-4890-a4c1-a8f5787c8da4
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (8017ec3b-e20b-4890-a4c1-a8f5787c8da4)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (8017ec3b-e20b-4890-a4c1-a8f5787c8da4)
+(pass) GivenPi研发员工与有效执行许可 WhenOwner自动派工并独立评审 Then仅以controlled/safe任务运行且不改员工档案 [291.00ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-fe116e57-22cc-4947-a1fd-02e9b86bff23
+[Agent 工作区] 已创建 plugin manifest: owner-launch-fe116e57-22cc-4947-a1fd-02e9b86bff23
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-fe116e57-22cc-4947-a1fd-02e9b86bff23
+[Agent 工作区] 已创建工作区: owner-launch-fe116e57-22cc-4947-a1fd-02e9b86bff23 (slug: owner-launch-fe116e57-22cc-4947-a1fd-02e9b86bff23)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (47d8dbb1-775c-4f69-8318-c47bde23ca97)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (45389ab5-ed43-4ac8-b1d2-12f97803146f)
+[Diag][agent-employee] 执行 owner-auto-execution-16dffe8815d24bdf1b0c8ca6715d4627a31bdbf3bdf9c302 task=9324bf54-cee2-46c3-99ad-3050abde4147 工作区=任务指定:e745ab64-ce74-457a-a20f-10436fdc59bc 最终=e745ab64-ce74-457a-a20f-10436fdc59bc
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-fe116e57-22cc-4947-a1fd-02e9b86bff23/773c8ff8-f397-4f1b-bb3a-a3f9da706362
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (773c8ff8-f397-4f1b-bb3a-a3f9da706362)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (773c8ff8-f397-4f1b-bb3a-a3f9da706362)
+[Diag][agent-employee] 执行 owner-auto-execution-d38cf0af30b0613e5b6450aa57fd05ff1f9c52ddd5e2b61d task=9324bf54-cee2-46c3-99ad-3050abde4147 工作区=任务指定:e745ab64-ce74-457a-a20f-10436fdc59bc 最终=e745ab64-ce74-457a-a20f-10436fdc59bc
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-fe116e57-22cc-4947-a1fd-02e9b86bff23/976ac8d9-255e-487f-8ee6-7c801393b1da
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (976ac8d9-255e-487f-8ee6-7c801393b1da)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (976ac8d9-255e-487f-8ee6-7c801393b1da)
+[项目存储] 负责人身份回填完成：assignee 0 条，creator 37 条，同名消歧跳过 0 条
+(pass) Given完整文本交付 When执行与不同模型的独立评审 Then准确正文超出摘要仍完整可读、绑定哈希且重开保持 [703.76ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-1428da99-4bcb-4bca-95a7-b32d361a8b9b
+[Agent 工作区] 已创建 plugin manifest: owner-launch-1428da99-4bcb-4bca-95a7-b32d361a8b9b
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-1428da99-4bcb-4bca-95a7-b32d361a8b9b
+[Agent 工作区] 已创建工作区: owner-launch-1428da99-4bcb-4bca-95a7-b32d361a8b9b (slug: owner-launch-1428da99-4bcb-4bca-95a7-b32d361a8b9b)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (ef2ca09e-0dad-4e19-9c1f-300327092724)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (6fc9951f-9fd8-46cf-ba87-5b08de069562)
+[Diag][agent-employee] 执行 owner-auto-execution-6949cfb6ad8e75ac305e357c3b93f4279b140796c07964df task=6724791e-38a7-4125-9b7e-3cf21a2ddc4d 工作区=任务指定:92c9f193-703c-453c-ac27-2363c81023f3 最终=92c9f193-703c-453c-ac27-2363c81023f3
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-1428da99-4bcb-4bca-95a7-b32d361a8b9b/15cf6ea4-afaf-4e1d-9008-63808224a4a3
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (15cf6ea4-afaf-4e1d-9008-63808224a4a3)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (15cf6ea4-afaf-4e1d-9008-63808224a4a3)
+[Diag][agent-employee] 执行 owner-auto-execution-40dc6fc75897e85dcd1d83a4fe7764a6b8ffbefb4c7b78fd task=6724791e-38a7-4125-9b7e-3cf21a2ddc4d 工作区=任务指定:92c9f193-703c-453c-ac27-2363c81023f3 最终=92c9f193-703c-453c-ac27-2363c81023f3
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-1428da99-4bcb-4bca-95a7-b32d361a8b9b/97b1afb8-a213-4189-b468-7aba929a9ed6
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (97b1afb8-a213-4189-b468-7aba929a9ed6)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (97b1afb8-a213-4189-b468-7aba929a9ed6)
+[Diag][agent-employee] 执行 owner-auto-execution-de6594c29dd51d3324b6ed32c27bddb58300b7a37fb15a72 task=6724791e-38a7-4125-9b7e-3cf21a2ddc4d 工作区=任务指定:92c9f193-703c-453c-ac27-2363c81023f3 最终=92c9f193-703c-453c-ac27-2363c81023f3
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-1428da99-4bcb-4bca-95a7-b32d361a8b9b/372cdec1-aa16-4672-967a-e7a1472915bb
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (372cdec1-aa16-4672-967a-e7a1472915bb)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (372cdec1-aa16-4672-967a-e7a1472915bb)
+[Diag][agent-employee] 执行 owner-auto-execution-29e93491dca8e1340e39c91837916d3316fbfcf40f1596c1 task=6724791e-38a7-4125-9b7e-3cf21a2ddc4d 工作区=任务指定:92c9f193-703c-453c-ac27-2363c81023f3 最终=92c9f193-703c-453c-ac27-2363c81023f3
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-1428da99-4bcb-4bca-95a7-b32d361a8b9b/06324081-7f74-4a41-86b4-50ee61c6edd5
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (06324081-7f74-4a41-86b4-50ee61c6edd5)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (06324081-7f74-4a41-86b4-50ee61c6edd5)
+(pass) Given全文评审要求返工 When额度内自动续派 Then保留两份准确正文与两轮独立评审，新轮不能沿用旧成果哈希 [495.15ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-fbd8d971-7fd4-4174-b6d8-1c326cd6cac6
+[Agent 工作区] 已创建 plugin manifest: owner-launch-fbd8d971-7fd4-4174-b6d8-1c326cd6cac6
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-fbd8d971-7fd4-4174-b6d8-1c326cd6cac6
+[Agent 工作区] 已创建工作区: owner-launch-fbd8d971-7fd4-4174-b6d8-1c326cd6cac6 (slug: owner-launch-fbd8d971-7fd4-4174-b6d8-1c326cd6cac6)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (555ee54c-42cb-4da6-ba3c-d300c0f1079c)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (08e423fe-ec13-429c-bc60-ea7d42873eef)
+[Diag][agent-employee] 执行 owner-auto-execution-41c6f032f873a5d14e65641b4554674a7b5fa4dbde381481 task=281b2b96-0955-4765-a122-74a60833fb65 工作区=任务指定:a23256e9-6c7d-4b05-93f2-d423c9a3e32f 最终=a23256e9-6c7d-4b05-93f2-d423c9a3e32f
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-fbd8d971-7fd4-4174-b6d8-1c326cd6cac6/e7b893c6-4ccc-45c6-bcd9-084e99fb5590
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (e7b893c6-4ccc-45c6-bcd9-084e99fb5590)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (e7b893c6-4ccc-45c6-bcd9-084e99fb5590)
+(pass) Given成果已捕获 When本机文件改动或重算自摘要 Then不以新内容替代冻结成果、费用保留且不启动评审 [222.89ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-e8a1acda-e10b-4849-948e-d676155bfc8b
+[Agent 工作区] 已创建 plugin manifest: owner-launch-e8a1acda-e10b-4849-948e-d676155bfc8b
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-e8a1acda-e10b-4849-948e-d676155bfc8b
+[Agent 工作区] 已创建工作区: owner-launch-e8a1acda-e10b-4849-948e-d676155bfc8b (slug: owner-launch-e8a1acda-e10b-4849-948e-d676155bfc8b)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (0c67ed8c-dcc4-4a99-8e6a-1ce4015b09aa)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (cdb4de07-edd3-453f-9afd-236e6efd6110)
+[Diag][agent-employee] 执行 owner-auto-execution-0df43992de3f5eba27dd8143a1875b2c4255ec3da61f966c task=eb67ea66-d86e-4ba5-ae14-ee161ae9f036 工作区=任务指定:2d3689f1-f1ab-4170-adb9-22f6d286c64d 最终=2d3689f1-f1ab-4170-adb9-22f6d286c64d
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-e8a1acda-e10b-4849-948e-d676155bfc8b/18d60aba-28e0-46ae-97f2-19315cc8496f
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (18d60aba-28e0-46ae-97f2-19315cc8496f)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (18d60aba-28e0-46ae-97f2-19315cc8496f)
+(pass) Given完整成果超出审阅上限 When终态捕获 Then明确失败不截断评审、不自动重试、已花费用仍结算 [197.48ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-56de0530-1725-42b2-b2ca-1f2398034b74
+[Agent 工作区] 已创建 plugin manifest: owner-launch-56de0530-1725-42b2-b2ca-1f2398034b74
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-56de0530-1725-42b2-b2ca-1f2398034b74
+[Agent 工作区] 已创建工作区: owner-launch-56de0530-1725-42b2-b2ca-1f2398034b74 (slug: owner-launch-56de0530-1725-42b2-b2ca-1f2398034b74)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (0c83cb40-3ac6-4cc9-b087-0735a0f52973)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (46df387e-16b5-4a3f-bf09-62f661e8155a)
+[Diag][agent-employee] 执行 owner-auto-execution-9298f965f689569fb34bf1a3407f0c4885e3c6af1ba21428 task=4e992c74-5c06-4f02-a592-cd6952d062de 工作区=任务指定:9809ab28-f6a0-4b2f-9e75-2cb22f9a220c 最终=9809ab28-f6a0-4b2f-9e75-2cb22f9a220c
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-56de0530-1725-42b2-b2ca-1f2398034b74/abde059b-8adb-4e1a-a9bf-256e4b01d12d
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (abde059b-8adb-4e1a-a9bf-256e4b01d12d)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (abde059b-8adb-4e1a-a9bf-256e4b01d12d)
+[Diag][agent-employee] 执行 owner-auto-execution-f19f38b490a2f69b5db78d83214028a59704b984139739e7 task=4e992c74-5c06-4f02-a592-cd6952d062de 工作区=任务指定:9809ab28-f6a0-4b2f-9e75-2cb22f9a220c 最终=9809ab28-f6a0-4b2f-9e75-2cb22f9a220c
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-56de0530-1725-42b2-b2ca-1f2398034b74/eb65355c-e10d-4e91-a03c-cf8d2db66bb9
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (eb65355c-e10d-4e91-a03c-cf8d2db66bb9)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (eb65355c-e10d-4e91-a03c-cf8d2db66bb9)
+[AgentEmployee] Owner Reviewer owner-auto-command-f19f38b490a2f69b5db78d83214028a59704b984139739e7 回执不可用于自动续派: 文本成果内容或完整性无效
+(pass) GivenReviewer已读取固定成果 When回包前成果被替换 Then旧回执不追认新内容，不落有效评审 [273.74ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-2cc6ffde-7b82-4535-b165-b726937c9232
+[Agent 工作区] 已创建 plugin manifest: owner-launch-2cc6ffde-7b82-4535-b165-b726937c9232
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-2cc6ffde-7b82-4535-b165-b726937c9232
+[Agent 工作区] 已创建工作区: owner-launch-2cc6ffde-7b82-4535-b165-b726937c9232 (slug: owner-launch-2cc6ffde-7b82-4535-b165-b726937c9232)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (a772fc47-aaba-4792-bd27-386c6c234066)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (c3db8e05-31d5-4257-b113-74b9086c6d60)
+[Diag][agent-employee] 执行 owner-auto-execution-6dfcee65ac479d04f22ef7d7385c26c9186e63a8fcd2e371 task=2ee3aee6-1f16-41e2-a9b9-9a4d80c61d3b 工作区=任务指定:6819b5fd-a5cb-43e7-9499-2f44be9c86ef 最终=6819b5fd-a5cb-43e7-9499-2f44be9c86ef
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-2cc6ffde-7b82-4535-b165-b726937c9232/90d9cf0b-4768-4371-88d2-ce5d94f14d10
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (90d9cf0b-4768-4371-88d2-ce5d94f14d10)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (90d9cf0b-4768-4371-88d2-ce5d94f14d10)
+[Diag][agent-employee] 执行 owner-auto-execution-8f4916cfa9e504c2254d6495731a8e52f530cbdda0884a19 task=2ee3aee6-1f16-41e2-a9b9-9a4d80c61d3b 工作区=任务指定:6819b5fd-a5cb-43e7-9499-2f44be9c86ef 最终=6819b5fd-a5cb-43e7-9499-2f44be9c86ef
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-2cc6ffde-7b82-4535-b165-b726937c9232/0f36ed0c-fbab-40d2-a3f9-0334a9d4c541
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (0f36ed0c-fbab-40d2-a3f9-0334a9d4c541)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (0f36ed0c-fbab-40d2-a3f9-0334a9d4c541)
+(pass) Given有效全文评审已保存 When成果丢失 Then评审历史仍可查看但失效，不继续自动推进 [275.85ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-f82ae042-5389-4ede-b4ec-9db0aeb7e474
+[Agent 工作区] 已创建 plugin manifest: owner-launch-f82ae042-5389-4ede-b4ec-9db0aeb7e474
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-f82ae042-5389-4ede-b4ec-9db0aeb7e474
+[Agent 工作区] 已创建工作区: owner-launch-f82ae042-5389-4ede-b4ec-9db0aeb7e474 (slug: owner-launch-f82ae042-5389-4ede-b4ec-9db0aeb7e474)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (cb95a9d1-eb9e-4c4f-a29f-98891e6d30d7)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (90c3dbf5-e8a9-4c60-9829-8720826b6dc7)
+[Diag][agent-employee] 执行 owner-auto-execution-540bdcdf7ad54a56cdb26cbfe51cc1a3f88244ecfa5b1b8e task=3d98d49b-3fa3-4e3b-a237-6327abe10205 工作区=任务指定:09e20bf1-cf81-464e-ad3f-38965bfdfe0f 最终=09e20bf1-cf81-464e-ad3f-38965bfdfe0f
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-f82ae042-5389-4ede-b4ec-9db0aeb7e474/8fefacd3-9c9d-4879-9ca4-7af2603ad637
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (8fefacd3-9c9d-4879-9ca4-7af2603ad637)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (8fefacd3-9c9d-4879-9ca4-7af2603ad637)
+(pass) Given成果文件被替换为符号链接 When读取/评审 Then拒绝跟随，不读取目标内容 [194.23ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-3c81cb4a-aa46-4345-8d34-b91b06d43ca7
+[Agent 工作区] 已创建 plugin manifest: owner-launch-3c81cb4a-aa46-4345-8d34-b91b06d43ca7
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-3c81cb4a-aa46-4345-8d34-b91b06d43ca7
+[Agent 工作区] 已创建工作区: owner-launch-3c81cb4a-aa46-4345-8d34-b91b06d43ca7 (slug: owner-launch-3c81cb4a-aa46-4345-8d34-b91b06d43ca7)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (fa1491fe-f8ff-4a85-8d5f-e667c798a99a)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (de920b62-041a-4183-a2ee-c1dc10f3e600)
+[Diag][agent-employee] 执行 owner-auto-execution-3da0d0ba302457555facaad70afae38d9d27d4b93d0925a0 task=78b29a52-4bde-44ec-90cd-11f271f2c4c4 工作区=任务指定:021d6b9a-5e17-4568-985f-2dc182d50323 最终=021d6b9a-5e17-4568-985f-2dc182d50323
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-3c81cb4a-aa46-4345-8d34-b91b06d43ca7/694d2841-ec4e-4b64-94e7-e5bcd1b19b8a
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (694d2841-ec4e-4b64-94e7-e5bcd1b19b8a)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (694d2841-ec4e-4b64-94e7-e5bcd1b19b8a)
+[Diag][agent-employee] 执行 owner-auto-execution-4c083acb15ffa0cb3f1e0d9aa11e92f7e51f778422e7f878 task=78b29a52-4bde-44ec-90cd-11f271f2c4c4 工作区=任务指定:021d6b9a-5e17-4568-985f-2dc182d50323 最终=021d6b9a-5e17-4568-985f-2dc182d50323
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-3c81cb4a-aa46-4345-8d34-b91b06d43ca7/71ef78f9-4cc3-473f-8b85-55bfaf0f1cc6
+[Agent 会话] 已创建会话: [AI员工] 独立评审 · 研究 (71ef78f9-4cc3-473f-8b85-55bfaf0f1cc6)
+[Agent 会话] 已更新会话: [AI员工] 独立评审 · 研究 (71ef78f9-4cc3-473f-8b85-55bfaf0f1cc6)
+(pass) Given准确全文及独立评审 WhenOwner读取Reviewer观察 Then收到同一正文及逐项引用而非摘要 [308.67ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-e75d57fa-b286-4df1-b1a4-61e4cac2dd22
+[Agent 工作区] 已创建 plugin manifest: owner-launch-e75d57fa-b286-4df1-b1a4-61e4cac2dd22
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-e75d57fa-b286-4df1-b1a4-61e4cac2dd22
+[Agent 工作区] 已创建工作区: owner-launch-e75d57fa-b286-4df1-b1a4-61e4cac2dd22 (slug: owner-launch-e75d57fa-b286-4df1-b1a4-61e4cac2dd22)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (588a498a-ac7e-4f33-82de-df55aa41c187)
+[Diag][agent-employee] 执行 owner-auto-execution-66a2a957e54dadb99842edd9116dd8f5ef4b807024a6d7ab task=0ae38386-8e6d-4626-acbb-e5064192d47f 工作区=任务指定:9fa1d47e-09cc-49c8-acfb-96b2287de101 最终=9fa1d47e-09cc-49c8-acfb-96b2287de101
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-e75d57fa-b286-4df1-b1a4-61e4cac2dd22/4693736e-9413-4b16-b4ca-2a3049844b24
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (4693736e-9413-4b16-b4ca-2a3049844b24)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (4693736e-9413-4b16-b4ca-2a3049844b24)
+(pass) Given项目资料已索引但应用重开句柄为空 When自主启动员工 Then在claim前打开索引并通过资料门禁 [167.12ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-51eeb293-e6f0-4c33-b56b-cdb800e546ad
+[Agent 工作区] 已创建 plugin manifest: owner-launch-51eeb293-e6f0-4c33-b56b-cdb800e546ad
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-51eeb293-e6f0-4c33-b56b-cdb800e546ad
+[Agent 工作区] 已创建工作区: owner-launch-51eeb293-e6f0-4c33-b56b-cdb800e546ad (slug: owner-launch-51eeb293-e6f0-4c33-b56b-cdb800e546ad)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (4daea52a-7eb9-4f5e-aa19-41313a591067)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (e180b54f-6f3d-498e-aa73-bbb29a0230da)
+[Diag][agent-employee] 执行 owner-auto-execution-9de8bfbf6ce43f287e3333a2bebc2affc7b293289ac6589e task=8064b873-83f6-488b-8b66-d6feee1befdd 工作区=任务指定:9fbe49ca-745e-4dbd-ab6d-61b8c9367686 最终=9fbe49ca-745e-4dbd-ab6d-61b8c9367686
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-51eeb293-e6f0-4c33-b56b-cdb800e546ad/762575aa-c231-45cd-9270-007bbeef1f9a
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (762575aa-c231-45cd-9270-007bbeef1f9a)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (762575aa-c231-45cd-9270-007bbeef1f9a)
+(pass) Given运行中员工问题无人答复 When超过等待期限 Then原Promise被拒绝且只登记一次失联 [317.31ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-93d789e9-b0c4-440d-a91c-49027bce5de6
+[Agent 工作区] 已创建 plugin manifest: owner-launch-93d789e9-b0c4-440d-a91c-49027bce5de6
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-launch-93d789e9-b0c4-440d-a91c-49027bce5de6
+[Agent 工作区] 已创建工作区: owner-launch-93d789e9-b0c4-440d-a91c-49027bce5de6 (slug: owner-launch-93d789e9-b0c4-440d-a91c-49027bce5de6)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (bb55b838-a930-4d6a-be31-f61a7c28ee59)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake reviewer (4b3901ba-2b36-4b79-bc32-761703d43565)
+[Diag][agent-employee] 执行 owner-auto-execution-144ad33d77821be7585d1a4cdd31ec88b5d6dead34c07a1c task=c685a5c0-f8a7-4768-a902-207f7703f2ef 工作区=任务指定:7c992b6f-b9f1-4ec8-9245-c4ff365b15eb 最终=7c992b6f-b9f1-4ec8-9245-c4ff365b15eb
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-launch-kvJY6h/agent-workspaces/owner-launch-93d789e9-b0c4-440d-a91c-49027bce5de6/e3174f43-0bd4-4a66-a0aa-60841355e9cc
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (e3174f43-0bd4-4a66-a0aa-60841355e9cc)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (e3174f43-0bd4-4a66-a0aa-60841355e9cc)
+(pass) Given运行中员工问题 WhenOwner在同一对话定案 Then仅原Promise恢复且冻结来源不漂移 [422.11ms]
+
+ 31 pass
+ 0 fail
+ 302 expect() calls
+Ran 31 tests across 1 file. [7.63s]
+bun test v1.3.14 (0d9b296a)
+
+apps/electron/src/main/lib/project-owner-execution-stage-b.test.ts:
+[配置] 已创建项目管理目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/projects
+[配置] 已创建 Agent 工作区目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-497b7227-bb4c-4fce-9eee-fbd11eaea546
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-497b7227-bb4c-4fce-9eee-fbd11eaea546
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-497b7227-bb4c-4fce-9eee-fbd11eaea546
+[Agent 工作区] 已创建工作区: owner-stageb-497b7227-bb4c-4fce-9eee-fbd11eaea546 (slug: owner-stageb-497b7227-bb4c-4fce-9eee-fbd11eaea546)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (8f0741fb-9f06-4b34-8ee4-61dac9996aa7)
+[配置] 已创建知识库目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/knowledge
+(pass) Given真实Owner命令进入运行态 When审批精确工具动作 Then仅保存参数指纹且拒绝可审计 [111.49ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-1fc976a7-ee10-4308-8c9e-9125cf5a991c
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-1fc976a7-ee10-4308-8c9e-9125cf5a991c
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-1fc976a7-ee10-4308-8c9e-9125cf5a991c
+[Agent 工作区] 已创建工作区: owner-stageb-1fc976a7-ee10-4308-8c9e-9125cf5a991c (slug: owner-stageb-1fc976a7-ee10-4308-8c9e-9125cf5a991c)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (2eda6fb3-6ebf-4241-a669-744a1a2ea103)
+(pass) Given真实Owner命令经权限服务请求敏感动作 WhenUI裁决 Then逐次响应进入同库审计且拒绝零执行 [72.10ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-c8d2c568-a5ef-4b49-80b8-86c648b404e6
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-c8d2c568-a5ef-4b49-80b8-86c648b404e6
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-c8d2c568-a5ef-4b49-80b8-86c648b404e6
+[Agent 工作区] 已创建工作区: owner-stageb-c8d2c568-a5ef-4b49-80b8-86c648b404e6 (slug: owner-stageb-c8d2c568-a5ef-4b49-80b8-86c648b404e6)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (284cd7c8-8276-45eb-87f4-1b6b66d3c762)
+(pass) Given 两个稳定roleKey分别绑定不同员工 When材料化、重验证、发行并排队 Then命令及用户预览冻结同一岗位员工 [73.29ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-8e1b37e0-0a73-4017-9685-d99a7f99b503
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-8e1b37e0-0a73-4017-9685-d99a7f99b503
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-8e1b37e0-0a73-4017-9685-d99a7f99b503
+[Agent 工作区] 已创建工作区: owner-stageb-8e1b37e0-0a73-4017-9685-d99a7f99b503 (slug: owner-stageb-8e1b37e0-0a73-4017-9685-d99a7f99b503)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (34f0b1df-3e37-4bfa-bc4d-eaf98bee26fb)
+(pass) Given Owner命令与已冻结步骤 When读取审阅材料 Then仅返回绑定execution回报和权威验收标准 [132.58ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-755e6e86-efae-497a-aed4-4b19cc777497
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-755e6e86-efae-497a-aed4-4b19cc777497
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-755e6e86-efae-497a-aed4-4b19cc777497
+[Agent 工作区] 已创建工作区: owner-stageb-755e6e86-efae-497a-aed4-4b19cc777497 (slug: owner-stageb-755e6e86-efae-497a-aed4-4b19cc777497)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (3b31a918-b24a-486d-a06d-4b73981d549b)
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-755e6e86-efae-497a-aed4-4b19cc777497/7a48af9b-60b0-4803-a051-7f3d0903b082
+[代理配置] 配置文件不存在，使用默认配置
+(pass) Given Owner命令由真实AI SDK发起 When经loopback OpenAI SSE Then收到文本并逐请求结算 [331.99ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-a232f807-7776-4192-a8a2-7b3487e00ae8
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-a232f807-7776-4192-a8a2-7b3487e00ae8
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-a232f807-7776-4192-a8a2-7b3487e00ae8
+[Agent 工作区] 已创建工作区: owner-stageb-a232f807-7776-4192-a8a2-7b3487e00ae8 (slug: owner-stageb-a232f807-7776-4192-a8a2-7b3487e00ae8)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (07d976dc-7ccf-47fc-95bc-a4488f2fec4c)
+(pass) Given Zhipu OpenAI兼容渠道与活动Owner命令 When解析审核输出上限 Then按协议映射接受价格证据且不创建请求预留 [75.71ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-da6fb52b-2762-4ab1-80e3-8d4ae19c9749
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-da6fb52b-2762-4ab1-80e3-8d4ae19c9749
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-da6fb52b-2762-4ab1-80e3-8d4ae19c9749
+[Agent 工作区] 已创建工作区: owner-stageb-da6fb52b-2762-4ab1-80e3-8d4ae19c9749 (slug: owner-stageb-da6fb52b-2762-4ab1-80e3-8d4ae19c9749)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (637b54ab-abe2-4a68-80b8-f03a75d18bc1)
+(pass) Given活动DeepSeek Flash Owner命令 When解析已审核输出上限 Then接受峰时价格证据且尚未发送或预留 [75.93ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-102d217d-6cbd-41b8-aee6-bc253c836fd9
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-102d217d-6cbd-41b8-aee6-bc253c836fd9
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-102d217d-6cbd-41b8-aee6-bc253c836fd9
+[Agent 工作区] 已创建工作区: owner-stageb-102d217d-6cbd-41b8-aee6-bc253c836fd9 (slug: owner-stageb-102d217d-6cbd-41b8-aee6-bc253c836fd9)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (c3311679-e6e9-421f-9bf2-c8f8128613df)
+(pass) Given活动Owner命令的审核价格协议证据不匹配 When解析输出上限在fetch前拒绝 Then只记录类型化拒绝证据且不创建请求预留 [70.39ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-325e544c-ea59-4c87-9a4d-cda6cf00a401
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-325e544c-ea59-4c87-9a4d-cda6cf00a401
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-325e544c-ea59-4c87-9a4d-cda6cf00a401
+[Agent 工作区] 已创建工作区: owner-stageb-325e544c-ea59-4c87-9a4d-cda6cf00a401 (slug: owner-stageb-325e544c-ea59-4c87-9a4d-cda6cf00a401)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (3c772c00-b4a8-4b61-8096-a4bfbae15d13)
+(pass) Given当前已知Zhipu历史预发送拒绝 When用户核对控制台并确认对账 Then只释放该命令费用/次数、暂停旧grant且保留独立审计 [89.62ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-14e4af0b-81a2-49b8-a10e-f655c8e12e41
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-14e4af0b-81a2-49b8-a10e-f655c8e12e41
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-14e4af0b-81a2-49b8-a10e-f655c8e12e41
+[Agent 工作区] 已创建工作区: owner-stageb-14e4af0b-81a2-49b8-a10e-f655c8e12e41 (slug: owner-stageb-14e4af0b-81a2-49b8-a10e-f655c8e12e41)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (b8d74476-7983-441b-bac9-020d3bc57ac7)
+(pass) Given fetch前失败留下严格Runtime unknown标记 When用户核对控制台并确认 Then保留标记摘要审计后释放占额 [77.46ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-8b65fb13-8ac7-4503-979b-a12dc6a0fe27
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-8b65fb13-8ac7-4503-979b-a12dc6a0fe27
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-8b65fb13-8ac7-4503-979b-a12dc6a0fe27
+[Agent 工作区] 已创建工作区: owner-stageb-8b65fb13-8ac7-4503-979b-a12dc6a0fe27 (slug: owner-stageb-8b65fb13-8ac7-4503-979b-a12dc6a0fe27)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (578b93cd-0be1-4792-9fd3-7a8cc5bf5cba)
+(pass) Given不匹配或不完整的Runtime unknown标记 When预览发送前对账 Then拒绝并保留needs_reconcile占额 [76.41ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-47eda494-d62d-4eff-baa1-ec7f50c53e97
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-47eda494-d62d-4eff-baa1-ec7f50c53e97
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-47eda494-d62d-4eff-baa1-ec7f50c53e97
+[Agent 工作区] 已创建工作区: owner-stageb-47eda494-d62d-4eff-baa1-ec7f50c53e97 (slug: owner-stageb-47eda494-d62d-4eff-baa1-ec7f50c53e97)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (f7320256-11db-4232-9355-4dd9227437c4)
+(pass) GivenOwner命令已有请求账本或未解决停止升级 When预览发送前对账 Then保持needs_reconcile并拒绝释放 [73.80ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-d86ba710-9006-4913-9d57-ff11853716c2
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-d86ba710-9006-4913-9d57-ff11853716c2
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-d86ba710-9006-4913-9d57-ff11853716c2
+[Agent 工作区] 已创建工作区: owner-stageb-d86ba710-9006-4913-9d57-ff11853716c2 (slug: owner-stageb-d86ba710-9006-4913-9d57-ff11853716c2)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (013ad78c-2faf-4f8b-af77-abdf8306cfb4)
+(pass) Given自主grant When读取Scheduler Then只显示当前冻结Executor资格，Renderer人工ack/dispatch入口拒绝 [110.49ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-36b1c146-48d6-410a-8b2d-55992e3cc9f8
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-36b1c146-48d6-410a-8b2d-55992e3cc9f8
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-36b1c146-48d6-410a-8b2d-55992e3cc9f8
+[Agent 工作区] 已创建工作区: owner-stageb-36b1c146-48d6-410a-8b2d-55992e3cc9f8 (slug: owner-stageb-36b1c146-48d6-410a-8b2d-55992e3cc9f8)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (e7bf7ebd-d4d4-43c8-8d46-81cb65593943)
+[Diag][agent-employee] 执行 owner-auto-execution-7a4bd3f1968f16bb1e8dd29739d94edeeebc9a5db1d10f96 task=08583ff9-fe06-4c16-8f61-86dac0ebd620 工作区=任务指定:55140dc1-65f2-4dc8-8c64-bab2135b72a2 最终=55140dc1-65f2-4dc8-8c64-bab2135b72a2
+[配置] 已创建 Agent 会话目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-sessions
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-36b1c146-48d6-410a-8b2d-55992e3cc9f8/2975c104-cf3a-4190-bde4-230488201f60
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (2975c104-cf3a-4190-bde4-230488201f60)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (2975c104-cf3a-4190-bde4-230488201f60)
+[Diag][agent-employee] 执行 owner-auto-execution-86bf7c05657e0ef37255d4c27c123d332a58481a83a84dc1 task=08583ff9-fe06-4c16-8f61-86dac0ebd620 工作区=任务指定:55140dc1-65f2-4dc8-8c64-bab2135b72a2 最终=55140dc1-65f2-4dc8-8c64-bab2135b72a2
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-36b1c146-48d6-410a-8b2d-55992e3cc9f8/e9f9b5dd-7442-4bdf-9822-c3ff410f4322
+[Agent 会话] 已创建会话: [AI员工] 技术评审 · 研究 (e9f9b5dd-7442-4bdf-9822-c3ff410f4322)
+[Agent 会话] 已更新会话: [AI员工] 技术评审 · 研究 (e9f9b5dd-7442-4bdf-9822-c3ff410f4322)
+(pass) Given自主授权与fake Provider When执行/评审依次结算 Then只运行冻结角色且等待权威业务完成 [285.57ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-9510be39-aead-4706-858a-873b9954a1b6
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-9510be39-aead-4706-858a-873b9954a1b6
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-9510be39-aead-4706-858a-873b9954a1b6
+[Agent 工作区] 已创建工作区: owner-stageb-9510be39-aead-4706-858a-873b9954a1b6 (slug: owner-stageb-9510be39-aead-4706-858a-873b9954a1b6)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (520dcc4c-2488-4a6c-8eef-3d38838d1653)
+(pass) Given自主授权允许一次返工 When Reviewer请求修改 Then下一轮Executor只接收绑定本轮的finding且次数仍受限 [172.86ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-33c3b6e8-a32e-4bc2-b34f-9f5177335d83
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-33c3b6e8-a32e-4bc2-b34f-9f5177335d83
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-33c3b6e8-a32e-4bc2-b34f-9f5177335d83
+[Agent 工作区] 已创建工作区: owner-stageb-33c3b6e8-a32e-4bc2-b34f-9f5177335d83 (slug: owner-stageb-33c3b6e8-a32e-4bc2-b34f-9f5177335d83)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (04847669-e671-4481-8de6-5f38c66340e9)
+(pass) Given Owner执行结算需先完成本地研发验证 When延后Scheduler唤醒 Then验证调用方可在唤醒前落证据 [78.00ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-d1b96b00-f0fc-4611-8213-1387b26afd47
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-d1b96b00-f0fc-4611-8213-1387b26afd47
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-d1b96b00-f0fc-4611-8213-1387b26afd47
+[Agent 工作区] 已创建工作区: owner-stageb-d1b96b00-f0fc-4611-8213-1387b26afd47 (slug: owner-stageb-d1b96b00-f0fc-4611-8213-1387b26afd47)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (d1af715d-d1d2-4714-adc2-aea4861c872e)
+(pass) Given有效自主授权 When Reviewer要求一次返工 Then后台Scheduler按轮次串行执行且不代替业务验收 [189.06ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-173a752b-e3a1-4c14-9db4-62547e94580d
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-173a752b-e3a1-4c14-9db4-62547e94580d
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-173a752b-e3a1-4c14-9db4-62547e94580d
+[Agent 工作区] 已创建工作区: owner-stageb-173a752b-e3a1-4c14-9db4-62547e94580d (slug: owner-stageb-173a752b-e3a1-4c14-9db4-62547e94580d)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (9ac8335a-5b21-4d74-b82b-d77be7e19fc2)
+(pass) GivenReviewer已完成但输出非法 WhenScheduler恢复 Then保留证据并停等且不自动重跑 [128.82ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-9ee35bb0-075c-4715-8026-887fb56a429e
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-9ee35bb0-075c-4715-8026-887fb56a429e
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-9ee35bb0-075c-4715-8026-887fb56a429e
+[Agent 工作区] 已创建工作区: owner-stageb-9ee35bb0-075c-4715-8026-887fb56a429e (slug: owner-stageb-9ee35bb0-075c-4715-8026-887fb56a429e)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (b46e92d9-b484-45bb-bf93-541321de46e6)
+(pass) Given有效返工意见但授权运行次数耗尽 WhenScheduler恢复 Then不排入返工命令且预算不扩张 [129.35ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-d2378421-af36-4bb3-8d01-18b5b1030356
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-d2378421-af36-4bb3-8d01-18b5b1030356
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-d2378421-af36-4bb3-8d01-18b5b1030356
+[Agent 工作区] 已创建工作区: owner-stageb-d2378421-af36-4bb3-8d01-18b5b1030356 (slug: owner-stageb-d2378421-af36-4bb3-8d01-18b5b1030356)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (2cc59610-c021-417e-aa70-e2540bb3c007)
+(pass) Given冻结Task有依赖 When前置角色完成但Task未完成 Then不越过blocker；权威完成后才选择下游 [130.92ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-e8186b9d-6c18-463f-b177-46b915743851
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-e8186b9d-6c18-463f-b177-46b915743851
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-e8186b9d-6c18-463f-b177-46b915743851
+[Agent 工作区] 已创建工作区: owner-stageb-e8186b9d-6c18-463f-b177-46b915743851 (slug: owner-stageb-e8186b9d-6c18-463f-b177-46b915743851)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (ff1f02fd-1416-4877-96ec-c9b72d42f38d)
+(pass) Given自主Scheduler When派发一次后状态未知 Then保留needs_reconcile且后续唤醒不重试 [112.89ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-f643069a-71eb-449e-bfd8-a0f6688b38e6
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-f643069a-71eb-449e-bfd8-a0f6688b38e6
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-f643069a-71eb-449e-bfd8-a0f6688b38e6
+[Agent 工作区] 已创建工作区: owner-stageb-f643069a-71eb-449e-bfd8-a0f6688b38e6 (slug: owner-stageb-f643069a-71eb-449e-bfd8-a0f6688b38e6)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (9044f60c-2304-4ee7-9d2d-3f2bd6c2a915)
+(pass) Given ack+reserve/queue When 全链 Then 命令queued+execution豁免创建，普通start入口拒绝且boundary idle含commands+escalations [74.75ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-a4b1baf2-c829-45e0-98d4-bf824dcefeaf
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-a4b1baf2-c829-45e0-98d4-bf824dcefeaf
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-a4b1baf2-c829-45e0-98d4-bf824dcefeaf
+[Agent 工作区] 已创建工作区: owner-stageb-a4b1baf2-c829-45e0-98d4-bf824dcefeaf (slug: owner-stageb-a4b1baf2-c829-45e0-98d4-bf824dcefeaf)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (6eb34d4c-841d-40f7-9f43-89ee5921ac3f)
+(pass) Given queued命令 When claim/start Then 单事务running+attempts行+handoff intent [96.28ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-1b1f2ba8-7934-45f7-905d-a345f79748fe
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-1b1f2ba8-7934-45f7-905d-a345f79748fe
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-1b1f2ba8-7934-45f7-905d-a345f79748fe
+[Agent 工作区] 已创建工作区: owner-stageb-1b1f2ba8-7934-45f7-905d-a345f79748fe (slug: owner-stageb-1b1f2ba8-7934-45f7-905d-a345f79748fe)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (fcbe617a-2f96-4bae-accf-d970ffd4ca94)
+(pass) Given排队后员工配置漂移 When claim启动 Then 拒绝偏离已确认快照 [73.55ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-98e14824-17b8-415c-a046-fd1d3abf416e
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-98e14824-17b8-415c-a046-fd1d3abf416e
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-98e14824-17b8-415c-a046-fd1d3abf416e
+[Agent 工作区] 已创建工作区: owner-stageb-98e14824-17b8-415c-a046-fd1d3abf416e (slug: owner-stageb-98e14824-17b8-415c-a046-fd1d3abf416e)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (ac328f1b-450b-4da8-82eb-64498072ec3e)
+(pass) Given queued命令后Task规格被篡改 When claim Then 不允许以旧ack启动新内容 [76.62ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-3c40aad1-279b-49a1-8ad3-50182c646b9e
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-3c40aad1-279b-49a1-8ad3-50182c646b9e
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-3c40aad1-279b-49a1-8ad3-50182c646b9e
+[Agent 工作区] 已创建工作区: owner-stageb-3c40aad1-279b-49a1-8ad3-50182c646b9e (slug: owner-stageb-3c40aad1-279b-49a1-8ad3-50182c646b9e)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (167c1819-6ee7-40c4-9963-3c79fda446f6)
+(pass) Given running命令 When settle traceable_estimate Then settled按实结；超预留→双needs_reconcile [100.46ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-f0620a53-fbdc-47d7-b923-6d25f1936b54
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-f0620a53-fbdc-47d7-b923-6d25f1936b54
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-f0620a53-fbdc-47d7-b923-6d25f1936b54
+[Agent 工作区] 已创建工作区: owner-stageb-f0620a53-fbdc-47d7-b923-6d25f1936b54 (slug: owner-stageb-f0620a53-fbdc-47d7-b923-6d25f1936b54)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (1ccf4c11-acec-464a-872a-a8952d19ca31)
+(pass) Given 单命令请求预留已耗尽预算 When 再次预留 Then 在调用fake出口前拒绝 [85.77ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-e4d464f4-22fe-4826-8b7f-841b5ddac6f9
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-e4d464f4-22fe-4826-8b7f-841b5ddac6f9
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-e4d464f4-22fe-4826-8b7f-841b5ddac6f9
+[Agent 工作区] 已创建工作区: owner-stageb-e4d464f4-22fe-4826-8b7f-841b5ddac6f9 (slug: owner-stageb-e4d464f4-22fe-4826-8b7f-841b5ddac6f9)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (12945b0d-08d6-4385-b4d8-84db72cdd69b)
+(pass) Given Owner请求模型不匹配审核证据 When创建请求 Then 在预留与transport之前拒绝 [69.91ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-a102c2fc-e539-42ee-aaff-639131edceed
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-a102c2fc-e539-42ee-aaff-639131edceed
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-a102c2fc-e539-42ee-aaff-639131edceed
+[Agent 工作区] 已创建工作区: owner-stageb-a102c2fc-e539-42ee-aaff-639131edceed (slug: owner-stageb-a102c2fc-e539-42ee-aaff-639131edceed)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (cce9236d-51ef-420c-8ce6-f058156f90da)
+(pass) Given running命令 When stop escalation Then 同事务撤权+open escalation拒非unknown结算 [84.73ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-8e8f6a33-dcf4-4d9e-b0bd-be503f7b417e
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-8e8f6a33-dcf4-4d9e-b0bd-be503f7b417e
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-8e8f6a33-dcf4-4d9e-b0bd-be503f7b417e
+[Agent 工作区] 已创建工作区: owner-stageb-8e8f6a33-dcf4-4d9e-b0bd-be503f7b417e (slug: owner-stageb-8e8f6a33-dcf4-4d9e-b0bd-be503f7b417e)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (6d887e69-6fe8-4e7e-adff-519e588f2107)
+[项目存储] 负责人身份回填完成：assignee 0 条，creator 44 条，同名消歧跳过 0 条
+(pass) Given 遗留running owner执行 When 恢复对称扫描 Then 撤权+stale+unknown结算+边界识别 [624.63ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-a5e59529-b474-474d-b43c-72f573a90cd8
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-a5e59529-b474-474d-b43c-72f573a90cd8
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-a5e59529-b474-474d-b43c-72f573a90cd8
+[Agent 工作区] 已创建工作区: owner-stageb-a5e59529-b474-474d-b43c-72f573a90cd8 (slug: owner-stageb-a5e59529-b474-474d-b43c-72f573a90cd8)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (e4189dc0-7837-498c-a056-5586f466beab)
+[Diag][agent-employee] 执行 3f66b4cd-4d25-4f4e-a883-0fffa643fb26 task=f59879e4-4694-4134-adae-d0c5446260ae 工作区=任务指定:5334bbef-4620-4112-b80f-165bc2187698 最终=5334bbef-4620-4112-b80f-165bc2187698
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-a5e59529-b474-474d-b43c-72f573a90cd8/6d9f6846-d6a7-464d-aefe-22a941f46942
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (6d9f6846-d6a7-464d-aefe-22a941f46942)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (6d9f6846-d6a7-464d-aefe-22a941f46942)
+▲ [WARNING] "import.meta" is not available with the "cjs" output format and will be empty [empty-import-meta]
+
+    apps/electron/src/main/lib/memory-plugin-service.ts:258:82:
+      258 │ ...re(typeof __filename === 'string' ? __filename : import.meta.url)
+          ╵                                                     ~~~~~~~~~~~
+
+  You need to set the output format to "esm" for "import.meta" to work correctly.
+
+▲ [WARNING] "import.meta" is not available with the "cjs" output format and will be empty [empty-import-meta]
+
+    apps/electron/src/main/lib/agent-runtime/tool-impls/project-memory-tool.ts:26:82:
+      26 │ ...ire(typeof __filename === 'string' ? __filename : import.meta.url)
+         ╵                                                      ~~~~~~~~~~~
+
+  You need to set the output format to "esm" for "import.meta" to work correctly.
+
+[项目存储] 负责人身份回填完成：assignee 0 条，creator 45 条，同名消歧跳过 0 条
+(pass) Given旧Runtime回调仍滞留 When独立进程重启恢复后回调晚到 Then保留unknown且不重写或续派 [1960.90ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-e23af7af-46c2-456d-ad1a-058d8c5b9d90
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-e23af7af-46c2-456d-ad1a-058d8c5b9d90
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-e23af7af-46c2-456d-ad1a-058d8c5b9d90
+[Agent 工作区] 已创建工作区: owner-stageb-e23af7af-46c2-456d-ad1a-058d8c5b9d90 (slug: owner-stageb-e23af7af-46c2-456d-ad1a-058d8c5b9d90)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (2aabeb53-8117-40fc-9f6d-81c1422a2556)
+(pass) Given owner命令运行中但session失联 When 普通heartbeat扫描 Then 走Owner unknown恢复而不走普通回写 [98.30ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-a0fe8037-2c30-4066-b81d-358f0043c045
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-a0fe8037-2c30-4066-b81d-358f0043c045
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-a0fe8037-2c30-4066-b81d-358f0043c045
+[Agent 工作区] 已创建工作区: owner-stageb-a0fe8037-2c30-4066-b81d-358f0043c045 (slug: owner-stageb-a0fe8037-2c30-4066-b81d-358f0043c045)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (bbc56359-074f-4f21-ada2-0327b75ea270)
+(pass) Given Owner授权仍有queued命令 When 撤权 Then blockers暴露占额；先取消后才能撤权 [114.56ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-1a4c4fce-ae83-4f85-843f-8e94b1ebdf91
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-1a4c4fce-ae83-4f85-843f-8e94b1ebdf91
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-1a4c4fce-ae83-4f85-843f-8e94b1ebdf91
+[Agent 工作区] 已创建工作区: owner-stageb-1a4c4fce-ae83-4f85-843f-8e94b1ebdf91 (slug: owner-stageb-1a4c4fce-ae83-4f85-843f-8e94b1ebdf91)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (55c9fd4c-b8fe-4819-8243-0fe3baf219b8)
+[Diag][agent-employee] 执行 6e4b4130-158d-4bd5-adbd-bcc7ad32f439 task=a7c5f4eb-07d5-48ec-84ae-27b9456e8915 工作区=任务指定:edcd1a9b-db2c-4de5-8369-a19302c976d0 最终=edcd1a9b-db2c-4de5-8369-a19302c976d0
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-1a4c4fce-ae83-4f85-843f-8e94b1ebdf91/3b91d997-3e38-42d4-9166-96e7b3cddc78
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (3b91d997-3e38-42d4-9166-96e7b3cddc78)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (3b91d997-3e38-42d4-9166-96e7b3cddc78)
+(pass) Given queued Owner命令 When 缺独立执行确认 Then 不claim；确认后经fake AI SDK请求结算 [169.76ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-dd90ca9f-fcc9-4af1-aefb-199a3be8a4d6
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-dd90ca9f-fcc9-4af1-aefb-199a3be8a4d6
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-dd90ca9f-fcc9-4af1-aefb-199a3be8a4d6
+[Agent 工作区] 已创建工作区: owner-stageb-dd90ca9f-fcc9-4af1-aefb-199a3be8a4d6 (slug: owner-stageb-dd90ca9f-fcc9-4af1-aefb-199a3be8a4d6)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (926f08d8-2005-4f0b-8c9e-06e8e3ca063f)
+[Diag][agent-employee] 执行 ce5ec11c-5e06-452c-a13d-abdfe50afaa1 task=77b68779-247f-4904-8412-f84439e59d4c 工作区=任务指定:aa24ef2c-8958-40d5-9dda-df55531dfd3f 最终=aa24ef2c-8958-40d5-9dda-df55531dfd3f
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-dd90ca9f-fcc9-4af1-aefb-199a3be8a4d6/7baa60dc-cf07-4444-a55c-24ad17323884
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (7baa60dc-cf07-4444-a55c-24ad17323884)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (7baa60dc-cf07-4444-a55c-24ad17323884)
+(pass) Given两个并发dispatch同一Owner命令 When第二次claim竞争失败 Then不得把首次活动执行恢复为unknown [133.15ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-2718c6ed-da05-47c1-8125-2f2a6e71b49f
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-2718c6ed-da05-47c1-8125-2f2a6e71b49f
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-2718c6ed-da05-47c1-8125-2f2a6e71b49f
+[Agent 工作区] 已创建工作区: owner-stageb-2718c6ed-da05-47c1-8125-2f2a6e71b49f (slug: owner-stageb-2718c6ed-da05-47c1-8125-2f2a6e71b49f)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (8e8dbf9f-ce75-49ea-b21a-2592e302b6f0)
+[Diag][agent-employee] 执行 924cb611-2dd5-4f9f-88c5-0b9d804bd5ef task=388c630a-2214-4db1-a3e4-6899106e5af1 工作区=任务指定:5a946e88-8bc4-4d54-85a2-921d1f5bf454 最终=5a946e88-8bc4-4d54-85a2-921d1f5bf454
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-2718c6ed-da05-47c1-8125-2f2a6e71b49f/36dfe846-c3d5-4ff1-8d84-f7b56d988705
+[Agent 会话] 已创建会话: [AI员工] 技术评审 · 研究 (36dfe846-c3d5-4ff1-8d84-f7b56d988705)
+[Agent 会话] 已更新会话: [AI员工] 技术评审 · 研究 (36dfe846-c3d5-4ff1-8d84-f7b56d988705)
+[AgentEmployee] Owner Reviewer 3d523832-9309-4063-bc64-340fb12c58e7 回执不可用于自动续派: Reviewer command/execution 未完成可信结算，拒绝保存技术评审
+(pass) Given已结算执行命令且任务仍由executor负责 When显式派发reviewer命令 Then使用冻结reviewer身份启动 [141.73ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-516654e6-9924-4527-a358-7e5354e6c173
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-516654e6-9924-4527-a358-7e5354e6c173
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-516654e6-9924-4527-a358-7e5354e6c173
+[Agent 工作区] 已创建工作区: owner-stageb-516654e6-9924-4527-a358-7e5354e6c173 (slug: owner-stageb-516654e6-9924-4527-a358-7e5354e6c173)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (4476ce21-e6de-4468-b8ac-08a7466119b1)
+[Diag][agent-employee] 执行 e86366a7-7dee-4f4f-892c-193eb62db840 task=2c618615-7584-4625-9324-b8f13e0c3977 工作区=任务指定:1f772ccc-7488-464e-840c-6bda7ccef496 最终=1f772ccc-7488-464e-840c-6bda7ccef496
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-516654e6-9924-4527-a358-7e5354e6c173/ce00b4fd-d4e7-489b-9897-acff38a457a7
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (ce00b4fd-d4e7-489b-9897-acff38a457a7)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (ce00b4fd-d4e7-489b-9897-acff38a457a7)
+(pass) Given fake Provider响应缺少usage When终态结算 Then请求与命令费用保持unknown且grant停在对账 [163.05ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-ad0909f3-a1e2-46f0-9787-64c60393dc43
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-ad0909f3-a1e2-46f0-9787-64c60393dc43
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-ad0909f3-a1e2-46f0-9787-64c60393dc43
+[Agent 工作区] 已创建工作区: owner-stageb-ad0909f3-a1e2-46f0-9787-64c60393dc43 (slug: owner-stageb-ad0909f3-a1e2-46f0-9787-64c60393dc43)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (ab13be1d-cd7f-42ac-9bed-3e2d59bedb1e)
+[Diag][agent-employee] 执行 c192669b-758f-4206-836c-3275f6e13d11 task=0ba23878-7367-40bd-b2ca-dec8efc6cae7 工作区=任务指定:135244a2-ae87-4a41-b8b0-e4e2e838a3f8 最终=135244a2-ae87-4a41-b8b0-e4e2e838a3f8
+[配置] 已创建 Agent 会话工作目录: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-ad0909f3-a1e2-46f0-9787-64c60393dc43/fe05d88a-d441-485d-8035-7d6dbe826ed0
+[Agent 会话] 已创建会话: [AI员工] 执行者 · 研究 (fe05d88a-d441-485d-8035-7d6dbe826ed0)
+[Agent 会话] 已更新会话: [AI员工] 执行者 · 研究 (fe05d88a-d441-485d-8035-7d6dbe826ed0)
+(pass) Given运行中Owner命令 When Runtime停止未证实 Then escalation持久且后续回调仍unknown [131.85ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-7663086c-c558-424d-a640-35961cfc57c3
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-7663086c-c558-424d-a640-35961cfc57c3
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-7663086c-c558-424d-a640-35961cfc57c3
+[Agent 工作区] 已创建工作区: owner-stageb-7663086c-c558-424d-a640-35961cfc57c3 (slug: owner-stageb-7663086c-c558-424d-a640-35961cfc57c3)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (3a58aee3-13b3-4f16-8476-f319d73c5a9d)
+(pass) Given已claim Owner命令 When普通registry无Owner上下文调用Then拒绝；专用上下文完成handoff后才放行 [104.48ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-8fd4a099-49d1-47a8-bc1d-855f56f78b00
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-8fd4a099-49d1-47a8-bc1d-855f56f78b00
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-8fd4a099-49d1-47a8-bc1d-855f56f78b00
+[Agent 工作区] 已创建工作区: owner-stageb-8fd4a099-49d1-47a8-bc1d-855f56f78b00 (slug: owner-stageb-8fd4a099-49d1-47a8-bc1d-855f56f78b00)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (5d139fe9-b1c0-469b-a3d2-8342063a2c80)
+(pass) Given legacy无关任务 When 全链 Then 不误封：普通dispatch/排队按原门禁 [98.47ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-0e1a5f31-afdd-4214-9a2d-05956d93f30d
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-0e1a5f31-afdd-4214-9a2d-05956d93f30d
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-0e1a5f31-afdd-4214-9a2d-05956d93f30d
+[Agent 工作区] 已创建工作区: owner-stageb-0e1a5f31-afdd-4214-9a2d-05956d93f30d (slug: owner-stageb-0e1a5f31-afdd-4214-9a2d-05956d93f30d)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (145c50d6-c4f8-4eb7-9ad1-c4b000c3b376)
+(pass) Given一次返工后Reviewer再次退回 When后台重复唤醒 Then最大返工次数停等且不新增命令 [215.78ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-a19bdcf3-e849-41a5-9ba5-bf5ffd2efd71
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-a19bdcf3-e849-41a5-9ba5-bf5ffd2efd71
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-a19bdcf3-e849-41a5-9ba5-bf5ffd2efd71
+[Agent 工作区] 已创建工作区: owner-stageb-a19bdcf3-e849-41a5-9ba5-bf5ffd2efd71 (slug: owner-stageb-a19bdcf3-e849-41a5-9ba5-bf5ffd2efd71)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (fc870180-e3d6-4be8-8453-fe5f504b2aee)
+(pass) Given返工许可与剩余运行次数但两微美元授权费用耗尽 When重复唤醒 Then不得增加额度或排入返工 [170.62ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-1b4a32fc-8f58-4e21-a146-79932a8b176d
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-1b4a32fc-8f58-4e21-a146-79932a8b176d
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-1b4a32fc-8f58-4e21-a146-79932a8b176d
+[Agent 工作区] 已创建工作区: owner-stageb-1b4a32fc-8f58-4e21-a146-79932a8b176d (slug: owner-stageb-1b4a32fc-8f58-4e21-a146-79932a8b176d)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (5e7ed523-1890-49cf-a859-369e793ad5b0)
+(pass) Given合法blocked评审 When后台重复唤醒 Then保留卡点且不当作返工或业务验收 [172.07ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-321d6d9b-ee96-4e0d-af03-867f09764cd7
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-321d6d9b-ee96-4e0d-af03-867f09764cd7
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-321d6d9b-ee96-4e0d-af03-867f09764cd7
+[Agent 工作区] 已创建工作区: owner-stageb-321d6d9b-ee96-4e0d-af03-867f09764cd7 (slug: owner-stageb-321d6d9b-ee96-4e0d-af03-867f09764cd7)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (df5b28a2-03db-4ae6-a4d5-b269b8eeff07)
+(pass) GivenReviewer完成但未记录回执 When重复唤醒 Then不从resultSummary补造评审或重试 [160.21ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-1e85ae4c-56b5-4ab1-97f4-784abef539bd
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-1e85ae4c-56b5-4ab1-97f4-784abef539bd
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-1e85ae4c-56b5-4ab1-97f4-784abef539bd
+[Agent 工作区] 已创建工作区: owner-stageb-1e85ae4c-56b5-4ab1-97f4-784abef539bd (slug: owner-stageb-1e85ae4c-56b5-4ab1-97f4-784abef539bd)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (c75dc040-054b-4da4-867d-e7d4b3479bd6)
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-c15948d9-648b-44ec-ac55-4b86c6bf9088
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-c15948d9-648b-44ec-ac55-4b86c6bf9088
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-c15948d9-648b-44ec-ac55-4b86c6bf9088
+[Agent 工作区] 已创建工作区: owner-stageb-c15948d9-648b-44ec-ac55-4b86c6bf9088 (slug: owner-stageb-c15948d9-648b-44ec-ac55-4b86c6bf9088)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (546e5fd6-6ac7-42c5-819e-07f9c5e178c5)
+(pass) Given已持久评审 When重复或不同回执及跨项目execution进入 Then幂等且拒绝覆盖和身份混配 [380.95ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-769e9655-5347-4ef4-a153-6d295ac8883f
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-769e9655-5347-4ef4-a153-6d295ac8883f
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-769e9655-5347-4ef4-a153-6d295ac8883f
+[Agent 工作区] 已创建工作区: owner-stageb-769e9655-5347-4ef4-a153-6d295ac8883f (slug: owner-stageb-769e9655-5347-4ef4-a153-6d295ac8883f)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (56fb807d-af2b-43d0-8ea4-1c184b61e631)
+(pass) GivenReviewer命令轮次与Executor不一致 When记录评审回执 Then拒绝保存且不产生调度证据 [213.21ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-8f9855b2-b693-4729-9946-00f2e8e68225
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-8f9855b2-b693-4729-9946-00f2e8e68225
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-8f9855b2-b693-4729-9946-00f2e8e68225
+[Agent 工作区] 已创建工作区: owner-stageb-8f9855b2-b693-4729-9946-00f2e8e68225 (slug: owner-stageb-8f9855b2-b693-4729-9946-00f2e8e68225)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (57455543-bb9d-4250-9a52-1a7f879b9a64)
+(pass) Given回执写入外层事务回滚 When调度读取 Then不使用已回滚证据且允许同回执正常重录 [212.13ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-3e5122d3-247e-43a4-97a7-6d1b9e18fb7d
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-3e5122d3-247e-43a4-97a7-6d1b9e18fb7d
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-3e5122d3-247e-43a4-97a7-6d1b9e18fb7d
+[Agent 工作区] 已创建工作区: owner-stageb-3e5122d3-247e-43a4-97a7-6d1b9e18fb7d (slug: owner-stageb-3e5122d3-247e-43a4-97a7-6d1b9e18fb7d)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (c0069d55-6359-4614-9827-0a1af71ab45e)
+(pass) Given两任务依赖且前置经历返工复审 When技术通过与业务完成分别发生 Then只在权威完成后幂等排入下游 [244.41ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-38ba3940-c50a-4d33-9a5d-509fe220b3fe
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-38ba3940-c50a-4d33-9a5d-509fe220b3fe
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-38ba3940-c50a-4d33-9a5d-509fe220b3fe
+[Agent 工作区] 已创建工作区: owner-stageb-38ba3940-c50a-4d33-9a5d-509fe220b3fe (slug: owner-stageb-38ba3940-c50a-4d33-9a5d-509fe220b3fe)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (0f35d86a-1d8b-4097-89bc-740493a56ac5)
+(pass) Given返工意见已冻结 When员工来源指纹漂移 ThenScheduler停为stale且不排入下一返工轮 [175.46ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-23304696-cd17-4567-bc20-f0cadc6f959e
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-23304696-cd17-4567-bc20-f0cadc6f959e
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-23304696-cd17-4567-bc20-f0cadc6f959e
+[Agent 工作区] 已创建工作区: owner-stageb-23304696-cd17-4567-bc20-f0cadc6f959e (slug: owner-stageb-23304696-cd17-4567-bc20-f0cadc6f959e)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (5b9d04f3-0d09-44c5-b159-49f98914a5b0)
+(pass) Given活动授权绑定旧目标版本 When目标前进并唤醒Scheduler Then旧v2失效且不新增命令 [126.89ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-436e659e-4524-473c-bf54-5436347a8587
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-436e659e-4524-473c-bf54-5436347a8587
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-436e659e-4524-473c-bf54-5436347a8587
+[Agent 工作区] 已创建工作区: owner-stageb-436e659e-4524-473c-bf54-5436347a8587 (slug: owner-stageb-436e659e-4524-473c-bf54-5436347a8587)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (eb4f1425-5f55-428e-b684-652f306abb42)
+(pass) Given活动授权绑定旧计划版本 When保存新计划版本并唤醒Scheduler Then旧v2失效且不新增命令 [131.11ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-03c9663d-ac95-4e5b-ac4f-e63f8f212263
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-03c9663d-ac95-4e5b-ac4f-e63f8f212263
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-03c9663d-ac95-4e5b-ac4f-e63f8f212263
+[Agent 工作区] 已创建工作区: owner-stageb-03c9663d-ac95-4e5b-ac4f-e63f8f212263 (slug: owner-stageb-03c9663d-ac95-4e5b-ac4f-e63f8f212263)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (b907aa14-00ce-4334-baa8-e2f99fb0008f)
+(pass) Given活动授权绑定单任务旧目标版本 When单任务目标前进并唤醒Scheduler Then旧v2失效且不新增命令 [155.80ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-7daecf2f-568c-4087-8246-d351d89e847a
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-7daecf2f-568c-4087-8246-d351d89e847a
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-7daecf2f-568c-4087-8246-d351d89e847a
+[Agent 工作区] 已创建工作区: owner-stageb-7daecf2f-568c-4087-8246-d351d89e847a (slug: owner-stageb-7daecf2f-568c-4087-8246-d351d89e847a)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (c170731d-e3e7-4763-b896-b5cdc5e0bdbb)
+(pass) Given返工Executor状态未知 WhenScheduler恢复 Then保留unknown占额且不排Reviewer或重试 [203.12ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-7f11b13e-f5b5-4464-b468-da81566dcb9b
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-7f11b13e-f5b5-4464-b468-da81566dcb9b
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-7f11b13e-f5b5-4464-b468-da81566dcb9b
+[Agent 工作区] 已创建工作区: owner-stageb-7f11b13e-f5b5-4464-b468-da81566dcb9b (slug: owner-stageb-7f11b13e-f5b5-4464-b468-da81566dcb9b)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (47090f93-24ed-4d7a-9956-9f7a491f5e2f)
+(pass) Given返工Reviewer存在未解决停止升级 When尝试记录通过回执 Then拒绝续派且保持对账状态 [248.67ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-d256f0ad-5e71-49c9-80e4-451ef7885db2
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-d256f0ad-5e71-49c9-80e4-451ef7885db2
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-d256f0ad-5e71-49c9-80e4-451ef7885db2
+[Agent 工作区] 已创建工作区: owner-stageb-d256f0ad-5e71-49c9-80e4-451ef7885db2 (slug: owner-stageb-d256f0ad-5e71-49c9-80e4-451ef7885db2)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (c15b575c-c350-4c29-92da-e1008759f4de)
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-617b5cd2-b87f-4183-b384-0de1ad3abae8
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-617b5cd2-b87f-4183-b384-0de1ad3abae8
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-617b5cd2-b87f-4183-b384-0de1ad3abae8
+[Agent 工作区] 已创建工作区: owner-stageb-617b5cd2-b87f-4183-b384-0de1ad3abae8 (slug: owner-stageb-617b5cd2-b87f-4183-b384-0de1ad3abae8)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (62a8785a-95ec-4789-975f-c47c54feb406)
+(pass) Given同一授权任务角色轮次已有命令 When用新幂等键重复排队 ThenExecutor和Reviewer都拒绝第二次消费 [286.37ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-3c6068a5-12f0-44b0-b732-82c862bc6aa5
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-3c6068a5-12f0-44b0-b732-82c862bc6aa5
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-3c6068a5-12f0-44b0-b732-82c862bc6aa5
+[Agent 工作区] 已创建工作区: owner-stageb-3c6068a5-12f0-44b0-b732-82c862bc6aa5 (slug: owner-stageb-3c6068a5-12f0-44b0-b732-82c862bc6aa5)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (2daebed1-c00a-44de-bff0-fb1fdca308f2)
+(pass) Given岗位cap已被Executor结算耗尽 When Reviewer复用同一岗位cap Then被拦截但未设cap的岗位仍可预览 [134.57ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-03d9fbec-d637-4285-9083-ef7064a7db93
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-03d9fbec-d637-4285-9083-ef7064a7db93
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-03d9fbec-d637-4285-9083-ef7064a7db93
+[Agent 工作区] 已创建工作区: owner-stageb-03d9fbec-d637-4285-9083-ef7064a7db93 (slug: owner-stageb-03d9fbec-d637-4285-9083-ef7064a7db93)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (09607cca-51d6-4a6a-bec4-46c85899cf3f)
+(pass) Given unknown命令占满一个岗位cap When尝试同岗位另一个独立任务 Then即使共享额度有余也保留岗位预留并阻止 [119.47ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-9405d62e-0038-430e-9bcb-e48e096f4375
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-9405d62e-0038-430e-9bcb-e48e096f4375
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-9405d62e-0038-430e-9bcb-e48e096f4375
+[Agent 工作区] 已创建工作区: owner-stageb-9405d62e-0038-430e-9bcb-e48e096f4375 (slug: owner-stageb-9405d62e-0038-430e-9bcb-e48e096f4375)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (00e642f6-f66e-4ecf-afa8-3da3bbec3e53)
+[项目存储] 负责人身份回填完成：assignee 0 条，creator 93 条，同名消歧跳过 0 条
+(pass) Given已知结算与不可变技术回执 When数据库关闭重开 Then恢复同一证据且技术通过仍不完成Task [1883.62ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-0bdd1a71-c292-4000-9a77-bd540ba14efe
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-0bdd1a71-c292-4000-9a77-bd540ba14efe
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-0bdd1a71-c292-4000-9a77-bd540ba14efe
+[Agent 工作区] 已创建工作区: owner-stageb-0bdd1a71-c292-4000-9a77-bd540ba14efe (slug: owner-stageb-0bdd1a71-c292-4000-9a77-bd540ba14efe)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (307b2563-9402-4994-8ffa-dea3a9dc8e51)
+(pass) Given旧grant已撤权且新项目计划已确认 When重新准备/材料化/重验证/发行 Then追加新Task并保留旧任务与证据 [184.96ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-10ea3e1f-eba3-4a2f-8a98-96be8cac40c5
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-10ea3e1f-eba3-4a2f-8a98-96be8cac40c5
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-10ea3e1f-eba3-4a2f-8a98-96be8cac40c5
+[Agent 工作区] 已创建工作区: owner-stageb-10ea3e1f-eba3-4a2f-8a98-96be8cac40c5 (slug: owner-stageb-10ea3e1f-eba3-4a2f-8a98-96be8cac40c5)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (dd774589-4401-4e96-8c43-2ec7bd42e61a)
+(pass) Given旧grant已撤权且新单任务计划已确认 When重新准备/材料化/重验证/发行 Then追加新Task并保留原目标与证据 [204.16ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-2557deae-72d5-4d18-bc90-c1d257452d80
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-2557deae-72d5-4d18-bc90-c1d257452d80
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-2557deae-72d5-4d18-bc90-c1d257452d80
+[Agent 工作区] 已创建工作区: owner-stageb-2557deae-72d5-4d18-bc90-c1d257452d80 (slug: owner-stageb-2557deae-72d5-4d18-bc90-c1d257452d80)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (40d6fc1c-65cd-4dc9-8b11-20611d33ae4a)
+(pass) Given Owner流式响应尚未结束 WhenRuntime读取首块 Then增量已透传且流结束后才结算为settled [155.81ms]
+[配置] 已创建 Agent 工作区: /private/var/folders/59/q3vzby0n52n0fpkjsts6xr080000gq/T/gravitas-bash-scratch/d57d78b6-ccc4-420a-bb8b-1716246e3625/owner-stage-b-OmfRU4/agent-workspaces/owner-stageb-55d6de4a-97c2-4911-9d80-3b5eb1582f6f
+[Agent 工作区] 已创建 plugin manifest: owner-stageb-55d6de4a-97c2-4911-9d80-3b5eb1582f6f
+[Agent 工作区] 默认 Skills 模板为空，工作区 Skills 未初始化: owner-stageb-55d6de4a-97c2-4911-9d80-3b5eb1582f6f
+[Agent 工作区] 已创建工作区: owner-stageb-55d6de4a-97c2-4911-9d80-3b5eb1582f6f (slug: owner-stageb-55d6de4a-97c2-4911-9d80-3b5eb1582f6f)
+[渠道管理] safeStorage 加密不可用，将以明文存储
+[渠道管理] 已创建渠道: fake (30db1894-4e20-48e2-a664-d1d46e6966bd)
+(pass) Given Owner流式响应没有用量回执 When流结束 Then请求进入对账且工具门禁拒绝 [114.42ms]
+
+ 62 pass
+ 0 fail
+ 424 expect() calls
+Ran 62 tests across 1 file. [13.34s]
+bun test v1.3.14 (0d9b296a)
+
+apps/electron/src/renderer/components/projects/ProjectOwnerExecutionCommandPanel.test.tsx:
+[DEPRECATED] atomFamily is deprecated and will be removed in v3. Please use the `jotai-family` package instead: https://github.com/jotaijs/jotai-family
+(pass) Given Owner Scheduler 的各类下一步状态 When生成UI文案 Then区分后台动作、有限返工与人工业务验收 [0.04ms]
+(pass) Given用户回到Owner命令面板 When需要核对最新审批结果 Then提供显式刷新入口 [3.98ms]
+(pass) Given执行回报与冻结标准 When展示Owner只读交付审阅 Then区分自述、技术评审和业务验收 [2.52ms]
+(pass) Given具体交付版本 When呈现修改意见入口 Then清楚显示其绑定命令且仅写未保存草案 [0.26ms]
+
+ 4 pass
+ 0 fail
+ 28 expect() calls
+Ran 4 tests across 1 file. [99.00ms]
+测试文件: 3，失败文件: 0
