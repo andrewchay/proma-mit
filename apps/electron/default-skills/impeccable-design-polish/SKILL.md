@@ -1,6 +1,6 @@
 ---
 name: impeccable-design-polish
-version: 1.0.0
+version: 1.0.1
 description: |
   Follow-up design polish skill inspired by Impeccable. Use after a web or HTML artifact exists to audit, critique, polish, animate, harden, and prepare the page for a live/share pass.
 triggers:
@@ -67,4 +67,3 @@ Use this skill as the post-generation pass for an existing design. It should not
 - Pair with `design-taste-frontend` or `gpt-taste` for stronger anti-slop redesign work.
 - Pair with `emilkowalski-motion` or GSAP skills for motion-specific polish.
 - Pair with image/video skills when the artifact needs real visual assets rather than CSS-only decoration.
-

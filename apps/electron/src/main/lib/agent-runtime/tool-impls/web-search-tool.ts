@@ -20,11 +20,20 @@ import type { ToolContext } from '../types.ts'
 import { getToolCredentials } from '../../chat-tool-config'
 import { getFetchFn } from '../../proxy-fetch'
 import { getEffectiveProxyUrl } from '../../proxy-settings-service'
+import { assertOwnerToolGate, formatToolError } from './tool-utils.ts'
+import { readBoundedWebBody } from './bounded-web-body'
 
 export const WEB_SEARCH_TOOL_NAME = 'WebSearch'
 
 export interface WebSearchToolInput {
   query: string
+}
+
+export interface WebSearchResultItem {
+  title: string
+  url: string
+  snippet: string
+  publishedAt?: string
 }
 
 /** 搜索后端类型 */
@@ -69,9 +78,10 @@ interface TavilySearchResponse {
   answer?: string
 }
 
-async function searchTavily(query: string, apiKey: string, fetchFn: typeof fetch): Promise<ToolResult> {
+async function searchTavily(query: string, apiKey: string, fetchFn: typeof fetch, signal: AbortSignal): Promise<ToolResult> {
   const response = await fetchFn('https://api.tavily.com/search', {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       api_key: apiKey,
@@ -83,12 +93,42 @@ async function searchTavily(query: string, apiKey: string, fetchFn: typeof fetch
   })
 
   if (!response.ok) {
-    const errorText = await response.text()
+    const errorText = new TextDecoder().decode(await readBoundedWebBody(response.body, signal, 2_000_000, '搜索响应'))
     return { toolCallId: '', content: `搜索请求失败 (${response.status}): ${errorText}`, isError: true }
   }
 
-  const data = await response.json() as TavilySearchResponse
+  const data = JSON.parse(new TextDecoder().decode(await readBoundedWebBody(response.body, signal, 2_000_000, '搜索响应'))) as TavilySearchResponse
   return { toolCallId: '', content: formatTavilyResults(data) }
+}
+
+/** 项目扫描等后台流程使用的结构化搜索入口，沿用同一凭据与代理配置。 */
+export async function searchWebResults(query: string): Promise<WebSearchResultItem[]> {
+  const credentials = getToolCredentials('web-search') as WebSearchCredentials
+  const provider = resolveWebSearchProvider(credentials)
+  const proxyUrl = await getEffectiveProxyUrl()
+  const fetchFn = getFetchFn(proxyUrl)
+  if (provider === 'metaso') {
+    if (!credentials.metasoApiKey) throw new Error('未配置 MetaSo 搜索 API Key')
+    const response = await fetchFn(METASO_SEARCH_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${credentials.metasoApiKey}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: query, scope: 'webpage', includeSummary: false, size: '5', includeRawContent: false, conciseSnippet: false }),
+    })
+    if (!response.ok) throw new Error(`搜索请求失败 (${response.status})`)
+    const data = await response.json() as MetasoSearchResponse
+    return (data.webpages ?? []).filter((page) => page.link).map((page) => ({
+      title: page.title || '无标题', url: page.link, snippet: page.snippet?.replace(/\s*\|\|\|\s*/g, ' ').slice(0, 500) ?? '',
+      ...(page.date ? { publishedAt: page.date } : {}),
+    }))
+  }
+  if (!credentials.apiKey) throw new Error('未配置 Tavily 或 MetaSo 搜索 API Key')
+  const response = await fetchFn('https://api.tavily.com/search', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: credentials.apiKey, query, search_depth: 'basic', max_results: 5, include_answer: false }),
+  })
+  if (!response.ok) throw new Error(`搜索请求失败 (${response.status})`)
+  const data = await response.json() as TavilySearchResponse
+  return (data.results ?? []).filter((item) => item.url).map((item) => ({ title: item.title, url: item.url, snippet: item.content.slice(0, 500) }))
 }
 
 /** 格式化 Tavily 结果为 LLM 可读文本 */
@@ -137,9 +177,10 @@ interface MetasoSearchResponse {
   total?: number
 }
 
-async function searchMetaso(query: string, apiKey: string, fetchFn: typeof fetch): Promise<ToolResult> {
+async function searchMetaso(query: string, apiKey: string, fetchFn: typeof fetch, signal: AbortSignal): Promise<ToolResult> {
   const response = await fetchFn(METASO_SEARCH_URL, {
     method: 'POST',
+    signal,
     headers: {
       'Authorization': `Bearer ${apiKey}`,
       'Accept': 'application/json',
@@ -156,11 +197,11 @@ async function searchMetaso(query: string, apiKey: string, fetchFn: typeof fetch
   })
 
   if (!response.ok) {
-    const errorText = await response.text()
+    const errorText = new TextDecoder().decode(await readBoundedWebBody(response.body, signal, 2_000_000, '搜索响应'))
     return { toolCallId: '', content: `搜索请求失败 (${response.status}): ${errorText}`, isError: true }
   }
 
-  const data = await response.json() as MetasoSearchResponse
+  const data = JSON.parse(new TextDecoder().decode(await readBoundedWebBody(response.body, signal, 2_000_000, '搜索响应'))) as MetasoSearchResponse
   return { toolCallId: '', content: formatMetasoResults(data) }
 }
 
@@ -203,9 +244,7 @@ export function resolveWebSearchProvider(credentials: WebSearchCredentials): Web
   return 'tavily'
 }
 
-export async function executeWebSearchTool(input: unknown, _ctx: ToolContext): Promise<ToolResult> {
-  const credentials = getToolCredentials('web-search') as WebSearchCredentials
-
+export async function executeWebSearchTool(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const params = input as WebSearchToolInput
   const query = params.query?.trim()
 
@@ -213,32 +252,51 @@ export async function executeWebSearchTool(input: unknown, _ctx: ToolContext): P
     return { toolCallId: '', content: '搜索参数缺失: query', isError: true }
   }
 
+  try { assertOwnerToolGate(ctx, WEB_SEARCH_TOOL_NAME, { query }) }
+  catch (error) { return { toolCallId: '', content: formatToolError(error), isError: true } }
+  const credentials = getToolCredentials('web-search') as WebSearchCredentials
   const provider = resolveWebSearchProvider(credentials)
 
   try {
     // 网络请求统一跟随 Proma 代理设置
     const proxyUrl = await getEffectiveProxyUrl()
     const fetchFn = getFetchFn(proxyUrl)
+    assertOwnerToolGate(ctx, WEB_SEARCH_TOOL_NAME, { query })
 
-    if (provider === 'metaso') {
-      if (!credentials.metasoApiKey) {
+    const controller = new AbortController()
+    const abortFromCaller = () => controller.abort()
+    if (ctx.abortSignal?.aborted) controller.abort()
+    else ctx.abortSignal?.addEventListener('abort', abortFromCaller, { once: true })
+    const timer = setTimeout(() => controller.abort(), 15_000)
+    try {
+      if (controller.signal.aborted) throw new Error('搜索已取消或超时')
+      if (provider === 'metaso') {
+        if (!credentials.metasoApiKey) {
+          return {
+            toolCallId: '',
+            content: 'MetaSo 搜索未配置 API Key。请告知用户在 设置 > Chat 工具 中为「联网搜索」配置 metasoApiKey 后重试。',
+            isError: true,
+          }
+        }
+        const result = await searchMetaso(query, credentials.metasoApiKey, fetchFn, controller.signal)
+        assertOwnerToolGate(ctx, WEB_SEARCH_TOOL_NAME, { query })
+        return result
+      }
+
+      if (!credentials.apiKey) {
         return {
           toolCallId: '',
-          content: 'MetaSo 搜索未配置 API Key。请告知用户在 设置 > Chat 工具 中为「联网搜索」配置 metasoApiKey 后重试。',
+          content: '搜索工具未配置 API Key（Tavily 或 MetaSo）。请告知用户在 设置 > Chat 工具 中为「联网搜索」配置 API Key 后重试。',
           isError: true,
         }
       }
-      return await searchMetaso(query, credentials.metasoApiKey, fetchFn)
+      const result = await searchTavily(query, credentials.apiKey, fetchFn, controller.signal)
+      assertOwnerToolGate(ctx, WEB_SEARCH_TOOL_NAME, { query })
+      return result
+    } finally {
+      clearTimeout(timer)
+      ctx.abortSignal?.removeEventListener('abort', abortFromCaller)
     }
-
-    if (!credentials.apiKey) {
-      return {
-        toolCallId: '',
-        content: '搜索工具未配置 API Key（Tavily 或 MetaSo）。请告知用户在 设置 > Chat 工具 中为「联网搜索」配置 API Key 后重试。',
-        isError: true,
-      }
-    }
-    return await searchTavily(query, credentials.apiKey, fetchFn)
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error)
     console.error('[Agent WebSearch] 执行失败:', error)

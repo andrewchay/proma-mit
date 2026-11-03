@@ -17,6 +17,23 @@ import type { AgentEvent } from '@gravitas/shared'
 
 
 mock.module('electron', () => buildElectronMock())
+mock.module('../controlled-provider-boundary', () => ({
+  assertControlledPermissionChange: () => {},
+  createControlledProviderFetch: () => globalThis.fetch,
+  guardControlledPiToolContext: (_sessionId: string, context: unknown) => context,
+  guardControlledPiModelRuntime: () => {},
+  hasOwnerCommandExecutionSession: (sessionId: string) => sessionId === 's-owner-pi-request-gate',
+  isControlledProviderSession: () => false,
+}))
+
+let ownerToolNamesForTest: ReadonlySet<string> | null = null
+let ownerWriteCandidateForTest = false
+const actualOwnerExecutionGates = await import('../project-owner-execution-gates')
+mock.module('../project-owner-execution-gates', () => ({
+  ...actualOwnerExecutionGates,
+  getOwnerExecutionToolNames: () => ownerToolNamesForTest,
+  isOwnerWorkspaceFileActionCandidate: (_sessionId: string, toolName: string) => ownerWriteCandidateForTest && toolName === 'Write',
+}))
 
 mock.module('../attachment-service', () => ({
   isImageAttachment: (mediaType: string) => mediaType.startsWith('image/'),
@@ -49,6 +66,10 @@ let promptGate: Promise<void> | undefined
 let abortCallCount = 0
 let disposeCallCount = 0
 let sessionActivated = false
+let registrationGate: Promise<void> | undefined
+let registrationStarted = false
+let sessionCreationError: Error | undefined
+let unverifiedExtension = false
 interface MockPiEvent {
   type: string
   message?: unknown
@@ -68,7 +89,7 @@ interface CapturedPiPrompt {
 }
 let capturedPrompts: CapturedPiPrompt[] = []
 
-function getCapturedSessionOptions(): { noTools?: 'builtin'; customTools?: Array<{ name: string }> } | undefined {
+function getCapturedSessionOptions(): typeof capturedSessionOptions {
   return capturedSessionOptions
 }
 
@@ -87,7 +108,7 @@ mock.module('./pi-sdk-loader', () => ({
         capturedSystemPromptOverride = options.systemPromptOverride
       }
       async reload(): Promise<void> {}
-      getExtensions() { return { extensions: [], errors: [] } }
+      getExtensions() { return { extensions: unverifiedExtension ? [{}] : [], errors: [] } }
     },
     SessionManager: { inMemory: () => ({}) },
     SettingsManager: {
@@ -97,6 +118,7 @@ mock.module('./pi-sdk-loader', () => ({
       },
     },
     createAgentSession: async (options: { noTools?: 'builtin'; customTools?: Array<{ name: string }> }) => {
+      if (sessionCreationError) throw sessionCreationError
       capturedSessionOptions = options
       sessionActivated = true
       const listeners: Array<(event: MockPiEvent) => void> = []
@@ -147,11 +169,11 @@ const actualPiModelRegistry = await import('./pi-model-registry')
 
 mock.module('./pi-model-registry', () => ({
   ...actualPiModelRegistry,
-  registerPiModelFromChannel: async () => ({
-    agentDir: '/tmp/pi-agent',
-    modelRuntime: {},
-    model: {},
-  }),
+  registerPiModelFromChannel: async () => {
+    registrationStarted = true
+    await registrationGate
+    return { agentDir: '/tmp/pi-agent', modelRuntime: {}, model: {} }
+  },
 }))
 
 const { PiAgentAdapter, resolveFirstTokenTimeoutMs, resolvePromptIdleTimeoutMs, shouldTreatStreamAsIdle, PI_PROMPT_FIRST_TOKEN_MAX_TIMEOUT_MS } = await import('./pi-agent-adapter')
@@ -195,6 +217,203 @@ describe('shouldTreatStreamAsIdle（空闲看门狗判定）', () => {
 })
 
 describe('PiAgentAdapter', () => {
+  test('Given Pi 会话已创建 When 初始化校验失败 Then 释放会话与 MCP 引用', async () => {
+    let releases = 0
+    const manager = { listAllTools: async () => [] } as unknown as import('../agent-runtime/mcp-client').McpClientManager
+    const adapter = new PiAgentAdapter({ acquireClientManager: async () => ({ manager, release: () => { releases++ } }) })
+    const input = { sessionId: 'pi-session-setup-failure', prompt: '运行', agentRuntime: 'pi' as const, provider: 'deepseek' as const,
+      apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp', workspaceSlug: 'test', runtimeBudgetLimitUsd: 1,
+      mcpServers: { test: { type: 'stdio' as const, command: 'mock', enabled: true } } }
+    disposeCallCount = 0
+    unverifiedExtension = true
+    try {
+      await expect(adapter.query(input)[Symbol.asyncIterator]().next()).rejects.toThrow('Pi 有限费用模式禁止未核验')
+      expect(disposeCallCount).toBe(1)
+      expect(releases).toBe(1)
+      const read = getCapturedSessionOptions()?.customTools?.find(tool => tool.name === 'Read') as unknown as { execute(id: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ details?: { isError?: boolean } }> } | undefined
+      if (!read) throw new Error('缺少 Read 工具')
+      expect((await read.execute('late', { file_path: 'not-used.txt' }, new AbortController().signal)).details?.isError).toBe(true)
+      unverifiedExtension = false
+      const retried = adapter.query({ ...input, mcpServers: undefined, runtimeBudgetLimitUsd: undefined })[Symbol.asyncIterator]()
+      await retried.next()
+      await retried.return?.()
+    } finally { unverifiedExtension = false; adapter.dispose() }
+  })
+
+  test('Given Pi 已取得 MCP 引用 When 会话创建失败 Then 释放引用且会话可重试', async () => {
+    let releases = 0
+    const manager = { listAllTools: async () => [] } as unknown as import('../agent-runtime/mcp-client').McpClientManager
+    const adapter = new PiAgentAdapter({ acquireClientManager: async () => ({ manager, release: () => { releases++ } }) })
+    const input = { sessionId: 'pi-mcp-session-failure', prompt: '运行', agentRuntime: 'pi' as const, provider: 'deepseek' as const,
+      apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp', workspaceSlug: 'test',
+      mcpServers: { test: { type: 'stdio' as const, command: 'mock', enabled: true } } }
+    try {
+      sessionCreationError = new Error('Pi 会话创建失败')
+      await expect(adapter.query(input)[Symbol.asyncIterator]().next()).rejects.toThrow('Pi 会话创建失败')
+      expect(releases).toBe(1)
+      sessionCreationError = undefined
+      const retried = adapter.query({ ...input, mcpServers: undefined })[Symbol.asyncIterator]()
+      await retried.next()
+      await retried.return?.()
+    } finally { sessionCreationError = undefined; adapter.dispose() }
+  })
+
+  test('Given Pi 已取得 MCP 引用 When 工具列表读取失败 Then 释放引用且会话可重试', async () => {
+    let releases = 0
+    const manager = { listAllTools: async () => { throw new Error('MCP 工具列表读取失败') } } as unknown as import('../agent-runtime/mcp-client').McpClientManager
+    const adapter = new PiAgentAdapter({ acquireClientManager: async () => ({ manager, release: () => { releases++ } }) })
+    const input = { sessionId: 'pi-mcp-list-failure', prompt: '运行', agentRuntime: 'pi' as const, provider: 'deepseek' as const,
+      apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp', workspaceSlug: 'test',
+      mcpServers: { test: { type: 'stdio' as const, command: 'mock', enabled: true } } }
+    try {
+      await expect(adapter.query(input)[Symbol.asyncIterator]().next()).rejects.toThrow('MCP 工具列表读取失败')
+      expect(releases).toBe(1)
+      const retried = adapter.query({ ...input, mcpServers: undefined })[Symbol.asyncIterator]()
+      await retried.next()
+      await retried.return?.()
+    } finally { adapter.dispose() }
+  })
+
+  test('Given Pi 正在初始化 When 同 ID 再次启动 Then 拒绝并保留原运行', async () => {
+    let releaseRegistration: (() => void) | undefined
+    registrationGate = new Promise<void>(resolve => { releaseRegistration = resolve })
+    registrationStarted = false
+    const adapter = new PiAgentAdapter()
+    const input = { sessionId: 's-pi-start-guard', prompt: '运行', agentRuntime: 'pi' as const, provider: 'deepseek' as const,
+      apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp' }
+    const first = adapter.query(input)[Symbol.asyncIterator]()
+    const firstDone = first.next()
+    for (let i = 0; i < 100 && !registrationStarted; i++) await new Promise(resolve => setTimeout(resolve, 1))
+    if (!registrationStarted) throw new Error('Pi 初始化未开始')
+    const second = adapter.query(input)[Symbol.asyncIterator]()
+    const rejected = await Promise.race([
+      second.next().then(() => false, () => true),
+      new Promise<boolean>(resolve => setTimeout(() => resolve(false), 30)),
+    ])
+    releaseRegistration?.()
+    await firstDone
+    await first.return?.()
+    registrationGate = undefined
+    adapter.dispose()
+    expect(rejected).toBe(true)
+  })
+
+  test('Given Pi 初始化中被停止 When 初始化结束 Then 不发送 Provider 请求', async () => {
+    let releaseRegistration: (() => void) | undefined
+    registrationGate = new Promise<void>(resolve => { releaseRegistration = resolve })
+    registrationStarted = false
+    const promptCount = capturedPrompts.length
+    const adapter = new PiAgentAdapter()
+    const input = { sessionId: 's-pi-start-cancel', prompt: '运行', agentRuntime: 'pi' as const, provider: 'deepseek' as const,
+      apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp' }
+    const first = adapter.query(input)[Symbol.asyncIterator]()
+    const firstDone = first.next().catch(() => undefined)
+    for (let i = 0; i < 100 && !registrationStarted; i++) await new Promise(resolve => setTimeout(resolve, 1))
+    if (!registrationStarted) throw new Error('Pi 初始化未开始')
+    adapter.abort(input.sessionId)
+    await expect(adapter.query(input)[Symbol.asyncIterator]().next()).rejects.toThrow('Pi 会话已有活动运行')
+    releaseRegistration?.()
+    await firstDone
+    await first.return?.()
+    expect(capturedPrompts.length).toBe(promptCount)
+    registrationGate = undefined
+    adapter.dispose()
+  })
+
+  test('Owner Pi执行只暴露用途白名单并注入边界说明', async () => {
+    ownerToolNamesForTest = new Set(['SearchKnowledge', 'ReadKnowledgeSource'])
+    capturedSessionOptions = undefined
+    capturedSystemPromptOverride = undefined
+    const adapter = new PiAgentAdapter()
+    for await (const _message of adapter.query({
+      sessionId: 's-owner-pi-tool-filter', prompt: '读取项目资料', agentRuntime: 'pi',
+      provider: 'deepseek', apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp',
+    })) { /* mock Pi session不连接Provider */ }
+    expect(getCapturedSessionOptions()?.customTools?.map(tool => tool.name).sort()).toEqual(['ReadKnowledgeSource', 'SearchKnowledge'])
+    expect(getCapturedSystemPrompt()).toContain('没有Shell、普通Read、Grep、Glob、MCP或子代理')
+    expect(getCapturedSystemPrompt()).not.toContain('- Bash:')
+    expect(getCapturedSystemPrompt()).not.toContain('WebSearch 或 WebFetch')
+    expect(getCapturedSystemPrompt()).not.toContain('WebBridgeNavigate')
+    ownerToolNamesForTest = null
+    adapter.dispose()
+  })
+
+  test('Owner工作区写入候选进入逐次权限回调', async () => {
+    ownerToolNamesForTest = new Set(['SearchKnowledge', 'ReadKnowledgeSource', 'Write', 'Edit'])
+    ownerWriteCandidateForTest = true
+    let approvalCalls = 0
+    capturedSessionOptions = undefined
+    const adapter = new PiAgentAdapter()
+    mockBeforePrompt = async () => {
+      const write = getCapturedSessionOptions()?.customTools?.find(tool => tool.name === 'Write') as unknown as { execute: (id: string, input: Record<string, unknown>) => Promise<unknown> } | undefined
+      if (!write) throw new Error('Owner Pi工具桥缺少Write候选')
+      await write.execute('write-approval', { file_path: 'result.txt', content: '未获批准不得写入' })
+    }
+    try {
+      for await (const _message of adapter.query({
+        sessionId: 's-owner-pi-write-approval', prompt: '写入成果', agentRuntime: 'pi',
+        provider: 'deepseek', apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp',
+        canUseTool: async () => { approvalCalls++; return { allowed: false, message: '等待人工审批' } },
+      })) { /* mock Pi session不连接Provider */ }
+      expect(approvalCalls).toBe(1)
+    } finally { mockBeforePrompt = undefined }
+    ownerToolNamesForTest = null
+    ownerWriteCandidateForTest = false
+    adapter.dispose()
+  })
+
+  test('Owner Pi命令禁用重试与压缩，未决用量阻断Pi工具桥', async () => {
+    const project = boundaryStore.createProject({ title: 'Owner Pi 门禁', description: '' })
+    const task = boundaryStore.createTask(project.id, { title: '受控执行', description: '' })
+    const sessionId = 's-owner-pi-request-gate', executionId = 'owner-pi-request-gate', commandId = 'owner-pi-command-gate'
+    boundaryStore.createAgentExecution({ id: executionId, projectId: project.id, entityType: 'task', entityId: task.id, agentId: 'pi-employee', sessionId, prompt: '受控执行', status: 'running' })
+    const database = boundaryStore.getProjectDb()
+    database.prepare('UPDATE agent_executions SET owner_command_id=? WHERE id=?').run(commandId, executionId)
+    database.prepare(`INSERT INTO project_owner_execution_request_reservations
+      (request_id, command_id, execution_id, session_id, request_evidence_id, price_evidence_id, reserved_cost_micros, settled_cost_micros, state, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 1, NULL, 'needs_reconcile', ?)`)
+      .run('owner-pi-unknown-request', commandId, executionId, sessionId, 'a'.repeat(64), 'test-price-evidence', Date.now())
+    promptEvents = []
+    capturedSettings = undefined
+    capturedSessionOptions = undefined
+    const adapter = new PiAgentAdapter()
+    mockBeforePrompt = async () => {
+      const readTool = getCapturedSessionOptions()?.customTools?.find(tool => tool.name === 'Read')
+      if (!readTool) throw new Error('Owner Pi工具桥缺少Read工具')
+      const read = readTool as unknown as { execute(toolCallId: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> }
+      await expect(read.execute('owner-pi-read', { path: 'should-not-run.txt' }, new AbortController().signal))
+        .rejects.toThrow('Owner请求费用/用量尚未确认')
+    }
+    try {
+      for await (const _message of adapter.query({
+        sessionId, prompt: '受控执行', agentRuntime: 'pi', provider: 'zhipu', apiKey: 'fake',
+        baseUrl: 'http://127.0.0.1:9/api/paas/v4', model: 'glm-5.3-flash', cwd: '/tmp',
+        canUseTool: async () => ({ allowed: true }),
+      })) { /* mock session不连接Provider */ }
+    } finally { mockBeforePrompt = undefined }
+
+    expect(getCapturedSettings()?.retry?.enabled).toBe(false)
+    expect(getCapturedSettings()?.retry?.provider?.maxRetries).toBe(0)
+    expect(getCapturedSettings()?.cacheWarming).toBe('off')
+    expect(getCapturedSettings()?.compaction?.enabled).toBe(false)
+  })
+
+  test('Given Pi 会话正常结束 When 旧工具再次调用 Then 不进入权限流程', async () => {
+    let approvalCalls = 0
+    const adapter = new PiAgentAdapter()
+    for await (const _message of adapter.query({
+      sessionId: 's-pi-finished-tool', prompt: '完成', agentRuntime: 'pi', provider: 'deepseek',
+      apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp',
+      canUseTool: async () => { approvalCalls++; return { allowed: true } },
+    })) { /* mock Pi session不连接Provider */ }
+    const read = getCapturedSessionOptions()?.customTools?.find(tool => tool.name === 'Read') as unknown as { execute(id: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ details?: { isError?: boolean } }> } | undefined
+    if (!read) throw new Error('缺少 Read 工具')
+    const result = await read.execute('finished', { file_path: 'not-used.txt' }, new AbortController().signal)
+    expect(result.details?.isError).toBe(true)
+    expect(approvalCalls).toBe(0)
+    adapter.dispose()
+  })
+
   test('given required channel fields are missing then query fails with a helpful error', async () => {
     const adapter = new PiAgentAdapter()
 
@@ -238,6 +457,23 @@ describe('PiAgentAdapter', () => {
       { type: 'compaction_status', status: 'started' },
       { type: 'compaction_status', status: 'noop', message: '当前上下文较小，暂时无需压缩。' },
     ])
+  })
+
+  test('ChatGPT OAuth 订阅下手动 compact 给出兼容性提示且不初始化 Provider', async () => {
+    capturedPrompts = []
+    capturedSessionOptions = undefined
+    const adapter = new PiAgentAdapter()
+
+    await expect(async () => {
+      for await (const _message of adapter.query({
+        sessionId: 's-pi-codex-compact', prompt: '/compact', requestedOperation: 'compact', agentRuntime: 'pi',
+        provider: 'openai-codex', apiKey: 'oauth-session-placeholder', baseUrl: '',
+        model: 'gpt-5.5', cwd: '/tmp', channelId: 'codex-channel',
+      })) { /* Codex OAuth 不得进入通用摘要 API 或 Pi session。 */ }
+    }).toThrow('ChatGPT 订阅渠道暂不支持独立压缩')
+
+    expect(capturedPrompts).toEqual([])
+    expect(capturedSessionOptions).toBeUndefined()
   })
 
   test('Pi 有限费用模式下手动 compact 在 Provider/会话初始化前被拒绝', async () => {
@@ -729,6 +965,96 @@ describe('PiAgentAdapter', () => {
       expect.objectContaining({ type: 'system', subtype: 'compact_boundary' }),
     ]))
     promptEvents = []
+  })
+
+  test('Given Pi 会话被直接停止 When 旧工具带未取消的 signal 调用 Then 不进入权限流程', async () => {
+    let resolvePrompt: (() => void) | undefined
+    promptGate = new Promise<void>((resolve) => { resolvePrompt = resolve })
+    sessionActivated = false
+    capturedSessionOptions = undefined
+    let approvals = 0
+    const adapter = new PiAgentAdapter()
+    const iterator = adapter.query({
+      sessionId: 's-pi-direct-abort-tools', prompt: '等待取消', agentRuntime: 'pi',
+      provider: 'deepseek', apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp',
+      canUseTool: async () => { approvals += 1; return { allowed: true } },
+    })[Symbol.asyncIterator]()
+    const nextMessage = iterator.next()
+    try {
+      for (let attempt = 0; attempt < 20 && !sessionActivated; attempt += 1) await Promise.resolve()
+      if (!sessionActivated) throw new Error('Pi session 未进入活动状态')
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      const read = getCapturedSessionOptions()?.customTools?.find((tool) => tool.name === 'Read') as unknown as { execute(id: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ details?: { isError?: boolean } }> } | undefined
+      if (!read) throw new Error('缺少 Read 工具')
+      adapter.abort('s-pi-direct-abort-tools')
+      const result = await read.execute('test', { file_path: 'not-used.txt' }, new AbortController().signal)
+      expect(result.details?.isError).toBe(true)
+      expect(approvals).toBe(0)
+    } finally {
+      resolvePrompt?.()
+      await nextMessage
+      promptGate = undefined
+      adapter.dispose()
+    }
+  })
+
+  test('Given Pi 会话正在运行 When 同 ID 再次启动 Then 原会话仍可停止', async () => {
+    let releasePrompt: (() => void) | undefined
+    promptGate = new Promise<void>(resolve => { releasePrompt = resolve })
+    sessionActivated = false
+    abortCallCount = 0
+    const adapter = new PiAgentAdapter()
+    const input = { sessionId: 's-pi-active-guard', prompt: '运行', agentRuntime: 'pi' as const, provider: 'deepseek' as const,
+      apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp' }
+    const first = adapter.query(input)[Symbol.asyncIterator]()
+    const firstDone = first.next()
+    for (let i = 0; i < 100 && !sessionActivated; i++) await new Promise(resolve => setTimeout(resolve, 1))
+    if (!sessionActivated) throw new Error('Pi 会话未启动')
+    await expect(adapter.query(input)[Symbol.asyncIterator]().next()).rejects.toThrow('Pi 会话已有活动运行')
+    adapter.abort(input.sessionId)
+    expect(abortCallCount).toBe(1)
+    releasePrompt?.()
+    await firstDone
+    await first.return?.()
+    promptGate = undefined
+    adapter.dispose()
+  })
+
+  test('Given Pi 旧会话停止后同 ID 新会话启动 When 旧会话随后退出 Then 新会话仍可停止', async () => {
+    let releaseFirst: (() => void) | undefined
+    let releaseSecond: (() => void) | undefined
+    promptGate = new Promise<void>(resolve => { releaseFirst = resolve })
+    sessionActivated = false
+    abortCallCount = 0
+    const adapter = new PiAgentAdapter()
+    const oldCaller = new AbortController()
+    const input = { sessionId: 's-pi-restart', prompt: '运行', agentRuntime: 'pi' as const, provider: 'deepseek' as const,
+      apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp' }
+    const first = adapter.query({ ...input, abortSignal: oldCaller.signal })[Symbol.asyncIterator]()
+    const firstDone = first.next()
+    for (let i = 0; i < 100 && !sessionActivated; i++) await new Promise(resolve => setTimeout(resolve, 1))
+    if (!sessionActivated) throw new Error('首个 Pi 会话未启动')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    adapter.abort(input.sessionId)
+    promptGate = new Promise<void>(resolve => { releaseSecond = resolve })
+    sessionActivated = false
+    const second = adapter.query(input)[Symbol.asyncIterator]()
+    const secondDone = second.next()
+    for (let i = 0; i < 100 && !sessionActivated; i++) await new Promise(resolve => setTimeout(resolve, 1))
+    if (!sessionActivated) throw new Error('第二个 Pi 会话未启动')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    oldCaller.abort()
+    expect(abortCallCount).toBe(1)
+    releaseFirst?.()
+    await firstDone
+    await first.return?.()
+    adapter.abort(input.sessionId)
+    expect(abortCallCount).toBe(2)
+    releaseSecond?.()
+    await secondDone
+    await second.return?.()
+    promptGate = undefined
+    adapter.dispose()
   })
 
   test('given an active Pi turn when it is cancelled then the Pi session is released', async () => {

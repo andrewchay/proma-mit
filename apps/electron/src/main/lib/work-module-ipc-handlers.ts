@@ -1,3 +1,8 @@
+import { registerProjectOwnerTaskIpcHandlers } from './project-owner-task-ipc'
+import { registerProjectOwnerExecutionIpcHandlers } from './project-owner-execution-ipc'
+import { registerProjectOwnerExecutionRevalidationIpcHandlers } from './project-owner-execution-revalidation-ipc'
+import { registerProjectOwnerExecutionGrantIpcHandlers } from './project-owner-execution-grant-ipc'
+import { registerProjectOwnerRuntimeIpcHandlers } from './project-owner-runtime-ipc'
 /**
  * 工作模块 IPC 处理器注册（项目管理 / 日程管家 / 日历同步）
  *
@@ -10,6 +15,7 @@ import { PROJECT_CHAIN_IPC } from '@gravitas/shared'
 import { APP_AUTOMATIC_SIDE_EFFECTS, APP_IS_DEV } from './app-identity'
 import { getProjectChain, updateProjectChain } from './project-chain-service'
 import { registerProjectOwnerGoalIpcHandlers } from './project-owner-goal-ipc'
+import { registerProjectOwnerPlanIpcHandlers } from './project-owner-plan-ipc'
 import { observeProjectPilot } from './project-pilot-reconcile'
 import { reconcilePilotOverview } from './project-pilot-intent-store'
 import { listPilotInbox, resolvePilotApproval } from './project-pilot-approval'
@@ -17,6 +23,10 @@ import { getPilotControlSnapshot } from './project-pilot-control'
 import { confirmPilotGrantIssue, previewPilotGrantIssue } from './project-pilot-grant-issue'
 import { confirmPilotGrantPauseAndRequestStops, previewPilotGrantPauseImpact } from './project-pilot-grant-pause'
 import { savePilotPolicyDraft } from './project-pilot-policy'
+import { getProjectWebWatchConfig, listProjectWebWatchRuns, runProjectWebWatch, saveProjectWebWatchConfig } from './project-web-watch-service'
+import { getAuthorizedProjectWebChangeObservation } from './project-web-change-observations'
+import { recordWebObservationFeedback } from './project-web-observation-feedback'
+import { summarizeWebObservationQuality } from './project-web-observation-metrics'
 import {
   SCHEDULE_IPC_CHANNELS,
   CALENDAR_SYNC_IPC_CHANNELS,
@@ -78,6 +88,8 @@ import {
   getProject,
   createProject,
   updateProject,
+  archiveProject,
+  restoreProject,
   deleteProject,
   reorderProjects,
   listTasks,
@@ -189,6 +201,7 @@ import { prepareControlledTask, getControlledTaskStartPreview, startControlledTa
 import {
   prepareApply as prepareDevelopmentApply,
   confirmApply as confirmDevelopmentApply,
+  rejectApply as rejectDevelopmentApply,
   getApplyStatus as getDevelopmentApplyStatus,
 } from './development-apply-service'
 import {
@@ -428,15 +441,28 @@ export function registerWorkModuleIpcHandlers(): void {
 
   // 草案服务独立于任务/项目链事件，不唤醒派发。
   registerProjectOwnerGoalIpcHandlers(ipcMain)
+  registerProjectOwnerPlanIpcHandlers(ipcMain)
+  registerProjectOwnerTaskIpcHandlers(ipcMain)
+  registerProjectOwnerExecutionIpcHandlers(ipcMain)
+  registerProjectOwnerExecutionRevalidationIpcHandlers(ipcMain)
+  registerProjectOwnerExecutionGrantIpcHandlers(ipcMain)
+  registerProjectOwnerRuntimeIpcHandlers(ipcMain)
   // 项目 CRUD
   ipcMain.handle(PROJECT_CHAIN_IPC.GET, (_, projectId: string) => getProjectChain(projectId))
   ipcMain.handle(PROJECT_CHAIN_IPC.APPLY, (_, projectId: string, revision: number, command: import('@gravitas/shared').ProjectChainCommand) => updateProjectChain(projectId, revision, command))
-  ipcMain.handle(PROJECT_IPC_CHANNELS.LIST_PROJECTS, async () => {
-    return listProjects()
+  ipcMain.handle(PROJECT_IPC_CHANNELS.LIST_PROJECTS, async (_, includeArchived?: boolean) => {
+    return listProjects(includeArchived === true)
   })
   ipcMain.handle(PROJECT_IPC_CHANNELS.GET_PROJECT, async (_, id: string) => {
     return getProject(id)
   })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.GET_WEB_WATCH, (_, projectId: string) => getProjectWebWatchConfig(projectId))
+  ipcMain.handle(PROJECT_IPC_CHANNELS.SAVE_WEB_WATCH, (_, input: Parameters<typeof saveProjectWebWatchConfig>[0]) => saveProjectWebWatchConfig(input))
+  ipcMain.handle(PROJECT_IPC_CHANNELS.RUN_WEB_WATCH, async (_, projectId: string) => runProjectWebWatch(projectId))
+  ipcMain.handle(PROJECT_IPC_CHANNELS.LIST_WEB_WATCH_RUNS, (_, projectId: string) => listProjectWebWatchRuns(projectId))
+  ipcMain.handle(PROJECT_IPC_CHANNELS.GET_WEB_CHANGE_OBSERVATION, (_, projectId: string, id: string) => getAuthorizedProjectWebChangeObservation(projectId, id))
+  ipcMain.handle(PROJECT_IPC_CHANNELS.RECORD_WEB_OBSERVATION_FEEDBACK, (_, input: Parameters<typeof recordWebObservationFeedback>[0]) => recordWebObservationFeedback(input))
+  ipcMain.handle(PROJECT_IPC_CHANNELS.GET_WEB_OBSERVATION_QUALITY, (_, projectId: string, since?: number) => summarizeWebObservationQuality(projectId, since ?? 0))
   ipcMain.handle(PROJECT_IPC_CHANNELS.OBSERVE_PILOT, async (_, projectId: string) => {
     return observeProjectPilot(projectId)
   })
@@ -475,6 +501,16 @@ export function registerWorkModuleIpcHandlers(): void {
   })
   ipcMain.handle(PROJECT_IPC_CHANNELS.UPDATE_PROJECT, async (_, id: string, patch) => {
     return updateProject(id, patch)
+  })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.ARCHIVE_PROJECT, async (_, id: string) => archiveProject(id))
+  ipcMain.handle(PROJECT_IPC_CHANNELS.RESTORE_PROJECT, async (_, id: string) => restoreProject(id))
+  ipcMain.handle(PROJECT_IPC_CHANNELS.LIST_TASK_ARRANGEMENT_SUGGESTIONS, async () => {
+    const { listTaskArrangementSuggestions } = await import('./project-todo-arrangement-service')
+    return listTaskArrangementSuggestions()
+  })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.APPLY_TASK_ARRANGEMENT_SUGGESTION, async (_, input: unknown) => {
+    const { applyTaskArrangementSuggestion } = await import('./project-todo-arrangement-service')
+    return applyTaskArrangementSuggestion(input)
   })
   ipcMain.handle(PROJECT_IPC_CHANNELS.DELETE_PROJECT, async (_, id: string) => {
     return deleteProject(id)
@@ -1004,12 +1040,13 @@ export function registerWorkModuleIpcHandlers(): void {
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.START_CONTROLLED_TASK, (_, input: unknown) => startControlledTask(input))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.PREPARE_FILE_DELEGATION, (_, input: import('@gravitas/shared').PrepareFileDelegationInput) => prepareFileDelegation(input))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.REQUEST_CHANGES, (_, taskId: string, comment: string) => requestDevelopmentChanges(taskId, comment))
-  ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.ACCEPT_DELIVERY, (_, taskId: string, deliveryId: string, input: { evidence: string; completedCriteria?: string[] }) => acceptDevelopmentDelivery(taskId, deliveryId, input))
-  ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.REJECT_DELIVERY, (_, taskId: string, deliveryId: string, comment: string) => rejectDevelopmentDelivery(taskId, deliveryId, comment))
+  ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.ACCEPT_DELIVERY, (_, taskId: string, deliveryId: string, input: { evidence: string; completedCriteria?: string[]; expectedVersion?: number }) => acceptDevelopmentDelivery(taskId, deliveryId, input))
+  ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.REJECT_DELIVERY, (_, taskId: string, deliveryId: string, comment: string, reasonCode?: import('@gravitas/shared').ProjectJudgmentReasonCode, expectedVersion?: number) => rejectDevelopmentDelivery(taskId, deliveryId, comment, reasonCode, expectedVersion))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.RUN_VALIDATION, (_, taskId: string, command: string) => runDevelopmentValidation(taskId, command))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_VALIDATIONS, (_, taskId: string) => listDevelopmentValidations(taskId))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.PREPARE_APPLY, (_, taskId: string) => prepareDevelopmentApply(taskId))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.CONFIRM_APPLY, (_, operationId: string) => confirmDevelopmentApply(operationId))
+  ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.REJECT_APPLY, (_, operationId: string) => rejectDevelopmentApply(operationId))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.GET_APPLY_STATUS, (_, taskId: string) => getDevelopmentApplyStatus(taskId))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.CANCEL_EXECUTION, (_, executionId: string) => cancelAgentExecution(executionId))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_CAPABILITY_VERSIONS, (_, agentId: string) => listAgentEmployeeCapabilityVersions(agentId))
@@ -1215,4 +1252,5 @@ export function registerWorkModuleIpcHandlers(): void {
     return marketingService.updatePaidRule(id, patch)
   })
 
+  // 主进程完成SQLite恢复后再启动Owner Scheduler（见main/index.ts）。
 }

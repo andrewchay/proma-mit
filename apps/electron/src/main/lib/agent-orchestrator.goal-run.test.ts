@@ -11,6 +11,8 @@ const originalConfig = process.env.PROMA_TEST_CONFIG_DIR
 const directory = mkdtempSync(join(tmpdir(), 'gravitas-goal-run-'))
 process.env.PROMA_TEST_CONFIG_DIR = directory
 mock.module('electron', () => buildElectronMock())
+const projectStore = await import('./project-sqlite-store')
+await projectStore.initProjectDb()
 const { AgentOrchestrator } = await import('./agent-orchestrator')
 const { AgentEventBus } = await import('./agent-event-bus')
 const { createElectronRuntimeServices } = await import('./agent-runtime/runtime-services')
@@ -24,6 +26,7 @@ const { permissionService } = await import('./agent-permission-service')
 afterAll(async () => {
   // 本地异步审计写入结束后才还原配置环境。
   await Bun.sleep(20)
+  projectStore.closeProjectDb()
   if (originalConfig === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
   else process.env.PROMA_TEST_CONFIG_DIR = originalConfig
   rmSync(directory, { recursive: true, force: true })
@@ -216,6 +219,30 @@ describe('真实Orchestrator Goal闭包边界（离线adapter）', () => {
       await next.checkpoint!(complete)
     } finally { old.release(); next?.release(); await first }
     await Bun.sleep(20)
+  })
+
+  test('Codex OAuth 在非 Pi Runtime 请求 /compact 时返回提示且不进入 adapter', async () => {
+    const channel = createChannel({ name: 'Codex OAuth fixture', provider: 'openai-codex', baseUrl: '', apiKey: 'oauth-placeholder', models: [], enabled: true })
+    const workspace = createAgentWorkspace(`Codex compact fixture ${channel.id}`)
+    const session = createAgentSession('Codex compact', channel.id, workspace.id, 'gpt-5.5', 'ai-sdk')
+    const queried: AgentQueryInput[] = []
+    const adapter: AgentProviderAdapter = {
+      query(input) {
+        queried.push(input)
+        return { async *[Symbol.asyncIterator]() { yield { type: 'result', subtype: 'success' } as SDKMessage } }
+      },
+      abort() {}, dispose() {},
+    }
+    const bus = new AgentEventBus()
+    const orchestrator = new AgentOrchestrator(adapter, bus, createElectronRuntimeServices(bus))
+    const errors: string[] = []
+    await orchestrator.sendMessage({
+      sessionId: session.id, workspaceId: workspace.id, channelId: channel.id, modelId: 'gpt-5.5',
+      agentRuntime: 'ai-sdk', userMessage: '/compact', startedAt: 124,
+    }, { ...callbacks, onError: (error) => errors.push(error) })
+
+    expect(queried).toHaveLength(0)
+    expect(errors).toEqual(expect.arrayContaining([expect.stringContaining('不能转交给 AI SDK')]))
   })
 
   test('compact-only和渠道预检失败都不签发run或Goal工具', async () => {

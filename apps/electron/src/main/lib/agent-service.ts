@@ -13,7 +13,7 @@
 import { dirname } from 'node:path'
 import { writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs'
 import { BrowserWindow } from 'electron'
-import { getMainWindow } from '../index'
+import { getMainWindow } from '../main-window'
 import { resolveAgentStreamTarget } from './agent-stream-target'
 import type { WebContents } from 'electron'
 import { AGENT_IPC_CHANNELS, MAX_ATTACHMENT_SIZE, isRetiredAgentRuntime, normalizeAgentRuntime } from '@gravitas/shared'
@@ -443,6 +443,7 @@ export async function runAgentHeadless(
     originSessionId?: string
     /** Runtime 首条消息到达：真正开始活动，转发给 Pilot 开始回执。 */
     onRuntimeStarted?: () => void
+    ownerExecution?: { commandId: string; executionId: string }
   },
 ): Promise<void> {
   // 尝试注册目标窗口 webContents，让流式事件同步推送到桌面端。
@@ -469,6 +470,7 @@ export async function runAgentHeadless(
         }
       },
       onRuntimeSessionEstablished: callbacks.onRuntimeStarted,
+      ...(callbacks.ownerExecution ? { ownerExecution: callbacks.ownerExecution } : {}),
       onComplete: (messages, opts) => {
         callbacks.onComplete(messages, {
           stoppedByUser: opts?.stoppedByUser,

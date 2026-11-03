@@ -6,7 +6,7 @@
  * 使用 PROMA_TEST_CONFIG_DIR 隔离配置目录，避免写入真实配置。
  */
 
-import { describe, test, expect, afterAll } from 'bun:test'
+import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +19,9 @@ import {
 } from './design-context'
 import { getWorkspaceSkillsDir, getDefaultSkillsDir } from './config-paths'
 import { executeSkillTool } from './agent-runtime/tool-impls/skill-tool'
+import { bindTestToolContext } from './testing/bound-tool-context'
+import { createHash } from 'node:crypto'
+import { installOpenDesignFiles, installOpenDesignIntoSessionDir } from './opendesign-install-store'
 
 // 测试经 getWorkspaceSkillsDir 闭包注入工作区 skills 目录（见 resolveDesignCraftDir 调用处）
 
@@ -72,7 +75,10 @@ function setupWorkspace(): void {
 
 setupWorkspace()
 
-afterAll(() => {
+beforeAll(async () => { await (await import('./project-sqlite-store')).initProjectDb() })
+
+afterAll(async () => {
+  (await import('./project-sqlite-store')).closeProjectDb()
   if (existsSync(tempHomeDir)) rmSync(tempHomeDir, { recursive: true, force: true })
   delete process.env.PROMA_TEST_CONFIG_DIR
 })
@@ -176,6 +182,74 @@ describe('resolveActiveDesignSystem', () => {
     expect(ds?.body).toContain('Body.')
     expect(ds?.tokensCss).toBeUndefined()
   })
+
+  test('Given Owner 工作区已安装 OpenDesign 且 cwd 无本地规范 When 解析 Then 回退到完整已安装资源并保留来源', () => {
+    const filesDir = join(process.env.PROMA_TEST_CONFIG_DIR!, 'agent-workspaces', WORKSPACE_SLUG, 'workspace-files')
+    mkdirSync(filesDir, { recursive: true })
+    const design = '# Stripe Design System\n\nUse Stripe palette.\n', tokens = ':root { --brand: #635bff; }\n'
+    const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+    installOpenDesignFiles(filesDir, {
+      schemaVersion: 1, source: 'OpenDesign', license: 'Apache-2.0', projectId: 'project-1', workspaceId: 'workspace-1',
+      workspaceSlug: WORKSPACE_SLUG, brandId: 'stripe', brandName: 'Stripe', referenceRevision: 'catalog-r1', installedAt: 123,
+      actor: 'local-user', files: { 'DESIGN.md': digest(design), 'tokens.css': digest(tokens) },
+    }, design, tokens)
+
+    const ds = resolveActiveDesignSystem(join(tempHomeDir, 'owner-session'), WORKSPACE_SLUG)
+    expect(ds).toMatchObject({ title: 'Stripe', body: design, tokensCss: tokens, origin: 'OpenDesign stripe catalog-r1' })
+    const context = composeOdDesignContext({ requirements: { craftRequires: [], designSystemRequires: true }, cwd: join(tempHomeDir, 'owner-session'), workspaceSlug: WORKSPACE_SLUG })
+    expect(context).toContain('origin="OpenDesign stripe catalog-r1"')
+    expect(context).toContain('--brand: #635bff')
+    rmSync(join(filesDir, '.opendesign'), { recursive: true, force: true })
+  })
+
+  test('Given 会话 cwd 已有用户设计规范 When 解析工作区安装 Then 保留 cwd 规范优先级', () => {
+    const cwd = join(tempHomeDir, 'ds-user-priority')
+    mkdirSync(cwd, { recursive: true })
+    writeFileSync(join(cwd, 'DESIGN.md'), '# User Design\n\nKeep this.\n')
+    const ds = resolveActiveDesignSystem(cwd, WORKSPACE_SLUG)
+    expect(ds?.title).toBe('User Design')
+    expect(ds?.body).toContain('Keep this.')
+    expect(ds?.origin).toBeUndefined()
+  })
+
+  test('Given 会话目录存在另存 manifest When 解析 Then 不自动注入或声称来源', () => {
+    const cwd = join(tempHomeDir, 'ds-session-install')
+    mkdirSync(cwd, { recursive: true })
+    writeFileSync(join(cwd, 'DESIGN.md'), '# 用户自己的规范\n')
+    writeFileSync(join(cwd, 'tokens.css'), ':root { --user: 1; }\n')
+    const design = '# Linear Design System\n\nUse Linear palette.\n'
+    const tokens = ':root { --brand: #5e6ad2; }\n'
+    const installed = installOpenDesignIntoSessionDir(cwd, {
+      schemaVersion: 1, source: 'OpenDesign', license: 'Apache-2.0', projectId: 'project-1', sessionId: 'session-1',
+      workspaceSlug: WORKSPACE_SLUG, brandId: 'linear', brandName: 'Linear', referenceRevision: 'catalog-r2',
+      installedAt: 456, actor: 'local-user',
+    }, design, tokens)
+    expect(installed.designFile).toBe('linear-design.md')
+    // 本地 DESIGN.md 仍然优先
+    expect(resolveActiveDesignSystem(cwd, WORKSPACE_SLUG)?.title).toBe('用户自己的规范')
+
+    // 去掉本地文件后，会话 manifest 不能冒充已确认的共享安装。
+    rmSync(join(cwd, 'DESIGN.md'))
+    rmSync(join(cwd, 'tokens.css'))
+    expect(resolveActiveDesignSystem(cwd)).toBeUndefined()
+    const context = composeOdDesignContext({ requirements: { craftRequires: [], designSystemRequires: true }, cwd })
+    expect(context).not.toContain('--brand: #5e6ad2')
+  })
+
+  test('Given 会话目录的安装文件被改写 When 解析 Then 按本地文件处理且不声称 OpenDesign 来源', () => {
+    const cwd = join(tempHomeDir, 'ds-session-tampered')
+    mkdirSync(cwd, { recursive: true })
+    const installed = installOpenDesignIntoSessionDir(cwd, {
+      schemaVersion: 1, source: 'OpenDesign', license: 'Apache-2.0', projectId: 'project-1', sessionId: 'session-2',
+      workspaceSlug: WORKSPACE_SLUG, brandId: 'stripe', brandName: 'Stripe', referenceRevision: 'catalog-r1',
+      installedAt: 789, actor: 'local-user',
+    }, '# Stripe\n', ':root { --s: 1; }\n')
+    writeFileSync(join(cwd, installed.designFile), '# 被改写的规范\n')
+    const ds = resolveActiveDesignSystem(cwd, WORKSPACE_SLUG)
+    // 安装记录失效后只能当作用户本地文件：内容照用，但不能挂 OpenDesign 来源与版本。
+    expect(ds?.body).toBe('# 被改写的规范')
+    expect(ds?.origin).toBeUndefined()
+  })
 })
 
 describe('resolveDesignCraftDir', () => {
@@ -223,6 +297,22 @@ describe('composeOdDesignContext', () => {
     expect(out).toContain('--accent: #533afd')
     expect(out).toContain('### color')
     expect(out).toContain('the brand wins for token values')
+    expect(out).not.toContain('<od_missing_resource type="design_tokens"')
+    expect(out).not.toContain('<od_missing_resource type="craft"')
+  })
+
+  test('Given 设计说明存在但令牌缺失或为空 When 组合 Then 保留说明并提示令牌不可用', () => {
+    const cwd = join(tempHomeDir, 'ds-missing-tokens')
+    mkdirSync(cwd, { recursive: true })
+    writeFileSync(join(cwd, 'DESIGN.md'), '# Design\n\nExisting guidance.\n')
+    const input = { requirements: { craftRequires: [], designSystemRequires: true }, cwd }
+    for (const tokens of [undefined, '', '  \n']) {
+      if (tokens !== undefined) writeFileSync(join(cwd, 'tokens.css'), tokens)
+      const out = composeOdDesignContext(input)
+      expect(out).toContain('Existing guidance.')
+      expect(out).toContain('<od_missing_resource type="design_tokens"')
+      expect(out).toContain('不要声称已遵循完整令牌规范')
+    }
   })
 
   test('Given 无 od: 声明 When 组合 Then 返回空字符串', () => {
@@ -239,18 +329,51 @@ describe('composeOdDesignContext', () => {
     })
     expect(out).not.toContain('<od_design_system')
     expect(out).toContain('<od_craft')
+    expect(out).toContain('缺少可用的 DESIGN.md')
   })
 
-  test('Given craft 目录缺失 When 组合 Then craft 静默缺席不抛错', () => {
+  test('Given craft 目录缺失 When 组合 Then 显示所需工艺资料缺项', () => {
     const out = composeOdDesignContext({
       requirements: { craftRequires: ['typography'], designSystemRequires: false },
       craftDir: undefined,
     })
-    expect(out).toBe('')
+    expect(out).toContain('<od_missing_resource type="craft"')
+    expect(out).toContain('typography')
+  })
+
+  test('Given 部分工艺资料缺失 When 组合 Then 保留已有内容并指出缺少的节', () => {
+    const refs = join(skillsDir, 'design-craft', 'references')
+    const out = composeOdDesignContext({ requirements: { craftRequires: ['color', 'motion'], designSystemRequires: false }, craftDir: refs })
+    expect(out).toContain('### color')
+    expect(out).toContain('<od_missing_resource type="craft"')
+    expect(out).toContain('motion')
   })
 })
 
 describe('ReadSkill 工具接线', () => {
+  const skillCtx = (cwd: string, sessionId: string) => bindTestToolContext({ cwd, sessionId, workspaceSlug: WORKSPACE_SLUG })
+
+  test('Given 同一会话切换设计系统 When 再次读取 Skill Then 使用当前品牌与令牌', async () => {
+    const cwd = join(tempHomeDir, 'brand-refresh')
+    mkdirSync(cwd, { recursive: true })
+    writeFileSync(join(cwd, 'DESIGN.md'), '# Brand A\nOld brand')
+    writeFileSync(join(cwd, 'tokens.css'), ':root { --brand: red; }')
+    const ctx = skillCtx(cwd, 'same-session')
+    expect((await executeSkillTool({ skill_slug: 'frontend-design' }, ctx)).content).toContain('Brand A')
+    writeFileSync(join(cwd, 'DESIGN.md'), '# Brand B\nNew brand')
+    writeFileSync(join(cwd, 'tokens.css'), ':root { --brand: blue; }')
+    const updated = await executeSkillTool({ skill_slug: 'frontend-design' }, ctx)
+    expect(updated.content).toContain('Brand B')
+    expect(updated.content).toContain('--brand: blue')
+    expect(updated.content).not.toContain('Brand A')
+  })
+
+  test('Given Skill 要求设计系统而工作区缺少 DESIGN.md When 读取 Then 明确提示缺项', async () => {
+    const cwd = join(tempHomeDir, 'brand-missing')
+    mkdirSync(cwd, { recursive: true })
+    const result = await executeSkillTool({ skill_slug: 'frontend-design' }, skillCtx(cwd, 'missing'))
+    expect(result.content).toContain('缺少可用的 DESIGN.md')
+  })
   test('Given 声明 od: 的 Skill When 读取 SKILL.md Then 工具结果附带注入上下文', async () => {
     const cwd = join(tempHomeDir, 'ds-tool')
     mkdirSync(cwd, { recursive: true })
@@ -258,13 +381,15 @@ describe('ReadSkill 工具接线', () => {
 
     const result = await executeSkillTool(
       { skill_slug: 'frontend-design' },
-      { cwd, sessionId: 's1', workspaceSlug: WORKSPACE_SLUG },
+      skillCtx(cwd, 's1'),
     )
     expect(result.isError).toBeFalsy()
     expect(result.content).toContain('# frontend-design body')
     expect(result.content).toContain('<od_design_system')
     expect(result.content).toContain('### typography')
     expect(result.content).toContain('### anti-ai-slop')
+    expect(result.content).toContain('<od_missing_resource type="craft"')
+    expect(result.content).toContain('motion')
   })
 
   test('Given 读取子文件 When 读取 Then 不重复注入 od: 上下文', async () => {
@@ -272,7 +397,7 @@ describe('ReadSkill 工具接线', () => {
     writeFileSync(subPath, '# guide\nsub content', 'utf-8')
     const result = await executeSkillTool(
       { skill_slug: 'frontend-design', file_path: 'guide.md' },
-      { cwd: tempHomeDir, sessionId: 's1', workspaceSlug: WORKSPACE_SLUG },
+      skillCtx(tempHomeDir, 's1'),
     )
     expect(result.isError).toBeFalsy()
     expect(result.content).toContain('sub content')
@@ -282,7 +407,7 @@ describe('ReadSkill 工具接线', () => {
   test('Given 无 od: 声明的 Skill When 读取 Then 结果与正文一致', async () => {
     const result = await executeSkillTool(
       { skill_slug: 'plain-skill' },
-      { cwd: tempHomeDir, sessionId: 's1', workspaceSlug: WORKSPACE_SLUG },
+      skillCtx(tempHomeDir, 's1'),
     )
     expect(result.isError).toBeFalsy()
     expect(result.content).not.toContain('<od_design_system')

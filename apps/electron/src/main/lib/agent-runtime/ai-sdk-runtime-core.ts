@@ -1,3 +1,4 @@
+import { OwnerPlanningRuntimeError } from './owner-planning-runtime-error'
 /**
  * AI SDK Agent runtime core。
  *
@@ -28,7 +29,7 @@ import {
   type AISDKStreamStepSnapshot,
 } from '@gravitas/core/providers/ai-sdk-bridge'
 import type { LanguageModel, LanguageModelUsage, ModelMessage, TextStreamPart, ToolSet, UserContent } from 'ai'
-import { isStepCount, jsonSchema, streamText, tool } from 'ai'
+import { isStepCount, jsonSchema, Output, streamText, tool } from 'ai'
 import { isContextOverflowError, isTransientNetworkError } from '../error-patterns'
 import { guardLoadedToolCall, planToolLoading } from './tool-loading-gate'
 import { enrichHistoryWithDocuments, enrichMessageWithDocuments, getImageAttachmentData } from './attachment-enrichment'
@@ -41,13 +42,18 @@ import type { SkillMeta } from '@gravitas/shared'
 import type { RuntimeToolDefinition } from './types'
 import {
   nextWithIdleTimeout,
+  OWNER_MODEL_SILENCE_TIMEOUT_MS,
   resolveModelFirstResponseTimeoutMs,
   resolveModelStreamIdleTimeoutMs,
 } from './stream-timeouts'
 import { assessToolCallBatchIntegrity, type ToolCallBatchIntegrity } from '@gravitas/shared'
 import { estimateTokenCount } from '../agent-tool-token-estimator'
 import { runGuardedToolCall } from './tool-scheduler-service'
+import { matchesAISDKSessionIdentity } from './ai-sdk-session-identity'
 import { buildPilotRequestRuntime, type PilotBudgetContext } from '../project-pilot-request-exit'
+import { resolveOwnerExecutionMaxOutputTokens, awaitOwnerExecutionRequestsSettled } from '../project-owner-execution-request-exit'
+import { isOwnerAutoAllowedWorkspaceWrite } from '../project-owner-execution-gates'
+import { ownerReviewerProtocolCorrection, isOwnerReviewerProtocolRepairSession } from '../project-owner-reviewer-protocol-repair'
 
 export interface AISDKRuntimeSessionState {
   controller: AbortController
@@ -58,6 +64,8 @@ export interface AISDKRuntimeSessionState {
    * 仅写入会话 cwd（隔离 Git worktree）内路径；Bash 仍只读、外部工具仍禁。
    */
   worktreeScopedWrite?: boolean
+  /** Owner command敏感动作只可经逐次用户确认后执行。 */
+  ownerActionApproval?: boolean
 }
 
 export interface AISDKToolPermissionResult {
@@ -76,6 +84,9 @@ export interface AISDKToolExecutionState {
   cwd: string
   signal: AbortSignal
   activeSession: AISDKRuntimeSessionState
+  /** 工具集创建时冻结的 Owner 标记，用于等待和调度后的复核。 */
+  ownerMarkerAtBinding?: boolean
+  worktreeMarkerAtBinding?: boolean
   canUseTool?: AISDKCanUseToolCallback
   onPermissionModeChange?: (mode: PromaPermissionMode) => void
   onEnterPlanMode?: () => void
@@ -107,7 +118,18 @@ export interface AISDKToolExecutionState {
   }
 }
 
+/** 敏感执行标记在工具集创建后不可变；权限模式仍可通过用户交互调整。 */
+function isBoundSessionMarkerValid(state: AISDKToolExecutionState): boolean {
+  return matchesAISDKSessionIdentity(state.activeSession, state.sessionId, state.cwd)
+    && (state.ownerMarkerAtBinding === undefined || Boolean(state.activeSession.ownerActionApproval) === state.ownerMarkerAtBinding)
+    && (state.worktreeMarkerAtBinding === undefined || Boolean(state.activeSession.worktreeScopedWrite) === state.worktreeMarkerAtBinding)
+}
+
 export interface AISDKRuntimeStreamInput {
+  /** Owner关闭 AI SDK 内部重试；普通路径沿用 SDK 默认配置。 */
+  sdkMaxRetries?: 0
+  /** 仅受控Owner管理路径设置，不改变普通Agent的流超时策略。 */
+  modelSilenceTimeoutMs?: number
   model: LanguageModel
   system: string
   messages: ModelMessage[]
@@ -121,6 +143,11 @@ export interface AISDKRuntimeStreamInput {
   onAgentEvent?: (event: AgentEvent) => void
   /** Pilot 受控执行强制输出上限；来自价格证据的模型输出硬上界。 */
   maxOutputTokens?: number
+  /** Owner冻结的GLM-5.3低推理强度；普通Agent设置不受影响。 */
+  reasoningEffort?: 'low'
+  /** 受控出口抛错时写入原始原因；AI SDK 会把它包成通用无输出错误。 */
+  fetchErrorHolder?: { error?: unknown }
+  jsonOutput?: true
 }
 
 export interface AISDKRuntimeStreamResult {
@@ -137,6 +164,9 @@ function estimateStreamPartTokens(part: unknown): number {
 }
 
 export interface AISDKAgentTurnInput {
+  /** 内部隔离收紧字段，不授予用途权限；adapter 与最终出口独立重读权威来源。 */
+  ownerPlanningRequest?: { systemPrompt: string; userPrompt: string; maxOutputTokens: number; reasoningEffort?: 'low'; jsonOutput?: true }
+  contextWindow?: number
   sessionId: string
   prompt: string
   modelId: string
@@ -201,8 +231,25 @@ type RuntimeToolJsonSchema = RuntimeToolDefinition['parameters']
 export class AISDKRuntimeCore {
   async runAgentTurn(input: AISDKAgentTurnInput): Promise<SDKMessage[]> {
     // Pilot 受控执行：同一闭包覆盖本 turn 全部请求（模型、压缩），derive→reserve→verify 后才发送。
-    const pilotRuntime = input.pilotBudget
+    const owner = input.ownerPlanningRequest
+    if (owner && (![4096, 8192, 32768].includes(owner.maxOutputTokens) || !Number.isSafeInteger(owner.maxOutputTokens))) throw new Error('Owner规划输出上限与版本协议不匹配')
+    if (owner?.reasoningEffort && (owner.reasoningEffort !== 'low' || input.provider !== 'zhipu' || input.protocol !== 'openai-chat' || !/^glm-5\.3(?:-flash)?$/i.test(input.modelId))) throw new Error('Owner规划推理强度与冻结GLM模型不匹配')
+    if (owner?.jsonOutput && (input.protocol !== 'openai-chat' || input.modelId !== 'deepseek-flash' && !(input.provider === 'zhipu' && /^glm-5\.3(?:-flash)?$/i.test(input.modelId)))) throw new Error('Owner规划JSON输出与冻结模型不匹配')
+    if (owner && !input.fetchFn) throw new Error('Owner规划必须经受控模型出口，不能回退自由Caller')
+    const pilotRuntime = !owner && input.pilotBudget
       ? buildPilotRequestRuntime(input.pilotBudget, globalThis.fetch)
+      : undefined
+    const ownerExecutionMaxOutputTokens = !owner
+      ? resolveOwnerExecutionMaxOutputTokens(input.sessionId, input.modelId, input.provider)
+      : undefined
+    // 受控出口抛出的错误会被 AI SDK 包成通用 NoOutputGeneratedError；这里先记下原始原因再放行。
+    const capturedFetchError: { error?: unknown } = {}
+    const baseFetch = input.fetchFn ?? pilotRuntime?.fetch
+    const capturedFetch = baseFetch
+      ? Object.assign(async (...args: Parameters<typeof fetch>): Promise<Response> => {
+        try { return await baseFetch(...args) }
+        catch (cause) { capturedFetchError.error ??= cause; throw cause }
+      }, { preconnect: () => {} })
       : undefined
     const modelInstance = createAgentAISDKModel({
       provider: input.provider,
@@ -211,24 +258,27 @@ export class AISDKRuntimeCore {
       apiKey: input.apiKey,
       baseUrl: resolveAgentRuntimeBaseUrl(input.provider, 'ai-sdk', input.baseUrl),
       modelId: input.modelId,
-      ...((input.fetchFn ?? pilotRuntime?.fetch) ? { fetch: input.fetchFn ?? pilotRuntime?.fetch } : {}),
+      ...(capturedFetch ? { fetch: capturedFetch } : {}),
     })
-
-    // D03：opt-in 工具加载——计划先行；选中集外的 schema 不进入模型。
-    const loadingPlan = input.toolLoading ? planToolLoading(input.toolLoading, input.runtimeTools) : undefined
-    const discoverySummary = loadingPlan ? `\n\n${loadingPlan.summary}` : ''
-    const effectiveSystemPrompt = `${buildAgentSystemPrompt(input.systemPrompt, input.cwd, input.workspaceSlug
-      ? { workspaceSlug: input.workspaceSlug, skills: safeGetWorkspaceSkills(input.workspaceSlug) }
-      : undefined)}${discoverySummary}`
-    const history = await enrichHistoryWithDocuments(
+    let partialText = ''
+    try {
+      // D03：opt-in工具加载仅用于普通Agent；Owner规划始终零工具、零发现上下文。
+      const loadingPlan = !owner && input.toolLoading ? planToolLoading(input.toolLoading, input.runtimeTools) : undefined
+      const discoverySummary = loadingPlan ? `\n\n${loadingPlan.summary}` : ''
+      const effectiveSystemPrompt = owner ? owner.systemPrompt : `${buildAgentSystemPrompt(input.systemPrompt, input.cwd, input.workspaceSlug
+        ? { workspaceSlug: input.workspaceSlug, skills: safeGetWorkspaceSkills(input.workspaceSlug) }
+        : undefined)}${discoverySummary}`
+    const history = owner ? [] : await enrichHistoryWithDocuments(
       input.historyMessages ? sdkMessagesToChatMessages(input.historyMessages) : [],
     )
-    const enrichedPrompt = await enrichMessageWithDocuments(input.prompt, input.attachments)
-    const messages = buildAISDKModelMessages(history, enrichedPrompt, getImageAttachmentData(input.attachments))
-    const turnTools = loadingPlan
+    const enrichedPrompt = owner ? owner.userPrompt : await enrichMessageWithDocuments(input.prompt, input.attachments)
+    const messages: ModelMessage[] = owner
+      ? [{ role: 'user', content: owner.userPrompt }]
+      : buildAISDKModelMessages(history, enrichedPrompt, getImageAttachmentData(input.attachments))
+    const turnTools = owner ? [] : loadingPlan
       ? input.runtimeTools.filter((tool) => loadingPlan.loadedNames.has(tool.name))
       : input.runtimeTools
-    const toolSet = this.createAISDKTools(turnTools, {
+    const toolSet = owner ? {} : this.createAISDKTools(turnTools, {
       sessionId: input.sessionId,
       cwd: input.cwd,
       signal: input.activeSession.controller.signal,
@@ -246,40 +296,115 @@ export class AISDKRuntimeCore {
       ...(loadingPlan ? { loadingPlan } : {}),
     })
 
-    const streamRun = await this.runStreamTextWithRetry({
+    const streamInput: AISDKRuntimeStreamInput = {
       model: modelInstance,
       system: effectiveSystemPrompt,
       messages,
       tools: toolSet,
-      maxTurns: input.maxTurns,
-      maxRetries: input.maxRetries,
+      maxTurns: owner ? 1 : input.maxTurns,
+      maxRetries: owner || ownerExecutionMaxOutputTokens !== undefined ? 0 : input.maxRetries,
+      ...(owner || ownerExecutionMaxOutputTokens !== undefined ? { sdkMaxRetries: 0 as const } : {}),
+      ...(owner ? { modelSilenceTimeoutMs: OWNER_MODEL_SILENCE_TIMEOUT_MS } : {}),
       signal: input.activeSession.controller.signal,
+      ...(baseFetch ? { fetchErrorHolder: capturedFetchError } : {}),
       estimatedContextTokens: estimateTokenCount(JSON.stringify({
         system: effectiveSystemPrompt,
         messages,
-        tools: input.runtimeTools.map(({ name, description, parameters }) => ({ name, description, parameters })),
+        tools: owner ? [] : input.runtimeTools.map(({ name, description, parameters }) => ({ name, description, parameters })),
       })) + 256,
       provider: input.provider,
       modelId: input.modelId,
-      onAgentEvent: input.onAgentEvent,
-      ...(pilotRuntime ? { maxOutputTokens: pilotRuntime.maxOutputTokens } : {}),
-    })
+      onAgentEvent: (event) => {
+        if (owner && event.type === 'text_delta') partialText += event.text
+        input.onAgentEvent?.(event.type === 'usage_update'
+          ? { ...event, usage: { ...event.usage, contextWindow: input.contextWindow } }
+          : event)
+      },
+      ...(owner ? { maxOutputTokens: owner.maxOutputTokens }
+        : pilotRuntime ? { maxOutputTokens: pilotRuntime.maxOutputTokens }
+          : ownerExecutionMaxOutputTokens ? { maxOutputTokens: ownerExecutionMaxOutputTokens } : {}),
+      ...(owner?.reasoningEffort ? { reasoningEffort: owner.reasoningEffort }
+        : ownerExecutionMaxOutputTokens !== undefined && input.provider === 'zhipu' && /^glm-5\.3(?:-flash)?$/i.test(input.modelId) ? { reasoningEffort: 'low' as const } : {}),
+      ...(owner?.jsonOutput ? { jsonOutput: true as const } : {}),
+    }
+    let streamRun = await this.runStreamTextWithRetry(streamInput)
+    const earlierMessages: SDKMessage[] = []
+    let earlierUsage: NonNullable<SDKResultMessage['usage']> | undefined
+    const initialSteps = streamRun.streamedSteps.length ? streamRun.streamedSteps : await streamRun.result.steps
+    if (!owner && ownerExecutionMaxOutputTokens !== undefined && await streamRun.result.finishReason === 'stop'
+      && assessStepsToolCallBatchIntegrity(initialSteps).complete && isOwnerReviewerProtocolRepairSession(input.sessionId)) {
+      const originalMessages = buildAISDKMessagesFromSteps(initialSteps, input.sessionId, input.modelId)
+      const originalUsage = toAISDKResultUsage(await streamRun.result.usage)
+      try {
+        await awaitOwnerExecutionRequestsSettled(input.sessionId)
+        const correction = ownerReviewerProtocolCorrection(input.sessionId, input.prompt, await streamRun.result.text)
+        if (correction) {
+          earlierMessages.push(...originalMessages)
+          const feedback: SDKUserMessage = { type: 'user', message: { content: [{ type: 'text', text: correction }] }, parent_tool_use_id: null, session_id: input.sessionId }
+          earlierMessages.push(feedback as unknown as SDKMessage)
+          earlierUsage = originalUsage
+          const response = await streamRun.result.response
+          // 第二笔仍走相同受控fetch，重新核验当前许可、剩余预算、用量与全局请求上限。
+          streamRun = await this.runStreamTextWithRetry({ ...streamInput, maxTurns: 1,
+            messages: [...messages, ...response.messages, { role: 'user', content: correction }] })
+          await Promise.all([streamRun.result.steps, streamRun.result.finishReason, streamRun.result.usage, streamRun.result.response, streamRun.result.text])
+        }
+      } catch (cause) {
+        // 补正被门禁拒绝或网络失败时也交回首答供持久化，终态必须失败，不能丢证据或冒充通过。
+        const failed: SDKResultMessage = { type: 'result', subtype: 'error_during_execution', session_id: input.sessionId,
+          finish_reason: 'error', errors: [`Reviewer补正未完成：${safeRuntimeErrorDetail(cause)}`], usage: originalUsage }
+        return [...(earlierMessages.length ? earlierMessages : originalMessages), failed as unknown as SDKMessage]
+      }
+    }
 
     const steps = streamRun.streamedSteps.length > 0
       ? streamRun.streamedSteps
       : await streamRun.result.steps
     const sdkMessages = buildAISDKMessagesFromSteps(steps, input.sessionId, input.modelId)
+    for (const message of sdkMessages) {
+      if (message.type === 'assistant') message._contextWindow = input.contextWindow
+    }
     const usage = await streamRun.result.usage
     // 不完整批次已无法撤销已执行调用；这里只持久化观察，供下游拒绝自动续跑/复核。
     const toolCallBatchIntegrity = assessStepsToolCallBatchIntegrity(steps)
+    const ownerFinishReason = owner || ownerExecutionMaxOutputTokens !== undefined ? await streamRun.result.finishReason : undefined
+    // 员工执行也与规划一样保存服务商请求/响应 ID，失败时才有可核对的请求身份。
+    const ownerResponse = owner || ownerExecutionMaxOutputTokens !== undefined
+      ? await Promise.resolve(streamRun.result.response).catch(() => undefined)
+      : undefined
+    const providerRequestId = ownerResponse ? getProviderRequestId(ownerResponse.headers) : undefined
+    const providerResponseId = ownerResponse ? getSafeProviderId(ownerResponse.id) : undefined
     const resultMessage: SDKResultMessage = {
       type: 'result',
-      subtype: 'success',
-      usage: toAISDKResultUsage(usage),
+      subtype: (owner || ownerExecutionMaxOutputTokens !== undefined) && (ownerFinishReason !== 'stop' || !toolCallBatchIntegrity.complete) ? 'error_during_execution' : 'success',
+      usage: { ...toAISDKResultUsage(usage),
+        input_tokens: (usage.inputTokens ?? 0) + (earlierUsage?.input_tokens ?? 0),
+        output_tokens: (usage.outputTokens ?? 0) + (earlierUsage?.output_tokens ?? 0) },
+      _contextWindow: input.contextWindow,
       session_id: input.sessionId,
       toolCallBatchIntegrity,
+      ...(ownerExecutionMaxOutputTokens !== undefined ? { finish_reason: ownerFinishReason,
+        ...(providerRequestId ? { provider_request_id: providerRequestId } : {}),
+        ...(providerResponseId ? { provider_response_id: providerResponseId } : {}) } : {}),
+      // 原始文本和终态供可信 Run 收据使用；不推算费用或伪造 Provider ID。
+      ...(owner ? { result: await streamRun.result.text, finish_reason: ownerFinishReason,
+        ...(providerRequestId ? { provider_request_id: providerRequestId } : {}),
+        ...(providerResponseId ? { provider_response_id: providerResponseId } : {}),
+        owner_planning_usage: {
+        inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null,
+        cacheReadTokens: usage.inputTokenDetails?.cacheReadTokens ?? null,
+        cacheWriteTokens: usage.inputTokenDetails?.cacheWriteTokens ?? null,
+      } } : {}),
     }
-    return [...sdkMessages, resultMessage as unknown as SDKMessage]
+    return [...earlierMessages, ...sdkMessages, resultMessage as unknown as SDKMessage]
+    } catch (cause) {
+      // 有些失败只在读取终态时才暴露成通用无输出错误；这里用受控出口记录的原始原因补全诊断。
+      const diagnostic = isGenericNoOutputError(cause) && capturedFetchError.error
+        ? new Error(`${getErrorMessage(cause)}；流错误：${safeRuntimeErrorDetail(capturedFetchError.error)}`, { cause: capturedFetchError.error })
+        : cause
+      if (!owner) throw diagnostic
+      throw new OwnerPlanningRuntimeError({ type: 'result', subtype: 'error_during_execution', session_id: input.sessionId, result: partialText, finish_reason: input.activeSession.controller.signal.aborted ? 'abort' : 'error', errors: [diagnostic instanceof Error ? diagnostic.message : 'Owner规划Runtime异常'], usage: { input_tokens: 0, output_tokens: 0 }, owner_planning_usage: { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null } }, cause)
+    }
   }
 
   async runStreamTextWithRetry(input: AISDKRuntimeStreamInput): Promise<AISDKRuntimeStreamResult> {
@@ -289,6 +414,7 @@ export class AISDKRuntimeCore {
       let attemptHadLiveEvents = false
       let stepHasModelActivity = false
       let estimatedContextTokens = input.estimatedContextTokens
+      let streamError: unknown
       const executingToolCalls = new Set<string>()
       try {
         const attemptController = new AbortController()
@@ -303,8 +429,12 @@ export class AISDKRuntimeCore {
             messages: input.messages,
             tools: input.tools,
             stopWhen: isStepCount(input.maxTurns),
+            ...(input.sdkMaxRetries !== undefined ? { maxRetries: input.sdkMaxRetries } : {}),
             abortSignal: attemptController.signal,
+            onError: ({ error }) => { streamError ??= error },
             ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
+            ...(input.jsonOutput ? { output: Output.json() } : {}),
+            ...(input.reasoningEffort && input.provider ? { providerOptions: { openai: { reasoningEffort: input.reasoningEffort } } } : {}),
           })
           const accumulator = new AISDKStreamStepAccumulator()
           const streamedSteps: AISDKStreamStepSnapshot[] = []
@@ -315,7 +445,8 @@ export class AISDKRuntimeCore {
               ? 0
               : resolveModelStreamIdleTimeoutMs(
                 stepHasModelActivity,
-                resolveModelFirstResponseTimeoutMs(estimatedContextTokens),
+                resolveModelFirstResponseTimeoutMs(estimatedContextTokens, input.modelSilenceTimeoutMs),
+                input.modelSilenceTimeoutMs,
               )
             const next = await nextWithIdleTimeout({
               iterator,
@@ -349,19 +480,26 @@ export class AISDKRuntimeCore {
           input.signal.removeEventListener('abort', abortAttempt)
         }
       } catch (error) {
-        lastError = error
+        // AI SDK 在无终态输出时会抛通用 NoOutputGeneratedError；优先保留流回调捕获的 Provider 原因。
+        // AI SDK 把受控出口抛出的错误包进通用 NoOutputGeneratedError 的 cause；不读 cause 就会丢失真实原因。
+        const causeChain = input.fetchErrorHolder?.error ? safeRuntimeErrorDetail(input.fetchErrorHolder.error) : collectErrorCauseDetail(error)
+        const streamErrorDetail = streamError ? safeRuntimeErrorDetail(streamError) : causeChain
+        const diagnostic = streamErrorDetail && isGenericNoOutputError(error) && !streamErrorDetail.includes(getErrorMessage(error))
+          ? new Error(`${getErrorMessage(error)}；流错误：${streamErrorDetail}`, { cause: streamError ?? (error instanceof Error ? error.cause : undefined) })
+          : error
+        lastError = diagnostic
         // 用户停止或追加消息触发的中断由 adapter 决定是否续跑；这里不能上报错误，
         // 否则渲染层会把正常的下一轮 turn 误标记为失败。
         if (input.signal.aborted) {
           throw error
         }
         // 只有尚未向 UI 发出文本或工具事件时，外层才可安全压缩并重放。
-        if (isContextOverflowError(getErrorMessage(error)) && !attemptHadLiveEvents) {
-          throw error
+        if (isContextOverflowError(getErrorMessage(diagnostic)) && !attemptHadLiveEvents) {
+          throw diagnostic
         }
         if (
           attemptHadLiveEvents ||
-          !isTransientNetworkError(getErrorMessage(error)) ||
+          !isTransientNetworkError(getErrorMessage(diagnostic)) ||
           attempt >= input.maxRetries
         ) {
           input.onAgentEvent?.({
@@ -370,10 +508,10 @@ export class AISDKRuntimeCore {
               runtime: 'ai-sdk',
               provider: input.provider,
               model: input.modelId,
-              error,
+              error: diagnostic,
             }),
           })
-          throw error
+          throw diagnostic
         }
         attempt++
         const delayMs = 1000 * attempt
@@ -385,14 +523,30 @@ export class AISDKRuntimeCore {
   }
 
   createAISDKTools(tools: RuntimeToolDefinition[], state: AISDKToolExecutionState): ToolSet {
+    // 工具集在创建时固定会话与工作目录，权限模式仍从同一活动会话读取。
+    const ownerMarker = Boolean(state.activeSession.ownerActionApproval)
+    const boundState = { ...state, ownerMarkerAtBinding: ownerMarker, worktreeMarkerAtBinding: Boolean(state.activeSession.worktreeScopedWrite) }
     const toolSet: ToolSet = {}
     for (const runtimeTool of tools) {
       toolSet[runtimeTool.name] = tool({
         description: runtimeTool.description,
         inputSchema: jsonSchema<Record<string, unknown>>(runtimeTool.parameters as RuntimeToolJsonSchema),
         execute: async (args: Record<string, unknown>, options): Promise<ExecutedAISDKToolResult> => {
-          if (state.loadingPlan) {
-            const refusal = guardLoadedToolCall(state.loadingPlan, runtimeTool)
+          const signal = options.abortSignal && options.abortSignal !== boundState.signal
+            ? AbortSignal.any([boundState.signal, options.abortSignal])
+            : boundState.signal
+          if (signal.aborted) return { content: '工具调用已取消', isError: true }
+          if (!isBoundSessionMarkerValid(boundState)) {
+            return { content: '受控会话身份标记已变化，拒绝执行工具', isError: true }
+          }
+          // Owner执行：先用等待流式请求结算落库，再重查“用量已确认”门禁；结算失败仍阻断工具。
+          await awaitOwnerExecutionRequestsSettled(boundState.sessionId)
+          if (signal.aborted) return { content: '工具调用已取消', isError: true }
+          if (!isBoundSessionMarkerValid(boundState)) {
+            return { content: '受控会话身份标记已变化，拒绝执行工具', isError: true }
+          }
+          if (boundState.loadingPlan) {
+            const refusal = guardLoadedToolCall(boundState.loadingPlan, runtimeTool)
             if (!refusal.ok) {
               return {
                 content: refusal.reason === 'schema_changed'
@@ -403,8 +557,8 @@ export class AISDKRuntimeCore {
             }
           }
           return this.executeRuntimeTool(runtimeTool, args, {
-            ...state,
-            signal: options.abortSignal ?? state.signal,
+            ...boundState,
+            signal,
           })
         },
         toModelOutput: ({ output }) => output.imageData?.length
@@ -430,6 +584,7 @@ export class AISDKRuntimeCore {
     args: Record<string, unknown>,
     state: AISDKToolExecutionState,
   ): Promise<ExecutedAISDKToolResult> {
+    if (state.signal.aborted) return { content: '工具调用已取消', isError: true }
     if (runtimeTool.name === ENTER_PLAN_MODE_TOOL_NAME) {
       state.activeSession.planModeEntered = true
       state.onEnterPlanMode?.()
@@ -442,6 +597,8 @@ export class AISDKRuntimeCore {
         return { content: '已退出 Plan 模式' }
       }
       const result = await state.onExitPlanMode(args, state.signal)
+      if (state.signal.aborted) return { content: '工具调用已取消', isError: true }
+      if (!isBoundSessionMarkerValid(state)) return { content: '受控会话身份标记已变化，拒绝执行工具', isError: true }
       if (result.behavior === 'deny') {
         return { content: result.message || '用户拒绝了计划', isError: true }
       }
@@ -458,6 +615,8 @@ export class AISDKRuntimeCore {
         return { content: '当前 Runtime 未配置 AskUser 回调', isError: true }
       }
       const result = await state.onAskUser(args, state.signal)
+      if (state.signal.aborted) return { content: '工具调用已取消', isError: true }
+      if (!isBoundSessionMarkerValid(state)) return { content: '受控会话身份标记已变化，拒绝执行工具', isError: true }
       if (result.behavior === 'deny') {
         return { content: result.message || '用户拒绝回答', isError: true }
       }
@@ -504,6 +663,10 @@ export class AISDKRuntimeCore {
     }
 
     const permission = await this.checkToolPermission(runtimeTool.name, args, state)
+    if (state.signal.aborted) return { content: '工具调用已取消', isError: true }
+    if (!isBoundSessionMarkerValid(state)) {
+      return { content: '受控会话身份标记已变化，拒绝执行工具', isError: true }
+    }
     if (!permission.allowed) {
       return { content: permission.message || `权限被拒绝：${runtimeTool.name}`, isError: true }
     }
@@ -522,9 +685,13 @@ export class AISDKRuntimeCore {
 
     try {
       // E05：经共享调度器执行。锁域为本进程内经此调度的调用，不宣称跨进程安全。
-      const toolContext = {
+      const toolContext = Object.freeze({
+        ownerWorkspaceWrite: Boolean(state.activeSession.ownerActionApproval),
         cwd: state.cwd,
         sessionId: state.sessionId,
+        // 运行时时绑定的活动会话对象：门禁据此校验身份，调用方无法用 sessionId 冒充其他会话。
+        boundSession: state.activeSession,
+        runtime: 'ai-sdk',
         abortSignal: state.signal,
         permissionMode: state.activeSession.permissionMode,
         planModeEntered: state.activeSession.planModeEntered,
@@ -538,13 +705,19 @@ export class AISDKRuntimeCore {
         onAskUser: state.onAskUser,
         runSubAgent: state.runSubAgent,
         mcpManager: state.mcpManager,
-      }
+      })
       const result = await runGuardedToolCall({
         tool: runtimeTool,
         args,
         ctx: toolContext,
         signal: state.signal,
-        execute: () => runtimeTool.execute(args, toolContext),
+        execute: () => {
+          if (state.signal.aborted) throw new Error('工具调用已取消')
+          if (!isBoundSessionMarkerValid(state)) {
+            throw new Error('受控会话身份标记已变化，拒绝执行工具')
+          }
+          return runtimeTool.execute(args, toolContext)
+        },
       })
       return { content: result.content, isError: result.isError, imageData: result.imageData }
     } catch (error) {
@@ -557,7 +730,12 @@ export class AISDKRuntimeCore {
     input: Record<string, unknown>,
     state: AISDKToolExecutionState,
   ): Promise<AISDKToolPermissionResult> {
-    if (state.activeSession.permissionMode === 'bypassPermissions') {
+    // 授权判定前先核对运行时绑定：权限回调可能长时间等待用户审批，且回调内部的
+    // Owner/业务门禁按 sessionId 复核；先比对绑定，避免等待期间身份被改写后仍进入审批。
+    if (!isBoundSessionMarkerValid(state)) {
+      return { allowed: false, message: '受控会话身份标记已变化，拒绝执行工具' }
+    }
+    if (state.activeSession.permissionMode === 'bypassPermissions' && !state.activeSession.ownerActionApproval) {
       return { allowed: true }
     }
 
@@ -589,6 +767,11 @@ export class AISDKRuntimeCore {
         ASK_USER_QUESTION_TOOL_NAME,
       ])
       if (safeAllowedTools.has(toolName)) return { allowed: true }
+      if (state.activeSession.ownerActionApproval) {
+        // Owner 工作区内低风险新建免逐次审批；覆盖/敏感路径/越界仍交给权限链路请用户裁决。
+        if (isOwnerAutoAllowedWorkspaceWrite(state.sessionId, toolName, input)) return { allowed: true }
+        if (state.canUseTool) return state.canUseTool(toolName, input, state.signal)
+      }
       if (toolName === 'Bash') {
         const command = typeof input.command === 'string' ? input.command : ''
         if (isBashCommandReadOnly(command)) return { allowed: true }
@@ -665,6 +848,22 @@ export class AISDKRuntimeCore {
       message: `${toolName} 需要用户授权，但当前未配置权限回调。请在设置中将权限模式设为“允许所有”或启用交互式权限。`,
     }
   }
+}
+
+function getProviderRequestId(headers: Record<string, string> | undefined): string | undefined {
+  if (!headers) return undefined
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === 'x-request-id' || name.toLowerCase() === 'request-id') {
+      const safeValue = getSafeProviderId(value)
+      if (safeValue) return safeValue
+    }
+  }
+  return undefined
+}
+
+function getSafeProviderId(value: string | undefined): string | undefined {
+  const normalized = value?.trim()
+  return normalized && normalized.length <= 200 && /^[\x21-\x7e]+$/.test(normalized) ? normalized : undefined
 }
 
 export function buildAISDKModelMessages(
@@ -848,6 +1047,32 @@ function toAgentEventUsage(usage: LanguageModelUsage): NonNullable<Extract<Agent
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
   return String(error) || '未知错误'
+}
+
+/** 逐层读取 cause，最多三层，避免循环；只用于诊断文字。 */
+function collectErrorCauseDetail(error: unknown): string {
+  const parts: string[] = []
+  let current: unknown = error instanceof Error ? error.cause : undefined
+  for (let depth = 0; current && depth < 3; depth++) {
+    const detail = safeRuntimeErrorDetail(current)
+    if (!detail || parts.includes(detail)) break
+    parts.push(detail)
+    current = current instanceof Error ? current.cause : undefined
+  }
+  return parts.join(' ← ')
+}
+
+function isGenericNoOutputError(error: unknown): boolean {
+  return getErrorMessage(error).startsWith('No output generated.')
+}
+
+function safeRuntimeErrorDetail(error: unknown): string {
+  const name = error instanceof Error ? `${error.name}: ` : ''
+  return `${name}${getErrorMessage(error)}`
+    .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [已隐藏]')
+    .replace(/(api[_-]?key|authorization|access[_-]?token)\s*[:=]\s*[^,\s;]+/gi, '$1=[已隐藏]')
+    .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[已隐藏凭据]')
+    .slice(0, 400)
 }
 
 function toGoalCheckpoint(input: Record<string, unknown>): AgentGoalCheckpoint {

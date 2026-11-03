@@ -54,7 +54,9 @@ import {
   initializeMarketingCapabilities,
 } from './atoms/marketing-atoms'
 import { subscriptionStateAtom } from './atoms/subscription-atoms'
+import { useGlobalOwnerManagementListeners } from './hooks/useGlobalOwnerManagementListeners'
 import { useGlobalAgentListeners } from './hooks/useGlobalAgentListeners'
+import { OwnerTodoScanController } from './components/projects/OwnerTodoScanPanel'
 import { pollStatusChangedAtom } from './atoms/project-atoms'
 import { useGlobalChatListeners } from './hooks/useGlobalChatListeners'
 import { tabsAtom, activeTabIdAtom, ensureScratchPadTab, scratchPadContentAtom, scratchPadLoadedAtom, SCRATCH_PAD_ID } from './atoms/tab-atoms'
@@ -492,6 +494,7 @@ function ChatListenersInitializer(): null {
  */
 function AgentListenersInitializer(): null {
   useGlobalAgentListeners()
+  useGlobalOwnerManagementListeners()
   return null
 }
 
@@ -977,6 +980,7 @@ if (isQuickTaskWindow) {
       <ChatListenersInitializer />
       <AgentListenersInitializer />
       <ProjectPollListenersInitializer />
+      <OwnerTodoScanController />
       <ChatToolInitializer />
       <UpdaterInitializer />
       <FeishuInitializer />

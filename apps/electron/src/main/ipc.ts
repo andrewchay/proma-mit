@@ -272,6 +272,7 @@ import {
   createAgentSession,
   getAgentSessionMeta,
   getAgentSessionSDKMessages,
+  getAgentSessionTranscriptSDKMessages,
   updateAgentSessionMeta,
   deleteAgentSession,
   migrateChatToAgentSession,
@@ -284,6 +285,8 @@ import { runAgent, stopAgent, generateAgentTitle, saveFilesToAgentSession, saveF
 import { webBridgeService } from './lib/web-bridge-service'
 import { computerUseService } from './lib/computer-use-service'
 import { exportAgentAuditEvents, listAgentAuditEvents } from './lib/agent-audit-service'
+import { listPendingUnknownActionsForReview } from './lib/agent-runtime/unknown-action-store'
+import { summarizePendingUnknownActions } from './lib/agent-runtime/unknown-action-review'
 import { listAgentSpans } from './lib/agent-span-sink'
 import { getContextCompactionMetrics } from './lib/context-compaction-audit-service'
 import {
@@ -294,6 +297,7 @@ import {
   deleteWorkspaceSnapshot,
 } from './lib/workspace-config-version-service'
 import { permissionService } from './lib/agent-permission-service'
+import { handlePermissionResponse } from './lib/agent-permission-response'
 import { askUserService } from './lib/agent-ask-user-service'
 import { exitPlanService } from './lib/agent-exit-plan-service'
 import { getAgentSessionWorkspacePath, getAgentWorkspacesDir, getWorkspaceSkillsDir, getWorkspaceFilesDir, getScratchPadPath } from './lib/config-paths'
@@ -356,7 +360,7 @@ import {
   getReleaseByTag,
 } from './lib/github-release-service'
 import { listLocalReleases, mergeReleases } from './lib/local-release-notes'
-import { watchAttachedDirectory, unwatchAttachedDirectory } from './lib/workspace-watcher'
+import { watchAttachedDirectory, unwatchAttachedDirectory, syncProjectRootWatchers } from './lib/workspace-watcher'
 import {
   getFeishuConfig,
   saveFeishuConfig,
@@ -576,7 +580,7 @@ export async function registerIpcHandlers(): Promise<void> {
 
   // ===== 嵌入式终端 =====
   const assertMainTerminalRenderer = async (senderId: number): Promise<void> => {
-    const { getMainWindow } = await import('./index')
+    const { getMainWindow } = await import('./main-window')
     const mainWindow = getMainWindow()
     if (!mainWindow || mainWindow.webContents.id !== senderId) throw new Error('仅主窗口可以操作本地终端')
   }
@@ -1784,7 +1788,8 @@ export async function registerIpcHandlers(): Promise<void> {
           }
         }
       }
-      return sessions
+      const { hasOwnerBusinessSessionEvidence } = await import('./lib/project-owner-task-evidence')
+      return sessions.map(session => ({ ...session, ownerReadOnly: hasOwnerBusinessSessionEvidence(session.id) }))
     }
   )
 
@@ -1813,6 +1818,12 @@ export async function registerIpcHandlers(): Promise<void> {
     async (_, id: string): Promise<SDKMessage[]> => {
       return getAgentSessionSDKMessages(id)
     }
+  )
+
+  // 展示完整会话原文；运行时仍使用压缩后的 SDKMessage 历史。
+  ipcMain.handle(
+    AGENT_IPC_CHANNELS.GET_SESSION_TRANSCRIPT,
+    async (_, id: string): Promise<SDKMessage[]> => getAgentSessionTranscriptSDKMessages(id),
   )
 
   // 更新 Agent 会话标题
@@ -1873,6 +1884,8 @@ export async function registerIpcHandlers(): Promise<void> {
   ipcMain.handle(
     AGENT_IPC_CHANNELS.DELETE_SESSION,
     async (_, id: string): Promise<void> => {
+      const { assertOwnerSessionDeletionAllowed } = await import('./lib/project-owner-task-evidence')
+      assertOwnerSessionDeletionAllowed(id)
       // 清理权限服务中该会话的白名单
       permissionService.clearSessionWhitelist(id)
       permissionService.clearSessionPending(id)
@@ -2032,7 +2045,9 @@ export async function registerIpcHandlers(): Promise<void> {
   ipcMain.handle(
     AGENT_IPC_CHANNELS.CREATE_WORKSPACE,
     async (_, name: string, rootPath?: string): Promise<AgentWorkspace> => {
-      return createAgentWorkspace(name, rootPath)
+      const workspace = createAgentWorkspace(name, rootPath)
+      syncProjectRootWatchers()
+      return workspace
     }
   )
 
@@ -2048,7 +2063,8 @@ export async function registerIpcHandlers(): Promise<void> {
   ipcMain.handle(
     AGENT_IPC_CHANNELS.DELETE_WORKSPACE,
     async (_, id: string): Promise<void> => {
-      return deleteAgentWorkspace(id)
+      deleteAgentWorkspace(id)
+      syncProjectRootWatchers()
     }
   )
 
@@ -2326,6 +2342,8 @@ export async function registerIpcHandlers(): Promise<void> {
   ipcMain.handle(
     AGENT_IPC_CHANNELS.SEND_MESSAGE,
     async (event, input: AgentSendInput): Promise<void> => {
+      const { assertNoOwnerBusinessSession } = await import('./lib/project-owner-task-evidence')
+      assertNoOwnerBusinessSession(input.sessionId)
       const current = getAgentSessionMeta(input.sessionId)
       if (input.agentRuntime && isRetiredAgentRuntime(input.agentRuntime)
         && current?.agentRuntime !== input.agentRuntime) {
@@ -2359,6 +2377,7 @@ export async function registerIpcHandlers(): Promise<void> {
     return next.computerUse ?? { enabled: true, readOnlyOnly: false }
   })
   ipcMain.handle(AGENT_IPC_CHANNELS.LIST_AUDIT_EVENTS, async (_, query: import('@gravitas/shared').AgentAuditQuery) => listAgentAuditEvents(query))
+  ipcMain.handle(AGENT_IPC_CHANNELS.LIST_PENDING_UNKNOWN_ACTIONS, async () => summarizePendingUnknownActions(await listPendingUnknownActionsForReview()))
   ipcMain.handle(AGENT_IPC_CHANNELS.LIST_SESSION_SPANS, async (_, query: import('@gravitas/shared').AgentSpanQuery = {}) => listAgentSpans(query))
   ipcMain.handle(AGENT_IPC_CHANNELS.GET_CONTEXT_COMPACTION_METRICS, async () => getContextCompactionMetrics())
   ipcMain.handle(AGENT_IPC_CHANNELS.EXPORT_AUDIT_EVENTS, async (event, query: import('@gravitas/shared').AgentAuditQuery): Promise<{ canceled: boolean; count: number }> => {
@@ -2487,15 +2506,11 @@ export async function registerIpcHandlers(): Promise<void> {
   ipcMain.handle(
     AGENT_IPC_CHANNELS.PERMISSION_RESPOND,
     async (event, response: PermissionResponse): Promise<void> => {
-      const { requestId, behavior, alwaysAllow } = response
-      const sessionId = permissionService.respondToPermission(requestId, behavior, alwaysAllow)
-
-      // 发送 permission_resolved 事件给渲染进程和灵动岛（agentEventBus）
-      if (sessionId) {
-        const payload = { kind: 'proma_event', event: { type: 'permission_resolved', requestId, behavior } } as const
-        event.sender.send(AGENT_IPC_CHANNELS.STREAM_EVENT, { sessionId, payload })
-        agentEventBus.emit(sessionId, payload)
-      }
+      handlePermissionResponse(response, {
+        respondToPermission: (requestId, behavior, alwaysAllow) => permissionService.respondToPermission(requestId, behavior, alwaysAllow),
+        sendResolvedEvent: (sessionId, payload) => event.sender.send(AGENT_IPC_CHANNELS.STREAM_EVENT, { sessionId, payload }),
+        emitResolvedEvent: (sessionId, payload) => agentEventBus.emit(sessionId, payload),
+      })
     }
   )
 
@@ -3837,9 +3852,16 @@ export async function registerIpcHandlers(): Promise<void> {
   ipcMain.handle(
     HARNESS_POLICY_IPC_CHANNELS.GET_STATE,
     async (): Promise<HarnessPolicyState> => {
-      return buildHarnessPolicyState()
+      const { getHarnessSchedulerState } = await import('./lib/agent-runtime/harness-startup')
+      return { ...buildHarnessPolicyState(), scheduler: getHarnessSchedulerState() }
     }
   )
+  ipcMain.handle(HARNESS_POLICY_IPC_CHANNELS.SET_SCHEDULING, async (_, parallel: unknown): Promise<void> => {
+    if (typeof parallel !== 'boolean') throw new Error('调度设置必须为布尔值')
+    const { saveHarnessSchedulingForNextStartup } = await import('./lib/agent-runtime/harness-startup')
+    const { getConfigDir } = await import('./lib/config-paths')
+    await saveHarnessSchedulingForNextStartup(getConfigDir(), parallel)
+  })
 
   // ===== 系统提示词管理 =====
 
@@ -4461,7 +4483,7 @@ export async function registerIpcHandlers(): Promise<void> {
     QUICK_TASK_IPC_CHANNELS.SUBMIT,
     async (_, input: QuickTaskSubmitInput): Promise<void> => {
       const { hideQuickTaskWindow } = await import('./lib/quick-task-window')
-      const { getMainWindow } = await import('./index')
+      const { getMainWindow } = await import('./main-window')
       hideQuickTaskWindow()
 
       const mainWin = getMainWindow()
@@ -4856,6 +4878,25 @@ export async function registerIpcHandlers(): Promise<void> {
   ipcMain.handle(PROJECT_IPC_CHANNELS.LIST_WORKSPACE_PROJECTS, (_, workspaceId: string) =>
     listWorkspaceProjectBindings(workspaceId),
   )
+
+  ipcMain.handle(PROJECT_IPC_CHANNELS.LIST_WORKSPACE_FILE_CHANGES, async (_, projectId: string, workspaceId: string) => {
+    const { getProjectWorkspaceFileChanges } = await import('./lib/project-file-changes-access')
+    return getProjectWorkspaceFileChanges(projectId, workspaceId)
+  })
+
+  ipcMain.handle(PROJECT_IPC_CHANNELS.GET_WORKSPACE_GIT_DIFF, async (_, projectId: string, workspaceId: string, path: string) => {
+    const { getProjectWorkspaceGitDiff } = await import('./lib/project-file-git-diff')
+    return getProjectWorkspaceGitDiff(projectId, workspaceId, path)
+  })
+
+  ipcMain.handle(PROJECT_IPC_CHANNELS.GET_FILE_CHANGE_POLICY, async (_, projectId: string, workspaceId: string) => {
+    const { getProjectFileChangePolicy } = await import('./lib/project-file-change-policy')
+    return getProjectFileChangePolicy(projectId, workspaceId)
+  })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.SET_FILE_CHANGE_POLICY, async (_, projectId: string, workspaceId: string, enabled: boolean) => {
+    const { setProjectFileChangePolicy } = await import('./lib/project-file-change-policy')
+    return setProjectFileChangePolicy(projectId, workspaceId, enabled)
+  })
 
   // ===== 智能提醒系统 =====
   const { registerReminderIpcHandlers } = require('./lib/reminder-ipc-handlers') as { registerReminderIpcHandlers: () => void }

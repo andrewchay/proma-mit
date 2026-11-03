@@ -1,5 +1,6 @@
 import { createPromaWebServerApplication } from './app.ts'
-import { assertTrustedHeaderAuthStartupPolicy, assertAuthModeStartupPolicy } from './auth-startup-policy.ts'
+import { assertTrustedHeaderAuthStartupPolicy, assertAuthModeStartupPolicy, assertNoneAuthStartupPolicy, resolveDefaultAuthMode, resolveSecureSessionCookie } from './auth-startup-policy.ts'
+import { assertSharedWorkspaceAccessStartupPolicy, isSharedWorkspaceAccessEnabled } from './workspace-access-policy.ts'
 import { createOidcJwtAuth } from './jwt-auth.ts'
 import { parseAdminAccount } from './local-admin-auth.ts'
 import type { AgentRuntimeWebAuthResolver } from '@gravitas/shared/utils'
@@ -39,7 +40,11 @@ const oidcIssuer = process.env.PROMA_WEB_OIDC_ISSUER
 const oidcConfigured = Boolean(oidcIssuer && process.env.PROMA_WEB_OIDC_AUDIENCE && process.env.PROMA_WEB_OIDC_JWKS_URL)
 const adminRaw = process.env.PROMA_WEB_ADMIN
 // 默认 authMode：配了 OIDC → both（若也配 admin）；否则 admin → local；否则 none
-const authMode = (process.env.PROMA_WEB_AUTH_MODE ?? (oidcConfigured ? 'both' : adminRaw ? 'local' : 'none')) as 'local' | 'oidc' | 'both' | 'none'
+const authMode = (process.env.PROMA_WEB_AUTH_MODE ?? resolveDefaultAuthMode(oidcConfigured, Boolean(adminRaw))) as 'local' | 'oidc' | 'both' | 'none'
+assertNoneAuthStartupPolicy({ authMode, trustedHeaderAuth, hostname, nodeEnv: process.env.NODE_ENV })
+const secureSessionCookie = !trustedHeaderAuth && authMode !== 'none'
+  ? resolveSecureSessionCookie({ publicBaseUrl: process.env.PROMA_WEB_PUBLIC_BASE_URL, hostname, nodeEnv: process.env.NODE_ENV })
+  : false
 const localAdmin = (authMode === 'local' || authMode === 'both') && adminRaw ? parseAdminAccount(adminRaw) : undefined
 const oidcClientBase = oidcConfigured ? {
   issuer: oidcIssuer!,
@@ -58,6 +63,13 @@ assertAuthModeStartupPolicy({
   authMode,
   hasLocalAdmin: Boolean(localAdmin),
   hasOidcClient: Boolean(oidcClientBase && oidcClientBase.clientId),
+})
+
+// 共享工作区访问开关：打开前必须确认判定已接进工作区读写与 Runtime（当前尚未接入，故恒为 false）。
+assertSharedWorkspaceAccessStartupPolicy({
+  sharedAccessEnabled: isSharedWorkspaceAccessEnabled(),
+  authMode,
+  workspaceReadEnforcementWired: false,
 })
 
 // 现有 Bearer-JWT 链路（仍用 createOidcJwtAuth），作为 cookie 会话之外的 API 认证回退
@@ -80,6 +92,8 @@ const application = createPromaWebServerApplication({
   envelopeKeyId,
   trustedHeaderAuth,
   authMode,
+  secureSessionCookie,
+  publicBaseUrl: process.env.PROMA_WEB_PUBLIC_BASE_URL,
   oidc: authMode === 'oidc' || authMode === 'both' ? oidcClientBase : undefined,
   localAdmin,
   workspaceRoot,

@@ -212,6 +212,7 @@ export function buildBuiltinAgents(claudeAvailable = true): Record<string, Agent
 export const TRAFFIC_LIGHT_GUIDE = `## 任务完成态红绿灯
 
 - 开工第一轮先用一行钉住原始需求清单：目标：A、B、C。此后每轮只对照这份清单干活；清单只在用户追加需求时才更新。
+- 正文中的状态文字不要使用红、黄、绿圆点 emoji；仅在最后的状态行使用标记。
 - 多步任务（涉及工具调用、多文件或多阶段）的每轮回复，最后一个非空行必须是进度状态行：单个 🟢/🟡/🔴 emoji 开头，后面跟一行说明。单轮简单问答不需要状态行。
 - 🔴 原始需求有未达项，任务进行中。格式：🔴 还差：B、C｜搁置：X。顺手发现的改进只记入搁置（一行以内），不主动展开执行。
 - 🟡 原始需求已全部达成，且超出的建议能串成一份有明确目标和验收标准的后续计划。把计划落盘到 .context/plan/ 下的文件，状态行给出路径，例如：🟡 计划：.context/plan/next.md，等你决定是否启动。
@@ -436,6 +437,14 @@ Gravitas 提供内置 \`collaboration\` 工具，用来创建真实可见、可�
 - 新会话开始时，**两个目录都要检查**以恢复完整上下文`)
   }
 
+  if (ctx.workspaceSlug) {
+    // OpenDesign 语义：设计上下文属于会话级静态内容，只在系统提示词构建时扫描一次。
+    try {
+      const odBlock = buildOdContextForActiveSkills(getWorkspaceSkills(ctx.workspaceSlug), ctx.workspaceSlug, ctx.agentCwd)
+      if (odBlock) sections.push(odBlock)
+    } catch { /* 设计上下文组装失败静默降级 */ }
+  }
+
   // 不确定性处理策略
   sections.push(`## 不确定性处理
 
@@ -643,6 +652,7 @@ export function buildOdContextForActiveSkills(
     },
     craftDir: resolveDesignCraftDir({ workspaceSlug, getWorkspaceSkillsDir, getDefaultSkillsDir }),
     cwd: agentCwd,
+    workspaceSlug,
   })
 
   return odContext
@@ -700,14 +710,6 @@ export function buildDynamicContext(ctx: DynamicContext): string {
     // Skills 列表已通过 SDK plugin 机制自动发现并注册，无需手动注入
     // 仅检查 skill-creator 是否启用，注入持续改进提示
     const skills = getWorkspaceSkills(ctx.workspaceSlug)
-
-    // OpenDesign 语义：启用中的 Skill 声明 od.craft.requires / od.design_system.requires
-    // 时，静态注入去重后的设计上下文（Claude SDK 无法在 Skill 激活瞬间挂钩，
-    // 改为会话级注入；设计 Skill 为按需启用，体积可控且缓存稳定）
-    try {
-      const odBlock = buildOdContextForActiveSkills(skills, ctx.workspaceSlug, ctx.agentCwd)
-      if (odBlock) wsLines.push(odBlock)
-    } catch { /* 设计上下文组装失败静默降级 */ }
 
     const hasSkillCreator = skills.some((s) => s.slug === 'skill-creator')
     if (hasSkillCreator) {

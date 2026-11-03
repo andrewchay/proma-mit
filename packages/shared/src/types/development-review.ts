@@ -154,8 +154,26 @@ export interface DevelopmentValidationResult {
   /** 输出尾部（截断存储，不作为成功依据） */
   outputTail: string
   outputTruncated: boolean
+  /** 对完整进程输出计算的摘要与字节数；历史记录可能缺省。 */
+  rawOutputSha256?: string
+  rawOutputByteLength?: number
   /** 老记录无此字段仍可展示，但不能补造fresh可信绑定。 */
   binding?: DevelopmentValidationBinding
+  /**
+   * 证据来源。缺省视为 command，兼容全部历史记录。
+   * browser_assertions 由受管浏览器执行系统内置断言，不依赖仓库脚本。
+   */
+  method?: 'command' | 'browser_assertions'
+  /** 浏览器断言的逐项结果；command 方式通常为空。 */
+  checks?: DevelopmentValidationCheck[]
+}
+
+/** 单条运行断言的结论。skipped 不代表通过，只表示该环境不适用。 */
+export interface DevelopmentValidationCheck {
+  id: string
+  title: string
+  status: 'passed' | 'failed' | 'skipped'
+  detail: string
 }
 
 /** 确认应用前下发的精确操作清单；过期必须重新预检。 */
@@ -174,7 +192,7 @@ export interface DevelopmentApplyManifest {
   expiresAt: number
 }
 
-export type DevelopmentApplyStatus = 'prepared' | 'applying' | 'applied' | 'blocked' | 'recovery_required'
+export type DevelopmentApplyStatus = 'prepared' | 'applying' | 'applied' | 'blocked' | 'rejected' | 'recovery_required'
 
 /** 应用操作记录（持久化，崩溃后可恢复分类）。 */
 export interface DevelopmentApplyOperation {
@@ -194,6 +212,9 @@ export interface DevelopmentApplyOperation {
   createdAt: number
   expiresAt: number
   appliedAt?: number
+  rejectedAt?: number
+  rejectedBy?: 'local-user'
+  rejectionReason?: 'user_rejected'
   error?: string
 }
 

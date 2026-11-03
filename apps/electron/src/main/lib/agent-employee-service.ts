@@ -1,3 +1,20 @@
+import { ownerAssignmentFailureReason } from './project-owner-failure-reason'
+import { captureOwnerTextDelivery } from './project-owner-text-delivery'
+import { requestOwnerManagementWake } from './project-owner-management-events'
+import { appendOwnerManagementMessage, recordOwnerManagementTeamChanged } from './project-owner-management-store'
+import { readOwnerCommandFrozenSource, readOwnerCommandRuntime } from './project-owner-employee-runtime'
+import { resolveOwnerEmployeeInvocation } from './project-owner-employee-invocation'
+import { awaitOwnerRequestSettlements } from './project-owner-execution-request-exit'
+import {
+  assertNoOwnerBusinessTask,
+  assertNoOwnerBusinessExecution,
+  assertNoOwnerBusinessSession,
+  hasOwnerBusinessTaskEvidence,
+  hasOwnerBusinessExecutionEvidence,
+  hasOwnerBusinessSessionEvidence,
+} from './project-owner-task-evidence'
+import { recordOwnerPlanningRun, requestOwnerPlanningStop, ownerPlanningPurposeExists } from './project-owner-planning-run-service'
+import { resolveOwnerPlanningTask, type OwnerPlanningTaskSource } from './project-owner-planning-source'
 /**
  * AI 员工（Agent Employee）服务
  *
@@ -10,11 +27,12 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { isRetiredAgentRuntime } from '@gravitas/shared'
+import { isRetiredAgentRuntime, type OwnerExecutionCommandRole } from '@gravitas/shared'
 import { getAgentWorkspace } from './agent-workspace-manager'
 import { getAgentSessionWorkspacePath } from './config-paths'
 import { getChannelById } from './channel-manager'
 import { buildDevelopmentInstructions, validateDevelopmentTarget } from './agent-development-context'
+import { getDevelopmentEmployeeStandard, type DevelopmentEmployeeStandardSnapshot } from './agent-development-standard'
 import { validateControlledConfiguration, validateControlledTarget } from './agent-controlled-context'
 import { assertControlledPreparedExecution, claimControlledPreparedExecution, requiresControlledStart } from './controlled-project-task-service'
 import { createDevelopmentWorktree, resolveDevelopmentWorktree, captureDevelopmentEvidence } from './agent-development-worktree'
@@ -24,6 +42,7 @@ import { getActivePilotGrant } from './project-pilot-grant-issue'
 import { assertPilotExecutionLinked } from './project-pilot-command-links'
 import { assertPilotCommandStartRecord, cancelQueuedPilotCommand, claimPilotCommandStart, recordPilotRunnerHandoffIntent } from './project-pilot-budget-ledger'
 import { recordPilotRuntimeStarted } from './project-pilot-start-receipt'
+import { formatVerificationPrefix, recordDeliveryVerificationReceipt, verifyDelivery } from './delivery-verification'
 import { requestPilotStopWithIntent } from './project-pilot-stop-escalation'
 import { resolvePilotRuntimeBudgetLimitUsd } from './project-pilot-runtime-budget'
 import { inspectPilotReadiness } from './project-pilot-readiness'
@@ -47,6 +66,15 @@ import { registerTodoProvider } from './project-sync-service'
 import { createAgentSession, updateAgentSessionMeta, getAgentSessionMeta, getAgentSessionMessages } from './agent-session-manager'
 import { runRegisteredHeadlessAgent, stopRegisteredAgent } from './agent-headless-runner-registry'
 import { isAgentSessionActive } from './agent-service'
+import { cancelQueuedOwnerCommand, recordOwnerCommandStopEscalation, recoverInterruptedOwnerRuntimeExecutions } from './project-owner-execution-stop'
+import { getOwnerExecutionRevalidation } from './project-owner-execution-revalidation'
+import { admitOwnerGateForClaim, claimOwnerCommandStart, recordOwnerCommandHandoffIntent, recordOwnerRuntimeStarted } from './project-owner-execution-start'
+import { settleOwnerCommandUsage } from './project-owner-execution-settlement'
+import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
+import { recordOwnerTechnicalReviewEvidence } from './project-owner-technical-review'
+import { ownerExecutionHash } from './project-owner-execution-hash'
+import { hydrateOwnerDevelopmentReviewerPrompt, ownerDevelopmentArtifactReferenceFromPrompt, readOwnerDevelopmentArtifactForReview, seedOwnerDevelopmentRework } from './project-owner-development-artifact'
+import type { PilotUsageEvidence } from './project-pilot-budget-ledger'
 import { updateTask, getTask, updateExecutionSubTask } from './project-service'
 import { getSettings } from './settings-service'
 import { createWorkflowRun, getWorkflowRun, cancelWorkflowRun } from './workflow-service'
@@ -56,6 +84,39 @@ import { PROJECT_IPC_CHANNELS } from '@gravitas/shared'
 
 /** 当前进程内 execution 对应的 Runtime generation；重启后未知时拒绝伪造已停止。 */
 const runtimeGenerationByExecution = new Map<string, number>()
+
+/** 精确用途优先于员工档案/状态/grant；同时检查复用会话的全部关联及负向残余。 */
+function isOwnerBusinessExecutionRestricted(execution: AgentExecution): boolean {
+  const restricted = hasOwnerBusinessExecutionEvidence(execution.id)
+    || Boolean(execution.sessionId && hasOwnerBusinessSessionEvidence(execution.sessionId))
+  if (restricted && execution.sessionId) store.preserveOwnerBusinessSessionEvidence(execution.sessionId)
+  return restricted
+}
+
+/** 既有受限execution/session也不能通过改派清队列后新建普通Run。 */
+function isOwnerBusinessTaskStartRestricted(taskId: string): boolean {
+  return hasOwnerBusinessTaskEvidence(taskId)
+    || store.listAgentExecutionsByEntity('task', taskId).some(isOwnerBusinessExecutionRestricted)
+}
+
+function assertLegacyExecutionPurpose(execution: AgentExecution): void {
+  // 先保全已观察到的会话用途，不因后续关系损坏退回普通运行。
+  if (execution.sessionId) assertNoOwnerBusinessSession(execution.sessionId)
+  assertNoOwnerBusinessExecution(execution.id)
+}
+
+/** 本片没有合法业务Run；保留已有账本/结果，不走学习、DoD、Review或费用结算。 */
+function quarantineOwnerBusinessExecution(execution: AgentExecution): boolean {
+  if (!isOwnerBusinessExecutionRestricted(execution)) return false
+  if (execution.status === 'queued' || execution.status === 'running') {
+    store.updateAgentExecution(execution.id, {
+      status: 'stale',
+      completedAt: Date.now(),
+      error: 'Owner业务执行用途受限；已有账本与结果保留，运行/费用仍待核查，不自动学习、交付或补发',
+    })
+  }
+  return true
+}
 
 /**
  * Agent 护栏外推通知（飞书/钉钉找人）：卡点待决策、配额超限等需要人介入的场景，
@@ -105,7 +166,14 @@ export function createAgentEmployee(input: CreateAgentEmployeeInput): AgentEmplo
     throw new Error('Claude / Gravitas Runtime 已停止新建员工；请选择 Pi 或 AI SDK')
   }
   validateEmployeeConfiguration({ ...input, runtime })
-  return store.createAgentEmployee({ ...input, runtime })
+  const changeId = `employee:${randomUUID()}`
+  let employee: AgentEmployee | null = null
+  store.getProjectDb().transaction(() => {
+    employee = store.createAgentEmployee({ ...input, runtime })
+    recordOwnerManagementTeamChanged(changeId)
+  })()
+  if (!employee) throw new Error('AI员工创建后无法重新读取')
+  return employee
 }
 
 export function updateAgentEmployee(id: string, patch: UpdateAgentEmployeeInput): AgentEmployee | null {
@@ -119,7 +187,13 @@ export function updateAgentEmployee(id: string, patch: UpdateAgentEmployeeInput)
     throw new Error('Claude / Gravitas Runtime 已停止切入；已有员工仍可运行和编辑')
   }
   validateEmployeeConfiguration({ ...current, ...normalizedPatch })
-  return store.updateAgentEmployee(id, normalizedPatch)
+  const changeId = `employee:${id}:${randomUUID()}`
+  let employee: AgentEmployee | null = null
+  store.getProjectDb().transaction(() => {
+    employee = store.updateAgentEmployee(id, normalizedPatch)
+    if (employee) recordOwnerManagementTeamChanged(changeId)
+  })()
+  return employee
 }
 
 function validateEmployeeConfiguration(input: CreateAgentEmployeeInput): void {
@@ -144,7 +218,12 @@ function validateEmployeeConfiguration(input: CreateAgentEmployeeInput): void {
 }
 
 export function deleteAgentEmployee(id: string): boolean {
-  return store.deleteAgentEmployee(id)
+  let deleted = false
+  store.getProjectDb().transaction(() => {
+    deleted = store.deleteAgentEmployee(id)
+    if (deleted) recordOwnerManagementTeamChanged(`employee:${id}:${randomUUID()}`)
+  })()
+  return deleted
 }
 
 // ============================================
@@ -207,7 +286,7 @@ export function listAgentEmployeeCapabilityRollbackAudits(agentId: string) {
  * 回写 execution 与任务为可人工处理的 paused。不会删除 worktree、会话或已有证据。
  */
 function recordLearningSample(execution: AgentExecution, outcome: 'accepted' | 'changes_requested' | 'failed' | 'cancelled', evidenceSummary: string): void {
-  if (!execution.entityType || execution.entityType !== 'task') return
+  if (!execution.entityType || execution.entityType !== 'task' || isOwnerBusinessExecutionRestricted(execution)) return
   store.createAgentEmployeeLearningSample({
     agentId: execution.agentId,
     executionId: execution.id,
@@ -233,10 +312,12 @@ function stopRunningExecution(execution: AgentExecution, stopGeneration?: number
     const workflowId = store.getAgentEmployee(execution.agentId)?.workflowId
     if (!workflowId) return { requestAccepted: false, stopped: false, processTermination: 'NOT_VERIFIED' }
     try {
-      const cancelled = cancelWorkflowRun(workflowId, workflowRun[1]!)
+      const existing = getWorkflowRun(workflowId, workflowRun[1]!)
+      const cancelled = existing?.status === 'cancelled' ? existing : cancelWorkflowRun(workflowId, workflowRun[1]!)
       const live = store.getAgentExecution(execution.id)
-      const stopped = cancelled.status === 'cancelled' && live?.status === 'running' && live.sessionId === execution.sessionId
-      return { requestAccepted: stopped, stopped, processTermination: stopped ? 'VERIFIED' : 'NOT_VERIFIED' }
+      const requestAccepted = cancelled.status === 'cancelled' && live?.status === 'running' && live.sessionId === execution.sessionId
+      // Workflow 的 cancelled 仅表示节点状态已记录，不是执行器退出回执。
+      return { requestAccepted, stopped: false, processTermination: 'NOT_VERIFIED' }
     } catch (error) {
       console.warn(`[AgentEmployee] 停止 Workflow 失败 run=${workflowRun[1]}:`, error)
       return { requestAccepted: false, stopped: false, processTermination: 'NOT_VERIFIED' }
@@ -249,7 +330,7 @@ function stopRunningExecution(execution: AgentExecution, stopGeneration?: number
     const result = stopRegisteredAgent(execution.sessionId, expectedGeneration)
     const live = store.getAgentExecution(execution.id)
     if (!result.requestAccepted || result.activeGeneration !== expectedGeneration
-      || live?.sessionId !== execution.sessionId || live.pilotCommandId !== execution.pilotCommandId
+      || live?.sessionId !== execution.sessionId || live.pilotCommandId !== execution.pilotCommandId || live.ownerCommandId !== execution.ownerCommandId
       || (stopGeneration === undefined && live.status !== 'running' && live.status !== 'cancelled')) {
       return { requestAccepted: false, stopped: false, processTermination: 'NOT_VERIFIED' }
     }
@@ -268,7 +349,7 @@ function stopRunningExecution(execution: AgentExecution, stopGeneration?: number
 }
 
 export type CancelAgentExecutionResult =
-  | { id: string; status: 'cancelled'; stopped: true; processTermination: 'VERIFIED' }
+  | { id: string; status: 'cancelled' | 'stale'; stopped: true; processTermination: 'VERIFIED' }
   | { id: string; status: AgentExecution['status']; stopped: false; stopRequested: true; processTermination: 'NOT_VERIFIED' }
 
 function cancelQueuedExecution(execution: AgentExecution, reason: string, cancelledAt = Date.now()): AgentExecution {
@@ -290,6 +371,29 @@ export function cancelAgentExecution(executionId: string): CancelAgentExecutionR
   if (execution.status !== 'queued' && execution.status !== 'running') {
     throw new Error(`仅能停止排队或运行中的执行，当前状态：${execution.status}`)
   }
+  if (execution.ownerCommandId) {
+    if (execution.status === 'queued') {
+      cancelQueuedOwnerCommand(execution.ownerCommandId)
+      return { id: execution.id, status: 'stale', stopped: true, processTermination: 'VERIFIED' }
+    }
+    const database = store.getProjectDb()
+    const openEscalation = database.prepare('SELECT 1 FROM project_owner_execution_stop_escalations WHERE execution_id=? AND resolved_at IS NULL').get(execution.id)
+    if (!openEscalation) recordOwnerCommandStopEscalation(execution.id, '用户请求停止Owner命令Runtime', Date.now(), runtimeGenerationByExecution.get(execution.id))
+    const generation = runtimeGenerationByExecution.get(execution.id)
+    if (generation === undefined) return { id: execution.id, status: 'running', stopped: false, stopRequested: true, processTermination: 'NOT_VERIFIED' }
+    const stop = stopRunningExecution(execution, generation)
+    if (!stop.requestAccepted || !stop.stopped || stop.processTermination !== 'VERIFIED') {
+      return { id: execution.id, status: store.getAgentExecution(execution.id)?.status ?? 'running', stopped: false, stopRequested: true, processTermination: 'NOT_VERIFIED' }
+    }
+    const live = store.getAgentExecution(execution.id)
+    if (live?.status === 'running' && live.sessionId === execution.sessionId && live.ownerCommandId === execution.ownerCommandId) {
+      handleExecutionComplete(execution.id, [], execution.startedAt ?? Date.now(), true)
+    }
+    const terminal = store.getAgentExecution(execution.id)
+    if (terminal?.status === 'cancelled') return { id: execution.id, status: 'cancelled', stopped: true, processTermination: 'VERIFIED' }
+    return { id: execution.id, status: terminal?.status ?? 'running', stopped: false, stopRequested: true, processTermination: 'NOT_VERIFIED' }
+  }
+  const ownerStop = requestOwnerPlanningStop(executionId)
   // Pilot 的停止意图必须先于外部 abort 落盘：同步 stopper 也可能触发终态回调，
   // 不能先发停止请求再要求执行仍为 running 才记录待对账事实。
   let stopConfirmation: ExecutionStopConfirmation
@@ -335,6 +439,13 @@ export function cancelAgentExecution(executionId: string): CancelAgentExecutionR
   }
 
   const stoppedAt = Date.now()
+  if (ownerStop) {
+    try { recordOwnerPlanningRun(executionId, 'unknown', undefined, true) } catch {
+      // Runtime终止已由原stopper核验，但费用/来源仍待对账；callback原文已先隔离保存。
+      store.updateAgentExecution(executionId, { status: 'cancelled', completedAt: stoppedAt, error: 'Owner停止已请求；来源证据损坏，费用仍未知，请保留数据核查' })
+    }
+    return { id: execution.id, status: 'cancelled', stopped: true, processTermination: 'VERIFIED' }
+  }
   if (execution.status === 'queued') cancelQueuedExecution(execution, '用户已停止执行，未交付', stoppedAt)
   else {
     store.updateAgentExecution(execution.id, {
@@ -373,7 +484,7 @@ export function parseAgentId(assigneeUserId: string | undefined): string | null 
 }
 
 /** 构建 AI 员工执行 prompt（角色 + 任务上下文 + 权限 + 输出要求） */
-export function buildAgentTaskPrompt(task: Task, employee: AgentEmployee): string {
+export function buildAgentTaskPrompt(task: Task, employee: AgentEmployee, standard?: DevelopmentEmployeeStandardSnapshot): string {
   const deadline = task.dueDate ? new Date(task.dueDate).toLocaleString('zh-CN') : '未设置'
   const rolePrompt = employee.systemPrompt?.trim()
     ? employee.systemPrompt.trim()
@@ -398,9 +509,11 @@ export function buildAgentTaskPrompt(task: Task, employee: AgentEmployee): strin
       ]
 
   const chain = development ? getProjectChain(task.projectId) : undefined
+  const developmentStandard = development ? standard ?? getDevelopmentEmployeeStandard() : undefined
   return [
     rolePrompt,
     '',
+    developmentStandard?.promptSection ?? '',
     '## 本次任务',
     `- 任务：${task.title}`,
     `- 描述：${task.description || '（无）'}`,
@@ -503,6 +616,7 @@ const dispatchInFlight = new Set<string>()
 
 /** 任务指派给 AI 员工：入队（异步，立即返回 executionId）；并发有额度时立即启动，否则排队等待心跳调度 */
 export async function dispatchTaskToAgent(task: Task): Promise<{ taskId: string } | null> {
+  if (isOwnerBusinessTaskStartRestricted(task.id)) return null
   const agentId = parseAgentId(task.assignee?.userId)
   if (!agentId) return null
 
@@ -518,6 +632,9 @@ export async function dispatchTaskToAgent(task: Task): Promise<{ taskId: string 
 
 /** 改派时释放旧员工尚未启动的排队项，避免新负责人被幂等检查永久挡住。 */
 function cancelReassignedQueue(task: Task): void {
+  assertNoOwnerBusinessTask(task.id)
+  // 先完整预检，再改写任何旧队列，避免途中遇受限执行已取消前几条。
+  for (const run of store.listAgentExecutionsByEntity('task', task.id)) assertLegacyExecutionPurpose(run)
   for (const run of store.listAgentExecutionsByEntity('task', task.id)) {
     if (run.status === 'queued' && run.agentId !== parseAgentId(task.assignee?.userId)) {
       cancelQueuedExecution(run, '任务已改派，取消旧排队项')
@@ -533,6 +650,7 @@ function isExecutableAgentTask(task: Task): boolean {
 }
 
 async function dispatchTaskToAgentLocked(task: Task, agentId: string): Promise<{ taskId: string } | null> {
+  if (isOwnerBusinessTaskStartRestricted(task.id)) return null
   // 准备任务只由显式确认入口入队；不能信任调用方传来的陈旧task标记。
   if (requiresControlledStart(task.id)) return null
   // PH2-③ 统一只派发可执行态（pending / in_progress），completed/draft/paused 一律不派发：
@@ -574,12 +692,15 @@ async function dispatchTaskToAgentLocked(task: Task, agentId: string): Promise<{
 
 /** 复用权威execution和冻结提示词，只入队，不创建会话或调用Runtime。 */
 function enqueueAgentTask(task: Task, employee: AgentEmployee): string {
+  assertNoOwnerBusinessTask(task.id)
+  for (const run of store.listAgentExecutionsByEntity('task', task.id)) assertLegacyExecutionPurpose(run)
   const agentId = employee.id
   const executionId = randomUUID()
   const capabilityVersions = store.getActiveAgentEmployeeCapabilityVersions(employee.id, task.workspaceId)
   const capabilityContent = capabilityVersions.map((version) => version.content).filter(Boolean).join('\n\n')
   const capabilityHash = createHash('sha256').update(capabilityContent).digest('hex')
-  const prompt = `${buildAgentTaskPrompt(task, employee)}${capabilityContent ? `\n\n## 已冻结员工能力版本\n${capabilityContent}` : ''}`
+  const developmentStandard = employee.executionProfile === 'development' ? getDevelopmentEmployeeStandard() : undefined
+  const prompt = `${buildAgentTaskPrompt(task, employee, developmentStandard)}${capabilityContent ? `\n\n## 已冻结员工能力版本\n${capabilityContent}` : ''}`
   const usesWorkflow = Boolean(employee.workflowId)
 
   // 1. 记录执行（queued，等并发调度；executor 标记 headless / workflow）
@@ -596,6 +717,11 @@ function enqueueAgentTask(task: Task, employee: AgentEmployee): string {
     requestedPermissions: task.permissionRequests ?? [],
     capabilityVersionIds: capabilityVersions.map((version) => version.id),
     capabilityContentHash: capabilityHash,
+    ...(developmentStandard ? {
+      developmentStandardId: developmentStandard.id,
+      developmentStandardVersion: developmentStandard.version,
+      developmentStandardHash: developmentStandard.contentHash,
+    } : {}),
     startedAt: Date.now(),
   })
   const execution = store.getAgentExecution(executionId)
@@ -606,6 +732,8 @@ function enqueueAgentTask(task: Task, employee: AgentEmployee): string {
 
 /** 仅供非代码显式确认事务使用，不暴露为独立IPC入口。 */
 export function enqueueControlledPreparedTask(taskId: string): string {
+  assertNoOwnerBusinessTask(taskId)
+  for (const run of store.listAgentExecutionsByEntity('task', taskId)) assertLegacyExecutionPurpose(run)
   const task = store.getTask(taskId)
   if (!task?.controlledPreparationId || getActivePilotGrant(task.projectId)) throw new Error('非代码任务准备身份或项目授权无效')
   const employee = store.getAgentEmployee(parseAgentId(task.assignee?.userId) ?? '')
@@ -619,6 +747,7 @@ export function enqueueControlledPreparedTask(taskId: string): string {
  * 供“任务改派给 AI 员工”/“任务重新指派”场景使用，避免每次 updated 都重复创建执行。
  */
 export async function dispatchTaskToAgentIfIdle(task: Task): Promise<{ taskId: string } | null> {
+  if (isOwnerBusinessTaskStartRestricted(task.id)) return null
   if (!isAgentAssignee(task)) return null
   // 只有可执行态（pending / in_progress）才允许派发；completed/draft/paused 均拒绝：
   // - completed/draft：防完成回写→onTaskChange→再派发的死循环
@@ -635,6 +764,9 @@ export async function dispatchTaskToAgentIfIdle(task: Task): Promise<{ taskId: s
 export async function tryStartExecution(executionId: string): Promise<boolean> {
   const execution = store.getAgentExecution(executionId)
   if (!execution || execution.status !== 'queued') return false
+  // Owner命令只能由专用Runtime dispatcher启动；专用dispatcher接入前，普通入口必须fail-closed。
+  if (execution.ownerCommandId) return false
+  if (isOwnerBusinessExecutionRestricted(execution)) return false
   let pilotReservedCostMicros: number | undefined
   if (!execution.pilotCommandId && getActivePilotGrant(execution.projectId)) {
     console.warn(`[AgentEmployee] 项目 ${execution.projectId} 存在活动 Pilot 授权，普通排队执行不得启动`)
@@ -716,21 +848,64 @@ export async function tryStartExecution(executionId: string): Promise<boolean> {
   return startAgentHeadless(executionId, employee, runtimeBudgetLimitUsd)
 }
 
+/** Owner专用显式启动桥：不进入普通heartbeat/queued调度；全部来源已由dispatcher复核，claim仍在headless启动路径内重验。 */
+export async function startOwnerCommandExecution(input: { executionId: string; commandId: string; role: OwnerExecutionCommandRole; expectedRevalidationRevision: number; reservedCostMicros: number }): Promise<boolean> {
+  const execution = store.getAgentExecution(input.executionId)
+  if (!execution || execution.status !== 'queued' || execution.ownerCommandId !== input.commandId || execution.pilotCommandId) return false
+  if (!Number.isSafeInteger(input.expectedRevalidationRevision) || input.expectedRevalidationRevision < 1
+    || !Number.isSafeInteger(input.reservedCostMicros) || input.reservedCostMicros <= 0
+    || (input.role !== 'executor' && input.role !== 'reviewer')) throw new Error('Owner dispatcher启动参数无效')
+  const command = store.getProjectDb().prepare('SELECT role, employee_id, project_id, source_task_id FROM project_owner_execution_commands WHERE id=? AND execution_id=?').get(input.commandId, input.executionId) as { role: string; employee_id: string; project_id: string; source_task_id: string } | undefined
+  const view = getOwnerExecutionRevalidation({ projectId: execution.projectId })
+  const frozenTask = view.revalidation?.source.tasks.find((task) => task.taskId === execution.entityId)
+  const frozenEmployeeId = input.role === 'executor' ? (frozenTask?.executor?.id ?? view.revalidation?.source.executor.id) : view.revalidation?.source.reviewer.id
+  if (!command || command.role !== input.role || command.employee_id !== execution.agentId || command.project_id !== execution.projectId
+    || command.source_task_id !== execution.entityId || view.status !== 'current' || frozenEmployeeId !== execution.agentId) return false
+  const originalEmployee = store.getAgentEmployee(execution.agentId)
+  if (!originalEmployee?.enabled || !['ai-sdk', 'pi'].includes(originalEmployee.runtime) || originalEmployee.workflowId) return false
+  let employee: AgentEmployee
+  try { employee = resolveOwnerEmployeeInvocation(originalEmployee, view.revalidation!.source) } catch { return false }
+  // 重开应用时知识索引尚未被UI/工具打开；必须在claim前准备句柄，避免准备错误被误记为已启动后的未知用量。
+  if (view.revalidation!.source.knowledgeSources.length) {
+    try { await (await import('./knowledge-index-service')).openKnowledgeIndexStore() }
+    catch (error) {
+      store.updateAgentExecution(input.executionId, { error: `Owner知识索引准备失败，尚未调用Runtime：${error instanceof Error ? error.message : '索引无法打开'}` })
+      return false
+    }
+  }
+  // Owner逐请求HTTP账本已做硬预留/结算；Pi不支持Runtime软停止阈值，不能用其本地估价代替。
+  const runtimeBudgetLimitUsd = employee.runtime === 'ai-sdk' ? resolvePilotRuntimeBudgetLimitUsd(employee.runtime, input.reservedCostMicros) : undefined
+  return startAgentHeadless(input.executionId, employee, runtimeBudgetLimitUsd, {
+    commandId: input.commandId,
+    role: input.role,
+    expectedRevalidationRevision: input.expectedRevalidationRevision,
+    reservedCostMicros: input.reservedCostMicros,
+  })
+}
+
 /** 真正启动 headless Agent 执行（创建会话 + 启动） */
-async function startAgentHeadless(executionId: string, employee: AgentEmployee, runtimeBudgetLimitUsd?: number): Promise<boolean> {
+async function startAgentHeadless(executionId: string, employee: AgentEmployee, runtimeBudgetLimitUsd?: number, ownerExecution?: { commandId: string; role: OwnerExecutionCommandRole; expectedRevalidationRevision: number; reservedCostMicros: number }): Promise<boolean> {
   const execution = store.getAgentExecution(executionId)
   if (!execution || execution.status !== 'queued') return false
+  if (ownerExecution && (execution.ownerCommandId !== ownerExecution.commandId || execution.pilotCommandId)) return false
+  if (!ownerExecution && execution.ownerCommandId) return false
+  if (isOwnerBusinessExecutionRestricted(execution)) return false
 
   // PH2-③：执行工作区优先级 = 任务指定的 workspaceId → 员工档案 → 全局默认
   const task = execution.entityType === 'task' ? store.getTask(execution.entityId) : null
   const development = employee.executionProfile === 'development'
   const controlled = employee.executionProfile === 'controlled'
+  if (ownerExecution && (!['ai-sdk', 'pi'].includes(employee.runtime) || employee.workflowId
+    || (!development && !controlled) || !Number.isSafeInteger(ownerExecution.reservedCostMicros) || ownerExecution.reservedCostMicros <= 0)) {
+    store.updateAgentExecution(executionId, { error: 'Owner dispatcher仅支持来源冻结的受控 headless 执行配置' })
+    return false
+  }
   let workspaceId = task?.workspaceId ?? employee.workspaceId ?? getSettings().agentWorkspaceId
   let modelId = employee.modelId
   let permissionModeOverride: 'safe' | 'auto' | 'bypassPermissions' = 'bypassPermissions'
   if (development) {
     try {
-      if (!task || !isExecutableAgentTask(task) || parseAgentId(task.assignee?.userId) !== employee.id) throw new Error('任务已删除、暂停或改派，请重新确认')
+      if (!task || (ownerExecution ? task.status !== 'paused' : !isExecutableAgentTask(task)) || (!ownerExecution || ownerExecution.role !== 'reviewer') && parseAgentId(task.assignee?.userId) !== employee.id) throw new Error('任务已删除、暂停或改派，请重新确认')
       if (store.listTaskBlockers(task.projectId).some((blocker) => blocker.taskId === task.id)) throw new Error('任务依赖尚未解除，不能开始研发执行')
       const target = validateDevelopmentTarget(employee, task.workspaceId, { getChannel: getChannelById, getWorkspace: getAgentWorkspace })
       workspaceId = target.workspaceId
@@ -738,40 +913,54 @@ async function startAgentHeadless(executionId: string, employee: AgentEmployee, 
       permissionModeOverride = target.permissionMode
     } catch (error) {
       const message = error instanceof Error ? error.message : '研发配置无效'
-      if (execution.pilotCommandId) store.updateAgentExecution(executionId, { error: `Pilot 启动准备失败：${message}` })
+      if (ownerExecution) store.updateAgentExecution(executionId, { error: `Owner启动准备失败：${message}` })
+      else if (execution.pilotCommandId) store.updateAgentExecution(executionId, { error: `Pilot 启动准备失败：${message}` })
       else handleExecutionError(executionId, message, execution.startedAt)
       return false
     }
   }
   if (controlled) {
     try {
-      if (!task || !isExecutableAgentTask(task) || parseAgentId(task.assignee?.userId) !== employee.id) throw new Error('受控员工仅支持当前有效且明确指派的主任务')
+      if (!task || (ownerExecution ? task.status !== 'paused' : !isExecutableAgentTask(task)) || (!ownerExecution || ownerExecution.role !== 'reviewer') && parseAgentId(task.assignee?.userId) !== employee.id) throw new Error('受控员工仅支持当前有效且明确指派的主任务')
       if (store.listTaskBlockers(task.projectId).some((blocker) => blocker.taskId === task.id)) throw new Error('任务依赖尚未解除，不能开始受控执行')
       const target = validateControlledTarget(employee, task.workspaceId, { getChannel: getChannelById, getWorkspace: getAgentWorkspace })
       workspaceId = target.workspaceId
       modelId = target.modelId
       permissionModeOverride = target.permissionMode
     } catch (error) {
-      handleExecutionError(executionId, error instanceof Error ? error.message : '受控配置无效', execution.startedAt)
+      if (ownerExecution) store.updateAgentExecution(executionId, { error: `Owner受控配置无效：${error instanceof Error ? error.message : '配置无效'}` })
+      else handleExecutionError(executionId, error instanceof Error ? error.message : '受控配置无效', execution.startedAt)
       return false
     }
   }
+  // Owner业务始终使用已冻结的逐动作审批边界，不能继承员工auto调用方式。
+  if (ownerExecution) permissionModeOverride = 'safe'
   console.log(`[Diag][agent-employee] 执行 ${execution.id} task=${execution.entityId} 工作区=${
     task?.workspaceId ? `任务指定:${task.workspaceId}` : (employee.workspaceId ? `员工:${employee.workspaceId}` : `全局:${workspaceId}`)
   } 最终=${workspaceId}`)
 
   // 单次认领先于会话创建；崩溃后的running不能作为新的排队授权重放。
-  if (task && requiresControlledStart(task.id)) {
+  if (!ownerExecution && task && requiresControlledStart(task.id)) {
     try { claimControlledPreparedExecution(executionId) }
     catch (error) { console.warn('[AgentEmployee] 非代码启动认领被拒绝:', error); return false }
   }
 
+  // Owner是独立规划职责；仅以同库来源构造资料，不沿用员工角色全文或提及Skills。
+  let ownerPlanning: OwnerPlanningTaskSource | null = null
+  try { if (task) ownerPlanning = resolveOwnerPlanningTask(task.id) }
+  catch (error) { handleExecutionError(executionId, error instanceof Error ? error.message : 'Owner规划来源无效', execution.startedAt); return false }
+  if (ownerPlanning && runtimeBudgetLimitUsd !== undefined) {
+    handleExecutionError(executionId, 'Owner规划不能伪造Pilot硬预算出口', execution.startedAt)
+    return false
+  }
   // 1. 创建独立 Agent 会话
   let sessionId: string
   try {
     const task = store.getTask(execution.entityId)
-    const previous = development ? store.listAgentExecutionsByEntity('task', execution.entityId)
+    const previous = development && !ownerExecution ? store.listAgentExecutionsByEntity('task', execution.entityId)
       .find((run) => run.id !== executionId && run.agentId === employee.id && run.outputFiles?.length && run.sessionId) : undefined
+    assertLegacyExecutionPurpose(execution)
+    if (previous) assertNoOwnerBusinessSession(previous.sessionId)
     const previousSession = previous ? getAgentSessionMeta(previous.sessionId) : undefined
     if (previous && (!previousSession || previousSession.workspaceId !== workspaceId || previousSession.agentRuntime !== employee.runtime || previousSession.channelId !== employee.channelId)) {
       throw new Error('上次研发会话与当前工作区、渠道或 Runtime 不一致；请恢复原配置继续返工，或新建任务')
@@ -785,28 +974,47 @@ async function startAgentHeadless(executionId: string, employee: AgentEmployee, 
       employee.runtime,
     )
     sessionId = session.id
+    const ownerKnowledgeBaseIds = ownerExecution
+      ? [...new Set(readOwnerCommandFrozenSource(ownerExecution.commandId).source.knowledgeSources.flatMap(source => source.knowledgeBaseIds))]
+      : undefined
     // PH2-③ 追根因：AI 员工是无人值守执行，强制 delegationDepth=1 使其不能自我委派（
     //   协作子会话工具会因 delegationDepth>0 拒绝创建），从根上杜绝"创建100字文件却爆60+子会话"。
     updateAgentSessionMeta(sessionId, {
       delegationDepth: 1,
       stoppedByUser: false,
-      ...(development || controlled ? { projectId: execution.projectId, knowledgeScopeMode: 'project' as const, permissionMode: permissionModeOverride, modelId } : {}),
+      ...(ownerExecution
+        ? { projectId: execution.projectId, knowledgeScopeMode: 'explicit' as const, explicitKnowledgeBaseIds: ownerKnowledgeBaseIds!, permissionMode: permissionModeOverride, modelId }
+        : development || controlled ? { projectId: execution.projectId, knowledgeScopeMode: 'project' as const, permissionMode: permissionModeOverride, modelId } : {}),
     })
-    // 普通执行尽早保留会话定位；Pilot 必须等到调用 Runtime 前与命令同事务认领。
-    if (!execution.pilotCommandId) store.updateAgentExecution(executionId, { sessionId })
+    // 普通执行尽早保留会话定位；Pilot/Owner必须等到调用Runtime前与命令同事务认领。
+    if (!execution.pilotCommandId && !ownerExecution) store.updateAgentExecution(executionId, { sessionId })
+    assertLegacyExecutionPurpose(store.getAgentExecution(executionId)!)
+    assertNoOwnerBusinessSession(sessionId)
     if (development) {
       const workspace = getAgentWorkspace(workspaceId!)!
       const sessionDirectory = getAgentSessionWorkspacePath(workspace.slug, sessionId)
       const previousPath = previous ? resolveDevelopmentWorktree(workspace.rootPath!, sessionDirectory) : undefined
       if (previous && !previousPath) throw new Error('上次研发 worktree 绑定缺失，不能在主仓库或新基线上静默返工')
       const worktree = previousPath ? { path: previousPath, continuedFromExecutionId: previous!.id } : createDevelopmentWorktree(workspace.rootPath!, sessionDirectory, executionId)
-      const prompt = `${buildAgentTaskPrompt(task!, employee)}\n\n本次执行基线：${JSON.stringify(worktree)}`
+      if (ownerExecution?.role === 'executor') {
+        const continuedFrom = await seedOwnerDevelopmentRework(ownerExecution.commandId, worktree.path)
+        if (continuedFrom) Object.assign(worktree, { continuedFromExecutionId: continuedFrom })
+      }
+      const taskPrompt = ownerExecution || execution.developmentStandardId ? execution.prompt : buildAgentTaskPrompt(task!, employee)
+      const prompt = `${taskPrompt}\n\n本次执行基线：${JSON.stringify(worktree)}`
       store.updateAgentExecution(executionId, { prompt, outputFiles: [worktree.path] })
     }
   } catch (error) {
     console.error('[AgentEmployee] 创建会话失败:', error)
     const message = error instanceof Error ? error.message : '创建 Agent 会话失败'
-    if (execution.pilotCommandId) store.updateAgentExecution(executionId, { error: `Pilot 启动准备失败：${message}` })
+    if (ownerExecution) {
+      store.getProjectDb().transaction(() => {
+        store.updateAgentExecution(executionId, { error: `Owner认领前准备失败：${message}；准备成果已保留，暂停重复派发` })
+        store.getProjectDb().prepare("UPDATE project_owner_execution_commands SET state='needs_reconcile',updated_at=? WHERE id=? AND execution_id=? AND state='queued'").run(Date.now(),ownerExecution.commandId,executionId)
+        store.recordProjectActivity({projectId:execution.projectId,entityType:'task',entityId:execution.entityId,action:'owner_prestart_blocked',actor:'system:owner-runtime',summary:'Owner认领前准备失败，保留准备成果与费用预留，暂停重复派发。',payload:{commandId:ownerExecution.commandId,executionId,reason:message}})
+      })()
+    }
+    else if (execution.pilotCommandId) store.updateAgentExecution(executionId, { error: `Pilot 启动准备失败：${message}` })
     else handleExecutionError(executionId, message, execution.startedAt)
     return false
   }
@@ -821,8 +1029,28 @@ async function startAgentHeadless(executionId: string, employee: AgentEmployee, 
     return false
   }
 
-  // 2. 更新执行：Pilot 命令与 execution 同事务认领，避免暂停或重启看到半启动状态。
-  if (execution.pilotCommandId) {
+  // 2. 更新执行：Pilot/Owner命令与execution同事务认领，避免暂停或重启看到半启动状态。
+  assertLegacyExecutionPurpose(store.getAgentExecution(executionId)!)
+  assertNoOwnerBusinessSession(sessionId)
+  if (ownerExecution) {
+    let claimedByThisCall = false
+    try {
+      claimOwnerCommandStart(executionId, ownerExecution.commandId, ownerExecution.expectedRevalidationRevision, sessionId)
+      claimedByThisCall = true
+      admitOwnerGateForClaim(executionId, sessionId)
+    } catch (error) {
+      const current = store.getAgentExecution(executionId)
+      if (claimedByThisCall && current?.status === 'running' && current.ownerCommandId === ownerExecution.commandId) {
+        const detail = error instanceof Error ? error.message : '门禁准入失败'
+        console.warn(`[AgentEmployee] Owner认领后的启动准备失败，尚未调用Runtime：${detail}`)
+        recoverInterruptedOwnerRuntimeExecutions(Date.now(), executionId)
+        store.updateAgentExecution(executionId, { error: `Owner启动门禁失败，尚未调用Runtime：${detail}；已保留占额等待核对` })
+      } else if (current?.status === 'queued' && current.ownerCommandId === ownerExecution.commandId) {
+        store.updateAgentExecution(executionId, { error: `Owner启动预检失败：${error instanceof Error ? error.message : '来源已变化'}` })
+      }
+      return false
+    }
+  } else if (execution.pilotCommandId) {
     try {
       const policy = getPilotPolicy(execution.projectId)
       const readiness = inspectPilotReadiness(execution.projectId)
@@ -836,6 +1064,23 @@ async function startAgentHeadless(executionId: string, employee: AgentEmployee, 
     store.updateAgentExecution(executionId, { sessionId, status: 'running', lastHeartbeatAt: Date.now() })
   }
   const updated = store.getAgentExecution(executionId)!
+  let userMessage = ownerPlanning?.request.userPrompt ?? updated.prompt
+  if (ownerExecution?.role === 'reviewer') {
+    try {
+      const frozen = readOwnerCommandFrozenSource(ownerExecution.commandId).source
+      if (frozen.executionKind === 'development') {
+        const artifactReference = ownerDevelopmentArtifactReferenceFromPrompt(updated.prompt)
+        if (!artifactReference) throw new Error('Owner代码Reviewer缺少冻结快照引用')
+        const artifact = await readOwnerDevelopmentArtifactForReview(ownerExecution.commandId)
+        if (!artifact) throw new Error('Owner代码Reviewer未能读取研发快照')
+        userMessage = hydrateOwnerDevelopmentReviewerPrompt(updated.prompt, artifactReference.reference, artifact)
+        store.updateAgentExecution(executionId, { prompt: userMessage })
+      }
+    } catch (error) {
+      handleExecutionError(executionId, `独立Reviewer未能读取完整代码快照：${error instanceof Error ? error.message : 'Owner代码快照读取失败'}`, Date.now())
+      return false
+    }
+  }
 
   // 研发与受控员工不绕过审批；旧版普通员工保留原路径，不自动迁移。
   const startedAt = Date.now()
@@ -843,26 +1088,35 @@ async function startAgentHeadless(executionId: string, employee: AgentEmployee, 
   const clearRuntimeGeneration = (): void => {
     if (runtimeGenerationByExecution.get(executionId) === startedAt) runtimeGenerationByExecution.delete(executionId)
   }
+  assertLegacyExecutionPurpose(updated)
   runRegisteredHeadlessAgent(
     {
       sessionId,
-      userMessage: updated.prompt,
+      userMessage,
       channelId: employee.channelId,
       modelId,
-      mentionedSkills: employee.skills,
+      mentionedSkills: ownerPlanning || ownerExecution ? undefined : employee.skills,
       agentRuntime: employee.runtime,
       runtimeBudgetLimitUsd,
       workspaceId,
       permissionModeOverride,
       // 安全研发无监督会话：隔离 worktree 内放行 Write/Edit（safe 模式专属豁免）
-      worktreeScopedWrite: development && permissionModeOverride === 'safe',
-      triggeredBy: 'automation',
+      worktreeScopedWrite: development && permissionModeOverride === 'safe' && ownerExecution?.role !== 'reviewer',
+      triggeredBy: ownerExecution ? 'user' : 'automation',
       startedAt,
     },
     {
       source: 'delegation',
       originSessionId: sessionId,
-      ...(execution.pilotCommandId ? { onRunnerInvoke: () => {
+      ...(ownerExecution ? { ownerExecution: { commandId: ownerExecution.commandId, executionId } } : {}),
+      onRunnerInvoke: () => {
+        assertLegacyExecutionPurpose(store.getAgentExecution(executionId)!)
+        assertNoOwnerBusinessSession(sessionId)
+        if (ownerExecution) {
+          recordOwnerCommandHandoffIntent(executionId, ownerExecution.commandId, sessionId)
+          return
+        }
+        if (!execution.pilotCommandId) return
         const readiness = inspectPilotReadiness(execution.projectId)
         const policy = getPilotPolicy(execution.projectId)
         const currentEmployee = store.getAgentEmployee(employee.id)
@@ -877,18 +1131,17 @@ async function startAgentHeadless(executionId: string, employee: AgentEmployee, 
           || modelId !== policy.modelId || permissionModeOverride !== 'safe') {
           throw new Error('Pilot 启动交接绑定或启动参数已变化')
         }
-        recordPilotRunnerHandoffIntent(executionId, execution.pilotCommandId!, sessionId)
-      } } : {}),
+        recordPilotRunnerHandoffIntent(executionId, execution.pilotCommandId, sessionId)
+      },
       // Runtime 首条消息到达 = 启动事实成立；写不可变开始回执供重启恢复区分
       // "启动已证"与"启动未知"。回执失败只记录日志：不中断运行，终态结算仍按原路径。
-      ...(execution.pilotCommandId ? { onRuntimeStarted: () => {
+      ...(execution.pilotCommandId || ownerExecution ? { onRuntimeStarted: () => {
+        assertLegacyExecutionPurpose(store.getAgentExecution(executionId)!)
         try {
-          recordPilotRuntimeStarted(executionId, execution.pilotCommandId!, sessionId, {
-            runnerName: 'headless-runner',
-            processId: process.pid,
-          })
+          if (ownerExecution) recordOwnerRuntimeStarted(executionId, ownerExecution.commandId, execution.projectId, sessionId, `headless-${employee.runtime}-runner`, Date.now(), process.pid)
+          else recordPilotRuntimeStarted(executionId, execution.pilotCommandId!, sessionId, { runnerName: 'headless-runner', processId: process.pid })
         } catch (error) {
-          console.warn(`[AgentEmployee] Pilot 执行 ${executionId} 开始回执写入失败:`, error)
+          console.warn(`[AgentEmployee] ${ownerExecution ? 'Owner' : 'Pilot'}执行 ${executionId} 开始回执写入失败:`, error)
         }
       } } : {}),
       onError: (error) => {
@@ -929,6 +1182,7 @@ async function startAgentHeadless(executionId: string, employee: AgentEmployee, 
 async function startAgentWorkflow(executionId: string, employee: AgentEmployee): Promise<boolean> {
   const execution = store.getAgentExecution(executionId)
   if (!execution || execution.status !== 'queued' || !employee.workflowId) return false
+  if (isOwnerBusinessExecutionRestricted(execution)) return false
 
   const startedAt = Date.now()
   store.updateAgentExecution(executionId, { status: 'running', lastHeartbeatAt: startedAt })
@@ -951,6 +1205,7 @@ async function startAgentWorkflow(executionId: string, employee: AgentEmployee):
     store.updateAgentExecution(executionId, { sessionId: `workflow:${run.id}` })
 
     // 串行执行到无 ready 节点（可能遇到审批/失败）
+    assertLegacyExecutionPurpose(store.getAgentExecution(executionId)!)
     const finalRun = await executeWorkflowRun(
       employee.workflowId,
       run.id,
@@ -962,6 +1217,7 @@ async function startAgentWorkflow(executionId: string, employee: AgentEmployee):
     // 防覆盖：await 期间用户可能已手动改任务状态（updateTodoStatus 会把 execution 置 cancelled），
     // 此时应放弃 workflow 回写，避免把用户的取消/完成覆盖回”进行中→completed”
     const live = store.getAgentExecution(executionId)
+    if (live && quarantineOwnerBusinessExecution(live)) return true
     if (live?.status === 'cancelled') return true
 
     if (finalRun.status === 'completed') {
@@ -1037,6 +1293,7 @@ function writebackExecutionResult(
   summary: string,
   ts: number,
 ): void {
+  if (isOwnerBusinessExecutionRestricted(execution)) return
   if (execution.entityType === 'subTask') {
     return void updateExecutionSubTask(execution.entityId, {
       status: status as 'completed' | 'paused',
@@ -1058,10 +1315,29 @@ function writebackExecutionResult(
     })
     return
   }
+  // 交付核实（第五步·核实）：结算前独立验证摘要声明；结论并入验收备注，失败升级活动流告警。
+  // 只核实与升级信息，不做自动回滚；任务仍落 paused 待人工确认，核实结果帮助人优先处理可疑交付。
+  let verificationPrefix = ''
+  if (status === 'completed') {
+    const report = verifyDelivery({ executionId: execution.id, summary })
+    verificationPrefix = formatVerificationPrefix(report)
+    try {
+      recordDeliveryVerificationReceipt(execution, report)
+    } catch (error) {
+      console.warn(`[AgentEmployee] 交付核实回执写入失败（不阻断结算）: ${execution.id}`, error)
+    }
+    if (!report.passed) {
+      try {
+        const failedChecks = report.checks.filter((c) => !c.passed).map((c) => c.detail).join('；')
+        recordActivity(execution, 'verification_failed', `交付核实未通过：${failedChecks}`)
+      } catch { /* 活动流失败不影响结算 */ }
+    }
+  }
+
   // 任务 draft 是需求确认态，不是交付物草稿；暂停待验收，沿用现有完成/DoD 闸门。
   void updateTask(execution.entityId, {
     status: 'paused',
-    completionNotes: status === 'completed' ? `【AI 交付待确认】${summary}` : summary,
+    completionNotes: status === 'completed' ? `${verificationPrefix}【AI 交付待确认】${summary}` : summary,
   }, { source: 'system' }).catch((error: unknown) => {
     store.updateAgentExecution(execution.id, { error: `任务回写失败：${error instanceof Error ? error.message : String(error)}` })
   })
@@ -1094,6 +1370,147 @@ function recordPilotTerminalUsage(
   }
 }
 
+const pendingOwnerCommandCallbacks = new Map<string, string>()
+const conflictingOwnerCommandCallbacks = new Set<string>()
+
+/** Owner终态回调串行化；重复Runtime事件共享同一次冻结和结算。 */
+function handleOwnerCommandRunCallback(execution: AgentExecution, messages: AgentMessage[] | undefined, stopped: boolean, error?: string): boolean {
+  const commandId = execution.ownerCommandId
+  if (!commandId) return false
+  const fingerprint = ownerExecutionHash({
+    stopped, error: error ?? null,
+    messages: messages?.filter(message => message.role === 'assistant').map(message => ({ id: message.id, content: message.content })) ?? null,
+  })
+  const pendingFingerprint = pendingOwnerCommandCallbacks.get(commandId)
+  if (pendingFingerprint) {
+    if (pendingFingerprint !== fingerprint) conflictingOwnerCommandCallbacks.add(commandId)
+    return true
+  }
+  const pending = finalizeOwnerCommandRunCallback(execution, messages, stopped, error)
+  pendingOwnerCommandCallbacks.set(commandId, fingerprint)
+  void pending.catch((cause: unknown) => {
+    const now = Date.now()
+    console.error(`[AgentEmployee] Owner命令 ${commandId} 终态处理异常，转待核对:`, cause instanceof Error ? cause.message : '未知错误')
+    try { recoverInterruptedOwnerRuntimeExecutions(now, execution.id) } catch { /* 保留未知账本供启动恢复 */ }
+  }).finally(() => {
+    pendingOwnerCommandCallbacks.delete(commandId)
+    conflictingOwnerCommandCallbacks.delete(commandId)
+  })
+  return true
+}
+
+/** Owner业务execution终态只结Owner请求账本；绝不走普通任务完成、DoD、交付或学习回写。 */
+async function finalizeOwnerCommandRunCallback(execution: AgentExecution, messages: AgentMessage[] | undefined, stopped: boolean, error?: string): Promise<boolean> {
+  const commandId = execution.ownerCommandId
+  if (!commandId) return false
+  if (execution.status !== 'running') return true
+  const database = store.getProjectDb()
+  const command = database.prepare('SELECT project_id, grant_id, source_task_id, execution_id, state, role FROM project_owner_execution_commands WHERE id=?').get(commandId) as { project_id: string; grant_id: string; source_task_id: string; execution_id: string; state: string; role: string } | undefined
+  let grant: { channel_id: string; model_id: string } | null = null
+  try { const runtime = readOwnerCommandRuntime(commandId); grant = { channel_id: runtime.channelId, model_id: runtime.modelId } } catch { /* 无准确来源时进入下方保守对账。 */ }
+  if (!command || !grant || command.project_id !== execution.projectId || command.execution_id !== execution.id || command.state !== 'running'
+    || execution.sessionId.length === 0 || store.hasOwnerBusinessExecutionEvidence(execution.id)) {
+    const now = Date.now()
+    database.transaction(() => {
+      store.updateAgentExecution(execution.id, { status: 'stale', completedAt: now, error: 'Owner终态回调与command/execution来源无法核验；用量保留unknown，不自动补发' })
+      database.prepare("UPDATE project_owner_execution_commands SET state='needs_reconcile', updated_at=? WHERE id=? AND state IN ('queued','running')").run(now, commandId)
+      database.prepare("UPDATE project_owner_execution_grants SET state='needs_reconcile' WHERE project_id=? AND state='active'").run(execution.projectId)
+    })()
+    return true
+  }
+  const hasAssistantOutput = messages?.some(message => message.role === 'assistant' && typeof message.content === 'string' && message.content.trim()) ?? false
+  let nextStatus: AgentExecution['status'] = stopped ? 'cancelled' : error || !hasAssistantOutput ? 'failed' : 'completed'
+  const completedAt = Date.now()
+  const summary = hasAssistantOutput ? extractExecutionSummary(messages!) : ''
+  let textDeliveryHash: string | undefined
+  if (nextStatus === 'completed' && command.role === 'executor') {
+    const final = messages!.findLast(message => message.role === 'assistant' && typeof message.content === 'string' && message.content.trim())!
+    try { textDeliveryHash = captureOwnerTextDelivery(commandId, execution.id, { id: final.id, content: final.content as string }, completedAt)?.contentSha256 }
+    catch (cause) {
+      const code = (cause as NodeJS.ErrnoException)?.code
+      nextStatus = 'failed'; error = `完整文本成果未能保存，不能评审：${code ? `本机文件操作失败（${code}）` : cause instanceof Error ? cause.message : '本机证据错误'}`
+    }
+  }
+  if (conflictingOwnerCommandCallbacks.has(commandId)) {
+    nextStatus = 'stale'
+    error = 'Owner运行时返回冲突的终态回调；执行与费用转待核对，不自动进入评审'
+  }
+  if (nextStatus === 'completed' && command.role === 'executor') {
+    try {
+      const { freezeOwnerDevelopmentArtifact } = require('./project-owner-development-artifact') as typeof import('./project-owner-development-artifact')
+      await freezeOwnerDevelopmentArtifact(commandId, execution.id)
+    } catch (cause) {
+      nextStatus = 'failed'
+      error = `研发代码成果未能冻结，不能进入评审：${cause instanceof Error ? cause.message : 'Owner研发快照错误'}`
+    }
+  }
+
+  // 流式透传后逐请求结算在后台完成：终态聚合前先等它落库，避免把已发送请求误记成用量未知。
+  try { await awaitOwnerRequestSettlements({ commandId }) }
+  catch (cause) { console.warn(`[AgentEmployee] Owner命令 ${commandId} 结算等待失败，按用量未知收敛:`, cause instanceof Error ? cause.message : '账本错误') }
+  const rows = database.prepare('SELECT request_id, state, settled_cost_micros FROM project_owner_execution_request_reservations WHERE command_id=? ORDER BY request_id').all(commandId) as Array<{ request_id: string; state: string; settled_cost_micros: number | null }>
+  const openStop = Boolean(database.prepare('SELECT 1 FROM project_owner_execution_stop_escalations WHERE command_id=? AND resolved_at IS NULL').get(commandId))
+  const conflictingTerminal = conflictingOwnerCommandCallbacks.has(commandId)
+  const allSettled = rows.length > 0 && rows.every(row => row.state === 'settled' && Number.isSafeInteger(row.settled_cost_micros) && (row.settled_cost_micros ?? -1) >= 0)
+  const usage: PilotUsageEvidence = allSettled && !openStop && !conflictingTerminal
+    ? { source: 'request_settled', executionId: execution.id, sessionId: execution.sessionId, channelId: grant.channel_id, modelId: grant.model_id, capturedAt: completedAt, requestSettlementIds: rows.map(row => row.request_id), costMicros: rows.reduce((sum, row) => sum + (row.settled_cost_micros ?? 0), 0) }
+    : { source: 'unknown', executionId: execution.id, sessionId: execution.sessionId, channelId: grant.channel_id, modelId: grant.model_id, capturedAt: completedAt, reason: conflictingTerminal ? '运行时终态回调冲突' : openStop ? '停止升级仍待人工对账' : 'Runtime终态缺少完整逐请求用量结算' }
+  try {
+    database.transaction(() => {
+      const updated = database.prepare("UPDATE agent_executions SET status=?, result_summary=?, error=?, last_heartbeat_at=?, completed_at=? WHERE id=? AND owner_command_id=? AND session_id=? AND status='running'").run(nextStatus, summary, error?.slice(0, 500) ?? '', completedAt, completedAt, execution.id, commandId, execution.sessionId)
+      if (updated.changes !== 1) throw new Error('Owner执行终态已变化')
+      if (textDeliveryHash) {
+        const frozen = database.prepare('UPDATE project_owner_execution_commands SET text_delivery_hash=? WHERE id=? AND execution_id=? AND text_delivery_hash IS NULL').run(textDeliveryHash, commandId, execution.id)
+        if (frozen.changes !== 1) throw new Error('完整文本成果摘要已存在，拒绝改写')
+      }
+      settleOwnerCommandUsage(commandId, usage, completedAt, { deferSchedulerWake: true })
+    })()
+  } catch (cause) {
+    console.warn(`[AgentEmployee] Owner命令 ${commandId} 终态结算失败，转未知恢复:`, cause instanceof Error ? cause.message : '账本错误')
+    try { recoverInterruptedOwnerRuntimeExecutions(completedAt, execution.id) } catch { /* fail-closed，保留待核 */ }
+  }
+  if (command.role === 'reviewer') {
+    const rawResponse = messages?.filter(message => message.role === 'assistant' && typeof message.content === 'string' && message.content.trim()).at(-1)?.content
+    try {
+      if (nextStatus !== 'completed') throw new Error(error || '独立评审运行未成功结束')
+      if (typeof rawResponse !== 'string') throw new Error('独立评审没有返回可校验的原文')
+      recordOwnerTechnicalReviewEvidence(commandId, execution.id, rawResponse, completedAt)
+    } catch (cause) {
+      console.warn(`[AgentEmployee] Owner Reviewer ${commandId} 回执不可用于自动续派:`, cause instanceof Error ? cause.message : '回执校验失败')
+      appendOwnerManagementMessage({ projectId: execution.projectId, taskId: command.source_task_id,
+        eventId: `owner-review-evidence-rejected:${commandId}:${execution.id}`, role: 'assistant', kind: 'attention',
+        content: `独立评审未能形成通过正式校验的回执，当前没有可采信的评审结果。原因：${ownerAssignmentFailureReason(cause instanceof Error ? cause.message : '回执校验失败')}。项目尚未因此通过验收或交付；原运行与费用记录保留，未自动重试。` })
+    }
+  }
+  if (nextStatus === 'completed' && command.role === 'executor') {
+    const task = store.getTask(command.source_task_id)
+    if (task?.developmentScope) {
+      try {
+        const { runOwnerDevelopmentValidations } = await import('./development-validation-service')
+        await runOwnerDevelopmentValidations(commandId)
+      } catch (cause) {
+        console.warn(`[AgentEmployee] Owner研发验证未能形成完整终态 command=${commandId}，保留验证状态供对账:`, cause instanceof Error ? cause.message : '未知验证错误')
+        appendOwnerManagementMessage({ projectId: execution.projectId, taskId: command.source_task_id,
+          eventId: `owner-development-validation-rejected:${commandId}:${execution.id}`, role: 'assistant', kind: 'attention',
+          content: `员工运行已经结束，但正式研发验证未能形成完整回执。原因：${ownerAssignmentFailureReason(cause instanceof Error ? cause.message : '验证失败')}。当前成果尚未通过运行验证，不能据此批准或交付；成果与运行记录保留，未自动重试。` })
+      }
+    }
+  }
+  requestOwnerAutonomousScheduleWake(execution.projectId)
+  requestOwnerManagementWake(execution.projectId)
+  return true
+}
+
+/** Owner坏来源不走普通回写；已有回调原文先保全，当前attempt保守stale且不自动补发。 */
+function handleOwnerRunCallback(execution: AgentExecution, runtimeSource: string, runtimeResult?: SDKResultMessage, stopped = false, error?: string): boolean {
+  try { return Boolean(recordOwnerPlanningRun(execution.id, runtimeSource, runtimeResult, stopped, error)) }
+  catch (cause) {
+    if (execution.entityType !== 'task' || !ownerPlanningPurposeExists(execution.entityId, execution.id)) throw cause
+    if (execution.status === 'running' || execution.status === 'queued') store.updateAgentExecution(execution.id, { status: 'stale', completedAt: Date.now(), error: 'Owner回调证据已隔离保留，来源或回执损坏；费用仍待核查，不自动补发' })
+    console.warn(`[AgentEmployee] Owner回调保守隔离 execution=${execution.id}:`, cause instanceof Error ? cause.message : '来源核查失败')
+    return true
+  }
+}
 /** 执行完成回写 */
 function handleExecutionComplete(
   executionId: string,
@@ -1104,7 +1521,12 @@ function handleExecutionComplete(
   runtimeResult?: SDKResultMessage,
 ): void {
   const execution = store.getAgentExecution(executionId)
-  if (!execution || execution.status !== 'running') return
+  if (!execution) return
+  if (execution.ownerCommandId && handleOwnerCommandRunCallback(execution, messages, stoppedByUser,
+    runtimeResult && runtimeResult.subtype !== 'success' ? `Owner模型未完整结束（${runtimeResult.subtype}），过程说明不能作为成果` : undefined)) return
+  if (quarantineOwnerBusinessExecution(execution)) return
+  if (handleOwnerRunCallback(execution, runtimeSource, runtimeResult, stoppedByUser)) return
+  if (execution.status !== 'running') return
   if (stoppedByUser) {
     const stoppedAt = Date.now()
     store.updateAgentExecution(executionId, { status: 'cancelled', completedAt: stoppedAt, error: '用户已停止执行，未交付' })
@@ -1264,7 +1686,11 @@ function handleExecutionError(
   runtimeResult?: SDKResultMessage,
 ): void {
   const execution = store.getAgentExecution(executionId)
-  if (!execution || execution.status === 'completed' || execution.status === 'cancelled' || execution.status === 'failed' || execution.status === 'stale') return
+  if (!execution) return
+  if (execution.ownerCommandId && handleOwnerCommandRunCallback(execution, undefined, false, error)) return
+  if (quarantineOwnerBusinessExecution(execution)) return
+  if (handleOwnerRunCallback(execution, runtimeSource, runtimeResult, false, error)) return
+  if (execution.status === 'completed' || execution.status === 'cancelled' || execution.status === 'failed' || execution.status === 'stale') return
 
   const failedAt = Date.now()
   store.updateAgentExecution(executionId, {
@@ -1326,11 +1752,34 @@ export function scanAgentEmployeeHeartbeat(maxDurationMs: number = DEFAULT_MAX_D
 
   // 1. 先调度 queued 执行（并发额度释放后启动）
   for (const execution of running.filter((e) => e.status === 'queued')) {
+    // Owner命令执行尚无生产dispatcher，不得从普通调度入口启动（R3）。
+    if (execution.ownerCommandId) continue
+    if (isOwnerBusinessExecutionRestricted(execution)) continue
     void tryStartExecution(execution.id).catch((error: unknown) => handleExecutionError(execution.id, error instanceof Error ? error.message : '调度失败', now))
   }
 
   // 2. 探测 running 执行
   for (const execution of running.filter((e) => e.status === 'running')) {
+    // Stage B Owner执行不能进入普通超时/失联回写与Pilot用量路径；会话失活或探测异常时按unknown恢复并撤权。
+    if (execution.ownerCommandId) {
+      let active = false
+      try { active = isAgentSessionActive(execution.sessionId) } catch { /* 探测异常按unknown保全，绝不普通重试 */ }
+      if (active) store.updateAgentExecution(execution.id, { lastHeartbeatAt: now })
+      else recoverInterruptedOwnerRuntimeExecutions(now, execution.id)
+      continue
+    }
+    if (quarantineOwnerBusinessExecution(execution)) continue
+    if (execution.entityType === 'task' && ownerPlanningPurposeExists(execution.entityId, execution.id)) {
+      let active = false
+      try { active = isAgentSessionActive(execution.sessionId) } catch { /* 探测失败保持unknown，不补发 */ }
+      if (active) store.updateAgentExecution(execution.id, { lastHeartbeatAt: now })
+      else {
+        try { recordOwnerPlanningRun(execution.id, 'unknown') } catch {
+          store.updateAgentExecution(execution.id, { status: 'stale', completedAt: now, error: 'Owner失联且来源证据损坏，回调已隔离保全；费用未知，不自动补发' })
+        }
+      }
+      continue // 不沿用普通重试/学习/DoD或外部通知路径。
+    }
     // Workflow 执行（sessionId=workflow:runId）不是 Agent 会话：不做 isActive 探测，仅超时检查
     if (execution.executor === 'workflow') {
       const duration = now - execution.startedAt
@@ -1506,6 +1955,7 @@ export function reconcileWorkflowApprovalRun(workflowId: string, runId: string):
     const execution = store.getAgentExecutionBySessionId(`workflow:${runId}`)
     // 只推进“等待审批”的 execution；已被取消/完成/其它状态的不打扰
     if (!execution || execution.status !== 'stale') return
+    if (quarantineOwnerBusinessExecution(execution)) return
 
     const now = Date.now()
     if (run.status === 'completed') {

@@ -1,8 +1,9 @@
 import { createDockIcon } from './lib/dock-icon'
-import { app, BrowserWindow, dialog, Menu, nativeTheme, protocol, screen, shell } from 'electron'
-import { join } from 'path'
-import { existsSync } from 'fs'
-import { AGENT_IPC_CHANNELS } from '@gravitas/shared'
+import { getMainWindow, setMainWindow } from './main-window'
+import { app, BrowserWindow, dialog, Menu, nativeTheme, powerMonitor, protocol, screen, shell } from 'electron'
+import { dirname, join } from 'path'
+import { existsSync, readFileSync } from 'fs'
+import { AGENT_IPC_CHANNELS, PROJECT_IPC_CHANNELS } from '@gravitas/shared'
 import {
   APP_DEEP_LINK_PROTOCOL,
   APP_DISPLAY_NAME,
@@ -12,20 +13,37 @@ import {
   APP_AUTOMATIC_SIDE_EFFECTS,
   APP_UPDATES_ENABLED,
   APP_SERVICE_PORTS,
-  getUserDataPathOverride,
 } from './lib/app-identity'
+export { getMainWindow } from './main-window'
+import { getPackagedTestConfigDir } from './lib/test-build-identity'
 
 app.setName(APP_DISPLAY_NAME)
-const userDataPathOverride = getUserDataPathOverride({
-  canSetPath: typeof app.setPath === 'function',
-  isDev: APP_IS_DEV,
-  packageSmoke: process.env.GRAVITAS_PACKAGE_SMOKE === '1',
-  testConfigDir: process.env.PROMA_TEST_CONFIG_DIR,
-  appDataPath: typeof app.getPath === 'function' ? app.getPath('appData') : undefined,
-  devUserDataDirName: APP_DEV_USER_DATA_DIR_NAME,
-})
-if (userDataPathOverride) app.setPath('userData', userDataPathOverride)
-console.log(`[启动] ${APP_DISPLAY_NAME} userData=${typeof app.getPath === 'function' ? app.getPath('userData') : 'Electron API mock'}`)
+const allowMultipleInstancesForTest = process.env.PROMA_ALLOW_MULTI_INSTANCE === '1'
+const packagedMetadata: unknown = app.isPackaged
+  ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))
+  : undefined
+const packagedTestConfigDir = getPackagedTestConfigDir(
+  app.isPackaged,
+  packagedMetadata,
+  app.getPath('appData'),
+  process.env.PROMA_TEST_CONFIG_DIR,
+  allowMultipleInstancesForTest,
+)
+if (process.env.GRAVITAS_PACKAGE_SMOKE === '1' && !packagedTestConfigDir && !process.env.PROMA_TEST_CONFIG_DIR) {
+  throw new Error('GRAVITAS_PACKAGE_SMOKE requires PROMA_TEST_CONFIG_DIR')
+}
+if (packagedTestConfigDir) {
+  process.env.PROMA_TEST_CONFIG_DIR = packagedTestConfigDir
+  app.setPath('userData', join(dirname(packagedTestConfigDir), 'electron'))
+} else if (process.env.PROMA_TEST_CONFIG_DIR
+  && (process.env.GRAVITAS_PACKAGE_SMOKE === '1' || allowMultipleInstancesForTest)) {
+  // 测试包与显式隔离目录优先于Dev默认目录，避免覆盖Owner独立profile。
+  app.setPath('userData', join(process.env.PROMA_TEST_CONFIG_DIR, 'electron'))
+} else if (APP_IS_DEV) {
+  // 必须在获取单实例锁之前设置，Stable 的原 userData 路径保持不变。
+  app.setPath('userData', join(app.getPath('appData'), APP_DEV_USER_DATA_DIR_NAME))
+}
+console.log(`[启动] ${APP_DISPLAY_NAME} userData=${app.getPath('userData')}`)
 
 // 不同渠道使用独立 userData；每个渠道仍只允许一个实例。
 
@@ -36,8 +54,6 @@ console.log(`[启动] ${APP_DISPLAY_NAME} userData=${typeof app.getPath === 'fun
 // 卡在启动期，second-instance 也唤不起窗口，用户表现就是"双击应用没反应"。
 // 改为：留下 stderr 排查线索后正常退出，让 Electron 触发已存在实例的
 // second-instance 事件，由主实例负责显示窗口。
-const allowMultipleInstancesForTest = process.env.PROMA_ALLOW_MULTI_INSTANCE === '1'
-
 if (!allowMultipleInstancesForTest && !app.requestSingleInstanceLock()) {
   console.warn(
     `[启动] 已有 ${APP_DISPLAY_NAME} 进程持有单实例锁，本次启动将退出。\n` +
@@ -128,7 +144,7 @@ import { stopAllAgents, killOrphanedClaudeSubprocesses } from './lib/agent-servi
 import { takePendingMcpOAuth } from './lib/agent-runtime/mcp-oauth-pending'
 import { stopAllGenerations } from './lib/chat-service'
 import { initAutoUpdater, cleanupUpdater } from './lib/updater/auto-updater'
-import { startWorkspaceWatcher, stopWorkspaceWatcher } from './lib/workspace-watcher'
+import { rescanProjectRoots, startWorkspaceWatcher, stopWorkspaceWatcher } from './lib/workspace-watcher'
 import { startChatToolsWatcher, stopChatToolsWatcher } from './lib/chat-tools-watcher'
 import { getIsQuitting, setQuitting } from './lib/app-lifecycle'
 import { registerBridge, startAllBridges, stopAllBridges } from './lib/bridge-registry'
@@ -222,11 +238,6 @@ registerBridge({
 })
 
 let mainWindow: BrowserWindow | null = null
-
-/** 获取主窗口实例（供其他模块使用） */
-export function getMainWindow(): BrowserWindow | null {
-  return mainWindow
-}
 
 function installWindowsZoomInFallback(win: BrowserWindow): void {
   if (process.platform !== 'win32') return
@@ -356,6 +367,7 @@ function createWindow(): void {
     },
     ...titleBarOptions,
   })
+  setMainWindow(mainWindow)
   installWindowsZoomInFallback(mainWindow)
 
   // Load the renderer
@@ -425,6 +437,7 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null
+    setMainWindow(null)
   })
 }
 
@@ -464,6 +477,19 @@ async function bootstrap(): Promise<void> {
     try { await (await import('./lib/package-smoke')).runPackageSmoke(); app.exit(0) }
     catch (error) { console.error(error); app.exit(1) }
     return
+  }
+  // 出错时 bootstrap 会打开降级窗口；初始化自身先切换到保守串行，避免错误后恢复默认并行。
+  const { initializeHarnessFlags } = await import('./lib/agent-runtime/harness-startup')
+  const { getConfigDir } = await import('./lib/config-paths')
+  await initializeHarnessFlags(getConfigDir)
+  // 普通单实例启动时尽早重建遗留动作；失败后工具门禁仍会重新读取并拒绝损坏账本。
+  // 显式多实例模式无法判断其他进程是否存活，不在启动时推断中断。
+  if (!allowMultipleInstancesForTest) {
+    await safeAwait('reconcileUnknownActionsAfterRestart', async () => {
+      const { reconcileUnknownActionsAfterRestart } = await import('./lib/agent-runtime/unknown-action-store')
+      const records = await reconcileUnknownActionsAfterRestart()
+      if (records.length) console.warn(`[未知动作] 启动时发现 ${records.length} 条中断记录，需在操作审计中核对`)
+    })
   }
   // 注册自定义协议 proma-file:// 用于内联预览本地文件。
   // 协议只接受主进程签发的 opaque token，不解析 renderer 提供的绝对路径。
@@ -531,6 +557,12 @@ async function bootstrap(): Promise<void> {
       }
     }
   })
+  await safeAwait('recoverInterruptedOwnerRuntimeExecutions', async () => {
+    const { recoverInterruptedOwnerRuntimeExecutions } = await import('./lib/project-owner-execution-stop')
+    for (const recovery of recoverInterruptedOwnerRuntimeExecutions()) {
+      console.log(`[Owner] 恢复对称扫描：execution=${recovery.executionId} command=${recovery.commandId} state=${recovery.state} boundary=${recovery.startBoundary}`)
+    }
+  })
   await safeAwait('recoverInterruptedPilotRuntimeExecutions', async () => {
     const { recoverInterruptedPilotRuntimeExecutions } = await import('./lib/project-pilot-runtime-recovery')
     for (const recovery of recoverInterruptedPilotRuntimeExecutions()) {
@@ -538,9 +570,31 @@ async function bootstrap(): Promise<void> {
       log(`[Pilot] 重启恢复 execution=${recovery.executionId} command=${recovery.commandId} startBoundary=${recovery.startBoundary}: ${recovery.reason}`)
     }
   })
+  await safeAwait('startOwnerAutonomousScheduler', async () => {
+    const { startOwnerAutonomousScheduler } = await import('./lib/project-owner-autonomous-scheduler')
+    startOwnerAutonomousScheduler()
+  })
+  await safeAwait('recoverPendingOwnerExecutionStartIntents', async () => {
+    const { recoverPendingOwnerExecutionStartIntents } = await import('./lib/project-owner-execution-start-intent')
+    await recoverPendingOwnerExecutionStartIntents()
+  })
+  await safeAwait('startOwnerManagementLoop', async () => {
+    const { startOwnerManagementLoop } = await import('./lib/project-owner-management-loop')
+    stopOwnerManagementLoop = startOwnerManagementLoop(change => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, change)
+      }
+    })
+  })
   await safeAwait('startPilotBackgroundReconcile', async () => {
     const { startPilotBackgroundReconcile } = await import('./lib/project-pilot-background-reconcile')
     stopPilotBackgroundReconcile = startPilotBackgroundReconcile()
+  })
+  powerMonitor.on('resume', handleSystemResume)
+  await safeAwait('startProjectWebWatchScheduler', async () => {
+    if (!APP_AUTOMATIC_SIDE_EFFECTS) return
+    const { startProjectWebWatchScheduler } = await import('./lib/project-web-watch-service')
+    startProjectWebWatchScheduler()
   })
 
   // 启动 Brief 回执服务（H5 表单 + 回调，供核心任务回执使用）
@@ -678,7 +732,9 @@ const automaticStartupHooks = new Set([
   'startWorkflowScheduler',
   'recoverWorkflowSideEffects',
   'startDynamicIslandService',
+  'startAppEventBus',
   'startNotificationCoordinator',
+  'startRunStore',
   'registerGlobalShortcut:quick-task',
   'registerGlobalShortcut:show-main-window',
   'registerGlobalShortcut:voice-dictation',
@@ -751,11 +807,27 @@ app.on('window-all-closed', () => {
 })
 
 let stopPilotBackgroundReconcile: (() => void) | null = null
+let stopOwnerManagementLoop: (() => void) | null = null
+
+function handleSystemResume(): void {
+  console.info('[项目管理] 系统唤醒，重新扫描项目状态')
+  rescanProjectRoots()
+  try {
+    const { rescanOwnerManagementProjects } = require('./lib/project-owner-management-loop') as typeof import('./lib/project-owner-management-loop')
+    const { reconcilePilotProjectsAfterWake } = require('./lib/project-pilot-background-reconcile') as typeof import('./lib/project-pilot-background-reconcile')
+    rescanOwnerManagementProjects()
+    reconcilePilotProjectsAfterWake()
+  } catch (cause) {
+    console.warn('[项目管理] 唤醒后的项目状态扫描未完成', cause)
+  }
+}
 
 app.on('before-quit', () => {
   // 标记正在退出，让 close 事件不再阻止关闭
   setQuitting()
+  stopOwnerManagementLoop?.()
   stopPilotBackgroundReconcile?.()
+  powerMonitor.off('resume', handleSystemResume)
   // 释放应用自启的本地 HTTP 服务，避免退出后残留端口。
   try {
     const { stopBriefCallbackServer } = require('./lib/brief-callback-server') as { stopBriefCallbackServer: () => void }

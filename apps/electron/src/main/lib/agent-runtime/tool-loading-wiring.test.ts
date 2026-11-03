@@ -1,3 +1,4 @@
+import { bindAISDKSessionIdentity } from './ai-sdk-session-identity'
 /**
  * D03 接线：ai-sdk runtime 的独立工具加载（opt-in）。
  *
@@ -17,6 +18,8 @@ const testDir = mkdtempSync(join(tmpdir(), 'gravitas-d03-wiring-'))
 process.env.PROMA_TEST_CONFIG_DIR = testDir
 
 mock.module('electron', () => buildElectronMock())
+const projectStore = await import('../project-sqlite-store')
+await projectStore.initProjectDb()
 mock.module('../attachment-service', () => ({
   isImageAttachment: () => false,
   getMimeType: () => 'application/octet-stream',
@@ -39,6 +42,7 @@ function resetAiMock(): void {
   streamTextCalls = 0
   lastStreamParams = undefined
   mock.module('ai', () => ({
+    Output: { json: () => ({ type: 'json' }) },
     isStepCount: () => ({ continue: () => true }),
     jsonSchema: (schema: unknown) => schema,
     tool: (def: unknown) => def,
@@ -73,6 +77,7 @@ const { createReadToolDefinition, executeReadTool } = await import('./tool-impls
 const { createWriteToolDefinition, executeWriteTool } = await import('./tool-impls/write-tool')
 
 afterAll(() => {
+  projectStore.closeProjectDb()
   rmSync(testDir, { recursive: true, force: true })
   if (previousConfigDir === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
   else process.env.PROMA_TEST_CONFIG_DIR = previousConfigDir
@@ -82,7 +87,7 @@ const readTool = bindCoreToolEffects({ ...createReadToolDefinition(), execute: e
 const writeTool = bindCoreToolEffects({ ...createWriteToolDefinition(), execute: executeWriteTool })
 
 function turnInput(overrides: Record<string, unknown> = {}) {
-  return {
+  const input = {
     sessionId: 'd03-session',
     cwd: testDir,
     provider: 'deepseek' as const,
@@ -98,6 +103,8 @@ function turnInput(overrides: Record<string, unknown> = {}) {
     activeSession: { controller: new AbortController() },
     ...overrides,
   }
+  bindAISDKSessionIdentity(input.activeSession, input.sessionId, input.cwd)
+  return input
 }
 
 describe('D03 ai-sdk 接线（opt-in）', () => {

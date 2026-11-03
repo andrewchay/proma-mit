@@ -1,7 +1,8 @@
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import type { PilotPolicyDraftInput } from '@gravitas/shared'
+import type { OwnerExecutionPreparationReference, PilotPolicyDraftInput } from '@gravitas/shared'
+import { assertNoOwnerExecutionPreparation, assertOwnerExecutionBoundaryIdle } from './project-owner-execution-preparation-evidence'
 import { getConfigDir } from './config-paths'
 import { getProject, getProjectDb } from './project-sqlite-store'
 
@@ -11,6 +12,9 @@ export interface PilotPolicy {
   projectId: string
   revision: number
   state: 'paused'
+  ownerExecutionPreparation?: OwnerExecutionPreparationReference
+  /** v2重新验证引用独立存在；存在时v1引用必须逐字节保留，两者均非授权。 */
+  ownerExecutionRevalidation?: import('@gravitas/shared').OwnerExecutionRevalidationReference
   pauseDecisionFingerprint?: string
   workspaceId: string
   employeeIds: string[]
@@ -34,7 +38,8 @@ const nonNegativeInt = (value: unknown): value is number => typeof value === 'nu
 const path = (): string => join(getConfigDir(), PATH)
 
 /** 跨进程互斥读-校验-写；意外退出留下锁时默认拒绝写，需人工检查后恢复。 */
-function withPolicyLock<T>(operation: () => T): T {
+/** 供Owner准备/重验证service组合使用；mkdir锁不可重入，不要嵌套调用。 */
+export function withPolicyLock<T>(operation: () => T): T {
   const lock = `${path()}.lock`
   try { mkdirSync(lock, { mode: 0o700 }) }
   catch {
@@ -56,12 +61,34 @@ const fileExists = (file: string): boolean => {
   catch { return false }
 }
 
+function validOwnerPreparationReference(raw: unknown): raw is OwnerExecutionPreparationReference {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const value = raw as Record<string, unknown>
+  return Object.keys(value).every(key => ['schemaVersion','purpose','id','revision','integrityHash','stage'].includes(key))
+    && value.schemaVersion === 1 && value.purpose === 'owner_business_execution_preparation'
+    && nonEmpty(value.id) && positiveInt(value.revision) && typeof value.integrityHash === 'string'
+    && /^[a-f0-9]{64}$/.test(value.integrityHash) && value.stage === 'pending_task_links'
+}
+
+function validOwnerRevalidationReference(raw: unknown): raw is import('@gravitas/shared').OwnerExecutionRevalidationReference {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const value = raw as Record<string, unknown>
+  return Object.keys(value).every(key => ['schemaVersion','purpose','id','revision','integrityHash','stage','materializationId','materializationIntegrityHash'].includes(key))
+    && value.schemaVersion === 1 && value.purpose === 'owner_business_execution_revalidation'
+    && nonEmpty(value.id) && positiveInt(value.revision) && nonEmpty(value.materializationId)
+    && typeof value.integrityHash === 'string' && /^[a-f0-9]{64}$/.test(value.integrityHash)
+    && typeof value.materializationIntegrityHash === 'string' && /^[a-f0-9]{64}$/.test(value.materializationIntegrityHash)
+    && value.stage === 'paused_task_links'
+}
+
 function validPolicy(value: unknown): value is PilotPolicy {
   if (!value || typeof value !== 'object') return false
   const p = value as Record<string, unknown>
   return p.version === 1 && nonEmpty(p.projectId) && positiveInt(p.revision)
     && p.state === 'paused' && (p.pauseDecisionFingerprint === undefined
       || (typeof p.pauseDecisionFingerprint === 'string' && /^[a-f0-9]{64}$/.test(p.pauseDecisionFingerprint)))
+    && (p.ownerExecutionPreparation === undefined || validOwnerPreparationReference(p.ownerExecutionPreparation))
+    && (p.ownerExecutionRevalidation === undefined || validOwnerRevalidationReference(p.ownerExecutionRevalidation))
     && nonEmpty(p.workspaceId)
     && Array.isArray(p.employeeIds) && p.employeeIds.length > 0
     && p.employeeIds.every(nonEmpty) && new Set(p.employeeIds).size === p.employeeIds.length
@@ -158,6 +185,7 @@ export function savePilotPolicyDraft(projectId: string, input: PilotPolicyDraftI
     if (activeGrant) throw new Error('项目存在活动 Pilot 授权，请先预览影响面并暂停')
     const index = readIndex()
     const previous = index.policies.find((p) => p.projectId === projectId)
+    assertNoOwnerExecutionPreparation(projectId, previous?.ownerExecutionPreparation)
     if ((previous?.revision ?? null) !== expectedRevision) throw new Error('Pilot 授权版本已变化')
     const policy: PilotPolicy = { version: 1, projectId, revision: (previous?.revision ?? 0) + 1,
       // 契约仅落为草案；待预算扣减、命令幂等和人工授权入口接通后另设激活事务。
@@ -191,4 +219,60 @@ export function assertPilotPolicyActive(projectId: string, now = Date.now()): ne
   void now
   getPilotPolicy(projectId)
   throw new Error('Pilot 未获有效托管授权')
+}
+
+/** v2重新验证引用原子替换；v1引用与state逐字节保留，语义核验由调用方回调前完成。 */
+/**
+ * 仅替换v2引用；必须在withPolicyLock内调用（mkdir锁不可重入），DB证据应由调用方先commit。
+ * v1引用与state逐字节保留；语义核验（v2记录存在且hash相符）由调用方在构建reference前完成。
+ */
+export function saveOwnerRevalidationPolicy(
+  projectId: string, expectedRevision: number,
+  build: (nextRevision: number) => import('@gravitas/shared').OwnerExecutionRevalidationReference,
+): PilotPolicy {
+  const index = readIndex(), previous = index.policies.find(item => item.projectId === projectId)
+  if (!previous || previous.revision !== expectedRevision) throw new Error('Owner策略已更新，请重新预览')
+  if (!previous.ownerExecutionPreparation) throw new Error('Owner重验证要求已存在的v1准备引用')
+  if (previous.state !== 'paused') throw new Error('Owner策略状态已变化')
+  const revision = previous.revision + 1
+  const reference = build(revision)
+  const policy: PilotPolicy = { ...previous, revision, ownerExecutionRevalidation: reference, updatedAt: Date.now() }
+  if (!validPolicy(policy)) throw new Error('Owner重验证策略无效')
+  writeIndex({ version: 1, policies: [...index.policies.filter(item => item.projectId !== projectId), policy] })
+  const current = getPilotPolicy(projectId)
+  if (!current || JSON.stringify(current) !== JSON.stringify(policy) || JSON.stringify(current.ownerExecutionPreparation) !== JSON.stringify(previous.ownerExecutionPreparation)) throw new Error('Owner重验证策略替换未确认，请保留证据核查')
+  return current
+}
+
+/** 仅供Owner准备service使用；先持久证据再原子替换JSON，不能声称跨存储事务。 */
+export function saveOwnerPreparationPolicy(
+  projectId: string, expectedRevision: number | null,
+  build: (nextRevision: number, validateReplacementPlanFingerprint: (fingerprint: string) => void) => { input: PilotPolicyDraftInput; reference: OwnerExecutionPreparationReference },
+): PilotPolicy {
+  if (getProjectDb().isTransactionActive()) throw new Error('Owner暂停策略保存拒绝未提交外层事务')
+  if (!getProject(projectId)) throw new Error('Owner项目不存在')
+  return withPolicyLock(() => {
+    assertOwnerExecutionBoundaryIdle(projectId)
+    const index = readIndex(), previous = index.policies.find(item => item.projectId === projectId)
+    if ((previous?.revision ?? null) !== expectedRevision) throw new Error('Owner策略已更新，请重新预览')
+    const revision = (previous?.revision ?? 0) + 1
+    const oldRevalidation = previous?.ownerExecutionRevalidation
+    const validateReplacementPlanFingerprint = (replacementPlanFingerprint: string): void => {
+      if (!oldRevalidation) return
+      const old = oldRevalidation
+      if (!replacementPlanFingerprint || !/^[a-f0-9]{64}$/.test(replacementPlanFingerprint)) throw new Error('v2准备替换必须绑定已确认的新计划')
+      const row = getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_execution_revalidations WHERE id=? AND project_id=?').get(old.id, projectId) as { payload: string; integrity_hash: string } | undefined
+      let record: { id?: string; projectId?: string; revision?: number; integrityHash?: string; source?: { planFingerprint?: string } } | undefined
+      try { record = row ? JSON.parse(row.payload) as typeof record : undefined } catch { throw new Error('旧v2证据损坏，不能替换准备引用') }
+      if (!row || row.integrity_hash !== old.integrityHash || record?.id !== old.id || record.projectId !== projectId || record.revision !== old.revision || record.integrityHash !== old.integrityHash || !record.source?.planFingerprint) throw new Error('旧v2证据引用不一致，不能替换准备引用')
+      if (record.source.planFingerprint === replacementPlanFingerprint) throw new Error('相同计划不能覆盖v2准备；请使用经确认的新计划')
+    }
+    const { input, reference } = build(revision, validateReplacementPlanFingerprint)
+    const policy: PilotPolicy = { ...input, version: 1, projectId, revision, state: 'paused', ownerExecutionPreparation: reference, updatedAt: Date.now() }
+    if (!validPolicy(policy)) throw new Error('Owner暂停准备策略无效')
+    writeIndex({ version: 1, policies: [...index.policies.filter(item => item.projectId !== projectId), policy] })
+    const current = getPilotPolicy(projectId)
+    if (!current || JSON.stringify(current) !== JSON.stringify(policy)) throw new Error('Owner准备策略替换未确认，请保留证据核查')
+    return current
+  })
 }

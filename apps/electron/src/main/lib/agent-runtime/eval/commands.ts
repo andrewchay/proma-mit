@@ -47,7 +47,7 @@ async function evaluateCaseAcrossRuns(
   agentVersion: number,
   delegate: SubAgentDelegate,
   opts: { scoreDelegate?: ScoreDelegate; abortSignal?: AbortSignal; systemPrompt?: string } = {},
-): Promise<{ score: number; runs: Array<{ score: number; run: number; sessionId?: string; tracePath?: string }> }> {
+): Promise<{ score: number; complete: boolean; runs: Array<{ score: number; run: number; sessionId?: string; tracePath?: string; caseTextRubricSha256?: string }> }> {
   const runsCount = Math.max(1, benchmark.runsPerCase ?? 1)
   const allRuns = []
   for (let i = 0; i < runsCount; i++) {
@@ -59,17 +59,28 @@ async function evaluateCaseAcrossRuns(
     allRuns.push(run)
   }
   const scored = allRuns.filter((r) => r.status === 'ok')
-  const runs = allRuns.map((r) => ({ score: r.status === 'ok' ? r.score : 0, run: r.run, sessionId: r.sessionId, tracePath: r.tracePath }))
+  const runs = allRuns.map((r) => ({ score: r.status === 'ok' ? r.score : 0, run: r.run, sessionId: r.sessionId, tracePath: r.tracePath, caseTextRubricSha256: r.caseTextRubricSha256 }))
   const caseScore = scored.length === 0
     ? 0
     : scored.reduce((s, r) => s + r.score, 0) / scored.length
-  return { score: Math.round(caseScore * 100) / 100, runs }
+  const complete = scored.length === runsCount && scored.every((item) => Number.isFinite(item.score) && item.score >= 0 && item.score <= 100)
+  return { score: Math.round(caseScore * 100) / 100, complete, runs }
+}
+
+function assertEvaluationCases(benchmark: BenchmarkConfig, includeHeldOut?: boolean): void {
+  if (!benchmark.cases.length || new Set(benchmark.cases).size !== benchmark.cases.length) throw new Error('训练集 case 为空或重复，不能执行评测')
+  if (includeHeldOut) {
+    const heldOut = benchmark.heldOutCases
+    if (!heldOut?.length || new Set(heldOut).size !== heldOut.length) throw new Error('held-out case 为空或重复，不能执行评测')
+    if (heldOut.some(id => benchmark.cases.includes(id))) throw new Error('训练集与 held-out case 重叠，不能执行评测')
+  }
 }
 
 /** 跑一次 Baseline：对 benchmark 内所有 case 各跑 runsPerCase 次，取平均并写入 scoreboard。 */
 export async function runBaseline(opts: RunBaselineOptions): Promise<BaselineSummary> {
+  assertEvaluationCases(opts.benchmark, opts.includeHeldOut)
   const before = readScoreboard(opts.benchmark.id).evaluations.length
-  const byCase: Array<{ caseId: string; score: number; runs: Array<{ score: number; run: number; sessionId?: string; tracePath?: string }> }> = []
+  const byCase: Array<{ caseId: string; score: number; runs: Array<{ score: number; run: number; sessionId?: string; tracePath?: string; caseTextRubricSha256?: string }> }> = []
   for (const [index, caseId] of opts.benchmark.cases.entries()) {
     opts.onProgress?.({
       benchmarkId: opts.benchmark.id,
@@ -85,15 +96,16 @@ export async function runBaseline(opts: RunBaselineOptions): Promise<BaselineSum
       opts.delegate,
       { scoreDelegate: opts.scoreDelegate, abortSignal: opts.abortSignal },
     )
-    byCase.push({ caseId, ...result })
     opts.onProgress?.({
       benchmarkId: opts.benchmark.id,
       caseId,
       phase: 'case_complete',
       completedCases: index + 1,
       totalCases: opts.benchmark.cases.length,
-      score: result.score,
+      ...(result.complete ? { score: result.score } : {}),
     })
+    if (!result.complete) throw new Error(`训练集 case ${caseId} 评测不完整，未保存基线`)
+    byCase.push({ caseId, ...result })
   }
   const total = byCase.length === 0
     ? 0
@@ -110,6 +122,7 @@ export async function runBaseline(opts: RunBaselineOptions): Promise<BaselineSum
         opts.delegate,
         { scoreDelegate: opts.scoreDelegate, abortSignal: opts.abortSignal },
       )
+      if (!result.complete) throw new Error(`held-out case ${caseId} 评测不完整，未保存基线`)
       heldOutByCase.push({ caseId, ...result })
     }
     heldOut = {
@@ -119,7 +132,7 @@ export async function runBaseline(opts: RunBaselineOptions): Promise<BaselineSum
         caseId: c.caseId,
         score: c.score,
         scoreStd: meanStd(c.runs.map((r) => r.score)).std,
-        runs: c.runs.map((r) => ({ score: r.score, sessionId: r.sessionId ?? '', tracePath: r.tracePath })),
+        runs: c.runs.map((r) => ({ score: r.score, sessionId: r.sessionId ?? '', tracePath: r.tracePath, caseTextRubricSha256: r.caseTextRubricSha256 })),
       })),
     }
   }
@@ -137,7 +150,7 @@ export async function runBaseline(opts: RunBaselineOptions): Promise<BaselineSum
       score: c.score,
       // 方差报告：多次 run 分数的总体标准差（n<2 → null）
       scoreStd: meanStd(c.runs.map((r) => r.score)).std,
-      runs: c.runs.map((r) => ({ score: r.score, sessionId: r.sessionId ?? '', tracePath: r.tracePath })),
+      runs: c.runs.map((r) => ({ score: r.score, sessionId: r.sessionId ?? '', tracePath: r.tracePath, caseTextRubricSha256: r.caseTextRubricSha256 })),
     })),
   }
   appendEvaluation(opts.benchmark.id, evaluation)
@@ -168,6 +181,27 @@ export interface RunImproveOptions {
   onProgress?: EvalProgressCallback
   /** 每接受一个候选时回调其 afterState（供调用方捕获最佳改进，用于“采纳写回”） */
   onAcceptedCandidate?: (candidate: SelfEvolveChange) => void
+  /** 影子对比的分数差值阈值（默认 0.02，用于区分噪声与提升） */
+  comparisonDeltaThreshold?: number
+  /** 候选相对 Reference 允许的成本增幅；超出时报告标注 cost_exceeded */
+  maxCostIncreaseRatio?: number
+  /** 候选相对 Reference 允许的耗时增幅；超出时报告标注 latency_exceeded */
+  maxLatencyIncreaseRatio?: number
+}
+
+/** 单轮候选与 Reference 的对比报告（可比性、差值、资源门禁）。 */
+export interface ImproveRoundReport {
+  round: number
+  accepted: boolean
+  score: number
+  /** null = 没有候选评测，未生成报告 */
+  comparable: boolean | null
+  verdict: string | null
+  meanDelta: number | null
+  /** 资源门禁：pass / cost_exceeded / latency_exceeded / unverified；未生成报告为 null */
+  gate: string | null
+  /** 一句话结论，含不可比原因 */
+  summary: string | null
 }
 
 export interface ImproveSummary {
@@ -178,10 +212,13 @@ export interface ImproveSummary {
   finalVersion: number
   /** 评分最高的被接受候选的 prompt（供 UI「审查并采纳」展示；无则缺省） */
   bestAcceptedPrompt?: string
+  /** 每轮与 Reference 的对比报告；不可比时如实给出原因，不退化成「无差异」 */
+  rounds: ImproveRoundReport[]
 }
 
 /** 跑一次 Improve 闭环。 */
 export async function runImprove(opts: RunImproveOptions): Promise<ImproveSummary> {
+  assertEvaluationCases(opts.benchmark, opts.includeHeldOut)
   // Baseline 由 selfEvolver 内部完成
   // 构造指定 Case 集的评测函数：train 集驱动优化；held-out 集仅在对照启用时评测
   const makeEvaluator = (caseIds: string[]) => async (def: unknown, benchmark: BenchmarkConfig) => {
@@ -199,7 +236,7 @@ export async function runImprove(opts: RunImproveOptions): Promise<ImproveSummar
         const candidatePrompt = def && typeof def === "object"
           ? (def as Record<string, unknown>).prompt as string | undefined
           : undefined
-        const { score, runs } = await evaluateCaseAcrossRuns(
+        const { score, runs, complete } = await evaluateCaseAcrossRuns(
           benchmark,
           caseId,
           version,
@@ -213,15 +250,16 @@ export async function runImprove(opts: RunImproveOptions): Promise<ImproveSummar
           phase: "case_complete",
           completedCases,
           totalCases: caseIds.length,
-          score,
+          ...(complete ? { score } : {}),
         })
         return {
           caseId,
-          score: score >= 0 ? score : null,
+          score: complete ? score : null,
           costUsd: null,
           durationMs: null,
           sessionId: runs[0]?.sessionId,
           tracePath: runs[0]?.tracePath,
+          runs: runs.map(run => ({ score: run.score, sessionId: run.sessionId ?? '', tracePath: run.tracePath, caseTextRubricSha256: run.caseTextRubricSha256 })),
         }
       }),
     )
@@ -239,6 +277,9 @@ export async function runImprove(opts: RunImproveOptions): Promise<ImproveSummar
     state: opts.state,
     judge: opts.judge,
     evaluateHeldOut,
+    ...(opts.comparisonDeltaThreshold === undefined ? {} : { comparisonDeltaThreshold: opts.comparisonDeltaThreshold }),
+    ...(opts.maxCostIncreaseRatio === undefined ? {} : { maxCostIncreaseRatio: opts.maxCostIncreaseRatio }),
+    ...(opts.maxLatencyIncreaseRatio === undefined ? {} : { maxLatencyIncreaseRatio: opts.maxLatencyIncreaseRatio }),
   })
 
   // 把每个被接受候选的 afterState 回调出去（供“采纳写回”捕获最佳改进）
@@ -271,6 +312,16 @@ export async function runImprove(opts: RunImproveOptions): Promise<ImproveSummar
     totalRounds: out.rounds.length,
     finalVersion: out.finalAcceptedVersion,
     bestAcceptedPrompt: bestPrompt,
+    rounds: out.rounds.map((round, index) => ({
+      round: index + 1,
+      accepted: round.accepted,
+      score: Math.round(round.score * 100) / 100,
+      comparable: round.comparison?.comparable ?? null,
+      verdict: round.comparison?.verdict ?? null,
+      meanDelta: round.comparison?.meanDelta ?? null,
+      gate: round.comparison?.resources.gate ?? null,
+      summary: round.comparisonSummary ?? null,
+    })),
   }
 }
 

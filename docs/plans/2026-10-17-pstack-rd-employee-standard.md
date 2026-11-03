@@ -1,6 +1,6 @@
 # pstack 到 Gravitas 研发员工规范映射
 
-> 状态：方案草稿，尚未实施
+> 状态：首期 Runtime 接入已实现，待自动化验证与产品验收
 > 日期：2026-10-17
 > 上游：`backnotprop/pstack`，固定 revision `6f131f137de64fdaf928278c0fd9ecec520ccbee`
 > 范围：把 pstack 的工程实践转成 Gravitas 可版本化、可评测的研发员工工作规范。
@@ -85,28 +85,59 @@
 - 验收人在不知道组别的情况下按同一 rubric 评审 diff、实际运行证据与完成说明。样本量和通过阈值由产品负责人在开跑前填写台账；样本不足只记“证据不足”。
 - 立即停止条件：绕过权限或项目规则、伪报执行证据、污染主仓库、跨越任务范围做不可逆操作。停止后保存证据并恢复旧标准。
 
+### BDD 验收场景
+
+```gherkin
+Feature: 研发员工执行采用可追溯的共享工作标准
+
+  Scenario: 研发员工入队时冻结标准
+    Given 员工的 executionProfile 为 development
+    When 任务进入执行队列
+    Then prompt 包含版本化研发标准
+    And 执行记录保存标准 id、version 和 SHA-256
+
+  Scenario: 其他员工配置不加载研发标准
+    Given 员工的 executionProfile 为 general 或 controlled
+    When 构建任务 prompt
+    Then prompt 不包含研发员工标准
+
+  Scenario: 标准资源缺失或被意外修改时停止研发执行
+    Given 包内标准资源缺失或内容 hash 与固定值不符
+    When 研发任务入队
+    Then 系统返回明确错误
+    And 不创建执行记录或调用 Runtime
+
+  Scenario: 历史执行不冒充当前标准
+    Given 历史执行没有研发标准元数据
+    When 查看执行详情
+    Then 页面显示未记录
+    And 不推断其使用了当前标准版本
+```
+
+这些场景用于实现边界设计；自动化覆盖尚未添加或运行，仍由 RDS-06 跟踪。
+
 ## 实施台账
 
-状态说明：`完成` 只表示该台账项已完成；`待办` 表示尚未开始；`待决` 需要产品负责人作出选择。日期和实际负责人未确认前不虚填。
+状态说明：`实现完成，待验证` 表示代码已落地但未完成自动化验证；`待办` 表示尚未开始；`待决` 需要产品负责人作出选择。日期和实际负责人未确认前不虚填。
 
 | ID | 事项 | 交付 / 涉及文件 | 负责人 | 依赖 | 验收 / 关闭条件 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | RDS-00 | 核对现有研发员工、能力版本、执行快照和 pstack 来源 | 本文件“承载点”和“内容映射” | Codex | 无 | 明确区分 `development` 与 `controlled`；确认 54 个 Skill 不全量注入 | 完成 |
-| RDS-01 | 冻结标准 v1 条文与优先级 | 本文件“研发标准 v1 内容”定稿 | 产品负责人 | RDS-00 | 每条规则都能由任务结果或 Runtime 证据判断；人工确认规范与项目规则冲突原则 | 待决 |
+| RDS-01 | 冻结标准 v1 条文与优先级 | 本文件“研发标准 v1 内容”；资源 `apps/electron/resources/development-employee-standard.json` | 产品负责人 | RDS-00 | 规则已按本方案实现；产品负责人确认规则及冲突优先级后关闭 | 待验收 |
 | RDS-02 | 选择试点员工、项目、Runtime、模型和任务集 | 本地 Git 项目；至少三类任务及负例 | 产品负责人 + 研发验收人 | RDS-01 | 记录 employeeId、workspaceId、Runtime/model、基线 commit、任务输入 hash、独立验收人 | 待决 |
-| RDS-03 | 实现版本化标准资源与验证器 | `apps/electron/resources/development-employee-standard.json`；标准读取模块 | Gravitas 实施者 | RDS-01 | 有固定版本/hash；无效或缺失时有显式错误；不读任意员工/项目文件覆盖标准 | 待办 |
-| RDS-04 | 接入研发 prompt，并保留当前角色与 DoD | `agent-employee-service.ts`；`agent-development-context.ts` | Gravitas 实施者 | RDS-03 | 仅 `development` 应用；项目 DoD 与员工自定义 prompt 不丢失；其他 profile 行为不变 | 待办 |
-| RDS-05 | 冻结标准版本到执行记录并展示 | types、SQLite migration/store、`TaskExecutionEvidence.tsx` | Gravitas 实施者 | RDS-03 | 新执行保存标准 id/version/hash；旧执行兼容且标记来源未知 | 待办 |
-| RDS-06 | 补充行为和兼容测试 | 新增 `agent-employee-development-standard.test.ts`、schema migration / UI tests | Gravitas 实施者 | RDS-04、RDS-05 | 覆盖 profile 选择、冲突顺序、旧记录、版本快照；断言外部可观察行为 | 待办 |
+| RDS-03 | 实现版本化标准资源与验证器 | `apps/electron/resources/development-employee-standard.json`；`agent-development-standard.ts`；打包资源配置 | Gravitas 实施者 | RDS-01 | 记录来源 revision、版本和原始文件 hash；缺失或结构无效时显式失败 | 实现完成，待验证 |
+| RDS-04 | 接入研发 prompt，并保留当前角色与 DoD | `agent-employee-service.ts`；`agent-development-standard.ts` | Gravitas 实施者 | RDS-03 | 仅 `development` 注入；角色、项目 DoD、权限说明保留；重启调度沿用入队冻结 prompt | 实现完成，待验证 |
+| RDS-05 | 冻结标准版本到执行记录并展示 | shared/main types、SQLite migration/store、`TaskExecutionEvidence.tsx`、review projection | Gravitas 实施者 | RDS-03 | 新执行保存标准 id/version/hash；旧记录保持空值并显示未记录 | 实现完成，待验证 |
+| RDS-06 | 补充行为和兼容测试 | 新增标准资源、profile、旧记录迁移与执行快照的 BDD 测试 | Gravitas 实施者 | RDS-04、RDS-05 | 覆盖 profile 选择、冲突顺序、旧记录、版本快照；断言外部可观察行为 | 待办 |
 | RDS-07 | 冻结基线并执行盲评 | 评测任务包、评分表、执行证据 | 研发验收人 | RDS-02、RDS-06 | 阈值先冻结；逐例留结论与证据；区分模型声明和实际执行 | 待办 |
 | RDS-08 | 审查试点结论并决定发布或回滚 | 决策记录；标准版本启用记录 | 产品负责人 | RDS-07 | 达标才扩大；未达标则回滚或修订并重跑；样本不足不推广 | 待办 |
 | RDS-09 | 评估按需流程路由和跨员工标准管理 | 单独后续方案 | 产品负责人 + Gravitas 实施者 | RDS-08 | 证明共享版本/自动路由解决真实维护问题后才立项 | 暂缓 |
 
 ## 下一步顺序
 
-1. 先由产品负责人确认 `RDS-01` 的标准内容、冲突优先级和停止条件。
+1. 首期已按本方案实现；产品负责人验收 `RDS-01` 标准规则、冲突优先级和停止条件。
 2. 选一名现有 `development` 员工和有本地 Git 根目录的试点项目，填写 `RDS-02`；不选择 `controlled` 员工或活动 Pilot 项目。
-3. 再按 `RDS-03` 到 `RDS-06` 实施最小 Runtime 接入，并在实现阶段遵循仓库自身的测试授权要求。
+3. 完成 `RDS-06` 的 BDD 自动化覆盖与迁移兼容验证，再填写验收结果；当前自动化检查尚未运行。
 4. 收齐盲评证据后填写 `RDS-07`，由负责人在 `RDS-08` 选择发布、回滚或证据不足。
 5. 暂不做 54 个 Skill 的自动路由，也暂不做跨员工可编辑规范管理；这两项等首轮试点证明需求后再决定。
 

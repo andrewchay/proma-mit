@@ -65,6 +65,17 @@ export interface AgentAuditEvent {
   memberId?: string
 }
 
+/** 本机未知动作待核对队列的安全摘要，不包含参数、动作指纹或错误详情。 */
+export interface PendingUnknownActionSummary {
+  id: string
+  sessionId: string
+  tool: string
+  createdAt: string
+  acknowledgedAt?: string
+  /** 应用在派发后中断的时间；存在表示这条记录来自上一次运行，不是本次会话产生。 */
+  interruptedAt?: string
+}
+
 export interface AgentAuditQuery {
   source?: AgentAuditEvent['source'] | 'all'
   sessionId?: string
@@ -309,6 +320,8 @@ export interface SDKUserMessage {
 
 /** SDK result 消息（查询结束时返回） */
 export interface SDKResultMessage {
+  /** 当前主模型解析出的窗口，用于兼容 runtime 的用量显示。 */
+  _contextWindow?: number
   type: 'result'
   subtype: 'success' | 'error' | 'error_max_turns' | 'error_max_budget_usd' | 'error_during_execution' | (string & {})
   usage: {
@@ -316,6 +329,19 @@ export interface SDKResultMessage {
     output_tokens: number
     cache_read_input_tokens?: number
     cache_creation_input_tokens?: number
+  }
+  /** Runtime原文与终止原因；不等于业务成功或Provider直接回执。 */
+  result?: string
+  finish_reason?: string
+  /** Provider响应关联字段；请求ID仅来自白名单响应头，响应ID单独记录。 */
+  provider_request_id?: string
+  provider_response_id?: string
+  /** Owner真实SDK用量；null表示未报告，不能用兼容usage中的0冒充证据。 */
+  owner_planning_usage?: {
+    inputTokens: number | null
+    outputTokens: number | null
+    cacheReadTokens: number | null
+    cacheWriteTokens: number | null
   }
   total_cost_usd?: number
   modelUsage?: Record<string, { contextWindow?: number }>
@@ -986,6 +1012,8 @@ export interface AgentContextUsageObservation {
  * 类似 ConversationMeta，独立存储。
  */
 export interface AgentSessionMeta {
+  /** IPC按Owner权威用途派生；不作为可写元数据或执行许可。 */
+  ownerReadOnly?: boolean
   /** 会话唯一标识 */
   id: string
   /** 会话标题 */
@@ -1861,6 +1889,8 @@ export interface AskUserQuestionOption {
 
 /** AskUserQuestion 工具的问题定义 */
 export interface AskUserQuestion {
+  /** Owner中介使用的稳定问题标识；缺失时回退到问题原文。 */
+  id?: string
   /** 问题内容 */
   question: string
   /** 短标签（chip 显示） */
@@ -1877,8 +1907,8 @@ export interface AskUserRequest {
   requestId: string
   /** 会话 ID */
   sessionId: string
-  /** 交互类型；接管状态使用专用 UI，避免被当作普通问答。 */
-  kind?: 'question' | 'computer_use_takeover'
+  /** 交互类型；系统接管与未知动作核对使用专用安全 UI。 */
+  kind?: 'question' | 'computer_use_takeover' | 'unknown_action_resolution'
   /** 问题列表 */
   questions: AskUserQuestion[]
   /** 工具原始输入（用于构建 updatedInput） */
@@ -2020,6 +2050,8 @@ export type DangerLevel = 'safe' | 'normal' | 'dangerous'
 export interface PermissionRequest {
   /** 请求唯一 ID */
   requestId: string
+  /** Owner命令的敏感动作必须逐次确认，禁止加入任何白名单。 */
+  requiresPerActionApproval?: boolean
   /** 会话 ID */
   sessionId: string
   /** 工具名称 */
@@ -2076,6 +2108,8 @@ export const AGENT_IPC_CHANNELS = {
   CREATE_SESSION: 'agent:create-session',
   /** 获取会话 SDKMessage（Phase 4 新格式） */
   GET_SDK_MESSAGES: 'agent:get-sdk-messages',
+  /** 获取供聊天界面展示的完整历史（递归展开本地压缩归档） */
+  GET_SESSION_TRANSCRIPT: 'agent:get-session-transcript',
   /** 更新会话标题 */
   UPDATE_TITLE: 'agent:update-title',
   /** 更新会话当前 Project（同时切换项目知识范围；必须已通过工作空间绑定授权） */
@@ -2151,6 +2185,8 @@ export const AGENT_IPC_CHANNELS = {
   SET_COMPUTER_USE_SETTINGS: 'agent:set-computer-use-settings',
   /** 查询本地操作审计 */
   LIST_AUDIT_EVENTS: 'agent:list-audit-events',
+  /** 查询所有会话中仍被重试门禁拦截的未知动作摘要 */
+  LIST_PENDING_UNKNOWN_ACTIONS: 'agent:list-pending-unknown-actions',
   /** 查询仅含元数据的上下文压缩聚合指标 */
   GET_CONTEXT_COMPACTION_METRICS: 'agent:get-context-compaction-metrics',
   /** 导出筛选后的本地操作审计 */

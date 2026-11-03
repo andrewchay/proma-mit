@@ -1,3 +1,5 @@
+import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
+import { assertToolAllowedForSessionPurpose, getOwnerExecutionToolNames, isOwnerWorkspaceFileActionCandidate } from '../project-owner-execution-gates'
 /**
  * Pi Agent SDK 适配器。
  *
@@ -7,8 +9,9 @@
  */
 
 import { assertRuntimePolicy } from '../agent-runtime/harness-policy'
+import { bindRuntimeSessionIdentity, assertRuntimeSessionIdentity, revokeRuntimeSessionIdentity } from '../agent-runtime/runtime-session-identity'
 import { randomUUID } from 'node:crypto'
-import { assertControlledPermissionChange, createControlledProviderFetch, guardControlledPiToolContext, guardControlledPiModelRuntime, isControlledProviderSession } from '../controlled-provider-boundary'
+import { assertControlledPermissionChange, createControlledProviderFetch, guardControlledPiToolContext, guardControlledPiModelRuntime, hasOwnerCommandExecutionSession, isControlledProviderSession } from '../controlled-provider-boundary'
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { getFetchFn } from '../proxy-fetch'
 import { Type } from 'typebox'
@@ -31,6 +34,8 @@ import { inspectImageWithVisionRelay, isVisionRelayConfigured, isVisionRelayElig
 import { isTransientNetworkError } from '../error-patterns'
 import { getAgentSessionMeta } from '../agent-session-manager'
 import { compactSessionNow, maybeAutoCompact, estimateOutgoingContextTokens } from '../agent-runtime/context-compaction'
+import { awaitOwnerExecutionRequestsSettled } from '../project-owner-execution-request-exit'
+import { isOwnerAutoAllowedWorkspaceWrite } from '../project-owner-execution-gates'
 
 export interface PiAgentQueryOptions extends AgentQueryInput {
   /** 仅用于保守的请求间/工具前软门禁；不是单次请求美元硬上限。 */
@@ -67,9 +72,16 @@ export interface PiAgentQueryOptions extends AgentQueryInput {
   spanSink?: RuntimeSpanSink
 }
 
+interface PiQueryResources {
+  release?: () => void
+  pendingSession?: AgentSession
+  pendingTools?: AbortController
+}
+
 interface ActivePiSession {
   session: AgentSession
   unsubscribe: () => void
+  toolAbortController: AbortController
   /** interrupt 软中断时等待重发的消息队列（参照上游 pendingInterruptPrompts） */
   pendingInterruptPrompts: Array<{
     content: string
@@ -241,9 +253,32 @@ function createAsyncQueue<T>(): AsyncQueue<T> {
 export class PiAgentAdapter implements AgentProviderAdapter {
   private readonly activeSessions = new Map<string, ActivePiSession>()
   private readonly activeCompactions = new Map<string, AbortController>()
+  private readonly pendingStarts = new Map<string, AbortController>()
   constructor(private readonly mcpService: RuntimeMcpService = new ElectronRuntimeMcpService()) {}
 
   async *query(input: PiAgentQueryOptions): AsyncIterable<SDKMessage> {
+    if (this.pendingStarts.has(input.sessionId) || this.activeSessions.has(input.sessionId) || this.activeCompactions.has(input.sessionId)) {
+      throw new Error('Pi 会话已有活动运行')
+    }
+    const startController = new AbortController()
+    this.pendingStarts.set(input.sessionId, startController)
+    const abortSignal = input.abortSignal
+      ? AbortSignal.any([input.abortSignal, startController.signal])
+      : startController.signal
+    const resources: PiQueryResources = {}
+    try {
+      yield* this.querySession({ ...input, abortSignal }, startController, resources)
+    } finally {
+      if (this.pendingStarts.get(input.sessionId) === startController) this.pendingStarts.delete(input.sessionId)
+      try {
+        resources.pendingTools?.abort()
+        resources.pendingSession?.dispose()
+      } finally { resources.release?.() }
+    }
+  }
+
+  private async *querySession(input: PiAgentQueryOptions, startController: AbortController, resources: PiQueryResources): AsyncIterable<SDKMessage> {
+    assertNoOwnerBusinessSession(input.sessionId)
     const { sessionId, prompt, provider, apiKey, baseUrl, model, cwd, systemPrompt, historyMessages, attachments, permissionMode, canUseTool, toolContextOverrides, mcpServers, workspaceSlug, workspaceId, workspaceSkillsDir, onMcpAuthRequired, onAgentEvent, triggeredBy, isDelegationSession, thinkingLevel, requestedOperation, abortSignal, runtimeBudgetLimitUsd } = input
     // P01/P03：策略 required 保证不满足时在调用 Provider 前拒绝（fail-closed）。
     assertRuntimePolicy('pi')
@@ -253,6 +288,11 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     if (!provider || !apiKey || (!baseUrl && provider !== 'openai-codex') || !model || !cwd) {
       throw new Error('Pi Runtime 需要 provider、apiKey、baseUrl、model、cwd')
     }
+
+    // 会话身份：工具上下文对象一旦创建就与本次 Pi 会话绑定，工具执行入口据此 fail-closed。
+    // 方法级引用仅用于 finally 撤销；绑定对象本身在下方创建后不再替换。
+    const piSessionIdentity = { sessionId, cwd, runtime: 'pi' as const }
+    let guardedToolContextRef: ToolContext | undefined
 
     const runWithCompactionAbort = async <T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
       const controller = new AbortController()
@@ -269,12 +309,14 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     }
 
     const controlled = isControlledProviderSession(sessionId)
+    const ownerCommand = hasOwnerCommandExecutionSession(sessionId)
+    const requestGated = runtimeBudgetLimitUsd !== undefined || ownerCommand
     const actualProvider = () => ({ runtime: 'pi' as const, cwd, modelId: model, permissionMode: input.getPermissionMode?.() ?? permissionMode ?? 'safe' })
-    const controlledFetch = controlled ? createControlledProviderFetch(sessionId, actualProvider, getFetchFn(await getEffectiveProxyUrl())) : undefined
+    const controlledFetch = createControlledProviderFetch(sessionId, actualProvider, getFetchFn(await getEffectiveProxyUrl()))
 
     if (requestedOperation === 'compact') {
-      if (provider === 'openai-codex') throw new Error('ChatGPT 订阅暂不支持独立压缩，请缩短对话后重试')
-      if (runtimeBudgetLimitUsd !== undefined) throw new Error('Pi 有限费用模式禁止未纳入请求门禁的压缩调用')
+      if (provider === 'openai-codex') throw new Error('ChatGPT 订阅渠道暂不支持独立压缩。请继续当前对话，或切换到支持压缩的 API 渠道后再试。')
+      if (requestGated) throw new Error('Pi 有限费用模式禁止未纳入请求门禁的压缩调用')
       await runWithCompactionAbort((signal) => compactSessionNow({
         sessionId,
         provider,
@@ -303,24 +345,55 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     let effectiveHistoryMessages = historyMessages ?? []
 
     const { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } = await loadPiCodingAgent()
-    let mcpRelease: (() => void) | undefined
+    const ownerToolNames = getOwnerExecutionToolNames(sessionId)
     let mcpTools: import('../agent-runtime/types').RuntimeToolDefinition[] = []
-    if (mcpServers && workspaceSlug && Object.keys(mcpServers).length > 0) {
+    if (ownerToolNames === null && mcpServers && workspaceSlug && Object.keys(mcpServers).length > 0) {
       const acquired = await this.mcpService.acquireClientManager({ workspaceSlug, mcpServers, cwd, onMcpAuthRequired })
-      mcpRelease = acquired.release
+      resources.release = acquired.release
       mcpTools = await acquired.manager.listAllTools()
     }
-    const customTools = createPiToolBridge({
-      toolContext: guardControlledPiToolContext(sessionId, {
-        cwd, sessionId, permissionMode, ...toolContextOverrides,
-      }),
+    const toolAbortController = new AbortController()
+    resources.pendingTools = toolAbortController
+    const toolAbortSignal = abortSignal
+      ? AbortSignal.any([abortSignal, toolAbortController.signal])
+      : toolAbortController.signal
+    const guardedToolContext = guardControlledPiToolContext(sessionId, {
+      ...toolContextOverrides, cwd, sessionId, permissionMode, abortSignal: toolAbortSignal, ownerWorkspaceWrite: Boolean(ownerCommand),
+    })
+    guardedToolContextRef = guardedToolContext
+    bindRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
+    // 自引用：工具入口从 ctx.boundSession 读回「运行时时绑定的那个会话对象」再校验身份。
+    guardedToolContext.boundSession = guardedToolContext
+    guardedToolContext.runtime = 'pi'
+    let customTools = createPiToolBridge({
+      toolContext: guardedToolContext,
       allowSubAgent: !controlled,
-      canUseTool: controlled ? async (name, args, signal) => {
+      // 统一撤权入口：包含绕过权限回调的 AskUserQuestion / GoalCheckpoint 在内的所有派发点。
+      assertToolSession: () => assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity),
+      canUseTool: controlled || canUseTool ? async (name, args, signal) => {
+        // 每次异步等待前后都复核身份：等待期间会话可能已被撤销或改写。
+        assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
+        if (ownerCommand) await awaitOwnerExecutionRequestsSettled(sessionId)
+        assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
+        // purpose感知：无Owner证据=原行为；有证据时仅知识工具可经fence（休眠能力）。
+        const ownerApprovalCandidate = isOwnerWorkspaceFileActionCandidate(sessionId, name, args)
+        // 工作区内低风险新建免逐次审批；覆盖/敏感路径/越界仍走权限链路请用户裁决。
+        if (ownerApprovalCandidate && isOwnerAutoAllowedWorkspaceWrite(sessionId, name, args)) {
+          assertControlledPermissionChange(sessionId, actualProvider().permissionMode)
+          if (ownerCommand) await awaitOwnerExecutionRequestsSettled(sessionId)
+          assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
+          return { allowed: true }
+        }
+        if (!ownerApprovalCandidate) assertToolAllowedForSessionPurpose(sessionId, name, args)
         assertControlledPermissionChange(sessionId, actualProvider().permissionMode)
         const result = await canUseTool?.(name, args, signal)
+        assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
+        if (result?.allowed) assertToolAllowedForSessionPurpose(sessionId, name, args)
         assertControlledPermissionChange(sessionId, actualProvider().permissionMode)
+        if (ownerCommand) await awaitOwnerExecutionRequestsSettled(sessionId)
+        assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
         return result ?? { allowed: false, message: '未配置权限回调' }
-      } : canUseTool,
+      } : undefined,
       mcpTools,
     })
     // 内置 collaboration 协作子会话工具：workspaceId 为空时 fallback 默认/最近工作区；子会话自身不再注入
@@ -375,6 +448,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         },
       } as unknown as ToolDefinition)
     }
+    if (ownerToolNames !== null) customTools = customTools.filter((tool) => ownerToolNames.has(tool.name))
 
     const settingsManager = SettingsManager.inMemory({
       // 压缩由 Gravitas 在恢复会话前统一管理；关闭 Pi 原生双重压缩所有权。
@@ -382,15 +456,15 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       // 有调用级预算时失败回执/断流可能已产生费用；即使请求前钩子可拒绝
       // 下一请求，也不让 Pi 自己的重试队列保留不确定的待发副作用。
       retry: {
-        enabled: runtimeBudgetLimitUsd === undefined,
+        enabled: !requestGated,
         maxRetries: 2,
         // agent loop 重试和 pi-ai Provider HTTP 重试是两层；一次准入后
         // HTTP 重试可能再发一笔费用，有限费用模式必须显式禁用。
-        ...(runtimeBudgetLimitUsd !== undefined ? { provider: { maxRetries: 0 } } : {}),
+        ...(requestGated ? { provider: { maxRetries: 0 } } : {}),
       },
       // Pi 0.87 默认 streaming cache warming 会绕过 prepareRequest，独立重发
       // Provider 请求；有限费用模式禁止这条未归属的计费路径。
-      cacheWarming: runtimeBudgetLimitUsd === undefined ? 'streaming' : 'off',
+      cacheWarming: requestGated ? 'off' : 'streaming',
       // WebBridge / Computer Use 的截图必须进入模型上下文；blockImages=true
       // 会让 Pi 在工具已成功返回图片后静默丢弃图片本体，表现为“截图没反应”。
       images: { blockImages: false },
@@ -401,8 +475,11 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     const goalGuidance = customTools.some((tool) => tool.name === 'GoalCheckpoint')
       ? '\nWhen the user message states that Goal Runtime is activated, this is an active Goal. Complete the current step and call GoalCheckpoint before ending the turn. Do not claim Goal is unsupported. Use outcome=complete only with concrete evidence; otherwise use continue, waiting, or blocked.'
       : ''
-    const effectiveSystemPrompt = `${systemPrompt ?? ''}\n${goalGuidance}\n${toolPrompt}`
-    if (effectiveHistoryMessages.length > 0 && runtimeBudgetLimitUsd === undefined && provider !== 'openai-codex') {
+    const ownerToolGuidance = ownerToolNames === null
+      ? ''
+      : `当前Owner员工任务只能使用列出的资料工具${ownerToolNames.has('Write') || ownerToolNames.has('Edit') ? '，以及经逐次人工审批的工作区 Write/Edit' : ''}；没有Shell、普通Read、Grep、Glob、MCP或子代理。缺少必要资料或验证能力时直接说明未验证项并停止，不尝试替代工具，不把未运行的检查写成通过。\n\n`
+    const effectiveSystemPrompt = `${systemPrompt ?? ''}\n${ownerToolGuidance}${goalGuidance}`
+    if (effectiveHistoryMessages.length > 0 && !requestGated && provider !== 'openai-codex') {
       // 统一压缩走独立 Provider 请求路径，暂未接此门禁；有限费用模式直接
       // 保留原始历史，由模型上下文检查自然失败，不可静默触发额外计费。
       const auto = await runWithCompactionAbort((signal) => maybeAutoCompact({
@@ -412,6 +489,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         baseUrl: baseUrl ?? '',
         model,
         historyMessages: effectiveHistoryMessages,
+        contextWindowOverride: registration.model.contextWindow,
         observedUsage: getAgentSessionMeta(sessionId)?.lastContextUsage,
         currentPrompt: prompt,
         systemPrompt: effectiveSystemPrompt,
@@ -445,7 +523,9 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       noContextFiles: true,
       // 以 override 固定 Proma 的系统提示词边界，避免 Pi 资源加载过程中隐式追加或
       // 覆盖工具约束；所有模型可见工具均来自 Proma Bridge。
-      systemPromptOverride: () => `${systemPrompt ?? ''}\n\n<pi_proma_tools>\n只能使用以下完全一致的工具名称；不得声称工具缺失，也不得调用小写 Pi 内置工具。\n\n绝大多数网页信息需求（天气、新闻、资料、价格等）使用 WebSearch 或 WebFetch，不要为此开启 Web Bridge。只有当用户明确需要爬取特定网站、或代为操作浏览器（点击、填表、下单、登录等有状态操作）时，才使用 Web Bridge；识别到这类意图后，先向用户说明将开启受管浏览器代为操作并征求同意，再调用 WebBridgeNavigate，导航、点击、输入会触发权限确认，等待用户批准后再继续。\n\n若已使用 Web Bridge，请遵守强制顺序：WebBridgeNavigate({ url }) 成功后，才能调用 WebBridgeSnapshot、WebBridgeScreenshot、WebBridgeClick、WebBridgeType 或 WebBridgeScroll。尤其是“打开网页并截图/理解内容”任务，绝不能先调用 WebBridgeScreenshot；若尚未导航，立即调用 WebBridgeNavigate，而不是结束回答。快照返回后，点击或输入必须使用其中的 element_id。除非实际工具结果报错，否则不得声称工具缺失。\n\n记忆能力：RecallMemory / AddMemory 是个人跨会话云端记忆；SearchProjectMemory / ReadProjectMemory 是当前会话授权范围内的本地长期记忆。需要回溯时优先按任务相关性选择合适工具，自然运用，不提及“记忆系统”内部概念。${goalGuidance}\n${toolPrompt}\n</pi_proma_tools>`,
+      systemPromptOverride: () => ownerToolNames !== null
+        ? `${effectiveSystemPrompt}\n\n<pi_proma_tools>\n只能使用以下完全一致的工具名称；不得尝试其他工具或小写 Pi 内置工具。资料不足或能力不在清单中时，说明限制并停止。\n\n${toolPrompt}\n</pi_proma_tools>`
+        : `${effectiveSystemPrompt}\n\n<pi_proma_tools>\n只能使用以下完全一致的工具名称；不得声称工具缺失，也不得调用小写 Pi 内置工具。\n\n绝大多数网页信息需求（天气、新闻、资料、价格等）使用 WebSearch 或 WebFetch，不要为此开启 Web Bridge。只有当用户明确需要爬取特定网站、或代为操作浏览器（点击、填表、下单、登录等有状态操作）时，才使用 Web Bridge；识别到这类意图后，先向用户说明将开启受管浏览器代为操作并征求同意，再调用 WebBridgeNavigate，导航、点击、输入会触发权限确认，等待用户批准后再继续。\n\n若已使用 Web Bridge，请遵守强制顺序：WebBridgeNavigate({ url }) 成功后，才能调用 WebBridgeSnapshot、WebBridgeScreenshot、WebBridgeClick、WebBridgeType 或 WebBridgeScroll。尤其是“打开网页并截图/理解内容”任务，绝不能先调用 WebBridgeScreenshot；若尚未导航，立即调用 WebBridgeNavigate，而不是结束回答。快照返回后，点击或输入必须使用其中的 element_id。除非实际工具结果报错，否则不得声称工具缺失。\n\n记忆能力：RecallMemory / AddMemory 是个人跨会话云端记忆；SearchProjectMemory / ReadProjectMemory 是当前会话授权范围内的本地长期记忆。需要回溯时优先按任务相关性选择合适工具，自然运用，不提及“记忆系统”内部概念。\n${toolPrompt}\n</pi_proma_tools>`,
     })
     await resourceLoader.reload()
 
@@ -473,6 +553,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       sessionManager,
       settingsManager,
     })
+    resources.pendingSession = session
     // 网页导航、快照与点击必须按模型决策顺序执行，禁止 Pi 并发交叉多个有状态操作。
     session.agent.toolExecution = 'sequential'
     const budgetGate = runtimeBudgetLimitUsd === undefined ? undefined : createPiRequestBudgetGate(runtimeBudgetLimitUsd)
@@ -489,8 +570,10 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       const previousPrepare = session.agent.prepareRequest
       const previousToolHook = session.agent.beforeToolCall
       session.agent.prepareRequest = async (request, signal) => {
+        assertNoOwnerBusinessSession(sessionId)
         if (budgetGate.blocked || budgetGate.inFlight) budgetGate.beforeRequest()
         const prepared = await previousPrepare?.(request, signal)
+        assertNoOwnerBusinessSession(sessionId)
         budgetGate.beforeRequest()
         // coding-agent 的 streamFn 之外可能还有其它请求路径；有限阈值模式只
         // 允许一个受控请求待回执。后续任何未归属回执都进入停等。
@@ -498,10 +581,13 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       }
       const previousPayload = session.agent.onPayload
       session.agent.onPayload = async (payload, requestModel) => {
+        assertNoOwnerBusinessSession(sessionId)
         // Provider 构造请求体后、发送前再次核验已有准入，阻断遗漏 prepareRequest
         // 的旁路。此处没有可信价格或输入 token 上界，不能称为费用硬封顶。
         budgetGate.beforePayload()
-        return previousPayload?.(payload, requestModel)
+        const amended = await previousPayload?.(payload, requestModel)
+        assertNoOwnerBusinessSession(sessionId)
+        return amended
       }
       session.agent.beforeToolCall = async (context, signal) => {
         if (budgetGate.blocked || budgetGate.inFlight) {
@@ -513,6 +599,29 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         }
         return previous
       }
+    }
+
+    // legacy初始化后也保持用途重读；先拒绝，再进入已有费用/工具钩子。
+    const priorPrepareRequest = session.agent.prepareRequest
+    session.agent.prepareRequest = async (request, signal) => {
+      assertNoOwnerBusinessSession(sessionId)
+      const prepared = await priorPrepareRequest?.(request, signal)
+      assertNoOwnerBusinessSession(sessionId)
+      return prepared ?? undefined
+    }
+    const priorPayload = session.agent.onPayload
+    session.agent.onPayload = async (payload, requestModel) => {
+      assertNoOwnerBusinessSession(sessionId)
+      const amended = await priorPayload?.(payload, requestModel)
+      assertNoOwnerBusinessSession(sessionId)
+      return amended
+    }
+    const priorToolCall = session.agent.beforeToolCall
+    session.agent.beforeToolCall = async (context, signal) => {
+      assertNoOwnerBusinessSession(sessionId)
+      const result = await priorToolCall?.(context, signal)
+      assertNoOwnerBusinessSession(sessionId)
+      return result
     }
 
     // ===== 运行 span 采集：task 级 =====
@@ -571,6 +680,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     const resetAssistantUuid = (): void => { assistantUuid = undefined }
     const partialAssistantCoalescer = createPartialMessageCoalescer<PiAssistantMessage>((message) => {
       const converted = convertPiMessageToSDKMessage(message, sessionId, model, {
+        contextWindow: registration.model.contextWindow,
         final: false,
         uuid: assistantUuidFor(),
       })
@@ -591,6 +701,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         } else touchActivity()
         partialAssistantCoalescer.flush()
         const message = convertPiMessageToSDKMessage(event.message, sessionId, model, {
+          contextWindow: registration.model.contextWindow,
           final: true,
           ...(isAssistantPiMessage(event.message) ? { uuid: assistantUuidFor() } : {}),
         })
@@ -673,17 +784,24 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         return
       }
     })
-    this.activeSessions.set(sessionId, {
+    const activePiSession: ActivePiSession = {
       session,
       unsubscribe,
+      toolAbortController,
       pendingInterruptPrompts: [],
       interrupting: false,
-    })
+    }
+    this.activeSessions.set(sessionId, activePiSession)
+    resources.pendingSession = undefined
+    resources.pendingTools = undefined
+    if (this.pendingStarts.get(sessionId) === startController) this.pendingStarts.delete(sessionId)
 
     // HR09：调用方 abortSignal 此前只在压缩路径生效；主 prompt 链必须同样响应，
     // 否则中止后会话继续发起 Provider 请求与工具调用（真实运行已观测到该缺口）。
     // 语义等价于 adapter.abort(sessionId)：终止流式、清 interrupt 队列、释放会话。
-    const onCallerAbort = (): void => { this.abort(sessionId) }
+    const onCallerAbort = (): void => {
+      if (this.activeSessions.get(sessionId) === activePiSession) this.abort(sessionId)
+    }
     if (abortSignal?.aborted) onCallerAbort()
     else abortSignal?.addEventListener('abort', onCallerAbort, { once: true })
 
@@ -755,11 +873,13 @@ export class PiAgentAdapter implements AgentProviderAdapter {
             ...(images.length > 0 ? { images } : {}),
           }
           if (!timer) {
+            assertNoOwnerBusinessSession(sessionId)
             await session.prompt(promptText, promptOptions)
             return
           }
           // Promise.race 会同时为两个输入挂接 rejection 处理，因此看门狗超时 abort 后
           // 遗留 prompt 的 AbortError 不会产生 unhandled rejection，无需额外 catch。
+          assertNoOwnerBusinessSession(sessionId)
           await Promise.race([
             session.prompt(promptText, promptOptions),
             new Promise<void>((_resolve, reject) => { rejectExec = reject }),
@@ -864,8 +984,9 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       abortSignal?.removeEventListener('abort', onCallerAbort)
       budgetGate?.stop()
       partialAssistantCoalescer.dispose()
-      this.releaseSession(sessionId)
-      mcpRelease?.()
+      // 会话结束即撤销工具上下文身份：迟到/挂起的工具调用此后一律 fail-closed。
+      if (guardedToolContextRef) revokeRuntimeSessionIdentity(guardedToolContextRef)
+      this.releaseSession(sessionId, activePiSession)
       // task span 收尾：query 抛错时标 error；结束时刻由 sink 补全。
       if (spanSink && taskSpanId) {
         Promise.resolve(spanSink.end(taskSpanId, {
@@ -878,10 +999,12 @@ export class PiAgentAdapter implements AgentProviderAdapter {
   }
 
   abort(sessionId: string): void {
+    this.pendingStarts.get(sessionId)?.abort()
     this.activeCompactions.get(sessionId)?.abort()
     this.activeCompactions.delete(sessionId)
     const active = this.activeSessions.get(sessionId)
     if (!active) return
+    active.toolAbortController.abort()
     // 取消所有等待中的 interrupt 消息，避免悬挂 promise
     for (const pending of active.pendingInterruptPrompts) {
       pending.rejectAccepted(createAbortError())
@@ -895,6 +1018,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
 
   /** 软中断当前 turn：终止本轮流式输出，等待流式追加消息后由 prompt 链继续 */
   async interruptQuery(sessionId: string): Promise<void> {
+    assertNoOwnerBusinessSession(sessionId)
     const active = this.activeSessions.get(sessionId)
     if (!active) return
     if (active.session.isStreaming) {
@@ -914,6 +1038,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     message: SDKUserMessageInput,
     options?: SendQueuedMessageOptions,
   ): Promise<void> {
+    assertNoOwnerBusinessSession(sessionId)
     const active = this.activeSessions.get(sessionId)
     if (!active) throw new Error(`[Pi Runtime] 当前会话没有正在运行的 Agent: ${sessionId}`)
 
@@ -943,6 +1068,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
   }
 
   dispose(): void {
+    for (const controller of this.pendingStarts.values()) controller.abort()
     for (const controller of this.activeCompactions.values()) controller.abort()
     this.activeCompactions.clear()
     for (const sessionId of this.activeSessions.keys()) {
@@ -950,10 +1076,11 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     }
   }
 
-  private releaseSession(sessionId: string): void {
+  private releaseSession(sessionId: string, expected?: ActivePiSession): void {
     const active = this.activeSessions.get(sessionId)
-    if (!active) return
+    if (!active || (expected && active !== expected)) return
     this.activeSessions.delete(sessionId)
+    active.toolAbortController.abort()
     active.unsubscribe()
     active.session.dispose()
   }

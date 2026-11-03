@@ -1,3 +1,11 @@
+import {
+  assertNoOwnerBusinessTask,
+  assertNoOwnerBusinessExecution,
+  assertNoOwnerBusinessSession,
+} from './project-owner-task-evidence'
+import { getAgentProviderProtocol } from '@gravitas/shared'
+import { getPilotReviewedPriceEvidenceForModel } from './project-pilot-request-evidence'
+import { readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
 /** 非代码项目任务：准备不执行；本机显式启动确认不是Pilot grant或硬费用保证。 */
 import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
@@ -39,6 +47,14 @@ function transactionResult<T>(run: () => T): T {
 const ttl = 5 * 60_000
 const digest = (value: unknown): string =>
 	createHash('sha256').update(JSON.stringify(value)).digest('hex')
+function supportsBoundedOwnerManagement(channelId: string, modelId: string, runtime: Parameters<typeof getAgentProviderProtocol>[1]): boolean {
+	const channel = getChannelById(channelId)
+	if (!channel?.enabled) return false
+	const protocol = getAgentProviderProtocol(channel.provider, runtime)
+	const kind = protocol === 'openai-chat' ? 'openai' : protocol === 'anthropic-messages' ? 'anthropic' : 'google'
+	const price = getPilotReviewedPriceEvidenceForModel(modelId, kind)
+	return Boolean(price && price.maxModelOutputTokens >= 8192)
+}
 function object(input: unknown, keys: string[]): Record<string, unknown> {
 	if (!input || typeof input !== 'object' || Array.isArray(input))
 		throw new Error('任务请求格式无效')
@@ -133,7 +149,20 @@ function row(taskId: string): PreparationRow {
 		throw new Error('非代码任务准备回执缺失或损坏，请保留数据核查')
 	return record
 }
+/** 费用预检之前核对精确task及其既有execution/session，不信任旧确认回执。 */
+function assertLegacyControlledTaskPurpose(taskId: string): void {
+  assertNoOwnerBusinessTask(taskId)
+  for (const execution of store.listAgentExecutionsByEntity('task', taskId)) {
+    if (execution.sessionId) assertNoOwnerBusinessSession(execution.sessionId)
+    assertNoOwnerBusinessExecution(execution.id)
+  }
+}
 function context(taskId: string) {
+  assertLegacyControlledTaskPurpose(taskId)
+  // Owner仅允许当前权威冻结来源；残余或损坏用途证据拒绝降级。
+  // 此校验不是发送许可：仍须费用确认、范围复核、原子认领与最终单请求准入。
+  const ownerPlanning = resolveOwnerPlanningTask(taskId)
+
 	const task = store.getTask(taskId)
 	if (
 		!task ||
@@ -164,6 +193,7 @@ function context(taskId: string) {
 		task.workspaceId,
 	)
 	const scopeHash = digest({
+    ...(ownerPlanning ? { ownerPlanning: { link: ownerPlanning.link, binding: ownerPlanning.binding, source: ownerPlanning.context, request: ownerPlanning.request } } : {}),
 		task: {
 			id: task.id,
 			projectId: task.projectId,
@@ -214,7 +244,7 @@ function context(taskId: string) {
 			hash: version.contentHash,
 		})),
 	})
-	return { task, ...facts, scopeHash }
+	return { task, ...facts, scopeHash, ownerPlanning }
 }
 
 /** 同事务首次INSERT就是paused，创建回执不通知自动派发。 */
@@ -224,7 +254,6 @@ export function prepareControlledTask(raw: unknown): {
 } {
 	const input = parseInput(raw)
 	return transactionResult(() => {
-		const facts = target(input.projectId, input.employeeId, input.workspaceId)
 		const hash = digest(input)
 		const existing = store
 			.getProjectDb()
@@ -232,6 +261,8 @@ export function prepareControlledTask(raw: unknown): {
 				'SELECT * FROM controlled_task_preparations WHERE project_id = ? AND request_id = ?',
 			)
 			.get(input.projectId, input.requestId) as PreparationRow | undefined
+    if (existing) assertLegacyControlledTaskPurpose(existing.task_id)
+    const facts = target(input.projectId, input.employeeId, input.workspaceId)
 		if (existing) {
 			if (existing.input_hash !== hash)
 				throw new Error('准备请求已用于其他内容，请重新确认后提交新请求')
@@ -277,7 +308,18 @@ export function getControlledTaskStartPreview(
 	taskId: string,
 ): ControlledTaskStartPreview {
 	text(taskId, 128, '任务ID')
+  assertLegacyControlledTaskPurpose(taskId)
 	row(taskId)
+	// 已有Owner规划Run是不可重发的终态。先给出正确的恢复指引，
+	// 避免规划Run自己生成的新计划被误报成“来源已更新”。
+	const ownerSnapshot = readOwnerPlanningSnapshot(taskId)
+	if (ownerSnapshot) {
+		const executions = store.listAgentExecutionsByEntity('task', taskId)
+		const admitted = store.getProjectDb().prepare('SELECT link_id FROM project_owner_planning_admissions WHERE link_id = ?').get(ownerSnapshot.link.id)
+		if (executions.length > 0 || admitted) {
+			throw new Error('这次Owner规划已完成或已有发送记录，不能重新启动。请回到项目主页审阅已生成的计划，再继续安排业务执行。')
+		}
+	}
 	const facts = context(taskId)
 	if (!['paused', 'pending', 'in_progress'].includes(facts.task.status))
 		throw new Error('当前任务状态不能开始')
@@ -289,6 +331,7 @@ export function getControlledTaskStartPreview(
 		)
 	)
 		throw new Error('任务已有排队或运行的执行，请查看现有执行')
+  if (facts.ownerPlanning && (executions.length > 0 || store.getProjectDb().prepare('SELECT link_id FROM project_owner_planning_admissions WHERE link_id = ?').get(facts.ownerPlanning.link.id))) throw new Error('这份Owner准备已有Run或发送占位，不会补发；新调用需要新准备和费用确认')
 	const expiresAt = (Math.floor(Date.now() / ttl) + 1) * ttl
 	return {
 		taskId,
@@ -307,6 +350,7 @@ export function getControlledTaskStartPreview(
 		runtime: facts.employee.runtime,
 		workspaceName: facts.workspace.name,
 		permissionMode: facts.result.permissionMode,
+    ...(facts.ownerPlanning ? { ownerPlanning: { purpose: facts.ownerPlanning.link.purpose, linkId: facts.ownerPlanning.link.id, ownerName: facts.ownerPlanning.binding.ownerName, bindingRevision: facts.ownerPlanning.link.bindingRevision, goalRevision: facts.ownerPlanning.link.goalRevision, planRevision: facts.ownerPlanning.link.planRevision, contextFingerprint: facts.ownerPlanning.link.purpose === 'owner_execution_assignment' ? facts.ownerPlanning.link.assignmentContextFingerprint! : facts.ownerPlanning.context.fingerprint, promptHash: facts.ownerPlanning.link.promptHash, protocolVersion: facts.ownerPlanning.link.protocolVersion, ...(facts.ownerPlanning.link.assignmentProtocolVersion ? { assignmentProtocolVersion: facts.ownerPlanning.link.assignmentProtocolVersion } : {}), ...(facts.ownerPlanning.link.reasoningEffort ? { reasoningEffort: facts.ownerPlanning.link.reasoningEffort } : {}), maxRequests: 1 as const, maxOutputTokens: facts.ownerPlanning.link.maxOutputTokens, systemPrompt: facts.ownerPlanning.request.systemPrompt, userPrompt: facts.ownerPlanning.request.userPrompt, context: facts.ownerPlanning.context, ...(facts.ownerPlanning.assignmentContext ? { assignmentContext: facts.ownerPlanning.assignmentContext } : {}), managementSupported: supportsBoundedOwnerManagement(facts.ownerPlanning.binding.channelId, facts.ownerPlanning.binding.modelId, facts.ownerPlanning.binding.runtime), costs: 'unknown_no_hard_cap' as const } } : {}),
 	}
 }
 
@@ -316,9 +360,18 @@ export function assertControlledPreparedExecution(
 	stage: 'queue' | 'provider' = 'queue',
 ): void {
 	const execution = store.getAgentExecution(executionId)
+  if (execution?.sessionId) assertNoOwnerBusinessSession(execution.sessionId)
+  assertNoOwnerBusinessExecution(executionId)
 	if (!execution || execution.entityType !== 'task')
 		throw new Error('非代码执行身份无效')
+  assertNoOwnerBusinessTask(execution.entityId)
 	const record = row(execution.entityId)
+  const delegated = require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation')
+  if (delegated.assertOwnerManagementTask(executionId)) {
+    if (record.execution_id !== execution.id) throw new Error('Owner管理执行与准备不一致')
+    context(execution.entityId)
+    return
+  }
 	const facts = context(execution.entityId)
 	if (
 		record.execution_id !== execution.id ||
@@ -339,6 +392,7 @@ export function assertControlledPreparedExecution(
 	}
 }
 export function claimControlledPreparedExecution(executionId: string): void {
+  assertControlledPreparedExecution(executionId)
 	store.getProjectDb().transaction(() => {
 		assertControlledPreparedExecution(executionId)
 		const result = store
@@ -356,6 +410,7 @@ export async function startControlledTask(
 ): Promise<ControlledTaskStartResult> {
 	const input = object(raw, ['taskId', 'previewHash', 'acknowledgeModelCosts'])
 	const taskId = text(input.taskId, 128, '任务ID')
+  assertLegacyControlledTaskPurpose(taskId)
 	const previewHash = text(input.previewHash, 128, '预检指纹')
 	if (input.acknowledgeModelCosts !== true)
 		throw new Error('请明确确认本次模型费用；创建任务不等于执行授权')
@@ -363,11 +418,14 @@ export async function startControlledTask(
 		'./agent-employee-service'
 	)
 	const executionId = transactionResult(() => {
+    assertLegacyControlledTaskPurpose(taskId)
 		const record = row(taskId)
 		if (record.confirmed_preview_hash === previewHash && record.execution_id) {
 			const existing = store.getAgentExecution(record.execution_id)
 			if (!existing || existing.entityId !== taskId)
 				throw new Error('已确认执行记录缺失，请保留数据核查')
+      if (existing.sessionId) assertNoOwnerBusinessSession(existing.sessionId)
+      assertNoOwnerBusinessExecution(existing.id)
 			return existing.id
 		}
 		const preview = getControlledTaskStartPreview(taskId)
@@ -396,4 +454,23 @@ export async function startControlledTask(
 		executionId,
 		status: store.getAgentExecution(executionId)?.status ?? 'unknown',
 	}
+}
+
+/** 仅主进程管理循环使用；真实许可来自持久委托，不伪造单次费用确认。 */
+export async function startDelegatedOwnerPlanningTask(taskId: string): Promise<ControlledTaskStartResult> {
+  const delegation = await import('./project-owner-management-delegation')
+  const employeeService = await import('./agent-employee-service')
+  const executionId = transactionResult(() => {
+    const previous = delegation.getOwnerManagementClaim(taskId)
+    if (previous) return previous.executionId
+    getControlledTaskStartPreview(taskId)
+    store.updateTask(taskId, { status: 'pending' })
+    const id = employeeService.enqueueControlledPreparedTask(taskId)
+    delegation.claimOwnerManagementTask(taskId, id)
+    store.getProjectDb().prepare('UPDATE controlled_task_preparations SET execution_id = ? WHERE task_id = ?').run(id, taskId)
+    return id
+  })
+  // 已发出或终态的记录不补发；queued由现有原子claim守卫。
+  if (store.getAgentExecution(executionId)?.status === 'queued') await employeeService.tryStartExecution(executionId)
+  return { taskId, executionId, status: store.getAgentExecution(executionId)?.status ?? 'unknown' }
 }

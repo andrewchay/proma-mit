@@ -3,7 +3,7 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { closeProjectDb, createProject, createTask, createAgentEmployee, createAgentEmployeeLearningSample, createAgentEmployeeCapabilityVersion, adoptAgentEmployeeCapabilityVersion, getAgentEmployeeCapabilityObservations, initProjectDb, listAgentEmployeeCapabilityRollbackAudits, listAgentEmployeeCapabilityVersions, listAgentEmployeeLearningSamples, reviewAgentEmployeeLearningSample, rollbackAgentEmployeeCapabilityVersion } from './project-sqlite-store'
+import { closeProjectDb, createProject, createTask, createAgentEmployee, createAgentEmployeeLearningSample, createAgentEmployeeCapabilityVersion, adoptAgentEmployeeCapabilityVersion, excludeAgentEmployeeLearningSample, getAgentEmployeeCapabilityObservations, initProjectDb, listAgentEmployeeCapabilityRollbackAudits, listAgentEmployeeCapabilityVersions, listAgentEmployeeLearningSamples, reviewAgentEmployeeLearningSample, rollbackAgentEmployeeCapabilityVersion } from './project-sqlite-store'
 import { proposeEmployeeCapabilityAdoption } from './agent-employee-capability-service'
 import { listApprovals } from './approval-service'
 
@@ -31,7 +31,7 @@ test('待审核样本经人工摘要后才能标记为已脱敏', () => {
 test('能力观察按执行冻结版本归因，人工回滚保留审计', () => {
   const employee = createAgentEmployee({ name: '版本管理员', role: '开发', description: '', channelId: 'channel' })
   const base = createAgentEmployeeCapabilityVersion({ agentId: employee.id, versionNumber: 1, scope: 'role', content: '基线', contentHash: 'base-hash', status: 'active', source: 'manual', activatedAt: Date.now() })
-  const active = adoptAgentEmployeeCapabilityVersion({ agentId: employee.id, parentVersionId: base.id, versionNumber: 2, scope: 'role', content: '候选', contentHash: 'candidate-hash', source: 'evolution' })
+  const active = adoptAgentEmployeeCapabilityVersion({ agentId: employee.id, parentVersionId: base.id, versionNumber: 2, scope: 'role', content: '候选', contentHash: 'candidate-hash', source: 'evolution' }, { auditReason: '能力审批理由' })
   const project = createProject({ title: '观察', description: '' })
   const task = createTask(project.id, { title: '观察任务', description: '', priority: 'medium' })
   createAgentEmployeeLearningSample({ agentId: employee.id, executionId: 'observed-run', projectId: project.id, taskId: task.id, capabilityVersionIds: [active.id], outcome: 'changes_requested', evidenceSummary: '返工', privacyStatus: 'pending' })
@@ -79,5 +79,19 @@ test('已脱敏样本达到阈值才创建员工能力推广审批', () => {
   }
   const sampleIds = listAgentEmployeeLearningSamples(employee.id).map((sample) => sample.id)
   const result = proposeEmployeeCapabilityAdoption({ agentId: employee.id, scope: 'role', content: '先核对测试，再交付证据。', trainingScore: 81, heldOutScore: 80, judgeIndependent: true, evidenceSampleIds: sampleIds })
-  expect(listApprovals().find((approval) => approval.id === result.approvalId)).toEqual(expect.objectContaining({ sourceType: 'employee_capability', status: 'pending' }))
+  expect(listApprovals().find((approval) => approval.id === result.approvalId)).toEqual(expect.objectContaining({ sourceType: 'employee_capability', status: 'pending', summary: expect.stringContaining('Owner 判断 0 条') }))
+  expect(listApprovals().find((approval) => approval.id === result.approvalId)?.summary).toContain('Owner 判断少于 5 条')
+})
+
+test('Given 审批证据检查失败 When 激活候选 Then 同一事务不留下能力或部分证据更改', () => {
+  const employee = createAgentEmployee({ name: '事务检查', role: '测试', description: '', channelId: 'channel' })
+  const project = createProject({ title: '事务项目', description: '' })
+  const task = createTask(project.id, { title: '任务', description: '' })
+  const sample = createAgentEmployeeLearningSample({ agentId: employee.id, executionId: randomUUID(), projectId: project.id, taskId: task.id, capabilityVersionIds: [], outcome: 'accepted', evidenceSummary: '已脱敏', privacyStatus: 'sanitized' })
+  expect(() => adoptAgentEmployeeCapabilityVersion({ agentId: employee.id, versionNumber: 1, scope: 'role', content: '候选', contentHash: 'hash', source: 'evolution' }, { auditReason: '事务回滚验证', validateEvidence: () => {
+    excludeAgentEmployeeLearningSample(sample.id)
+    throw new Error('证据检查失败')
+  } })).toThrow('证据检查失败')
+  expect(listAgentEmployeeCapabilityVersions(employee.id)).toHaveLength(0)
+  expect(listAgentEmployeeLearningSamples(employee.id)[0]?.privacyStatus).toBe('sanitized')
 })

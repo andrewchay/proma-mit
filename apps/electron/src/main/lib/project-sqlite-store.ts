@@ -20,7 +20,9 @@ import { getProjectsDir } from './config-paths'
 import { join } from 'node:path'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { assertTaskCompletionAllowed, emptyProjectChain } from './project-chain'
-import type { ProjectChain } from '@gravitas/shared'
+import type { ProjectChain, OwnerTaskStepLink, OwnerTaskMaterializationRecord } from '@gravitas/shared'
+import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
+import { calculateReworkNoiseFloor } from './agent-employee-noise-floor'
 
 // better-sqlite3 类型（仅类型引用；运行时在 loadNativeSqlite 中延迟 require，Bun 下不会加载）
 type SqliteNativeConstructor = typeof import('better-sqlite3')
@@ -336,7 +338,7 @@ class SqlJsCompat implements SqliteCompat {
 
   /** 持久化：将内存库导出写入磁盘 */
   persist(): void {
-    if (this.inTransaction) return
+    if (this.isTransactionActive()) return
     writeFileAtomic(this.filePath, this.database.export())
   }
 
@@ -355,12 +357,23 @@ class SqlJsCompat implements SqliteCompat {
     return this.database.getRowsModified()
   }
 
-  isTransactionActive(): boolean { return this.inTransaction }
+  isTransactionActive(): boolean {
+    if (this.inTransaction) return true
+    // sql.js没有公开autocommit getter；只在内存中探测，不能export一个仍开放的原始事务。
+    // BEGIN/ROLLBACK不读取或修改业务数据。只将SQLite明确的嵌套事务错误判为active。
+    try { this.database.run('BEGIN') }
+    catch (error) {
+      if (error instanceof Error && error.message.includes('cannot start a transaction within a transaction')) return true
+      throw new Error('项目数据库事务状态无法核验', { cause: error })
+    }
+    this.database.run('ROLLBACK')
+    return false
+  }
 
   /** 事务：返回一个执行函数（支持嵌套：内层直接执行，由外层统一提交/回滚） */
   transaction(fn: () => void): () => void {
     return () => {
-      if (this.inTransaction) {
+      if (this.isTransactionActive()) {
         // 已在外层事务中：直接执行，由外层统一提交/回滚
         fn()
         return
@@ -444,7 +457,7 @@ class NativeSqliteCompat implements SqliteCompat {
   /** WAL 模式下写操作直接落盘，无需导出（兼容保留空实现） */
   persist(): void {}
 
-  isTransactionActive(): boolean { return this.inTransaction }
+  isTransactionActive(): boolean { return this.inTransaction || this.database.inTransaction }
 
   prepare(sql: string): StmtCompat {
     return new NativeSqliteStmt(this.database, sql)
@@ -456,7 +469,7 @@ class NativeSqliteCompat implements SqliteCompat {
 
   transaction(fn: () => void): () => void {
     return () => {
-      if (this.inTransaction) {
+      if (this.isTransactionActive()) {
         fn()
         return
       }
@@ -523,7 +536,65 @@ function migrate(database: SqliteCompat): void {
       payload TEXT NOT NULL,
       PRIMARY KEY (project_id, revision)
     );
+    CREATE TABLE IF NOT EXISTS project_owner_managers (
+      project_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision > 0),
+      payload TEXT NOT NULL, integrity_hash TEXT NOT NULL,
+      PRIMARY KEY (project_id, revision)
+    );
+    CREATE TABLE IF NOT EXISTS project_owner_management_events (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
+      payload TEXT NOT NULL, integrity_hash TEXT NOT NULL, consumed_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_management_pending ON project_owner_management_events(project_id, consumed_at);
+    CREATE TABLE IF NOT EXISTS project_owner_management_messages (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, event_id TEXT NOT NULL,
+      payload TEXT NOT NULL, integrity_hash TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_management_messages ON project_owner_management_messages(project_id);
+    CREATE TABLE IF NOT EXISTS project_owner_management_traces (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, payload TEXT NOT NULL, integrity_hash TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_management_traces ON project_owner_management_traces(project_id);
+    CREATE TABLE IF NOT EXISTS project_owner_management_questions (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, execution_id TEXT NOT NULL UNIQUE,
+      payload TEXT NOT NULL, integrity_hash TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS project_owner_employee_interactions (
+      id TEXT NOT NULL, project_id TEXT NOT NULL, request_id TEXT NOT NULL,
+      revision INTEGER NOT NULL CHECK (revision > 0), payload TEXT NOT NULL, integrity_hash TEXT NOT NULL,
+      PRIMARY KEY (id, revision), UNIQUE (request_id, revision)
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_employee_interactions ON project_owner_employee_interactions(project_id, id, revision);
+    CREATE TABLE IF NOT EXISTS project_owner_management_answers (
+      question_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL,
+      payload TEXT NOT NULL, integrity_hash TEXT NOT NULL, UNIQUE(project_id, request_id)
+    );
+    CREATE TABLE IF NOT EXISTS project_owner_management_delegations (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT, request_id TEXT NOT NULL,
+      payload TEXT NOT NULL, integrity_hash TEXT NOT NULL, revoked_at INTEGER,
+      UNIQUE(project_id, request_id)
+    );
+    CREATE TABLE IF NOT EXISTS project_owner_management_claims (
+      task_id TEXT PRIMARY KEY, delegation_id TEXT NOT NULL, execution_id TEXT NOT NULL UNIQUE,
+      payload TEXT NOT NULL, integrity_hash TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS project_owner_revisions (
+      project_id TEXT NOT NULL,
+      subject_key TEXT NOT NULL,
+      revision INTEGER NOT NULL CHECK (revision > 0),
+      payload TEXT NOT NULL,
+      PRIMARY KEY (project_id, subject_key, revision)
+    );
+    CREATE TABLE IF NOT EXISTS project_owner_runtime_revisions (
+      project_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision > 0), payload TEXT NOT NULL,
+      PRIMARY KEY (project_id, revision)
+    );
+    CREATE TABLE IF NOT EXISTS project_owner_planning_links (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL,
+      planning_task_id TEXT NOT NULL UNIQUE, input_hash TEXT NOT NULL, payload TEXT NOT NULL,
+      UNIQUE(project_id, request_id)
+    );
+    CREATE TABLE IF NOT EXISTS project_owner_plan_revisions (
       project_id TEXT NOT NULL,
       subject_key TEXT NOT NULL,
       revision INTEGER NOT NULL CHECK (revision > 0),
@@ -535,6 +606,7 @@ function migrate(database: SqliteCompat): void {
       title TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'active',
+      archived_at INTEGER,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -773,6 +845,24 @@ function migrate(database: SqliteCompat): void {
       BEFORE UPDATE ON pilot_runtime_start_receipts
       BEGIN SELECT RAISE(ABORT, 'Pilot Runtime start receipt is immutable'); END;
 
+    CREATE TABLE IF NOT EXISTS pilot_delivery_verification_receipts (
+      id TEXT PRIMARY KEY,
+      execution_id TEXT NOT NULL UNIQUE,
+      project_id TEXT NOT NULL,
+      session_id TEXT,
+      passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+      passed_count INTEGER NOT NULL CHECK (passed_count >= 0),
+      total_count INTEGER NOT NULL CHECK (total_count >= 0),
+      report TEXT NOT NULL,
+      payload_hash TEXT NOT NULL,
+      checked_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_pilot_delivery_verification_payload
+      ON pilot_delivery_verification_receipts(payload_hash, execution_id);
+    CREATE TRIGGER IF NOT EXISTS pilot_delivery_verification_receipts_immutable
+      BEFORE UPDATE ON pilot_delivery_verification_receipts
+      BEGIN SELECT RAISE(ABORT, 'Pilot delivery verification receipt is immutable'); END;
+
     CREATE TABLE IF NOT EXISTS pilot_stop_escalations (
       escalation_id TEXT PRIMARY KEY,
       execution_id TEXT NOT NULL UNIQUE,
@@ -883,6 +973,7 @@ function migrate(database: SqliteCompat): void {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT '通用',
+      role_template_id TEXT,
       avatar TEXT,
       description TEXT NOT NULL DEFAULT '',
       runtime TEXT NOT NULL DEFAULT 'proma',
@@ -922,6 +1013,9 @@ function migrate(database: SqliteCompat): void {
       last_heartbeat_at INTEGER,
       capability_version_ids TEXT NOT NULL DEFAULT '[]',
       capability_content_hash TEXT,
+      development_standard_id TEXT,
+      development_standard_version TEXT,
+      development_standard_hash TEXT,
       started_at INTEGER NOT NULL,
       completed_at INTEGER
     );
@@ -990,6 +1084,306 @@ function migrate(database: SqliteCompat): void {
     authorized_scope_hash TEXT, authorized_until INTEGER, execution_id TEXT, provider_admitted_at INTEGER,
     UNIQUE(project_id, request_id)
   )`)
+  if (!readColumnNames(database, 'project_owner_planning_links').includes('source_snapshot')) {
+    database.exec('ALTER TABLE project_owner_planning_links ADD COLUMN source_snapshot TEXT')
+  }
+  if (!readColumnNames(database, 'project_owner_planning_links').includes('assignment_snapshot')) {
+    database.exec('ALTER TABLE project_owner_planning_links ADD COLUMN assignment_snapshot TEXT')
+  }
+  if (!readColumnNames(database, 'tasks').includes('owner_step_link_id')) {
+    database.exec('ALTER TABLE tasks ADD COLUMN owner_step_link_id TEXT')
+  }
+  for (const [table] of [['pilot_runtime_grants'], ['pilot_commands']] as const) {
+    if (!readColumnNames(database, table).includes('purpose')) {
+      database.exec(`ALTER TABLE ${table} ADD COLUMN purpose TEXT NOT NULL DEFAULT 'controlled_task'`)
+    }
+    if (!readColumnNames(database, table).includes('owner_source_id')) {
+      database.exec(`ALTER TABLE ${table} ADD COLUMN owner_source_id TEXT`)
+    }
+    if (!readColumnNames(database, table).includes('owner_source_integrity_hash')) {
+      database.exec(`ALTER TABLE ${table} ADD COLUMN owner_source_integrity_hash TEXT`)
+    }
+  }
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_gate_sessions (
+    session_id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, revalidation_id TEXT NOT NULL,
+    revalidation_integrity_hash TEXT NOT NULL, content_snapshot_hash TEXT NOT NULL,
+    provider_admitted_at INTEGER, created_at INTEGER NOT NULL
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_knowledge_reads (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, execution_id TEXT NOT NULL, revalidation_id TEXT NOT NULL,
+    source_id TEXT NOT NULL, knowledge_base_id TEXT, document_id TEXT, content_hash TEXT,
+    char_start INTEGER, char_end INTEGER, read_at INTEGER NOT NULL
+  )`)
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_gate_execution ON project_owner_execution_gate_sessions(execution_id)')
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_knowledge_reads_session ON project_owner_execution_knowledge_reads(session_id)')
+  const ownerGrantTableSql = `CREATE TABLE IF NOT EXISTS project_owner_execution_grants (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT,
+    purpose TEXT NOT NULL CHECK (purpose = 'owner_business_execution'),
+    state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'needs_reconcile', 'archived')),
+    revalidation_id TEXT NOT NULL, revalidation_revision INTEGER NOT NULL, revalidation_integrity_hash TEXT NOT NULL,
+    materialization_id TEXT NOT NULL, materialization_revision INTEGER NOT NULL, materialization_integrity_hash TEXT NOT NULL,
+    policy_revision INTEGER NOT NULL, executor_employee_id TEXT NOT NULL, reviewer_employee_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL, channel_id TEXT NOT NULL, model_id TEXT NOT NULL, runtime TEXT NOT NULL,
+    dispatch_mode TEXT NOT NULL DEFAULT 'manual' CHECK (dispatch_mode IN ('manual', 'autonomous')),
+    owner_management_delegation_id TEXT,
+    max_cost_micros INTEGER NOT NULL CHECK (max_cost_micros > 0), max_runs INTEGER NOT NULL CHECK (max_runs > 0),
+    max_rework INTEGER NOT NULL CHECK (max_rework >= 0), expires_at INTEGER NOT NULL,
+    role_budgets_json TEXT NOT NULL DEFAULT '[]',
+    approval_fingerprint TEXT NOT NULL, source_hash TEXT NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL,
+    issued_at INTEGER NOT NULL
+  )`
+  database.exec(ownerGrantTableSql)
+  // 旧授权一律保持人工模式；历史行不能因迁移获得自主派发权限。
+  if (!readColumnNames(database, 'project_owner_execution_grants').includes('dispatch_mode')) {
+    database.exec("ALTER TABLE project_owner_execution_grants ADD COLUMN dispatch_mode TEXT NOT NULL DEFAULT 'manual' CHECK (dispatch_mode IN ('manual', 'autonomous'))")
+  }
+  if (!readColumnNames(database, 'project_owner_execution_grants').includes('role_budgets_json')) {
+    database.exec("ALTER TABLE project_owner_execution_grants ADD COLUMN role_budgets_json TEXT NOT NULL DEFAULT '[]'")
+  }
+  if (!readColumnNames(database, 'project_owner_execution_grants').includes('owner_management_delegation_id')) {
+    database.exec('ALTER TABLE project_owner_execution_grants ADD COLUMN owner_management_delegation_id TEXT')
+  }
+  const grantSchema = database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='project_owner_execution_grants'").get() as { sql?: string } | undefined
+  if (grantSchema?.sql && !grantSchema.sql.includes("'archived'")) {
+    database.transaction(() => {
+      database.exec('DROP INDEX IF EXISTS idx_owner_grants_single_active')
+      database.exec('DROP INDEX IF EXISTS idx_owner_grants_project')
+      database.exec('DROP INDEX IF EXISTS idx_owner_grants_revalidation')
+      database.exec('ALTER TABLE project_owner_execution_grants RENAME TO project_owner_execution_grants_before_archive')
+      database.exec(ownerGrantTableSql.replace('CREATE TABLE IF NOT EXISTS project_owner_execution_grants', 'CREATE TABLE project_owner_execution_grants'))
+      const columns = readColumnNames(database, 'project_owner_execution_grants').join(',')
+      database.exec(`INSERT INTO project_owner_execution_grants (${columns}) SELECT ${columns} FROM project_owner_execution_grants_before_archive`)
+      database.exec('DROP TABLE project_owner_execution_grants_before_archive')
+    })()
+  }
+  // expiresAt过期阻断新预留/新发行（Stage B），不阻断对账结算与占额保留。
+  database.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_grants_single_active ON project_owner_execution_grants(project_id) WHERE state = 'active'")
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_grants_project ON project_owner_execution_grants(project_id, state)')
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_grants_revalidation ON project_owner_execution_grants(project_id, revalidation_id)')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_commands (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, grant_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+    source_task_id TEXT NOT NULL, source_step_link_id TEXT NOT NULL,
+    source_version INTEGER NOT NULL, source_hash TEXT NOT NULL,
+    employee_id TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('executor', 'reviewer')),
+    budget_role_key TEXT,
+    rework_ordinal INTEGER NOT NULL CHECK (rework_ordinal >= 0),
+    reserved_cost_micros INTEGER NOT NULL CHECK (reserved_cost_micros > 0),
+    actual_cost_micros INTEGER CHECK (actual_cost_micros >= 0),
+    usage_evidence TEXT, usage_record_key TEXT,
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'queued', 'running', 'settled', 'released', 'needs_reconcile')),
+    execution_id TEXT UNIQUE, ack_fingerprint TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    UNIQUE (grant_id, idempotency_key)
+  )`)
+  if (!readColumnNames(database, 'project_owner_execution_commands').includes('budget_role_key')) {
+    database.exec('ALTER TABLE project_owner_execution_commands ADD COLUMN budget_role_key TEXT')
+  }
+  // 旧命令保持NULL；新Reviewer排队时冻结其实际读取的完整文本成果版本。
+  if (!readColumnNames(database, 'project_owner_execution_commands').includes('text_delivery_hash')) {
+    database.exec('ALTER TABLE project_owner_execution_commands ADD COLUMN text_delivery_hash TEXT')
+  }
+  database.exec(`CREATE TRIGGER IF NOT EXISTS owner_text_delivery_hash_immutable
+    BEFORE UPDATE OF text_delivery_hash ON project_owner_execution_commands
+    WHEN OLD.text_delivery_hash IS NOT NULL AND NEW.text_delivery_hash IS NOT OLD.text_delivery_hash
+    BEGIN SELECT RAISE(ABORT, 'owner text delivery hash is immutable'); END`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_quality_actions (
+    owner_execution_id TEXT PRIMARY KEY, reviewer_command_id TEXT NOT NULL,
+    project_id TEXT NOT NULL, grant_id TEXT NOT NULL, task_id TEXT NOT NULL,
+    payload TEXT NOT NULL, integrity_hash TEXT NOT NULL, created_at INTEGER NOT NULL
+  )`)
+  database.exec('CREATE INDEX IF NOT EXISTS owner_quality_actions_reviewer ON project_owner_quality_actions(reviewer_command_id,created_at)')
+  database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS owner_quality_actions_effective
+    ON project_owner_quality_actions(reviewer_command_id)
+    WHERE json_extract(payload,'$.state') IN ('accepted','rework_authorized')`)
+  database.exec(`CREATE TRIGGER IF NOT EXISTS owner_quality_actions_immutable_update
+    BEFORE UPDATE ON project_owner_quality_actions BEGIN SELECT RAISE(ABORT, 'owner quality actions are immutable'); END`)
+  database.exec(`CREATE TRIGGER IF NOT EXISTS owner_quality_actions_immutable_delete
+    BEFORE DELETE ON project_owner_quality_actions BEGIN SELECT RAISE(ABORT, 'owner quality actions are immutable'); END`)
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_commands_project ON project_owner_execution_commands(project_id, grant_id)')
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_commands_state ON project_owner_execution_commands(project_id, state)')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_technical_reviews (
+    reviewer_command_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, grant_id TEXT NOT NULL,
+    task_id TEXT NOT NULL, step_link_id TEXT NOT NULL, rework_ordinal INTEGER NOT NULL CHECK (rework_ordinal >= 0),
+    executor_command_id TEXT NOT NULL UNIQUE, executor_execution_id TEXT NOT NULL,
+    reviewer_execution_id TEXT NOT NULL UNIQUE, source_hash TEXT NOT NULL,
+    verdict TEXT NOT NULL CHECK (verdict IN ('approved', 'changes_requested', 'blocked')),
+    validation_evidence_json TEXT NOT NULL DEFAULT '[]', validation_evidence_sha256 TEXT NOT NULL DEFAULT '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    response_json TEXT NOT NULL, response_sha256 TEXT NOT NULL CHECK (length(response_sha256) = 64),
+    created_at INTEGER NOT NULL CHECK (created_at >= 0)
+  )`)
+  const ownerReviewColumns = readColumnNames(database, 'project_owner_technical_reviews')
+  if (!ownerReviewColumns.includes('validation_evidence_json')) database.exec("ALTER TABLE project_owner_technical_reviews ADD COLUMN validation_evidence_json TEXT NOT NULL DEFAULT '[]'")
+  if (!ownerReviewColumns.includes('validation_evidence_sha256')) database.exec("ALTER TABLE project_owner_technical_reviews ADD COLUMN validation_evidence_sha256 TEXT NOT NULL DEFAULT '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'")
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_technical_reviews_task ON project_owner_technical_reviews(project_id, task_id, created_at)')
+  database.exec(`CREATE TRIGGER IF NOT EXISTS project_owner_technical_reviews_immutable_update
+    BEFORE UPDATE ON project_owner_technical_reviews BEGIN SELECT RAISE(ABORT, 'owner technical reviews are immutable'); END`)
+  database.exec(`CREATE TRIGGER IF NOT EXISTS project_owner_technical_reviews_immutable_delete
+    BEFORE DELETE ON project_owner_technical_reviews BEGIN SELECT RAISE(ABORT, 'owner technical reviews are immutable'); END`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_stop_escalations (
+    escalation_id TEXT PRIMARY KEY, execution_id TEXT NOT NULL UNIQUE, command_id TEXT NOT NULL,
+    project_id TEXT NOT NULL, session_id TEXT NOT NULL, expected_generation INTEGER,
+    requested_at INTEGER NOT NULL CHECK (requested_at >= 0), reason TEXT NOT NULL,
+    resolved_at INTEGER, resolution TEXT, resolution_evidence TEXT
+  )`)
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_stop_escalations_project ON project_owner_execution_stop_escalations(project_id)')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_start_attempts (
+    execution_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL, claimed_at INTEGER NOT NULL, handoff_intent_at INTEGER
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_start_receipts (
+    execution_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL, runner_name TEXT NOT NULL, process_id INTEGER,
+    started_at INTEGER NOT NULL CHECK (started_at >= 0), received_at INTEGER NOT NULL CHECK (received_at >= started_at)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_command_links (
+    command_id TEXT NOT NULL, project_id TEXT NOT NULL, execution_id TEXT NOT NULL,
+    revalidation_revision INTEGER NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY (command_id, execution_id)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_request_reservations (
+    request_id TEXT PRIMARY KEY, command_id TEXT NOT NULL, execution_id TEXT NOT NULL, session_id TEXT NOT NULL,
+    request_evidence_id TEXT NOT NULL, price_evidence_id TEXT NOT NULL,
+    reserved_cost_micros INTEGER NOT NULL CHECK (reserved_cost_micros > 0),
+    settled_cost_micros INTEGER CHECK (settled_cost_micros IS NULL OR settled_cost_micros >= 0),
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'needs_reconcile', 'settled')
+      AND (state != 'settled' OR settled_cost_micros IS NOT NULL)),
+    created_at INTEGER NOT NULL
+  )`)
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_request_reservations_command ON project_owner_execution_request_reservations(command_id)')
+  database.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_request_reservations_body ON project_owner_execution_request_reservations(execution_id, request_evidence_id)')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_preflight_rejections (
+    execution_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL, grant_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL, model_id TEXT NOT NULL, provider_type TEXT NOT NULL, provider_protocol TEXT NOT NULL,
+    price_evidence_id TEXT NOT NULL, reason_code TEXT NOT NULL CHECK (reason_code = 'reviewed_price_evidence_mismatch'),
+    error_sha256 TEXT NOT NULL CHECK (length(error_sha256) = 64), created_at INTEGER NOT NULL CHECK (created_at >= 0)
+  )`)
+  database.exec(`CREATE TRIGGER IF NOT EXISTS project_owner_preflight_rejections_immutable
+    BEFORE UPDATE ON project_owner_execution_preflight_rejections
+    BEGIN SELECT RAISE(ABORT, 'Owner preflight rejection is immutable'); END`)
+  database.exec(`CREATE TRIGGER IF NOT EXISTS project_owner_preflight_rejections_no_delete
+    BEFORE DELETE ON project_owner_execution_preflight_rejections
+    BEGIN SELECT RAISE(ABORT, 'Owner preflight rejection is immutable'); END`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_preflight_reconciliations (
+    reconciliation_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, execution_id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL, grant_id TEXT NOT NULL, channel_id TEXT NOT NULL, model_id TEXT NOT NULL,
+    evidence_kind TEXT NOT NULL CHECK (evidence_kind IN ('typed_preflight', 'legacy_operator_attested')),
+    reason_code TEXT NOT NULL, error_sha256 TEXT NOT NULL CHECK (length(error_sha256) = 64),
+    request_reservation_count INTEGER NOT NULL CHECK (request_reservation_count = 0),
+    provider_console_checked_no_usage INTEGER NOT NULL CHECK (provider_console_checked_no_usage = 1),
+    pre_reconciliation_usage_marker TEXT NOT NULL DEFAULT 'none' CHECK (pre_reconciliation_usage_marker IN ('none', 'runtime_unknown')),
+    pre_reconciliation_usage_evidence_sha256 TEXT CHECK (pre_reconciliation_usage_evidence_sha256 IS NULL OR length(pre_reconciliation_usage_evidence_sha256) = 64),
+    pre_reconciliation_usage_record_key_sha256 TEXT CHECK (pre_reconciliation_usage_record_key_sha256 IS NULL OR length(pre_reconciliation_usage_record_key_sha256) = 64),
+    reserved_cost_micros INTEGER NOT NULL CHECK (reserved_cost_micros > 0),
+    confirmed_fingerprint TEXT NOT NULL, actor TEXT NOT NULL CHECK (actor = 'local-user'), created_at INTEGER NOT NULL CHECK (created_at >= 0)
+  )`)
+  const reconciliationColumns = readColumnNames(database, 'project_owner_execution_preflight_reconciliations')
+  if (!reconciliationColumns.includes('pre_reconciliation_usage_marker')) database.exec("ALTER TABLE project_owner_execution_preflight_reconciliations ADD COLUMN pre_reconciliation_usage_marker TEXT NOT NULL DEFAULT 'none' CHECK (pre_reconciliation_usage_marker IN ('none', 'runtime_unknown'))")
+  if (!reconciliationColumns.includes('pre_reconciliation_usage_evidence_sha256')) database.exec('ALTER TABLE project_owner_execution_preflight_reconciliations ADD COLUMN pre_reconciliation_usage_evidence_sha256 TEXT')
+  if (!reconciliationColumns.includes('pre_reconciliation_usage_record_key_sha256')) database.exec('ALTER TABLE project_owner_execution_preflight_reconciliations ADD COLUMN pre_reconciliation_usage_record_key_sha256 TEXT')
+  database.exec(`CREATE TRIGGER IF NOT EXISTS project_owner_preflight_reconciliations_immutable
+    BEFORE UPDATE ON project_owner_execution_preflight_reconciliations
+    BEGIN SELECT RAISE(ABORT, 'Owner preflight reconciliation is immutable'); END`)
+  database.exec(`CREATE TRIGGER IF NOT EXISTS project_owner_preflight_reconciliations_no_delete
+    BEFORE DELETE ON project_owner_execution_preflight_reconciliations
+    BEGIN SELECT RAISE(ABORT, 'Owner preflight reconciliation is immutable'); END`)
+  if (!readColumnNames(database, 'agent_executions').includes('owner_command_id')) {
+    database.exec('ALTER TABLE agent_executions ADD COLUMN owner_command_id TEXT')
+  }
+  // grant_decisions表：老库CHECK仅'revoke'需重建扩展（RB-4，数据保留）；新库直接建扩展CHECK。
+  const ownerDecisionsExists = Boolean(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='project_owner_execution_grant_decisions'").get())
+  if (ownerDecisionsExists) {
+    database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_grant_decisions_v2 (
+      grant_id TEXT NOT NULL, project_id TEXT NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('revoke', 'reconcile')), fingerprint TEXT NOT NULL,
+      impact TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY (grant_id, created_at, action)
+    )`)
+    database.exec(`INSERT INTO project_owner_execution_grant_decisions_v2 SELECT grant_id, project_id, action, fingerprint, impact, actor, created_at FROM project_owner_execution_grant_decisions`)
+    database.exec(`DROP TABLE project_owner_execution_grant_decisions`)
+    database.exec(`ALTER TABLE project_owner_execution_grant_decisions_v2 RENAME TO project_owner_execution_grant_decisions`)
+  } else {
+    database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_grant_decisions (
+      grant_id TEXT NOT NULL, project_id TEXT NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('revoke', 'reconcile')), fingerprint TEXT NOT NULL,
+      impact TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY (grant_id, created_at, action)
+    )`)
+  }
+  // 可重建的Owner项目状态投影：只保存状态向量的摘要，用于判断是否出现需要Owner判断的变化。
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_state_projections (
+    project_id TEXT PRIMARY KEY, state_hash TEXT NOT NULL, vector_json TEXT NOT NULL,
+    dirty_domains_json TEXT NOT NULL, last_reconciled_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+  )`)
+  // 管理循环失败退避持久化：重启后沿用次数与截止，避免"重启即清空"导致高频重试。
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_management_failures (
+    project_id TEXT PRIMARY KEY, failure_key TEXT NOT NULL, attempt_count INTEGER NOT NULL,
+    retry_until INTEGER NOT NULL, notified INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_revalidations (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT, revision INTEGER NOT NULL,
+    request_id TEXT NOT NULL, payload TEXT NOT NULL, integrity_hash TEXT NOT NULL,
+    UNIQUE(project_id, revision), UNIQUE(project_id, request_id)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_task_materializations (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, subject_key TEXT NOT NULL,
+    target_task_id TEXT, revision INTEGER NOT NULL, request_id TEXT NOT NULL,
+    input_hash TEXT NOT NULL, payload TEXT NOT NULL, integrity_hash TEXT NOT NULL,
+    UNIQUE(project_id, revision), UNIQUE(project_id, request_id)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_task_step_links (
+    id TEXT PRIMARY KEY, materialization_id TEXT NOT NULL, project_id TEXT NOT NULL,
+    subject_key TEXT NOT NULL, plan_fingerprint TEXT NOT NULL, step_key TEXT NOT NULL,
+    task_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, integrity_hash TEXT NOT NULL,
+    UNIQUE(project_id, subject_key, plan_fingerprint, step_key)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_business_session_restrictions (
+    session_id TEXT NOT NULL, execution_id TEXT NOT NULL, task_id TEXT NOT NULL,
+    observed_at INTEGER NOT NULL, project_id TEXT, PRIMARY KEY(session_id, execution_id, task_id)
+  )`)
+  if (!readColumnNames(database, 'project_owner_business_session_restrictions').includes('project_id')) database.exec('ALTER TABLE project_owner_business_session_restrictions ADD COLUMN project_id TEXT')
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_business_restriction_task ON project_owner_business_session_restrictions(task_id)')
+  database.exec('CREATE INDEX IF NOT EXISTS idx_owner_business_restriction_execution ON project_owner_business_session_restrictions(execution_id)')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_preparations (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT,
+    revision INTEGER NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL,
+    integrity_hash TEXT NOT NULL, UNIQUE(project_id, revision), UNIQUE(project_id, request_id)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_execution_start_intents (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT, payload TEXT NOT NULL,
+    integrity_hash TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','completed')),
+    grant_id TEXT, created_at INTEGER NOT NULL,
+    recovery_status TEXT NOT NULL DEFAULT 'pending' CHECK(recovery_status IN ('pending','needs_attention'))
+  )`)
+  if (!readColumnNames(database, 'project_owner_execution_start_intents').includes('recovery_status'))
+    database.exec("ALTER TABLE project_owner_execution_start_intents ADD COLUMN recovery_status TEXT NOT NULL DEFAULT 'pending' CHECK(recovery_status IN ('pending','needs_attention'))")
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_planning_admissions (
+    link_id TEXT PRIMARY KEY, execution_id TEXT NOT NULL UNIQUE, session_id TEXT NOT NULL UNIQUE,
+    request_hash TEXT NOT NULL, source_snapshot TEXT NOT NULL, admitted_at INTEGER NOT NULL CHECK (admitted_at > 0), integrity_hash TEXT
+  )`)
+  if (!readColumnNames(database, 'project_owner_planning_admissions').includes('integrity_hash')) database.exec('ALTER TABLE project_owner_planning_admissions ADD COLUMN integrity_hash TEXT')
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_planning_callback_evidence (
+    id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, payload TEXT NOT NULL
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_planning_run_receipts (
+    id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, capture_hash TEXT NOT NULL, payload TEXT NOT NULL,
+    UNIQUE(execution_id, capture_hash)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_planning_stop_requests (
+    execution_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, requested_at INTEGER NOT NULL,
+    CHECK (requested_at > 0)
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_planning_run_outcomes (
+    execution_id TEXT PRIMARY KEY, receipt_id TEXT NOT NULL, payload TEXT NOT NULL
+  )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_planning_run_recoveries (
+    execution_id TEXT PRIMARY KEY, receipt_id TEXT NOT NULL, original_outcome_hash TEXT NOT NULL,
+    payload TEXT NOT NULL, integrity_hash TEXT NOT NULL
+  )`)
+  if (!readColumnNames(database, 'controlled_task_preparations').includes('owner_planning_link_id')) {
+    database.exec('ALTER TABLE controlled_task_preparations ADD COLUMN owner_planning_link_id TEXT')
+  }
+  if (!readColumnNames(database, 'controlled_task_preparations').includes('owner_management_delegation_id')) {
+    database.exec('ALTER TABLE controlled_task_preparations ADD COLUMN owner_management_delegation_id TEXT')
+  }
   if (!readColumnNames(database, 'controlled_task_preparations').includes('provider_admitted_at')) {
     database.exec('ALTER TABLE controlled_task_preparations ADD COLUMN provider_admitted_at INTEGER')
   }
@@ -1031,11 +1425,48 @@ function migrate(database: SqliteCompat): void {
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL,
       applied_at INTEGER,
+      rejected_at INTEGER,
+      rejected_by TEXT,
+      rejection_reason TEXT,
       error TEXT
     )
   `)
-  // P3：agent_employees 表新增 workflow_id 列（兼容旧库）
+  const applyColumns = readColumnNames(database, 'development_apply_operations')
+  if (!applyColumns.includes('rejected_at')) database.exec('ALTER TABLE development_apply_operations ADD COLUMN rejected_at INTEGER')
+  if (!applyColumns.includes('rejected_by')) database.exec('ALTER TABLE development_apply_operations ADD COLUMN rejected_by TEXT')
+  if (!applyColumns.includes('rejection_reason')) database.exec('ALTER TABLE development_apply_operations ADD COLUMN rejection_reason TEXT')
+  // Owner敏感动作审批：只存动作指纹与裁决，不保存可能含正文/凭据的工具参数。
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS project_owner_action_approvals (
+      request_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      command_id TEXT NOT NULL,
+      execution_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      tool_name TEXT NOT NULL,
+      action_fingerprint TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending', 'allowed', 'denied', 'invalidated')),
+      requested_at INTEGER NOT NULL,
+      decided_at INTEGER,
+      decided_by TEXT,
+      decision_reason TEXT
+    )
+  `)
+  database.transaction(() => {
+    if (!readColumnNames(database, 'project_owner_action_approvals').includes('consumed_at')) {
+      database.exec('ALTER TABLE project_owner_action_approvals ADD COLUMN consumed_at INTEGER')
+      // 旧版无法区分已执行与未执行的批准；不把历史批准恢复为可重放的执行权。
+      database.exec("UPDATE project_owner_action_approvals SET consumed_at = COALESCE(decided_at, requested_at) WHERE status = 'allowed'")
+    }
+    if (!readColumnNames(database, 'project_owner_action_approvals').includes('consumption_kind')) {
+      database.exec('ALTER TABLE project_owner_action_approvals ADD COLUMN consumption_kind TEXT')
+      database.exec("UPDATE project_owner_action_approvals SET consumption_kind = 'legacy_unknown' WHERE consumed_at IS NOT NULL")
+    }
+  })()
+  // 员工岗位模板 ID 只记录显式选择；旧档案不从角色文本反推。
   const empColumns = readColumnNames(database, 'agent_employees')
+  if (!empColumns.includes('role_template_id')) database.exec('ALTER TABLE agent_employees ADD COLUMN role_template_id TEXT')
+  // P3：agent_employees 表新增 workflow_id 列（兼容旧库）
   if (!empColumns.includes('workflow_id')) {
     database.exec(`ALTER TABLE agent_employees ADD COLUMN workflow_id TEXT`)
   }
@@ -1054,6 +1485,9 @@ function migrate(database: SqliteCompat): void {
   }
   if (!execColumns.includes('capability_version_ids')) database.exec("ALTER TABLE agent_executions ADD COLUMN capability_version_ids TEXT NOT NULL DEFAULT '[]'")
   if (!execColumns.includes('capability_content_hash')) database.exec('ALTER TABLE agent_executions ADD COLUMN capability_content_hash TEXT')
+  if (!execColumns.includes('development_standard_id')) database.exec('ALTER TABLE agent_executions ADD COLUMN development_standard_id TEXT')
+  if (!execColumns.includes('development_standard_version')) database.exec('ALTER TABLE agent_executions ADD COLUMN development_standard_version TEXT')
+  if (!execColumns.includes('development_standard_hash')) database.exec('ALTER TABLE agent_executions ADD COLUMN development_standard_hash TEXT')
   if (!execColumns.includes('pilot_command_id')) database.exec('ALTER TABLE agent_executions ADD COLUMN pilot_command_id TEXT')
   // 活动 Pilot grant 必须保存用户确认的冻结指纹；旧测试/历史行保持 NULL，不能用于新受控命令。
   const pilotGrantColumns = readColumnNames(database, 'pilot_runtime_grants')
@@ -1215,6 +1649,9 @@ function migrate(database: SqliteCompat): void {
   // 项目列表手动拖拽排序：sort_order 为 REAL，升序即展示顺序；
   // 回填 -created_at 保持历史"最新在前"的默认顺序不变
   const projectColumns = readColumnNames(database, 'projects')
+  if (!projectColumns.includes('archived_at')) {
+    database.exec(`ALTER TABLE projects ADD COLUMN archived_at INTEGER`)
+  }
   if (!projectColumns.includes('sort_order')) {
     database.exec(`ALTER TABLE projects ADD COLUMN sort_order REAL NOT NULL DEFAULT 0`)
     database.exec(`UPDATE projects SET sort_order = -created_at WHERE sort_order = 0`)
@@ -1257,6 +1694,47 @@ function migrate(database: SqliteCompat): void {
       PRIMARY KEY (project_id, workspace_id)
     );
     CREATE INDEX IF NOT EXISTS idx_pwb_workspace ON project_workspace_bindings(workspace_id);
+    CREATE TABLE IF NOT EXISTS project_file_change_observations (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      policy_revision TEXT NOT NULL,
+      observed_at INTEGER NOT NULL,
+      payload TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS project_file_change_policy_scopes (
+      project_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      revision TEXT NOT NULL,
+      ignore_digest TEXT NOT NULL,
+      PRIMARY KEY (project_id, workspace_id)
+    );
+    CREATE TABLE IF NOT EXISTS project_file_change_policies (
+      project_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      revision TEXT NOT NULL,
+      enabled_at INTEGER NOT NULL,
+      PRIMARY KEY (project_id, workspace_id)
+    );
+    CREATE TABLE IF NOT EXISTS project_web_change_observations (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      judgment TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      payload TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_web_change_observations ON project_web_change_observations(project_id, created_at);
+    CREATE TABLE IF NOT EXISTS project_web_observation_feedback (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      observation_id TEXT NOT NULL,
+      verdict TEXT NOT NULL,
+      snooze_until INTEGER,
+      created_at INTEGER NOT NULL,
+      payload TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_web_observation_feedback ON project_web_observation_feedback(project_id, created_at);
   `)
   // 存量项目补种预置五态（幂等）
   const projectRows = database.prepare('SELECT id FROM projects').all() as Array<{ id: string }>
@@ -1356,6 +1834,7 @@ function seedTaskStatusesForProject(database: SqliteCompat, projectId: string): 
 
 type ProjectRow = {
   id: string; title: string; description: string; status: string;
+  archived_at: number | null;
   created_at: number; updated_at: number;
   /** 项目卡片手动排序（REAL，升序即展示顺序；未排序时为 -created_at，最新在前） */
   sort_order: number;
@@ -1373,6 +1852,7 @@ type TaskRow = {
   permission_requests: string | null;
   token_budget: number | null;
   development_scope: string | null;
+  owner_step_link_id: string | null;
   controlled_preparation_id: string | null;
   sort_order: number;
   created_at: number; updated_at: number;
@@ -1407,8 +1887,10 @@ function rowToProject(row: ProjectRow): Project {
     title: row.title,
     description: row.description,
     status: row.status as Project['status'],
+    archivedAt: row.archived_at ?? undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.archived_at === null || row.archived_at === undefined ? {} : { archivedAt: row.archived_at }),
     sortOrder: row.sort_order,
   }
 }
@@ -1434,6 +1916,7 @@ function rowToTask(row: TaskRow): Task {
     externalSync: row.external_sync ? JSON.parse(row.external_sync) : undefined,
     permissionRequests: parseJsonArray(row.permission_requests),
     developmentScope: row.development_scope ? JSON.parse(row.development_scope) as Task['developmentScope'] : undefined,
+    ownerStepLinkId: row.owner_step_link_id ?? undefined,
     controlledPreparationId: row.controlled_preparation_id ?? undefined,
     createdByUserId: row.created_by_user_id ?? undefined,
     createdByMemberId: row.created_by_member_id ?? undefined,
@@ -1480,9 +1963,9 @@ export function createProject(input: CreateProjectInput): Project {
   return rowToProject(row)
 }
 
-export function listProjects(): Project[] {
+export function listProjects(includeArchived = true): Project[] {
   const database = getProjectDb()
-  const rows = database.prepare(`SELECT * FROM projects ORDER BY sort_order ASC, created_at DESC`).all() as ProjectRow[]
+  const rows = database.prepare(`SELECT * FROM projects ${includeArchived ? '' : 'WHERE archived_at IS NULL'} ORDER BY sort_order ASC, created_at DESC`).all() as ProjectRow[]
   return rows.map(rowToProject)
 }
 
@@ -1496,17 +1979,48 @@ export function updateProject(id: string, updates: Partial<Omit<Project, 'id' | 
   const database = getProjectDb()
   const existing = database.prepare(`SELECT * FROM projects WHERE id = ?`).get(id) as ProjectRow | undefined
   if (!existing) return null
+  if (updates.archivedAt !== undefined && updates.archivedAt !== null
+    && (!Number.isSafeInteger(updates.archivedAt) || updates.archivedAt <= 0)) throw new Error('项目归档时间必须是有效时间戳或null')
   const next: ProjectRow = {
     ...existing,
     title: updates.title ?? existing.title,
     description: updates.description ?? existing.description,
     status: updates.status ?? existing.status,
+    archived_at: updates.archivedAt === undefined ? existing.archived_at : updates.archivedAt,
     updated_at: now(),
   }
   database.prepare(
-    `UPDATE projects SET title = ?, description = ?, status = ?, updated_at = ? WHERE id = ?`
-  ).run(next.title, next.description, next.status, next.updated_at, id)
+    `UPDATE projects SET title = ?, description = ?, status = ?, archived_at = ?, updated_at = ? WHERE id = ?`
+  ).run(next.title, next.description, next.status, next.archived_at, next.updated_at, id)
   return rowToProject(next)
+}
+
+/** 软归档项目，保留任务、历史和 Owner 记录。 */
+export function archiveProject(id: string): Project | null {
+  const database = getProjectDb()
+  const project = getProject(id)
+  if (!project) return null
+  if (project.archivedAt) return project
+  const archivedAt = now()
+  database.transaction(() => {
+    database.prepare('UPDATE projects SET archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL').run(archivedAt, archivedAt, id)
+    recordProjectActivity({ projectId: id, entityType: 'project', entityId: id, action: 'archived', summary: `归档项目「${project.title}」` })
+  })()
+  return getProject(id)
+}
+
+/** 取消软归档，不触碰项目任务。 */
+export function restoreProject(id: string): Project | null {
+  const database = getProjectDb()
+  const project = getProject(id)
+  if (!project) return null
+  if (!project.archivedAt) return project
+  const restoredAt = now()
+  database.transaction(() => {
+    database.prepare('UPDATE projects SET archived_at = NULL, updated_at = ? WHERE id = ? AND archived_at IS NOT NULL').run(restoredAt, id)
+    recordProjectActivity({ projectId: id, entityType: 'project', entityId: id, action: 'restored', summary: `取消归档项目「${project.title}」` })
+  })()
+  return getProject(id)
 }
 
 /**
@@ -1518,7 +2032,7 @@ export function updateProject(id: string, updates: Partial<Omit<Project, 'id' | 
 export function reorderProjects(orderedIds: string[]): boolean {
   const database = getProjectDb()
   const existing = new Set(
-    (database.prepare(`SELECT id FROM projects`).all() as Array<{ id: string }>).map((r) => r.id),
+    (database.prepare(`SELECT id FROM projects WHERE archived_at IS NULL`).all() as Array<{ id: string }>).map((r) => r.id),
   )
   // 入参必须与库内项目一一对应，否则视为过期顺序，整体拒绝
   if (orderedIds.length !== existing.size || orderedIds.some((id) => !existing.has(id))) {
@@ -1536,8 +2050,83 @@ export function reorderProjects(orderedIds: string[]): boolean {
   return true
 }
 
+/** 负向用途限制：任何Run/stop/callback证据保留时不可降级普通任务；不是发送许可。 */
+export function hasOwnerPlanningExecutionEvidence(executionId: string): boolean {
+  return ['project_owner_planning_admissions', 'project_owner_planning_stop_requests', 'project_owner_planning_callback_evidence', 'project_owner_planning_run_receipts', 'project_owner_planning_run_outcomes'].some(table => Boolean(getProjectDb().prepare(`SELECT execution_id FROM ${table} WHERE execution_id = ? LIMIT 1`).get(executionId)))
+}
+/** 残余用途只限制能力，不校验positive授权；空/坏marker同样不是legacy。 */
+export function hasOwnerBusinessTaskEvidence(taskId: string): boolean {
+  const database = getProjectDb(), visited = new Set<string>()
+  let current: string | null = taskId
+  while (current) {
+    // 破损/循环祖先身份不能成为可执行legacy，限制只沿真实parent关系传播。
+    if (visited.has(current) || visited.size >= 256) return true
+    visited.add(current)
+    if (database.prepare('SELECT id FROM tasks WHERE id=? AND owner_step_link_id IS NOT NULL').get(current)
+      || database.prepare('SELECT task_id FROM project_owner_business_session_restrictions WHERE task_id=? LIMIT 1').get(current)
+      || database.prepare('SELECT id FROM project_owner_task_step_links WHERE task_id=? LIMIT 1').get(current)
+      || database.prepare('SELECT id FROM project_owner_task_materializations WHERE target_task_id=? LIMIT 1').get(current)
+      || database.prepare(`SELECT h.id FROM project_owner_task_materializations h, json_each(CASE WHEN json_valid(h.payload) THEN h.payload ELSE '{}' END, '$.links') item WHERE json_extract(item.value,'$.taskId')=? LIMIT 1`).get(current)) return true
+    const row = database.prepare('SELECT parent_id FROM tasks WHERE id=?').get(current) as { parent_id: string | null } | undefined
+    current = row?.parent_id ?? null
+  }
+  return false
+}
+/** 单点豁免（R7）：仅可核验的Owner命令执行豁免业务负向识别；行缺失/损坏/状态未知一律不豁免。 */
+const OWNER_COMMAND_LIVE_STATES = new Set(['reserved', 'queued', 'running'])
+function readVerifiableOwnerCommandLink(executionId: string): { commandId: string } | null {
+  try {
+    const execution = getProjectDb().prepare('SELECT owner_command_id FROM agent_executions WHERE id = ?').get(executionId) as { owner_command_id: string | null } | undefined
+    if (!execution?.owner_command_id) return null
+    const command = getProjectDb().prepare('SELECT execution_id, state FROM project_owner_execution_commands WHERE id = ?').get(execution.owner_command_id) as { execution_id: string | null; state: string } | undefined
+    if (!command || command.execution_id !== executionId || !OWNER_COMMAND_LIVE_STATES.has(command.state)) return null
+    return { commandId: execution.owner_command_id }
+  } catch {
+    return null
+  }
+}
+
+export function hasOwnerBusinessExecutionEvidence(executionId: string): boolean {
+  if (readVerifiableOwnerCommandLink(executionId)) return false
+  if (getProjectDb().prepare('SELECT execution_id FROM project_owner_business_session_restrictions WHERE execution_id=? LIMIT 1').get(executionId)) return true
+  const execution = getProjectDb().prepare('SELECT entity_type, entity_id FROM agent_executions WHERE id = ?').get(executionId) as { entity_type: string; entity_id: string } | undefined
+  if (!execution) return false
+  if (execution.entity_type === 'task') return hasOwnerBusinessTaskEvidence(execution.entity_id)
+  if (execution.entity_type === 'subTask') {
+    const parent = getProjectDb().prepare('SELECT task_id FROM execution_subtasks WHERE id = ?').get(execution.entity_id) as { task_id: string } | undefined
+    return Boolean(parent && hasOwnerBusinessTaskEvidence(parent.task_id))
+  }
+  return false
+}
+
+/** 内部负向限制，不接受客户端状态/角色作为许可。 */
+export function assertNoOwnerBusinessTask(taskId: string): void {
+  if (hasOwnerBusinessTaskEvidence(taskId)) throw new Error('Owner业务任务仅暂停落地，执行许可与资料门禁尚未开放')
+}
+export function preserveOwnerBusinessSessionEvidence(sessionId: string): void {
+  // queued账本用空字符串占位，不是跨执行的会话身份。
+  if (!sessionId.trim()) return
+  const database = getProjectDb()
+  const rows = database.prepare('SELECT id, entity_type, entity_id FROM agent_executions WHERE session_id = ?').all(sessionId) as Array<{ id: string; entity_type: string; entity_id: string }>
+  for (const row of rows) {
+    if (!hasOwnerBusinessExecutionEvidence(row.id)) continue
+    const parent = row.entity_type === 'subTask' ? database.prepare('SELECT task_id FROM execution_subtasks WHERE id=?').get(row.entity_id) as { task_id: string } | undefined : undefined
+    const taskId = parent?.task_id ?? row.entity_id, projectId = getTask(taskId)?.projectId ?? getAgentExecution(row.id)?.projectId ?? null
+    database.prepare('INSERT OR IGNORE INTO project_owner_business_session_restrictions(session_id,execution_id,task_id,observed_at,project_id) VALUES(?,?,?,?,?)').run(sessionId, row.id, taskId, now(), projectId)
+  }
+}
+
+export function hasOwnerPlanningTaskEvidence(taskId: string): boolean {
+  const database = getProjectDb()
+  if (database.prepare('SELECT id FROM project_owner_planning_links WHERE planning_task_id = ?').get(taskId) || database.prepare('SELECT id FROM controlled_task_preparations WHERE task_id = ? AND owner_planning_link_id IS NOT NULL').get(taskId)) return true
+  const executions = database.prepare("SELECT id FROM agent_executions WHERE entity_type = 'task' AND entity_id = ?").all(taskId) as { id: string }[]
+  return executions.some(item => hasOwnerPlanningExecutionEvidence(item.id))
+}
 export function deleteProject(id: string): boolean {
   const database = getProjectDb()
+  if (database.prepare('SELECT id FROM project_owner_task_materializations WHERE project_id=? LIMIT 1').get(id) || database.prepare('SELECT id FROM project_owner_task_step_links WHERE project_id=? LIMIT 1').get(id) || database.prepare('SELECT id FROM project_owner_execution_revalidations WHERE project_id=? LIMIT 1').get(id)) throw new Error('Owner任务材料化/重验证证据禁止项目物理删除')
+  if (database.prepare('SELECT id FROM project_owner_execution_preparations WHERE project_id = ? LIMIT 1').get(id)) throw new Error('项目关联Owner执行准备证据，暂不支持物理删除，请保留证据')
+  if (database.prepare('SELECT id FROM project_owner_planning_links WHERE project_id = ? LIMIT 1').get(id) || database.prepare('SELECT id FROM controlled_task_preparations WHERE project_id = ? AND owner_planning_link_id IS NOT NULL LIMIT 1').get(id) || (database.prepare('SELECT id FROM agent_executions WHERE project_id = ?').all(id) as { id: string }[]).some(item => hasOwnerPlanningExecutionEvidence(item.id))) throw new Error('项目关联Owner规划准备或Run证据，暂不支持物理删除；请暂停并保留证据')
   const existing = database.prepare(`SELECT * FROM projects WHERE id = ?`).get(id) as ProjectRow | undefined
   if (!existing) return false
   const tx = database.transaction(() => {
@@ -1560,6 +2149,11 @@ export function deleteProject(id: string): boolean {
     database.prepare(`DELETE FROM outbox_events WHERE project_id = ?`).run(id)
     database.prepare(`DELETE FROM risk_assessments WHERE project_id = ?`).run(id)
     database.prepare(`DELETE FROM task_statuses WHERE project_id = ?`).run(id)
+    database.prepare(`DELETE FROM project_file_change_observations WHERE project_id = ?`).run(id)
+    database.prepare(`DELETE FROM project_file_change_policy_scopes WHERE project_id = ?`).run(id)
+    database.prepare(`DELETE FROM project_file_change_policies WHERE project_id = ?`).run(id)
+    database.prepare(`DELETE FROM project_web_change_observations WHERE project_id = ?`).run(id)
+    database.prepare(`DELETE FROM project_web_observation_feedback WHERE project_id = ?`).run(id)
     database.prepare(`DELETE FROM project_workspace_bindings WHERE project_id = ?`).run(id)
     database.prepare(`DELETE FROM projects WHERE id = ?`).run(id)
   })
@@ -1570,25 +2164,29 @@ export function deleteProject(id: string): boolean {
 // ===== 任务 CRUD =====
 
 export function createTask(projectId: string, input: CreateTaskInput, preparation?: { id: string }): Task {
+  if (input.parentId) assertNoOwnerBusinessTask(input.parentId)
+  if (Object.hasOwn(input, 'ownerStepLinkId')) throw new Error('Owner用途标记不能从普通创建入口传入')
+  return insertTask(projectId, input, randomUUID(), preparation)
+}
+function insertTask(projectId: string, input: CreateTaskInput, id: string, preparation?: { id: string }, ownerLinkId?: string): Task {
   const database = getProjectDb()
-  const id = randomUUID()
   const timestamp = now()
   const sortOrder = -timestamp
   database.prepare(
     `INSERT INTO tasks (
       id, project_id, parent_id, title, description, status, priority,
-      assignee_user_id, assignee_display_name, assignee_member_id, created_by_user_id, created_by_member_id, workspace_id, start_date, due_date, permission_requests, token_budget, development_scope, controlled_preparation_id, sort_order, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      assignee_user_id, assignee_display_name, assignee_member_id, created_by_user_id, created_by_member_id, workspace_id, start_date, due_date, permission_requests, token_budget, development_scope, controlled_preparation_id, owner_step_link_id, sort_order, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id, projectId, input.parentId ?? null, input.title, input.description ?? '',
-    preparation ? 'paused' : 'pending', input.priority ?? 'medium',
+    preparation || ownerLinkId ? 'paused' : 'pending', input.priority ?? 'medium',
     input.assignee?.userId ?? null, input.assignee?.displayName ?? null,
     input.assigneeMemberId ?? null,
     input.createdByUserId ?? null, input.createdByMemberId ?? null, input.workspaceId ?? null,
     input.startDate ?? null, input.dueDate ?? null,
     JSON.stringify(input.permissionRequests ?? []), input.tokenBudget ?? null,
     input.developmentScope ? JSON.stringify(input.developmentScope) : null,
-    preparation?.id ?? null, sortOrder, timestamp, timestamp
+    preparation?.id ?? null, ownerLinkId ?? null, sortOrder, timestamp, timestamp
   )
   recordProjectActivity({
     projectId,
@@ -1598,6 +2196,56 @@ export function createTask(projectId: string, input: CreateTaskInput, preparatio
     summary: `创建任务「${input.title}」`,
   })
   return getTask(id)!
+}
+
+let ownerBuildScope: { id: string; tasks: Set<string>; edges: Set<string> } | null = null
+/** 同步、单次、未提交batch作用域；已提交关联永不变成恢复capability。 */
+export function withOwnerTaskMaterializationBuild(id: string, operation: () => void): void {
+  const database = getProjectDb()
+  const row = database.prepare('SELECT integrity_hash FROM project_owner_task_materializations WHERE id=?').get(id) as { integrity_hash: string } | undefined
+  if (!database.isTransactionActive() || ownerBuildScope || row?.integrity_hash !== 'pending') throw new Error('Owner内部落地拒绝历史或未持有本次写入作用域')
+  ownerBuildScope = { id, tasks: new Set(), edges: new Set() }
+  try { operation() } finally { ownerBuildScope = null }
+}
+/** 只能消费同事务服务端构建的精确关联；不是通用status覆盖入口。 */
+function ownerMaterializationLink(linkId: string): OwnerTaskStepLink {
+  const database = getProjectDb()
+  if (!database.isTransactionActive()) throw new Error('Owner任务落地必须在权威事务内')
+  const row = database.prepare('SELECT * FROM project_owner_task_step_links WHERE id=?').get(linkId) as { project_id: string; task_id: string; materialization_id: string; payload: string } | undefined
+  if (!row) throw new Error('Owner任务关联不存在')
+  if (!ownerBuildScope || ownerBuildScope.id !== row.materialization_id) throw new Error('Owner内部builder不能重放已提交关联')
+  const state = database.prepare('SELECT integrity_hash FROM project_owner_task_materializations WHERE id=?').get(row.materialization_id) as { integrity_hash: string } | undefined
+  if (state?.integrity_hash !== 'pending') throw new Error('Owner已提交证据不能用作恢复能力')
+  const link = JSON.parse(row.payload) as OwnerTaskStepLink
+  const header = database.prepare('SELECT payload FROM project_owner_task_materializations WHERE id=?').get(row.materialization_id) as { payload: string } | undefined
+  const batch = header ? JSON.parse(header.payload) as OwnerTaskMaterializationRecord : null
+  if (!batch || batch.purpose !== 'owner_business_task_materialization' || batch.stage !== 'paused_materialized_needs_revalidation' || link.id !== linkId || link.taskId !== row.task_id || link.projectId !== row.project_id || link.materializationId !== batch.id || batch.projectId !== link.projectId || !batch.links.some(item => item.id === link.id && item.taskId === link.taskId)) throw new Error('Owner任务关联身份不一致')
+  return link
+}
+export function materializePausedOwnerTask(linkId: string): Task {
+  const link = ownerMaterializationLink(linkId), projection = link.projection
+  if (ownerBuildScope!.tasks.has(linkId)) throw new Error('Owner本次Task写入只能消费一次')
+  ownerBuildScope!.tasks.add(linkId)
+  if (getTask(link.taskId)) {
+    if (link.kind !== 'existing_target' || projection.targetTaskId !== link.taskId) throw new Error('Owner不能重用同名或其他权威任务')
+    const task = updateTaskInternal(link.taskId, { assignee: projection.assignee, workspaceId: projection.workspaceId, developmentScope: projection.developmentScope, status: 'paused' }, true)
+    if (!task) throw new Error('Owner目标任务已不存在')
+    if (projection.clearAssigneeMemberId !== true) throw new Error('Owner负责人变更必须明确清除旧成员身份')
+    getProjectDb().prepare('UPDATE tasks SET owner_step_link_id=?,assignee_member_id=NULL WHERE id=?').run(link.id,link.taskId)
+    return getTask(link.taskId)!
+  }
+  if (link.kind !== 'created' || projection.targetTaskId !== undefined) throw new Error('Owner目标任务不可补造')
+  return insertTask(link.projectId, { title: projection.title, description: projection.description, assignee: projection.assignee, workspaceId: projection.workspaceId, developmentScope: projection.developmentScope, createdByUserId: 'local-user' }, link.taskId, undefined, link.id)
+}
+export function materializeOwnerTaskDependency(linkId: string, upstreamLinkId: string): TaskDependency {
+  const downstream = ownerMaterializationLink(linkId), upstream = ownerMaterializationLink(upstreamLinkId)
+  if (downstream.materializationId !== upstream.materializationId || downstream.projectId !== upstream.projectId || !downstream.projection.dependencies.includes(upstream.stepKey)) throw new Error('Owner依赖不属于本次冻结闭包')
+  const pair = JSON.stringify([linkId,upstreamLinkId])
+  if (ownerBuildScope!.edges.has(pair)) throw new Error('Owner本次依赖写入只能消费一次')
+  ownerBuildScope!.edges.add(pair)
+  const edge = insertTaskDependency(downstream.taskId, upstream.taskId, 'finish_to_start')
+  if (edge.type !== 'finish_to_start') throw new Error('Owner依赖类型不匹配')
+  return edge
 }
 
 export function listTasks(projectId: string, filter?: ListTasksFilter): Task[] {
@@ -1635,9 +2283,23 @@ export function getTask(id: string): Task | null {
 }
 
 export function updateTask(id: string, updates: Partial<Omit<Task, 'id' | 'projectId' | 'createdAt'>>): Task | null {
+  return updateTaskInternal(id, updates, false)
+}
+/** 待办建议确认写入专用：不唤醒Owner自主调度或员工派发。 */
+export function updateTaskWithoutOwnerScheduleWake(id: string, updates: Partial<Omit<Task, 'id' | 'projectId' | 'createdAt'>>): Task | null {
+  return updateTaskInternal(id, updates, false, false)
+}
+function updateTaskInternal(id: string, updates: Partial<Omit<Task, 'id' | 'projectId' | 'createdAt'>>, ownerMaterialization: boolean, wakeOwnerSchedule = true): Task | null {
   const database = getProjectDb()
   const existing = database.prepare(`SELECT * FROM tasks WHERE id = ?`).get(id) as TaskRow | undefined
   if (!existing) return null
+  if (updates.parentId) assertNoOwnerBusinessTask(updates.parentId)
+  if (Object.hasOwn(updates, 'ownerStepLinkId') && updates.ownerStepLinkId !== undefined) throw new Error('Owner用途标记不可普通编辑')
+  if (!ownerMaterialization && hasOwnerBusinessTaskEvidence(id)) {
+    const allowed = new Set(['status', 'completionNotes'])
+    const canCompleteThroughNormalFlow = updates.status !== undefined && isCompletedStatus(updates.status, listTaskStatuses(existing.project_id))
+    if (Object.keys(updates).some(key => !allowed.has(key)) || (updates.status !== undefined && !['paused', 'cancelled'].includes(updates.status) && !canCompleteThroughNormalFlow)) assertNoOwnerBusinessTask(id)
+  }
   const statuses = listTaskStatuses(existing.project_id)
   const statusChanged = updates.status !== undefined && updates.status !== existing.status
   // draft 组进出规则：草稿是流程外待确认态，只能经 confirmTaskDraft/rejectTaskDraft 链路离开，
@@ -1718,11 +2380,18 @@ export function updateTask(id: string, updates: Partial<Omit<Task, 'id' | 'proje
     action: 'updated',
     summary: `更新任务「${next.title}」`,
   })
-  return rowToTask(next)
+  const updated = rowToTask(next)
+  if (wakeOwnerSchedule) requestOwnerAutonomousScheduleWake(next.project_id)
+  return updated
 }
 
 export function deleteTask(id: string): boolean {
+  assertNoOwnerBusinessTask(id)
   const database = getProjectDb()
+  const related = database.prepare('SELECT task_id,depends_on_task_id FROM task_dependencies WHERE task_id=? OR depends_on_task_id=?').all(id,id) as Array<{ task_id: string; depends_on_task_id: string }>
+  for (const edge of related) { assertNoOwnerBusinessTask(edge.task_id); assertNoOwnerBusinessTask(edge.depends_on_task_id) }
+  if (database.prepare('SELECT id FROM project_owner_execution_preparations WHERE task_id = ? LIMIT 1').get(id)) throw new Error('任务关联Owner执行准备证据，暂不支持物理删除，请保留证据')
+  if (hasOwnerPlanningTaskEvidence(id) || database.prepare("SELECT id FROM project_owner_planning_links WHERE json_extract(payload, '$.targetTaskId') = ? LIMIT 1").get(id)) throw new Error('任务关联Owner规划准备或Run证据，暂不支持物理删除；请暂停并保留证据')
   const existing = database.prepare(`SELECT * FROM tasks WHERE id = ?`).get(id) as TaskRow | undefined
   if (!existing) return false
   const tx = database.transaction(() => {
@@ -1829,6 +2498,7 @@ export function listSubTasks(parentId: string): Task[] {
 // ===== 独立执行 subTask =====
 
 export function createExecutionSubTask(taskId: string, input: CreateExecutionSubTaskInput): SubTask | null {
+  assertNoOwnerBusinessTask(taskId)
   const database = getProjectDb()
   const parent = getTask(taskId)
   if (!parent) return null
@@ -1868,6 +2538,7 @@ export function updateExecutionSubTask(
   if (!existing) return null
   const parent = getTask(existing.task_id)
   if (!parent) return null
+  if (hasOwnerBusinessTaskEvidence(parent.id) && (Object.keys(updates).some(key => key !== 'status') || (updates.status !== undefined && !['paused','cancelled'].includes(updates.status)))) assertNoOwnerBusinessTask(parent.id)
   let completedAt = existing.completed_at
   if (updates.status === 'completed') completedAt = now()
   else if (updates.status !== undefined) completedAt = null
@@ -1893,12 +2564,15 @@ export function updateExecutionSubTask(
 }
 
 export function deleteExecutionSubTask(id: string): boolean {
+  const ownerParent = getProjectDb().prepare('SELECT task_id FROM execution_subtasks WHERE id=?').get(id) as { task_id: string } | undefined
+  if (ownerParent) assertNoOwnerBusinessTask(ownerParent.task_id)
   return getProjectDb().prepare(`DELETE FROM execution_subtasks WHERE id = ?`).run(id).changes > 0
 }
 
 // ===== 任务草稿模式 =====
 
 export function createTaskDraft(projectId: string, input: CreateTaskInput): Task {
+  if (input.parentId) assertNoOwnerBusinessTask(input.parentId)
   const database = getProjectDb()
   const id = randomUUID()
   const timestamp = now()
@@ -1918,6 +2592,7 @@ export function createTaskDraft(projectId: string, input: CreateTaskInput): Task
 }
 
 export function confirmTaskDraft(id: string): Task | null {
+  assertNoOwnerBusinessTask(id)
   const task = getTask(id)
   if (!task || task.status !== 'draft') return null
   // 确认是 draft 离开的唯一合法通道（updateTask 已禁止普通路径 draft↔非draft），
@@ -2084,6 +2759,10 @@ export function updateTaskStatus(projectId: string, statusId: string, patch: Upd
   const database = getProjectDb()
   const existing = getTaskStatus(projectId, statusId)
   if (!existing) return null
+  if (patch.stateGroup !== undefined && patch.stateGroup !== existing.stateGroup) {
+    const affected = database.prepare('SELECT id FROM tasks WHERE project_id=? AND status=?').all(projectId,statusId) as Array<{ id: string }>
+    for (const task of affected) assertNoOwnerBusinessTask(task.id)
+  }
   database.prepare(
     `UPDATE task_statuses SET name = ?, state_group = ?, color = ?, wip_limit = ? WHERE project_id = ? AND id = ?`
   ).run(
@@ -2106,6 +2785,8 @@ export function deleteTaskStatus(projectId: string, statusId: string, migrateToS
   if (!target) throw new Error('目标状态不存在，无法迁移任务')
   if (target.id === statusId) throw new Error('不能迁移到被删除的状态本身')
   const tx = database.transaction(() => {
+    const affected = database.prepare('SELECT id FROM tasks WHERE project_id=? AND status=?').all(projectId,statusId) as Array<{ id: string }>
+    for (const task of affected) assertNoOwnerBusinessTask(task.id)
     database.prepare(`UPDATE tasks SET status = ?, updated_at = ? WHERE project_id = ? AND status = ?`)
       .run(migrateToStatusId, now(), projectId, statusId)
     database.prepare(`DELETE FROM task_statuses WHERE project_id = ? AND id = ?`).run(projectId, statusId)
@@ -2179,11 +2860,12 @@ function dependencyWouldCycle(taskId: string, dependsOnTaskId: string, projectId
   return false
 }
 
-export function createTaskDependency(
-  taskId: string,
-  dependsOnTaskId: string,
-  type: TaskDependencyType = 'finish_to_start',
-): TaskDependency {
+export function createTaskDependency(taskId: string, dependsOnTaskId: string, type: TaskDependencyType = 'finish_to_start'): TaskDependency {
+  assertNoOwnerBusinessTask(taskId)
+  assertNoOwnerBusinessTask(dependsOnTaskId)
+  return insertTaskDependency(taskId, dependsOnTaskId, type)
+}
+function insertTaskDependency(taskId: string, dependsOnTaskId: string, type: TaskDependencyType): TaskDependency {
   const database = getProjectDb()
   if (taskId === dependsOnTaskId) throw new Error('任务不能依赖自身')
   const task = getTask(taskId)
@@ -2208,6 +2890,8 @@ export function createTaskDependency(
 }
 
 export function deleteTaskDependency(id: string): boolean {
+  const edge = getProjectDb().prepare('SELECT task_id, depends_on_task_id FROM task_dependencies WHERE id=?').get(id) as { task_id: string; depends_on_task_id: string } | undefined
+  if (edge) { assertNoOwnerBusinessTask(edge.task_id); assertNoOwnerBusinessTask(edge.depends_on_task_id) }
   return getProjectDb().prepare(`DELETE FROM task_dependencies WHERE id = ?`).run(id).changes > 0
 }
 
@@ -2912,7 +3596,7 @@ function rowToBriefReceipt(row: BriefReceiptRow): BriefReceipt {
 // ===== AI 员工（Agent Employee） =====
 
 type AgentEmployeeRow = {
-  id: string; name: string; role: string; avatar: string | null; description: string;
+  id: string; name: string; role: string; role_template_id: string | null; avatar: string | null; description: string;
   runtime: string; channel_id: string; model_id: string | null; workspace_id: string | null; workspace_ids: string | null;
   execution_profile: string; permission_mode: string;
   workflow_id: string | null; system_prompt: string | null; skills: string | null; enabled: number; total_tasks: number;
@@ -2921,11 +3605,13 @@ type AgentEmployeeRow = {
 }
 
 type AgentExecutionRow = {
+  owner_command_id: string | null;
   id: string; project_id: string; entity_type: string; entity_id: string; agent_id: string;
   session_id: string; executor: string | null; pilot_command_id: string | null; status: string; prompt: string; result_summary: string | null;
   output_files: string | null; risk_level: string | null; error: string | null;
   requested_permissions: string | null; last_heartbeat_at: number | null;
   capability_version_ids: string | null; capability_content_hash: string | null;
+  development_standard_id: string | null; development_standard_version: string | null; development_standard_hash: string | null;
   started_at: number; completed_at: number | null;
 }
 
@@ -2934,6 +3620,7 @@ function rowToAgentEmployee(row: AgentEmployeeRow): AgentEmployee {
     id: row.id,
     name: row.name,
     role: row.role,
+    roleTemplateId: row.role_template_id ?? undefined,
     avatar: row.avatar ?? undefined,
     description: row.description,
     runtime: row.runtime as AgentEmployee['runtime'],
@@ -2968,6 +3655,7 @@ function rowToAgentExecution(row: AgentExecutionRow): AgentExecution {
     sessionId: row.session_id,
     executor: (row.executor as AgentExecution['executor']) ?? 'headless',
     pilotCommandId: row.pilot_command_id ?? undefined,
+    ownerCommandId: row.owner_command_id ?? undefined,
     status: row.status as AgentExecution['status'],
     prompt: row.prompt,
     resultSummary: row.result_summary ?? undefined,
@@ -2978,6 +3666,9 @@ function rowToAgentExecution(row: AgentExecutionRow): AgentExecution {
     lastHeartbeatAt: row.last_heartbeat_at ?? undefined,
     capabilityVersionIds: parseJsonArray(row.capability_version_ids),
     capabilityContentHash: row.capability_content_hash ?? undefined,
+    developmentStandardId: row.development_standard_id ?? undefined,
+    developmentStandardVersion: row.development_standard_version ?? undefined,
+    developmentStandardHash: row.development_standard_hash ?? undefined,
     startedAt: row.started_at,
     completedAt: row.completed_at ?? undefined,
   }
@@ -3011,12 +3702,13 @@ export function createAgentEmployee(input: CreateAgentEmployeeInput): AgentEmplo
   const now = Date.now()
   database.prepare(
     `INSERT INTO agent_employees
-     (id, name, role, avatar, description, runtime, channel_id, model_id, workspace_id, workspace_ids, workflow_id, system_prompt, skills, execution_profile, permission_mode, enabled, total_tasks, completed_tasks, avg_duration_ms, failure_count, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, NULL, 0, ?, ?)`
+     (id, name, role, role_template_id, avatar, description, runtime, channel_id, model_id, workspace_id, workspace_ids, workflow_id, system_prompt, skills, execution_profile, permission_mode, enabled, total_tasks, completed_tasks, avg_duration_ms, failure_count, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, NULL, 0, ?, ?)`
   ).run(
     id,
     input.name,
     input.role ?? '通用',
+    input.roleTemplateId ?? null,
     input.avatar ?? null,
     input.description ?? '',
     input.runtime ?? 'ai-sdk',
@@ -3042,12 +3734,13 @@ export function updateAgentEmployee(id: string, patch: UpdateAgentEmployeeInput)
   const merged: AgentEmployee = { ...existing, ...patch, id, createdAt: existing.createdAt, updatedAt: Date.now() }
   database.prepare(
     `UPDATE agent_employees SET
-       name = ?, role = ?, avatar = ?, description = ?, runtime = ?, channel_id = ?, model_id = ?,
+       name = ?, role = ?, role_template_id = ?, avatar = ?, description = ?, runtime = ?, channel_id = ?, model_id = ?,
        workspace_id = ?, workspace_ids = ?, workflow_id = ?, system_prompt = ?, skills = ?, execution_profile = ?, permission_mode = ?, enabled = ?, updated_at = ?
      WHERE id = ?`
   ).run(
     merged.name,
     merged.role,
+    merged.roleTemplateId ?? null,
     merged.avatar ?? null,
     merged.description,
     merged.runtime,
@@ -3092,12 +3785,26 @@ export function bumpAgentEmployeeStats(id: string, input: { completed?: boolean;
 // ===== AI 员工执行记录 =====
 
 export function createAgentExecution(input: CreateAgentExecutionInput): AgentExecution {
+  const parent = input.entityType === 'subTask' ? getProjectDb().prepare('SELECT task_id FROM execution_subtasks WHERE id=?').get(input.entityId) as { task_id: string } | undefined : undefined
+  if (!input.ownerCommandId) assertNoOwnerBusinessTask(parent?.task_id ?? input.entityId)
+  else {
+    // 豁免路径：ownerCommandId指向的命令必须可核验且与execution输入全等。
+    const command = getProjectDb().prepare('SELECT project_id, source_task_id, employee_id, execution_id, state FROM project_owner_execution_commands WHERE id = ?').get(input.ownerCommandId) as { project_id: string; source_task_id: string; employee_id: string; execution_id: string | null; state: string } | undefined
+    if (!command || command.project_id !== input.projectId || command.source_task_id !== input.entityId
+      || command.employee_id !== input.agentId || command.execution_id !== input.id
+      || !OWNER_COMMAND_LIVE_STATES.has(command.state)) {
+      assertNoOwnerBusinessTask(parent?.task_id ?? input.entityId)
+    }
+  }
+  const existingSession = getProjectDb().prepare('SELECT session_id FROM project_owner_business_session_restrictions WHERE session_id=? LIMIT 1').get(input.sessionId)
+  const sessionExecutions = getProjectDb().prepare('SELECT id FROM agent_executions WHERE session_id=?').all(input.sessionId) as Array<{ id: string }>
+  if (input.sessionId.trim() && (existingSession || sessionExecutions.some(row => hasOwnerBusinessExecutionEvidence(row.id)))) throw new Error('Owner受限会话不能创建其他执行身份')
   const database = getProjectDb()
   const now = input.startedAt ?? Date.now()
   database.prepare(
     `INSERT INTO agent_executions
-     (id, project_id, entity_type, entity_id, agent_id, session_id, executor, pilot_command_id, status, prompt, result_summary, output_files, risk_level, error, requested_permissions, last_heartbeat_at, capability_version_ids, capability_content_hash, started_at, completed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', NULL, NULL, ?, NULL, ?, ?, ?, NULL)`
+     (id, project_id, entity_type, entity_id, agent_id, session_id, executor, pilot_command_id, owner_command_id, status, prompt, result_summary, output_files, risk_level, error, requested_permissions, last_heartbeat_at, capability_version_ids, capability_content_hash, development_standard_id, development_standard_version, development_standard_hash, started_at, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', NULL, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, NULL)`
   ).run(
     input.id,
     input.projectId,
@@ -3107,11 +3814,15 @@ export function createAgentExecution(input: CreateAgentExecutionInput): AgentExe
     input.sessionId,
     input.executor ?? 'headless',
     input.pilotCommandId ?? null,
+    input.ownerCommandId ?? null,
     input.status ?? 'queued',
     input.prompt,
     JSON.stringify(input.requestedPermissions ?? []),
     JSON.stringify(input.capabilityVersionIds ?? []),
     input.capabilityContentHash ?? null,
+    input.developmentStandardId ?? null,
+    input.developmentStandardVersion ?? null,
+    input.developmentStandardHash ?? null,
     now,
   )
   return getAgentExecution(input.id)!
@@ -3134,11 +3845,16 @@ export function updateAgentExecution(id: string, patch: Partial<Omit<AgentExecut
   const database = getProjectDb()
   const existing = getAgentExecution(id)
   if (!existing) return null
+  if (hasOwnerBusinessExecutionEvidence(id)) {
+    preserveOwnerBusinessSessionEvidence(existing.sessionId)
+    if (patch.sessionId !== undefined || patch.status === 'queued' || patch.status === 'running' || patch.status === 'completed' || patch.prompt !== undefined || patch.requestedPermissions !== undefined || patch.capabilityVersionIds !== undefined || patch.capabilityContentHash !== undefined) throw new Error('Owner业务执行不能更换会话、能力或变为运行/完成')
+  }
   const merged: AgentExecution = { ...existing, ...patch, id: existing.id }
   database.prepare(
     `UPDATE agent_executions SET
        session_id = ?, status = ?, result_summary = ?, output_files = ?, risk_level = ?, error = ?,
-       requested_permissions = ?, last_heartbeat_at = ?, completed_at = ?, prompt = ?, capability_version_ids = ?, capability_content_hash = ?
+       requested_permissions = ?, last_heartbeat_at = ?, completed_at = ?, prompt = ?, capability_version_ids = ?, capability_content_hash = ?,
+       development_standard_id = ?, development_standard_version = ?, development_standard_hash = ?
      WHERE id = ?`
   ).run(
     merged.sessionId,
@@ -3153,6 +3869,9 @@ export function updateAgentExecution(id: string, patch: Partial<Omit<AgentExecut
     merged.prompt,
     JSON.stringify(merged.capabilityVersionIds ?? []),
     merged.capabilityContentHash ?? null,
+    merged.developmentStandardId ?? null,
+    merged.developmentStandardVersion ?? null,
+    merged.developmentStandardHash ?? null,
     id,
   )
   return getAgentExecution(id)
@@ -3236,12 +3955,16 @@ export function getAgentEmployeeCapabilityDependencyGraph(agentId: string): { no
   return { nodes, blockedBy }
 }
 
-export function adoptAgentEmployeeCapabilityVersion(input: Omit<import('./project-types').AgentEmployeeCapabilityVersion, 'id' | 'createdAt' | 'status' | 'activatedAt'>): import('./project-types').AgentEmployeeCapabilityVersion {
+export function adoptAgentEmployeeCapabilityVersion(
+  input: Omit<import('./project-types').AgentEmployeeCapabilityVersion, 'id' | 'createdAt' | 'status' | 'activatedAt'>,
+  options: { validateEvidence?: () => void; auditReason?: string } = {},
+): import('./project-types').AgentEmployeeCapabilityVersion {
   const { detectCapabilityConflicts, formatConflictMessage, hasBlockingConflict } = require('./agent-employee-capability-conflict') as typeof import('./agent-employee-capability-conflict')
   const database = getProjectDb()
   let adopted: import('./project-types').AgentEmployeeCapabilityVersion | undefined
 
   database.transaction(() => {
+    options.validateEvidence?.()
     // 冲突检查必须与 CAS 和写入处于同一事务，避免检查后 peer 被并发替换。
     const activeRows = database.prepare("SELECT * FROM agent_employee_capability_versions WHERE agent_id = ? AND status = 'active'").all(input.agentId) as CapabilityVersionRow[]
     const activeVersions = activeRows.map(rowToCapabilityVersion)
@@ -3264,6 +3987,9 @@ export function adoptAgentEmployeeCapabilityVersion(input: Omit<import('./projec
       const findings = detectCapabilityConflicts(pair)
       if (hasBlockingConflict(findings)) throw new Error(`能力组合校验未通过：\n${formatConflictMessage(findings)}`)
     }
+
+    const auditReason = options.auditReason?.trim()
+    if (input.source === 'evolution' && (!auditReason || auditReason.length > 1000)) throw new Error('能力推广必须记录审批理由，且不能超过 1000 字')
 
     const timestamp = Date.now()
     if (sameScope) {
@@ -3289,6 +4015,11 @@ export function adoptAgentEmployeeCapabilityVersion(input: Omit<import('./projec
     )
     const row = database.prepare('SELECT * FROM agent_employee_capability_versions WHERE id = ?').get(id) as CapabilityVersionRow
     adopted = rowToCapabilityVersion(row)
+    if (input.source === 'evolution') {
+      database.prepare("INSERT INTO agent_employee_capability_audits (id, agent_id, scope, workspace_id, from_version_id, to_version_id, action, reason, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'adopt', ?, 'local-user', ?)").run(
+        randomUUID(), input.agentId, input.scope, input.workspaceId ?? null, input.parentVersionId ?? 'baseline', id, auditReason!, timestamp,
+      )
+    }
   })()
 
   return adopted!
@@ -3330,23 +4061,41 @@ export function getAgentEmployeeCapabilityHealth(agentId: string, windowDays = 3
   const samples = getProjectDb().prepare('SELECT capability_version_ids, outcome, privacy_status, created_at FROM agent_employee_learning_samples WHERE agent_id = ?').all(agentId) as Array<{ capability_version_ids: string; outcome: string; privacy_status: string; created_at: number }>
   const observedExecutions = executions.filter((execution) => (execution.completed_at ?? execution.started_at) >= since)
   const observedSamples = samples.filter((sample) => sample.created_at >= since)
+  // 人工判断来自项目链，执行完成不能代替业务验收；仅纳入已脱敏且未排除的样本。
+  const allHumanSamples = listAgentEmployeeLearningSamples(agentId).filter((sample) => sample.privacyStatus === 'sanitized' && sample.outcome !== 'manual_excluded')
+  const humanSamples = allHumanSamples.filter((sample) => sample.createdAt >= since)
+  const noiseFloor = calculateReworkNoiseFloor(allHumanSamples.flatMap((sample) => sample.ownerJudgment ? [{ at: sample.createdAt, outcome: sample.ownerJudgment.outcome }] : []), now)
   const versions = listAgentEmployeeCapabilityVersions(agentId)
   const statsFor = (versionId: string) => {
     const matchedExecutions = observedExecutions.filter((execution) => parseJsonArray(execution.capability_version_ids).includes(versionId))
     const matchedSamples = observedSamples.filter((sample) => parseJsonArray(sample.capability_version_ids).includes(versionId))
-    const decided = matchedSamples.filter((sample) => sample.privacy_status !== 'pending' && sample.outcome !== 'cancelled')
-    const rework = decided.filter((sample) => sample.outcome === 'changes_requested').length
-    const failed = decided.filter((sample) => sample.outcome === 'failed' || sample.outcome === 'manual_excluded').length
-    const cancelled = matchedSamples.filter((sample) => sample.outcome === 'cancelled').length
+    const eligibleHumanSamples = humanSamples.filter((sample) => sample.capabilityVersionIds.includes(versionId))
+    const eligible = matchedSamples.filter((sample) => sample.privacy_status !== 'excluded' && sample.outcome !== 'manual_excluded')
+    const executionDecided = eligible.filter((sample) => sample.privacy_status === 'sanitized' && sample.outcome !== 'cancelled')
+    const failed = executionDecided.filter((sample) => sample.outcome === 'failed').length
+    // 执行状态只描述运行结果；返工率必须来自已核验的本机 Owner 判断。
+    const ownerDecisions = eligibleHumanSamples.filter((sample) => sample.capabilityVersionIds.includes(versionId) && sample.ownerJudgment)
+    const ownerRework = ownerDecisions.filter((sample) => sample.ownerJudgment?.outcome === 'changes_requested').length
+    const cancelled = eligible.filter((sample) => sample.outcome === 'cancelled').length
     const ratio = (value: number, total: number): number | null => total === 0 ? null : Math.round((value / total) * 1000) / 1000
     return {
       executionCount: matchedExecutions.length,
-      reworkRate: ratio(rework, decided.length),
-      failureRate: ratio(failed, decided.length),
-      cancellationRate: ratio(cancelled, matchedSamples.length),
-      decidedSampleCount: decided.length,
-      // 少于 5 条已判定样本时不声称趋势可信。
-      sampleSufficient: decided.length >= 5,
+      reworkRate: ratio(ownerRework, ownerDecisions.length),
+      failureRate: ratio(failed, executionDecided.length),
+      cancellationRate: ratio(cancelled, eligible.length),
+      decidedSampleCount: ownerDecisions.length,
+      executionDecidedSampleCount: executionDecided.length,
+      humanJudgmentEligibleCount: eligibleHumanSamples.length,
+      humanAcceptedCount: eligibleHumanSamples.filter((sample) => sample.ownerJudgment?.outcome === 'business_accepted').length,
+      humanChangesRequestedCount: eligibleHumanSamples.filter((sample) => sample.ownerJudgment?.outcome === 'changes_requested').length,
+      // 两类信号分别要求各自样本充足，避免运行状态替代人工判断。
+      sampleSufficient: ownerDecisions.length >= 5,
+      executionSampleSufficient: executionDecided.length >= 5,
+      reworkNoiseFloor: noiseFloor.standardDeviation,
+      historicalReworkRate: noiseFloor.meanReworkRate,
+      noiseFloorMode: noiseFloor.mode,
+      noiseFloorWindowCount: noiseFloor.windowCount,
+      reworkDeltaExceedsNoiseFloor: null,
       lastExecutedAt: matchedExecutions.length ? Math.max(...matchedExecutions.map((item) => item.completed_at ?? item.started_at)) : undefined,
     }
   }
@@ -3360,15 +4109,20 @@ export function getAgentEmployeeCapabilityHealth(agentId: string, windowDays = 3
     if (!comparison) return { versionId: version.id, windowDays, ...stats, comparisonComparable: false }
     const comparisonStats = statsFor(comparison.id)
     const delta = (current: number | null, base: number | null): number | null => current === null || base === null ? null : Math.round((current - base) * 1000) / 1000
+    const reworkRateDelta = delta(stats.reworkRate, comparisonStats.reworkRate)
+    const comparisonComparable = stats.sampleSufficient && comparisonStats.sampleSufficient
     return {
       versionId: version.id,
       windowDays,
       ...stats,
       comparisonVersionId: comparison.id,
-      reworkRateDelta: delta(stats.reworkRate, comparisonStats.reworkRate),
+      reworkRateDelta,
       failureRateDelta: delta(stats.failureRate, comparisonStats.failureRate),
       // 双方都样本充足才认为可比，避免用极小样本制造“改善”错觉。
-      comparisonComparable: stats.sampleSufficient && comparisonStats.sampleSufficient,
+      comparisonComparable,
+      reworkDeltaExceedsNoiseFloor: comparisonComparable && stats.noiseFloorMode === 'historical' && stats.reworkNoiseFloor !== null && reworkRateDelta !== null
+        ? Math.abs(reworkRateDelta) > stats.reworkNoiseFloor
+        : null,
     }
   })
 }
@@ -3469,7 +4223,28 @@ export function createAgentEmployeeLearningSample(input: Omit<import('./project-
 }
 
 export function listAgentEmployeeLearningSamples(agentId: string): import('./project-types').AgentEmployeeLearningSample[] {
-  return (getProjectDb().prepare('SELECT * FROM agent_employee_learning_samples WHERE agent_id = ? ORDER BY created_at DESC').all(agentId) as LearningSampleRow[]).map((row) => ({ id: row.id, agentId: row.agent_id, executionId: row.execution_id, projectId: row.project_id, taskId: row.task_id, workspaceId: row.workspace_id ?? undefined, capabilityVersionIds: parseJsonArray(row.capability_version_ids), outcome: row.outcome as import('./project-types').AgentEmployeeLearningOutcome, evidenceSummary: row.evidence_summary, privacyStatus: row.privacy_status as 'pending' | 'sanitized' | 'excluded', createdAt: row.created_at, labeledAt: row.labeled_at ?? undefined }))
+  const database = getProjectDb()
+  const rows = database.prepare('SELECT * FROM agent_employee_learning_samples WHERE agent_id = ? ORDER BY created_at DESC').all(agentId) as LearningSampleRow[]
+  const chains = new Map<string, import('@gravitas/shared').ProjectChain | null>()
+  return rows.map((row) => {
+    if (!chains.has(row.project_id)) {
+      const record = database.prepare('SELECT payload FROM project_chain_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1').get(row.project_id) as { payload: string } | undefined
+      chains.set(row.project_id, record ? JSON.parse(record.payload) as import('@gravitas/shared').ProjectChain : null)
+    }
+    const chain = chains.get(row.project_id)
+    const matchingDraft = (item: NonNullable<typeof chain>['events'][number]) => chain?.draftHistory?.find((draft) =>
+      draft.id === item.entityId && draft.version === item.version && draft.taskId === row.task_id && draft.executionId === row.execution_id && draft.execution?.id === row.execution_id && draft.execution.agentId === row.agent_id)
+    const event = [...(chain?.events ?? [])].reverse().find((item) =>
+      (item.action === 'accept' || item.action === 'reject' || item.action === 'auto_accept') && matchingDraft(item))
+    // 当前只有本机公共入口固定 local-user；其他身份是否真实由人操作尚无可核验证据。
+    // 先选择最新关联事件，不能跳过未知身份后误用更早的判断。
+    const ownerJudgment = event && event.action !== 'auto_accept' && event.actor === 'local-user' && matchingDraft(event)?.responsibilities?.reviewerId === event.actor ? {
+      outcome: event.action === 'accept' ? 'business_accepted' as const : 'changes_requested' as const,
+      ...(event.reasonCode ? { reasonCode: event.reasonCode } : {}),
+      deliveryId: event.entityId, deliveryVersion: event.version, actor: event.actor, eventId: event.id, at: event.at,
+    } : undefined
+    return { id: row.id, agentId: row.agent_id, executionId: row.execution_id, projectId: row.project_id, taskId: row.task_id, workspaceId: row.workspace_id ?? undefined, capabilityVersionIds: parseJsonArray(row.capability_version_ids), outcome: row.outcome as import('./project-types').AgentEmployeeLearningOutcome, evidenceSummary: row.evidence_summary, privacyStatus: row.privacy_status as 'pending' | 'sanitized' | 'excluded', createdAt: row.created_at, labeledAt: row.labeled_at ?? undefined, ...(ownerJudgment ? { ownerJudgment } : {}) }
+  })
 }
 
 export function reviewAgentEmployeeLearningSample(id: string, evidenceSummary: string): import('./project-types').AgentEmployeeLearningSample | null {

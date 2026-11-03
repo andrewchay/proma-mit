@@ -13,16 +13,10 @@
 
 set -e
 
-# 智能定位项目根目录
-# 1. 如果当前目录就是项目根目录（包含 apps/electron/package.json），直接用当前目录
-# 2. 如果脚本在 scripts/ 子目录下，则切换到父目录
-if [ -f "apps/electron/package.json" ]; then
-  PROJECT_ROOT="$(pwd)"
-elif [ -f "$(dirname "$0")/../apps/electron/package.json" ]; then
-  PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-else
+# 两个入口统一转到本脚本所在仓库，不依赖调用时的工作目录。
+PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+if [ ! -f "$PROJECT_ROOT/apps/electron/package.json" ]; then
   echo "❌ 找不到项目根目录（需要包含 apps/electron/package.json）"
-  echo "   请在 proma-mit 项目根目录或 scripts/ 目录下运行此脚本"
   exit 1
 fi
 

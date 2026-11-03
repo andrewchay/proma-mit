@@ -1,5 +1,5 @@
 /** 离线捕获最终 Provider 请求与 AI SDK 调用参数，不调用真实 Provider。 */
-import { afterAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,18 +28,24 @@ const providerAdapter: ProviderAdapter = {
   buildTitleRequest: () => ({ url: '', headers: {}, body: '' }),
   parseTitleResponse: () => null,
 }
+// 用真实模块展开后覆盖被测依赖：局部替换会让其它间接 import 的导出凭空消失（假失败）。
+const actualCore = await import('@gravitas/core')
 mock.module('@gravitas/core', () => ({
+  ...actualCore,
   getAdapter: () => providerAdapter,
   streamSSE: async (): Promise<StreamSSEResult> => ({ content: '离线完成', reasoning: '', thinkingBlocks: [], toolCalls: [], stopReason: 'end_turn' }),
 }))
 const dir = mkdtempSync(join(tmpdir(), 'ste-assembly-'))
 const originalConfigDir = process.env.PROMA_TEST_CONFIG_DIR
 process.env.PROMA_TEST_CONFIG_DIR = dir
+const ownerPurposeStore = await import('../project-sqlite-store')
+beforeAll(async () => { await ownerPurposeStore.initProjectDb() })
 const { ProviderAgnosticAgentAdapter } = await import('../adapters/provider-agnostic-agent-adapter')
 const { AISDKRuntimeCore } = await import('./ai-sdk-runtime-core')
 const { setPluginEnabled, collectContributingPrompts } = await import('../plugin-manager')
 const { buildSystemPrompt } = await import('../agent-prompt-builder')
 afterAll(() => {
+  ownerPurposeStore.closeProjectDb()
   rmSync(dir, { recursive: true, force: true })
   if (originalConfigDir === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
   else process.env.PROMA_TEST_CONFIG_DIR = originalConfigDir

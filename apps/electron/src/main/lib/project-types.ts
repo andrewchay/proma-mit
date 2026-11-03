@@ -4,7 +4,7 @@
  * 抽离为独立文件，避免 project-service.ts / local-project-store.ts / nocobase-project-service.ts 之间循环引用。
  */
 
-import type { DevelopmentTaskScope } from '@gravitas/shared'
+import type { DevelopmentTaskScope, ProjectJudgmentReasonCode } from '@gravitas/shared'
 
 export type ProjectStatus = 'planning' | 'active' | 'completed' | 'cancelled'
 
@@ -15,6 +15,8 @@ export interface Project {
   status: ProjectStatus
   createdAt: number
   updatedAt: number
+  /** 本地软归档时间；归档项目及其任务/Owner证据仍保留。 */
+  archivedAt?: number | null
   /** 列表手动排序权重（REAL，升序在前；未手动排序时为 -createdAt） */
   sortOrder: number
 }
@@ -130,6 +132,7 @@ export interface Task {
   /** 研发任务执行范围（文件委派）；仅研发链路消费，普通任务缺省为空 */
   developmentScope?: DevelopmentTaskScope
   /** 主进程发出的非代码准备回执，普通编辑不能清除或伪造。 */
+  readonly ownerStepLinkId?: string
   readonly controlledPreparationId?: string
   /** 看板/列表展示排序键（升序；拖拽中点法维护，新建任务为创建时刻的负值=最新在前） */
   sortOrder: number
@@ -317,13 +320,52 @@ export interface ProjectAlert {
 export interface ProjectActivity {
   id: string
   projectId: string
-  entityType: ExecutableWorkItemType
+  entityType: ExecutableWorkItemType | 'project'
   entityId: string
   action: string
   summary: string
   payload?: Record<string, unknown>
   actor?: string
   createdAt: number
+}
+
+/** 跨项目待办建议；由只读任务快照计算，写入前仍需用户确认和任务版本匹配。 */
+export interface TaskArrangementSuggestion {
+  id: string
+  projectId: string
+  projectTitle: string
+  projectArchivedAt?: number
+  taskId: string
+  taskTitle: string
+  taskUpdatedAt: number
+  taskStatus: string
+  taskStatusName: string
+  currentAssignee?: TaskAssignee
+  currentDueDate?: number
+  priority: TaskPriority
+  dependencies: string[]
+  blockers: string[]
+  suggestedAssignee?: TaskAssignee
+  suggestedAssigneeMemberId?: string
+  assigneeReason?: string
+  suggestedDueDate?: number
+  dueDateReason?: string
+  suggestedStatus?: { id: string; name: string }
+  statusReason?: string
+  reviewReasons: string[]
+}
+
+/** 仅可应用当前建议中明确生成的负责人、截止日期、状态。 */
+export interface ApplyTaskArrangementSuggestionInput {
+  suggestionId: string
+  taskId: string
+  expectedUpdatedAt: number
+  changes: {
+    assignee?: TaskAssignee
+    assigneeMemberId?: string
+    dueDate?: number
+    status?: string
+  }
 }
 
 export interface ProjectTemplate {
@@ -365,6 +407,8 @@ export interface AgentEmployee {
   id: string
   name: string
   role: string
+  /** 创建时选用的岗位模板稳定 ID；旧档案为空，不从可编辑角色文本反推。 */
+  roleTemplateId?: string
   avatar?: string
   description: string
   runtime: AgentEmployeeRuntime
@@ -394,6 +438,7 @@ export interface AgentEmployee {
 export interface CreateAgentEmployeeInput {
   name: string
   role: string
+  roleTemplateId?: string
   avatar?: string
   description: string
   runtime?: AgentEmployeeRuntime
@@ -425,6 +470,8 @@ export interface AgentExecution {
   executor?: 'headless' | 'workflow'
   /** 仅未来 Pilot 受控命令创建的执行填写；旧执行保持无归属。 */
   pilotCommandId?: string
+  /** Owner命令账本关联（Stage B豁免收敛单点锚） */
+  ownerCommandId?: string
   status: AgentExecutionStatus
   prompt: string
   resultSummary?: string
@@ -437,6 +484,10 @@ export interface AgentExecution {
   /** 派发时冻结的角色/工作区能力版本，后续编辑不会改写历史执行。 */
   capabilityVersionIds?: string[]
   capabilityContentHash?: string
+  /** 研发员工执行时冻结的共享标准版本；旧记录为空表示当时未记录。 */
+  developmentStandardId?: string
+  developmentStandardVersion?: string
+  developmentStandardHash?: string
   startedAt: number
   completedAt?: number
 }
@@ -483,14 +534,28 @@ export interface AgentEmployeeCapabilityHealth {
   /** 观察时间窗（天）。 */
   windowDays: number
   executionCount: number
-  /** 返工或未通过的样本占已判定样本的比例；样本不足时为 null。 */
+  /** 已核验 Owner 判断中退回修改的比例；无判断时为 null。 */
   reworkRate: number | null
+  /** 执行失败数占已脱敏、非取消执行样本的比例；不等同于业务负反馈。 */
   failureRate: number | null
   cancellationRate: number | null
-  /** 已判定样本量（排除取消与待审核）；用于判断结论可信度。 */
+  /** 已核验 Owner 判断数；用于返工信号的样本充分性。 */
   decidedSampleCount: number
+  /** 已脱敏、非取消的执行样本数；用于执行失败信号的样本充分性。 */
+  executionDecidedSampleCount: number
+  /** 观察期内已脱敏样本的最新人工判断，按执行去重。 */
+  humanJudgmentEligibleCount: number
+  humanAcceptedCount: number
+  humanChangesRequestedCount: number
   /** 样本量是否足以支撑趋势结论。 */
   sampleSufficient: boolean
+  executionSampleSufficient: boolean
+  /** 近 90 天 Owner 返工率滚动波动估计；历史窗口不足时为 null。 */
+  reworkNoiseFloor: number | null
+  historicalReworkRate: number | null
+  noiseFloorMode: 'historical' | 'fixed_fallback'
+  noiseFloorWindowCount: number
+  reworkDeltaExceedsNoiseFloor: boolean | null
   lastExecutedAt?: number
   /** 同 scope 内的对比对象（父版本或基线）；无则缺省。 */
   comparisonVersionId?: string
@@ -527,6 +592,16 @@ export interface AgentEmployeeCapabilityRollbackAudit {
   createdAt: number
 }
 
+export interface AgentEmployeeOwnerJudgment {
+  outcome: 'business_accepted' | 'changes_requested'
+  reasonCode?: ProjectJudgmentReasonCode
+  deliveryId: string
+  deliveryVersion: number
+  actor: string
+  eventId: string
+  at: number
+}
+
 export interface AgentEmployeeLearningSample {
   id: string
   agentId: string
@@ -541,6 +616,8 @@ export interface AgentEmployeeLearningSample {
   privacyStatus: 'pending' | 'sanitized' | 'excluded'
   createdAt: number
   labeledAt?: number
+  /** 由项目链人工判断派生，不改变执行结果或脱敏状态。 */
+  ownerJudgment?: AgentEmployeeOwnerJudgment
 }
 
 export interface CreateAgentExecutionInput {
@@ -552,11 +629,15 @@ export interface CreateAgentExecutionInput {
   sessionId: string
   executor?: 'headless' | 'workflow'
   pilotCommandId?: string
+  ownerCommandId?: string
   prompt: string
   status?: AgentExecutionStatus
   requestedPermissions?: string[]
   capabilityVersionIds?: string[]
   capabilityContentHash?: string
+  developmentStandardId?: string
+  developmentStandardVersion?: string
+  developmentStandardHash?: string
   startedAt?: number
 }
 

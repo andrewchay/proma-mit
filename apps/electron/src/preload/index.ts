@@ -134,6 +134,7 @@ import type {
   AgentSessionReferenceSearchResult,
   AgentAuditEvent,
   AgentAuditQuery,
+  PendingUnknownActionSummary,
   AgentSpanQuery,
   RuntimeSpan,
   ContextCompactionMetrics,
@@ -203,6 +204,18 @@ export interface EvalBaselineSummary {
   evaluationsBefore: number
 }
 
+/** Benchmark Improve 单轮对比报告（可比性、差值、资源门禁）。 */
+export interface EvalImproveRoundReport {
+  round: number
+  accepted: boolean
+  score: number
+  comparable: boolean | null
+  verdict: string | null
+  meanDelta: number | null
+  gate: string | null
+  summary: string | null
+}
+
 /** Benchmark Improve 优化摘要。 */
 export interface EvalImproveSummary {
   baselineScore: number
@@ -211,6 +224,8 @@ export interface EvalImproveSummary {
   totalRounds: number
   finalVersion: number
   bestAcceptedPrompt?: string
+  /** 每轮与 Reference 的对比报告；旧版本主进程不返回该字段。 */
+  rounds?: EvalImproveRoundReport[]
 }
 
 /** 采纳写回结果（preload 本地形状）。 */
@@ -791,6 +806,9 @@ export interface ElectronAPI {
   /** 获取 Agent 会话 SDKMessage（Phase 4 新格式） */
   getAgentSessionSDKMessages: (id: string) => Promise<SDKMessage[]>
 
+  /** 获取完整会话展示历史，包含可恢复的压缩前原文 */
+  getAgentSessionTranscript: (id: string) => Promise<SDKMessage[]>
+
   /** 更新 Agent 会话标题 */
   updateAgentSessionTitle: (id: string, title: string) => Promise<AgentSessionMeta>
 
@@ -864,6 +882,8 @@ export interface ElectronAPI {
   setComputerUseSettings: (updates: { enabled?: boolean; readOnlyOnly?: boolean }) => Promise<{ enabled: boolean; readOnlyOnly: boolean }>
   /** 查询本地 Web Bridge / Computer Use 审计（不会上传） */
   listAgentAuditEvents: (query?: AgentAuditQuery) => Promise<AgentAuditEvent[]>
+  /** 查询仍被重试门禁拦截的本地未知动作摘要，不含参数或错误详情 */
+  listPendingUnknownActionsForReview: () => Promise<PendingUnknownActionSummary[]>
   /** 查询会话运行 span（瀑布图数据源；仅本机 JSONL） */
   listAgentSpans: (query?: AgentSpanQuery) => Promise<RuntimeSpan[]>
   /** 将当前筛选结果导出为用户选择位置的 JSONL */
@@ -1330,6 +1350,7 @@ export interface ElectronAPI {
 
   /** 获取系统提示词配置 */
   getHarnessPolicyState: () => Promise<HarnessPolicyState>
+  setHarnessSchedulingOnRestart: (parallel: boolean) => Promise<void>
   getSystemPromptConfig: () => Promise<SystemPromptConfig>
 
   /** 创建提示词 */
@@ -1957,8 +1978,70 @@ export interface ElectronAPI {
     project: {
       getChain: (projectId: string) => Promise<import('@gravitas/shared').ProjectChain>
       updateChain: (projectId: string, revision: number, command: import('@gravitas/shared').ProjectChainCommand) => Promise<import('@gravitas/shared').ProjectChain>
-      listProjects: () => Promise<unknown[]>
+      listProjects: (includeArchived?: boolean) => Promise<unknown[]>
       getProject: (id: string) => Promise<unknown | null>
+      getOwnerTaskMaterialization: import('@gravitas/shared').ProjectOwnerTaskMaterializationApi['getOwnerTaskMaterialization']
+      listOwnerTaskMaterializationHistory: import('@gravitas/shared').ProjectOwnerTaskMaterializationApi['listOwnerTaskMaterializationHistory']
+      previewOwnerTaskMaterialization: import('@gravitas/shared').ProjectOwnerTaskMaterializationApi['previewOwnerTaskMaterialization']
+      materializeOwnerTasks: import('@gravitas/shared').ProjectOwnerTaskMaterializationApi['materializeOwnerTasks']
+      launchOwnerPreparedExecution: import('@gravitas/shared').ProjectOwnerExecutionLaunchApi['launchOwnerPreparedExecution']
+      saveOwnerExecutionStartIntent: import('@gravitas/shared').ProjectOwnerExecutionLaunchApi['saveOwnerExecutionStartIntent']
+      resumeOwnerExecutionStartIntent: import('@gravitas/shared').ProjectOwnerExecutionLaunchApi['resumeOwnerExecutionStartIntent']
+      getOwnerExecutionPreparation: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['getOwnerExecutionPreparation']
+      listOwnerExecutionPreparationHistory: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['listOwnerExecutionPreparationHistory']
+      previewOwnerExecutionPreparation: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['previewOwnerExecutionPreparation']
+      saveOwnerExecutionPreparation: import('@gravitas/shared').ProjectOwnerExecutionPreparationApi['saveOwnerExecutionPreparation']
+      prepareOwnerExecutionAssignment: import('@gravitas/shared').ProjectOwnerExecutionAssignmentApi['prepareOwnerExecutionAssignment']
+      listOwnerExecutionAssignmentRuns: import('@gravitas/shared').ProjectOwnerExecutionAssignmentApi['listOwnerExecutionAssignmentRuns']
+      getOwnerAutonomousScheduleStatus: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['getOwnerAutonomousScheduleStatus']
+      previewOwnerExecutionCommandAck: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['previewOwnerExecutionCommandAck']
+      queueOwnerExecutionCommand: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['queueOwnerExecutionCommand']
+      listOwnerExecutionCommands: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['listOwnerExecutionCommands']
+      dispatchOwnerExecutionCommand: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['dispatchOwnerExecutionCommand']
+      cancelQueuedOwnerExecutionCommand: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['cancelQueuedOwnerExecutionCommand']
+      previewOwnerPreflightReconciliation: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['previewOwnerPreflightReconciliation']
+      confirmOwnerPreflightReconciliation: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['confirmOwnerPreflightReconciliation']
+      getOwnerExecutionRevalidation: import('@gravitas/shared').ProjectOwnerExecutionRevalidationApi['getOwnerExecutionRevalidation']
+      listOwnerExecutionRevalidationHistory: import('@gravitas/shared').ProjectOwnerExecutionRevalidationApi['listOwnerExecutionRevalidationHistory']
+      previewOwnerExecutionRevalidation: import('@gravitas/shared').ProjectOwnerExecutionRevalidationApi['previewOwnerExecutionRevalidation']
+      saveOwnerExecutionRevalidation: import('@gravitas/shared').ProjectOwnerExecutionRevalidationApi['saveOwnerExecutionRevalidation']
+      getOwnerExecutionGrant: import('@gravitas/shared').ProjectOwnerExecutionGrantApi['getOwnerExecutionGrant']
+      listOwnerExecutionGrantHistory: import('@gravitas/shared').ProjectOwnerExecutionGrantApi['listOwnerExecutionGrantHistory']
+      previewOwnerExecutionGrantIssue: import('@gravitas/shared').ProjectOwnerExecutionGrantApi['previewOwnerExecutionGrantIssue']
+      confirmOwnerExecutionGrantIssue: import('@gravitas/shared').ProjectOwnerExecutionGrantApi['confirmOwnerExecutionGrantIssue']
+      previewOwnerExecutionGrantRevoke: import('@gravitas/shared').ProjectOwnerExecutionGrantApi['previewOwnerExecutionGrantRevoke']
+      confirmOwnerExecutionGrantRevoke: import('@gravitas/shared').ProjectOwnerExecutionGrantApi['confirmOwnerExecutionGrantRevoke']
+      getOwnerRuntimeBinding: import('@gravitas/shared').ProjectOwnerRuntimeApi['getOwnerRuntimeBinding']
+      ensureOwnerRuntimeBinding: import('@gravitas/shared').ProjectOwnerRuntimeApi['ensureOwnerRuntimeBinding']
+      saveOwnerRuntimeBinding: import('@gravitas/shared').ProjectOwnerRuntimeApi['saveOwnerRuntimeBinding']
+      prepareOwnerPlanning: import('@gravitas/shared').ProjectOwnerRuntimeApi['prepareOwnerPlanning']
+      listOwnerPlanningRuns: import('@gravitas/shared').ProjectOwnerRuntimeApi['listOwnerPlanningRuns']
+      getOwnerPlanningContext: import('@gravitas/shared').ProjectOwnerPlanApi['getOwnerPlanningContext']
+      getOwnerPlanDraft: import('@gravitas/shared').ProjectOwnerPlanApi['getOwnerPlanDraft']
+      listOwnerPlanHistory: import('@gravitas/shared').ProjectOwnerPlanApi['listOwnerPlanHistory']
+      saveOwnerPlanDraft: import('@gravitas/shared').ProjectOwnerPlanApi['saveOwnerPlanDraft']
+      confirmOwnerPlanDraft: import('@gravitas/shared').ProjectOwnerPlanApi['confirmOwnerPlanDraft']
+      onOwnerManagementChanged: import('@gravitas/shared').OwnerManagementApi['onOwnerManagementChanged']
+      decideOwnerConversationChange: import('@gravitas/shared').OwnerManagementApi['decideOwnerConversationChange']
+      sendOwnerManagementMessage: import('@gravitas/shared').OwnerManagementApi['sendOwnerManagementMessage']
+      retakeOwnerAssignment: import('@gravitas/shared').OwnerManagementApi['retakeOwnerAssignment']
+      answerOwnerManagementQuestion: import('@gravitas/shared').OwnerManagementApi['answerOwnerManagementQuestion']
+      previewOwnerManagementDelegation: import('@gravitas/shared').OwnerManagementApi['previewOwnerManagementDelegation']
+      confirmOwnerManagementDelegation: import('@gravitas/shared').OwnerManagementApi['confirmOwnerManagementDelegation']
+      getOwnerManagementDelegation: import('@gravitas/shared').OwnerManagementApi['getOwnerManagementDelegation']
+      revokeOwnerManagementDelegation: import('@gravitas/shared').OwnerManagementApi['revokeOwnerManagementDelegation']
+      getOwnerManagement: import('@gravitas/shared').OwnerManagementApi['getOwnerManagement']
+      previewOwnerDesignSystemInstall: import('@gravitas/shared').OwnerManagementApi['previewOwnerDesignSystemInstall']
+      installOwnerDesignSystem: import('@gravitas/shared').OwnerManagementApi['installOwnerDesignSystem']
+      confirmOwnerTeamWorkspaceAccess: import('@gravitas/shared').OwnerManagementApi['confirmOwnerTeamWorkspaceAccess']
+      setOwnerManagementStatus: import('@gravitas/shared').OwnerManagementApi['setOwnerManagementStatus']
+      getWebWatch: (projectId: string) => Promise<unknown>
+      saveWebWatch: (input: { projectId: string; enabled: boolean; topics: string[]; localTime: string }) => Promise<unknown>
+      runWebWatch: (projectId: string) => Promise<unknown>
+      listWebWatchRuns: (projectId: string) => Promise<unknown>
+      getWebChangeObservation: (projectId: string, id: string) => Promise<unknown>
+      recordWebObservationFeedback: (input: { projectId: string; observationId: string; verdict: 'helpful' | 'irrelevant' | 'snooze'; reason?: string | null }) => Promise<unknown>
+      getWebObservationQuality: (projectId: string, since?: number) => Promise<unknown>
       getOwnerGoalDraft: import('@gravitas/shared').ProjectOwnerGoalApi['getOwnerGoalDraft']
       saveOwnerGoalDraft: import('@gravitas/shared').ProjectOwnerGoalApi['saveOwnerGoalDraft']
       observePilot: (projectId: string) => Promise<import('@gravitas/shared').PilotObservation>
@@ -1973,6 +2056,10 @@ export interface ElectronAPI {
       confirmPilotGrantPause: (preview: import('@gravitas/shared').PilotGrantPauseImpact, choices: import('@gravitas/shared').PilotRunningChoice[]) => Promise<import('@gravitas/shared').PilotGrantPauseWithStopsResult>
       createProject: (input: unknown) => Promise<unknown>
       updateProject: (id: string, patch: unknown) => Promise<unknown | null>
+      archiveProject: (id: string) => Promise<unknown | null>
+      restoreProject: (id: string) => Promise<unknown | null>
+      listTaskArrangementSuggestions: () => Promise<unknown[]>
+      applyTaskArrangementSuggestion: (input: unknown) => Promise<unknown>
       deleteProject: (id: string) => Promise<boolean>
       reorderProjects: (orderedIds: string[]) => Promise<boolean>
       listTasks: (projectId: string, filter?: unknown) => Promise<unknown[]>
@@ -2063,6 +2150,10 @@ export interface ElectronAPI {
       unbind: (projectId: string, workspaceId: string) => Promise<boolean>
       listByProject: (projectId: string) => Promise<import('@gravitas/shared').ProjectWorkspaceBinding[]>
       listByWorkspace: (workspaceId: string) => Promise<import('@gravitas/shared').ProjectWorkspaceBinding[]>
+      listFileChanges: (projectId: string, workspaceId: string) => Promise<import('@gravitas/shared').ProjectWorkspaceFileChangesView>
+      getGitDiff: (projectId: string, workspaceId: string, path: string) => Promise<import('@gravitas/shared').ProjectWorkspaceGitDiff>
+      getFileChangePolicy: (projectId: string, workspaceId: string) => Promise<import('@gravitas/shared').ProjectFileChangePolicy | null>
+      setFileChangePolicy: (projectId: string, workspaceId: string, enabled: boolean) => Promise<import('@gravitas/shared').ProjectFileChangePolicy | null>
     }
     // --- AI 员工（Agent Employee） ---
     agentEmployees: {
@@ -2087,9 +2178,9 @@ export interface ElectronAPI {
       /** 研发返工：记录意见并幂等派发 */
       requestChanges: (taskId: string, comment: string) => Promise<{ taskId: string } | null>
       /** 人工验收通过（local-user 必须是登记验收人） */
-      acceptDelivery: (taskId: string, deliveryId: string, input: { evidence: string; completedCriteria?: string[] }) => Promise<unknown>
+      acceptDelivery: (taskId: string, deliveryId: string, input: { evidence: string; completedCriteria?: string[]; expectedVersion?: number }) => Promise<unknown>
       /** 人工退回 */
-      rejectDelivery: (taskId: string, deliveryId: string, comment: string) => Promise<unknown>
+      rejectDelivery: (taskId: string, deliveryId: string, comment: string, reasonCode?: import('@gravitas/shared').ProjectJudgmentReasonCode, expectedVersion?: number) => Promise<unknown>
       /** 研发验证：运行白名单命令并采集真实退出码 */
       runValidation: (taskId: string, command: string) => Promise<import('@gravitas/shared').DevelopmentValidationResult>
       /** 研发验证：列出验证记录 */
@@ -2098,6 +2189,7 @@ export interface ElectronAPI {
       prepareApply: (taskId: string) => Promise<import('@gravitas/shared').DevelopmentApplyManifest>
       /** 确认应用：二次校验后字节级写入（保留为未提交改动） */
       confirmApply: (operationId: string) => Promise<import('@gravitas/shared').DevelopmentApplyOperation & { taskCompleted: boolean; taskError?: string }>
+      rejectApply: (operationId: string) => Promise<import('@gravitas/shared').DevelopmentApplyOperation>
       /** 确认应用：查询操作状态与恢复分类 */
       getApplyStatus: (taskId: string) => Promise<import('@gravitas/shared').DevelopmentApplyStatusInfo>
       cancelExecution: (executionId: string) => Promise<import('@gravitas/shared').CancelAgentExecutionResult>
@@ -2297,7 +2389,7 @@ export interface ElectronAPI {
     listApprovals: () => Promise<import('@gravitas/shared').ProactiveApproval[]>
     getPendingApprovals: () => Promise<import('@gravitas/shared').ProactiveApproval[]>
     createTestMemoryApproval: () => Promise<import('@gravitas/shared').ProactiveApproval>
-    approveApproval: (id: string) => Promise<import('@gravitas/shared').ProactiveApproval | null>
+    approveApproval: (id: string, decisionReason?: string) => Promise<import('@gravitas/shared').ProactiveApproval | null>
     rejectApproval: (id: string) => Promise<import('@gravitas/shared').ProactiveApproval | null>
     // Routines
     listRoutineManifests: () => Promise<unknown[]>
@@ -3306,6 +3398,10 @@ const electronAPI: ElectronAPI = {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.GET_SDK_MESSAGES, id)
   },
 
+  getAgentSessionTranscript: (id: string) => {
+    return ipcRenderer.invoke(AGENT_IPC_CHANNELS.GET_SESSION_TRANSCRIPT, id)
+  },
+
   updateAgentSessionTitle: (id: string, title: string) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.UPDATE_TITLE, id, title)
   },
@@ -3388,6 +3484,7 @@ const electronAPI: ElectronAPI = {
   getComputerUseSettings: () => ipcRenderer.invoke(AGENT_IPC_CHANNELS.GET_COMPUTER_USE_SETTINGS),
   setComputerUseSettings: (updates: { enabled?: boolean; readOnlyOnly?: boolean }) => ipcRenderer.invoke(AGENT_IPC_CHANNELS.SET_COMPUTER_USE_SETTINGS, updates),
   listAgentAuditEvents: (query: AgentAuditQuery = {}) => ipcRenderer.invoke(AGENT_IPC_CHANNELS.LIST_AUDIT_EVENTS, query),
+  listPendingUnknownActionsForReview: () => ipcRenderer.invoke(AGENT_IPC_CHANNELS.LIST_PENDING_UNKNOWN_ACTIONS),
   listAgentSpans: (query: AgentSpanQuery = {}) => ipcRenderer.invoke(AGENT_IPC_CHANNELS.LIST_SESSION_SPANS, query),
   exportAgentAuditEvents: (query: AgentAuditQuery = {}) => ipcRenderer.invoke(AGENT_IPC_CHANNELS.EXPORT_AUDIT_EVENTS, query),
   getContextCompactionMetrics: () => ipcRenderer.invoke(AGENT_IPC_CHANNELS.GET_CONTEXT_COMPACTION_METRICS),
@@ -4047,6 +4144,9 @@ const electronAPI: ElectronAPI = {
   getHarnessPolicyState: () => {
     return ipcRenderer.invoke(HARNESS_POLICY_IPC_CHANNELS.GET_STATE)
   },
+  setHarnessSchedulingOnRestart: (parallel: boolean) => {
+    return ipcRenderer.invoke(HARNESS_POLICY_IPC_CHANNELS.SET_SCHEDULING, parallel)
+  },
 
   // 系统提示词管理
   getSystemPromptConfig: () => {
@@ -4703,10 +4803,76 @@ const electronAPI: ElectronAPI = {
     },
     // --- 项目管理 ---
     project: {
-      listProjects: () => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_PROJECTS),
+      listProjects: (includeArchived) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_PROJECTS, includeArchived),
       getChain: (projectId) => ipcRenderer.invoke(PROJECT_CHAIN_IPC.GET, projectId),
       updateChain: (projectId, revision, command) => ipcRenderer.invoke(PROJECT_CHAIN_IPC.APPLY, projectId, revision, command),
       getProject: (id) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_PROJECT, id),
+      getOwnerTaskMaterialization: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_TASK_MATERIALIZATION, request),
+      listOwnerTaskMaterializationHistory: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_TASK_MATERIALIZATION_HISTORY, request),
+      previewOwnerTaskMaterialization: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_TASK_MATERIALIZATION, request),
+      materializeOwnerTasks: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.MATERIALIZE_OWNER_TASKS, request),
+      launchOwnerPreparedExecution: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LAUNCH_OWNER_PREPARED_EXECUTION, request),
+      saveOwnerExecutionStartIntent: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_EXECUTION_START_INTENT, request),
+      resumeOwnerExecutionStartIntent: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.RESUME_OWNER_EXECUTION_START_INTENT, request),
+      getOwnerExecutionPreparation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_EXECUTION_PREPARATION, request),
+      listOwnerExecutionPreparationHistory: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_PREPARATION_HISTORY, request),
+      previewOwnerExecutionPreparation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_PREPARATION, request),
+      saveOwnerExecutionPreparation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_EXECUTION_PREPARATION, request),
+      prepareOwnerExecutionAssignment: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREPARE_OWNER_EXECUTION_ASSIGNMENT, request),
+      listOwnerExecutionAssignmentRuns: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_ASSIGNMENT_RUNS, request),
+      getOwnerAutonomousScheduleStatus: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_AUTONOMOUS_SCHEDULE_STATUS, request),
+      previewOwnerExecutionCommandAck: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_COMMAND_ACK, request),
+      queueOwnerExecutionCommand: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.QUEUE_OWNER_EXECUTION_COMMAND, request),
+      listOwnerExecutionCommands: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_COMMANDS, request),
+      dispatchOwnerExecutionCommand: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.DISPATCH_OWNER_EXECUTION_COMMAND, request),
+      cancelQueuedOwnerExecutionCommand: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CANCEL_QUEUED_OWNER_EXECUTION_COMMAND, request),
+      previewOwnerPreflightReconciliation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_PREFLIGHT_RECONCILIATION, request),
+      confirmOwnerPreflightReconciliation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_PREFLIGHT_RECONCILIATION, request),
+      getOwnerExecutionRevalidation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_EXECUTION_REVALIDATION, request),
+      listOwnerExecutionRevalidationHistory: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_REVALIDATION_HISTORY, request),
+      previewOwnerExecutionRevalidation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_REVALIDATION, request),
+      saveOwnerExecutionRevalidation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_EXECUTION_REVALIDATION, request),
+      getOwnerExecutionGrant: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_EXECUTION_GRANT, request),
+      listOwnerExecutionGrantHistory: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_GRANT_HISTORY, request),
+      previewOwnerExecutionGrantIssue: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_GRANT_ISSUE, request),
+      confirmOwnerExecutionGrantIssue: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_EXECUTION_GRANT_ISSUE, request),
+      previewOwnerExecutionGrantRevoke: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_EXECUTION_GRANT_REVOKE, request),
+      confirmOwnerExecutionGrantRevoke: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_EXECUTION_GRANT_REVOKE, request),
+      getOwnerRuntimeBinding: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_RUNTIME_BINDING, request),
+      ensureOwnerRuntimeBinding: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.ENSURE_OWNER_RUNTIME_BINDING, request),
+      saveOwnerRuntimeBinding: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_RUNTIME_BINDING, request),
+      prepareOwnerPlanning: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREPARE_OWNER_PLANNING, request),
+      listOwnerPlanningRuns: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_PLANNING_RUNS, request),
+      getOwnerPlanningContext: (subject) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_PLANNING_CONTEXT, subject),
+      getOwnerPlanDraft: (subject) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_PLAN_DRAFT, subject),
+      listOwnerPlanHistory: (subject) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_PLAN_HISTORY, subject),
+      saveOwnerPlanDraft: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_PLAN_DRAFT, request),
+      confirmOwnerPlanDraft: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_PLAN_DRAFT, request),
+      onOwnerManagementChanged: (callback) => {
+        const listener = (_event: unknown, change: { projectId: string; messageId: string }) => callback(change)
+        ipcRenderer.on(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, listener)
+        return () => ipcRenderer.removeListener(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, listener)
+      },
+      decideOwnerConversationChange: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.DECIDE_OWNER_CONVERSATION_CHANGE, request),
+      sendOwnerManagementMessage: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SEND_OWNER_MANAGEMENT_MESSAGE, request),
+      retakeOwnerAssignment: (request: { projectId: string; taskId?: string; requestId: string }) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.RETAKE_OWNER_ASSIGNMENT, request),
+      answerOwnerManagementQuestion: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.ANSWER_OWNER_MANAGEMENT_QUESTION, request),
+      previewOwnerManagementDelegation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_MANAGEMENT_DELEGATION, request),
+      confirmOwnerManagementDelegation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_MANAGEMENT_DELEGATION, request),
+      getOwnerManagementDelegation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT_DELEGATION, request),
+      revokeOwnerManagementDelegation: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.REVOKE_OWNER_MANAGEMENT_DELEGATION, request),
+      getOwnerManagement: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT, request),
+      previewOwnerDesignSystemInstall: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_DESIGN_SYSTEM_INSTALL, request),
+      installOwnerDesignSystem: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.INSTALL_OWNER_DESIGN_SYSTEM, request),
+      confirmOwnerTeamWorkspaceAccess: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_TEAM_WORKSPACE_ACCESS, request),
+      setOwnerManagementStatus: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SET_OWNER_MANAGEMENT_STATUS, request),
+      getWebWatch: (projectId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_WEB_WATCH, projectId),
+      saveWebWatch: (input) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_WEB_WATCH, input),
+      runWebWatch: (projectId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.RUN_WEB_WATCH, projectId),
+      listWebWatchRuns: (projectId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_WEB_WATCH_RUNS, projectId),
+      getWebChangeObservation: (projectId, id) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_WEB_CHANGE_OBSERVATION, projectId, id),
+      recordWebObservationFeedback: (input) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.RECORD_WEB_OBSERVATION_FEEDBACK, input),
+      getWebObservationQuality: (projectId, since) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_WEB_OBSERVATION_QUALITY, projectId, since),
       getOwnerGoalDraft: (subject) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_GOAL_DRAFT, subject),
       saveOwnerGoalDraft: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_GOAL_DRAFT, request),
       observePilot: (projectId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.OBSERVE_PILOT, projectId),
@@ -4722,6 +4888,10 @@ const electronAPI: ElectronAPI = {
       confirmPilotGrantPause: (preview, choices) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_PILOT_GRANT_PAUSE, preview, choices),
       createProject: (input) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CREATE_PROJECT, input),
       updateProject: (id, patch) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.UPDATE_PROJECT, id, patch),
+      archiveProject: (id) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.ARCHIVE_PROJECT, id),
+      restoreProject: (id) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.RESTORE_PROJECT, id),
+      listTaskArrangementSuggestions: () => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_TASK_ARRANGEMENT_SUGGESTIONS),
+      applyTaskArrangementSuggestion: (input) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.APPLY_TASK_ARRANGEMENT_SUGGESTION, input),
       deleteProject: (id) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.DELETE_PROJECT, id),
       reorderProjects: (orderedIds) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.REORDER_PROJECTS, orderedIds),
       listTasks: (projectId, filter) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_TASKS, projectId, filter),
@@ -4816,6 +4986,10 @@ const electronAPI: ElectronAPI = {
       unbind: (projectId, workspaceId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.UNBIND_WORKSPACE, projectId, workspaceId),
       listByProject: (projectId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_PROJECT_WORKSPACES, projectId),
       listByWorkspace: (workspaceId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_WORKSPACE_PROJECTS, workspaceId),
+      listFileChanges: (projectId, workspaceId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_WORKSPACE_FILE_CHANGES, projectId, workspaceId),
+      getGitDiff: (projectId, workspaceId, path) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_WORKSPACE_GIT_DIFF, projectId, workspaceId, path),
+      getFileChangePolicy: (projectId, workspaceId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_FILE_CHANGE_POLICY, projectId, workspaceId),
+      setFileChangePolicy: (projectId, workspaceId, enabled) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SET_FILE_CHANGE_POLICY, projectId, workspaceId, enabled),
     },
     // --- AI 员工（Agent Employee） ---
     agentEmployees: {
@@ -4836,11 +5010,12 @@ const electronAPI: ElectronAPI = {
       prepareFileDelegation: (input) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.PREPARE_FILE_DELEGATION, input),
       requestChanges: (taskId, comment) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.REQUEST_CHANGES, taskId, comment),
       acceptDelivery: (taskId, deliveryId, input) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.ACCEPT_DELIVERY, taskId, deliveryId, input),
-      rejectDelivery: (taskId, deliveryId, comment) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.REJECT_DELIVERY, taskId, deliveryId, comment),
+      rejectDelivery: (taskId, deliveryId, comment, reasonCode, expectedVersion) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.REJECT_DELIVERY, taskId, deliveryId, comment, reasonCode, expectedVersion),
       runValidation: (taskId, command) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.RUN_VALIDATION, taskId, command),
       listValidations: (taskId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_VALIDATIONS, taskId),
       prepareApply: (taskId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.PREPARE_APPLY, taskId),
       confirmApply: (operationId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.CONFIRM_APPLY, operationId),
+      rejectApply: (operationId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.REJECT_APPLY, operationId),
       getApplyStatus: (taskId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.GET_APPLY_STATUS, taskId),
       listCapabilityVersions: (agentId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_CAPABILITY_VERSIONS, agentId),
       listLearningSamples: (agentId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_LEARNING_SAMPLES, agentId),
@@ -5032,7 +5207,7 @@ const electronAPI: ElectronAPI = {
     listApprovals: () => ipcRenderer.invoke('proactive:listApprovals'),
     getPendingApprovals: () => ipcRenderer.invoke('proactive:getPendingApprovals'),
     createTestMemoryApproval: () => ipcRenderer.invoke('proactive:createTestMemoryApproval'),
-    approveApproval: (id: string) => ipcRenderer.invoke('proactive:approveApproval', id),
+    approveApproval: (id: string, decisionReason?: string) => ipcRenderer.invoke('proactive:approveApproval', id, decisionReason),
     rejectApproval: (id: string) => ipcRenderer.invoke('proactive:rejectApproval', id),
     // Routines
     listRoutineManifests: () => ipcRenderer.invoke('proactive:listRoutineManifests'),

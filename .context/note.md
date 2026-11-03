@@ -1,5 +1,310 @@
 # Gravitas 浏览器重构 · 工作日志
 
+## 2026-11-02 实施：卡兹克体系三差异落地（事件路由 / 审批外推 / 交付核实）
+
+分支 codex/p1-five-direction-slice，10+ 提交（至 8a412e14）。验证：apps/electron tsc 通过；新增 3 测试文件 26 例 +
+回归 7 文件 62 例全绿；biome 12 文件零告警。
+
+- **A 事件路由规则层**：新增 `event-router-service.ts`（AgentAutomationEvent 统一 schema：source/type/target/summary/backlink/dedupeKey；
+  event-rules.json 声明式规则 when(source/types)→to(workflow-event|log)+group+parallel+tell）。中台三件套：dedupeKey 指纹去重
+  （10min 窗、跨规则共享）、同 group 串行+parallel 上限、tell 通知策略（needed 默认仅失败打扰）。接入 bridge-command-handler
+  非命令 IM 文本（旁路 dispatch 不拦截原流程，无规则零开销）；通知经 BridgePlatformAdapter.sendText 广播绑定聊天。
+  规则文件路径 `getEventRulesPath()`（~/.gravitas/event-rules.json）。
+- **B 审批外推飞书卡片（票拟+批红）**：`agent-permission-service` 增 setExternalNotifier（sendToRenderer 后触发，失败不影响审批）；
+  新增 `feishu-approval-cards.ts` 纯函数（票拟卡按 DangerLevel 配色红/橙/绿、按钮 value 带 `__gravitas_approval` 载荷、
+  批红结果卡、失效卡）；`feishu-bridge` 注册 LarkChannel cardAction（WS 卡片帧，推翻旧"需 HTTP 回调"注释）、openId 白名单
+  （默认空=全部拒绝）、respondToPermission 后同步 permission_resolved 到 BrowserWindow+agentEventBus（桌面队列消空）、
+  卡片经 im.message.update 原位回写结论（失败降级文本）。
+- **C 交付核实（第五步）**：新增 `delivery-verification.ts`（verifyDelivery：summary_present≥10 字 + artifact_paths_exist
+  摘要路径正则提取上限 8、pathExists 注入）；`pilot_delivery_verification_receipts` 不可变回执表（immutable trigger，
+  仅 pilotCommandId 非空执行写，INSERT OR IGNORE 幂等）；writebackExecutionResult completed 分支接线（workflow/审批后/headless
+  三路径全覆盖），completionNotes 前缀【交付核实 N/M 通过】/【核实未通过】，失败追加 verification_failed 活动流事件。
+- **环境坑（重要）**：① 子代理委派再次"操作已中止"，主上下文直接探索更可靠；② Edit/Write 工具多次静默丢失，
+  实为同 worktree 并行会话切换分支所致（feat/pi-1.4.0-trial ↔ codex 分支互切+PR #109 merge），对策=每步立即 git commit
+  + reflog 找回 cherry-pick；③ 沙箱 EPERM：/tmp 固定路径 mkdir 被禁（既有用例失败），bun -e 里 mkdir /tmp 同禁，
+  临时目录用仓库内路径或 mkdtemp；④ bun test 相对路径 filter 需 `./` 前缀。
+- 遗留：审批白名单接设置面板/成员映射；event-rules UI；webhook 入站（companion-server）；to.kind=session 直启预留；
+  改动需重建应用生效。
+
+## 2026-11-01 P2 收尾（RSI 审计入面板 / 文件对账账本 / 共享工作区只读）
+
+- **RSI · 样本审计接进界面**：`getBenchmarkDetail` 返回 `audit`（`auditScoreboard` 结果），EvalPanel 新增
+  「样本来源审计」块：结论句 + 记录数/来源齐备/历史遗留/可对比对/评判身份记录数/每 Case 运行分布；
+  单次运行与摘要缺失单独标黄，列出主要缺口。只读、不回填；旧主进程不返回 `audit` 时按缺省处理。
+- **Harness · 文件变更账本（跨文件操作可对账）**：新增 `file-mutation-journal`：Write/Edit 在真正截断前记
+  写入意图（路径、工具、会话、写入前 SHA-256），成功后记结算（写入后摘要），失败记原因。崩溃/强杀后
+  「有意图无结算」的变更进入 `listUnsettledFileMutations()`；`reconcileFileMutation()` 用当前磁盘内容给出
+  applied / not_applied / changed_by_others / missing 结论并落盘。范围明确：不做跨文件原子性、不自动回滚、
+  只记摘要不记内容；账本不可写时不阻断业务写入但打印警告（该次写入无法事后对账）。
+  测试：账本 10 例 + Write/Edit 接线 3 例。
+- **Enterprise · 共享工作区元数据只读**：集中授权第一个真实读路径。新增
+  `GET /agent/shared-workspaces/{ownerUserId}/{slug}`：先判存在性（404），再走
+  `decideWorkspaceAccess(read_workspace)`；开关默认关闭时成员得到 403 `shared_workspace_disabled`，
+  非成员 403 `not_a_member`；返回字段白名单只有 owner/slug/角色，SQL 层不选 cwd 与 mcpServers。
+  配套窄接口：成员存储 `getMemberRole`、工作区存储 `getOwnedWorkspaceMetadata`。测试 10 例。
+- 验证边界：`apps/electron`、`apps/server`、`@gravitas/shared` tsc 通过；agent-runtime 133 个测试文件
+  904 例通过（剩余 3 个失败文件为嵌套 seatbelt 不可用）；apps/server 52 个文件仅 `workspace-tools`
+  因 `/private/tmp` 不可写失败。未覆盖：完整工作区读写与 Runtime 判定（S3/S4）、跨文件原子性设计、
+  真实 IdP/生产存储/客户验收。
+
+## 2026-11-01 第四轮推进（P2：RSI 样本审计 / Harness 工具入口身份门禁 / Enterprise 启动校验）
+
+- **RSI · 样本来源审计与质量报告**：新增 `eval/scoreboard-audit`（只读纯函数）。逐条审计基准定义
+  哈希、三类输入来源（素材/评判/运行配置）、内部自洽性（每个 case 有 run 且 run 带题目与评分规则
+  摘要），并给出可比前提；缺来源如实标注，明确"历史缺口不回填"。样本质量画像包含齐备记录数、
+  历史遗留数、可对比对数（要求定义哈希与 rubric 版本一致）、每 case run 数分布、只跑一次的 case 数、
+  摘要缺失 run 数、评判身份记录率与按频次排序的阻塞原因。12 例测试通过。
+- **Harness · 统一工具入口身份门禁**：盘点 `Read/Write/Edit/Bash` 之外的入口，发现 6 个只做用途门禁、
+  未校验绑定身份：Grep（文件入口）、Agent 委派、成员互调、RecallMemory/AddMemory、WebFetch、
+  WebSearch。新增 `assertOwnerToolGate`（先比对绑定身份、再判 Owner 用途）并替换这些工具的既有门禁点，
+  含 WebFetch/WebSearch 在网络请求前的二次复核。新增 `tool-entry-identity` 回归：未绑定一律拒绝、
+  已绑定不误拒；相关测试按生产语义绑定会话。26 个 tool-impls 测试文件全绿（除 2 个嵌套 seatbelt 用例）。
+- **Enterprise · 共享访问开关启动校验**：新增 `assertSharedWorkspaceAccessStartupPolicy`：开关打开但
+  判定未接进工作区读写与 Runtime 时拒绝启动（避免对外承诺未强制的权限），无鉴权模式下同样拒绝。
+  `index.ts` 启动序列接入，当前 enforcement 恒为 false，即开关无法被误开。14 例通过。
+- 验证边界：三处 tsc 与 biome 通过。仍未覆盖：真实 Provider、品牌授权、客户部署与人工验收。
+
+
+## 2026-11-01 第三轮推进（P1：崩溃对账 / 撤权入口 / 包内上下文链路）
+
+- **受控自主 · 崩溃恢复与未知状态对账**：派发前登记写入本进程 `bootId` 与 `phase=dispatched`；
+  加载时对账把「bootId 与当前进程不同且从未结算」的记录标为 `interrupted`，补一条可审计中断事件
+  （幂等，不重复追加），保留 pending 继续拦截重试；失败结算回落 `unknown`，已知未知记录不误判；
+  新增 `reconcileUnknownActionsAfterRestart()` 供启动流程取遗留清单。设置面板与 `ListUnknownActions`
+  显示「上次运行中断」与中断时间。测试 32 例（新增 8 例：崩溃、幂等、失败优先、历史记录不误判）。
+- **受控自主 · 统一撤权入口（Pi 桥接）**：新增 `assertToolSession` 回调，桥接层每次派发前复核运行时
+  绑定身份与撤权状态，未提供校验即失败关闭；覆盖三条派发点——普通工具（拿到许可后、真正执行前再
+  复核，堵住审批等待窗口）、`AskUserQuestion` 与 `GoalCheckpoint`（这两条绕过权限回调的早退路径）。
+  撤权拒绝转成工具错误结果回给模型，其他异常保持原样抛出。测试 15 例（新增 5 例）。
+  至此 Proma / AI SDK / Pi / Claude 四条路径的「审批前 + 派发前」复核齐全。
+- **OpenDesign · 包内上下文链路**：`resolveActiveDesignSystem` / `composeOdDesignContext` 增加只读依赖
+  注入（`readWorkspaceInstall` / `designSystemDeps`），默认行为不变；打包 smoke 在真实打包应用内追加
+  「安装 → 上下文组装」断言，并覆盖未声明需求不注入、本地文件优先、缺项报 `od_missing_resource`。
+  新增本机等价集成测试 5 例。包内 smoke 需在打包环境执行（本机沙箱不能跑 Electron）。
+- 验证边界：`apps/electron` tsc 通过；相关测试文件全绿。仍未覆盖：真实 Provider 遵循、品牌授权、
+  用户现场安装操作、客户环境部署。
+
+
+## 2026-11-01 第二轮推进（Claude 绑定 / 显著性 / Enterprise 接线）
+
+基线 `5e181e59`（含 #104）。本轮 3 个提交：`c2921cb1`、`e0bc5a84` + 文档。
+
+- **受控自主 · Claude 路径**：`RuntimeSessionIdentity` 增 `claude-sdk`；编排层 `sendMessage` 在
+  `this.adapter.query()` 前 `bindRuntimeSessionIdentity(sessionIdentityOwner, …)`，把
+  `resolveToolPermission` 包成 `canUseTool`：进入判定前与放行前各 `requireBoundSessionId` 一次，
+  失败直接 deny 且不进审批。至此四条路径（Proma / AI SDK / Pi / Claude）的权限判定都以绑定为授权依据。
+  注：Claude 路径的身份对象是每次运行新建、运行后不可达，因此不做撤销标记。
+- **RSI · 显著性**：`evaluateShadowSignificance` 双侧精确符号检验（二项系数精确计算），
+  `ShadowComparison.significance` 带 `pairs/pValue/alpha/significant/note`；配对数下限默认 5、
+  alpha 默认 0.05 可配；不可比时显式「未做显著性判断」。`verdict` 语义不变，
+  description 在「下了方向结论但未达显著」时提示不能排除噪声。新增 8 例。
+- **Enterprise**：成员接口改为先取工作区所有者再 `decideWorkspaceAccess(manage_members)`，非所有者
+  403 + 原因码、不写库；桩测试 5 例。S1（共享工作区读）仍是功能开发，未启动。
+
+环境限制复现（与本轮改动无关）：`apps/server/src/workspace-tools.test.ts` 在沙箱内
+`mkdir /private/tmp/...` EPERM；`agent-runtime` 的 seatbelt 用例同样受嵌套沙箱限制。
+
+下一步（仍在计划内）：RSI 真实评测验证三来源冻结；Harness 门禁语法补强；Enterprise S1 需先定
+共享读的字段口径；门禁改动需重建应用才对真实 Agent 生效。
+
+## 2026-11-01 五方向推进（本会话：门禁 / 绑定 / RSI / OpenDesign / Enterprise）
+
+基线与验证：`main` 08331f01（含 #79–#102）。本次改动全部是源码 + 测试，未提交 PR，未重建应用。
+
+- **Harness · Bash Git 门禁重写**（`agent-runtime/tool-impls/git-command-boundary.ts`）：
+  改前是整串正则（31 行），引号文本、here-doc 正文、提交信息、子命令参数都会被当成命令。
+  改后先做 shell 词法切分（引号/转义/here-doc/注释/重定向/命令替换），再只看命令位（跳过
+  `env`/`sudo`/`xargs` 前缀与 `VAR=值` 赋值）上的 Git；`-c`/`--config-env` 只在子命令之前当全局选项解析，
+  子命令之后同名参数按数据处理。测试 9 例（原 5 例保留 + 4 例新增误拒回归）。
+  **关键事实：当前会话的 Bash 工具跑的是改动前打好的 bundle**，实测仍按旧规则拒绝
+  `echo "…git init; …"`；源码修复要线上生效必须重新构建并重启应用。
+- **受控自主 · Proma 权限门禁接绑定身份**：`runtime-session-identity.ts` 新增
+  `requireBoundSessionId()`；`provider-agnostic-agent-adapter.ts` 的 `checkToolPermission` 在任何
+  模式分支之前先取绑定身份，后续 `assertNoOwnerBusinessSession` 用校验过的 sessionId；审批返回后
+  的身份复核改为 `ctx.boundSession ?? ctx.sessionOwner`。测试：13 例身份单测 + 24 例适配器集成。
+- **RSI · 三来源冻结**：`EvaluationDefinitionProvenance` 增 `caseMaterialHash`/`judgeHash`/
+  `runConfigHash`；`freezeEvaluationDefinition(benchmark, frozenAt, { judge, maxTurns })` 写入；
+  `compareRecordedEvaluations` 从「无条件不可比」改为按缺项/差异给出具体原因，齐备即正常比对。
+  历史记录不回填。测试：对比套件 40 例（含 3 例新增）。
+- **OpenDesign · 会话目录安装 + 同名另存**（核心层，未接 IPC/UI）：`opendesign-install-store.ts` 新增
+  `installOpenDesignIntoSessionDir` / `readInstalledOpenDesignFromSession`，另存名 `<brand>-design.md`、
+  `<brand>-tokens.css`、再冲突加序号；manifest 记实际文件名 + SHA-256；只写不改、失败回滚；读回校验
+  文件名安全、符号链接、大小、摘要。`resolveActiveDesignSystem` 优先级：本地文件 → 会话 manifest →
+  工作区共享安装；被改写的安装文件按本地文件处理、不挂 OpenDesign 来源。
+  测试：会话安装 8 例、设计上下文 27 例。
+- **Enterprise · 集中授权判定模型**：新增 `apps/server/src/workspace-access-policy.ts`
+  （`decideWorkspaceAccess` / `isSharedWorkspaceAccessEnabled`），成员接口的 `sharedAccessEnabled`
+  改为读该开关（默认关闭）。未接任何入口，线上行为不变。设计说明：
+  `docs/plans/2026-10-28-harness-autonomy-rsi-roadmap/enterprise-central-authorization.md`。测试 10 例。
+
+验证结果：`apps/electron` 与 `apps/server` 的 `tsc --noEmit` 均通过；`agent-runtime` 目录 128 个测试文件
+中 3 个失败，全部是嵌套 seatbelt 不可用（`sandbox_apply: Operation not permitted`）的沙箱用例，
+与本次改动无关。未跑完整全仓套件（先在后台跑满套件时被会话中止）。
+
+后续优先级（承接既有结论）：门禁改动需重建应用后才影响真实 Agent 使用；受控自主下一步把
+`assertBoundToolSession` 覆盖到 Pi/Claude SDK 两条链路的权限回调；RSI 需用真实评测跑一条带三来源的
+新记录确认可比性；OpenDesign 要把会话目录传给安装 IPC/UI；Enterprise 按设计文档 S1–S5 接入口。
+
+
+## 2026-11-01 观察账本分支收尾与文档同步
+
+- 本分支（codex/p1-web-change-observation-ledger）S1–S7 已落地并推送，PR #94 OPEN。
+  `5c053165` 修复裁剪 O(n²) CI 超时（预检 COUNT/MIN，1844ms→421ms）。
+  新增两个 docs 提交（2261f206 主线 #95–#101 进展 + OpenDesign 后续；c6b4ab1d 分支进展）。
+- 路线图 delivery-progress.md 已更新：OpenDesign 行标记 #95/#101 落地、剩余改为
+  「会话目录安装与另存冲突策略」；新增 2026-11-01 两节（分支内进展 + 主线已合并切片）。
+- OpenDesign 剩余三个待决策仍悬置（另存文件发现方式 / 工作区共享安装去留 / 是否走审批），
+  AskUserQuestion 被中止，见 .context/opendesign-injection-next.md。
+
+## 2026-11-01 主线更新与 OpenDesign 一期落地
+
+- 主线现为 fe0d0b9c（昨晚至今早合并 #95–#101）。OpenDesign #95 落地 Owner 工作区安装与受控注入，
+  #101 补齐打包资源路径；受控自主 #99/#100 收紧未知动作确认并展示 pending；RSI #96/#97/#98
+  区分 Owner 判断与执行信号、批准需可审计理由、历史信号噪声下限。
+- OpenDesign 一期（工作区共享安装）已由其他会话完成并合并。用户口径改为：写入会话目录、
+  同名文件另存。剩余工作写入 .context/opendesign-injection-next.md。
+- 三个待决策（AskUserQuestion 被中止）：另存文件如何被 Skill 发现（manifest 提示/DESIGN.md
+  软链/Skill 读 manifest）；是否保留工作区共享安装为第二模式；是否走 ownerActionApproval。
+
+## 2026-10-31 五路线剩余工作量评估（基线 main 85a321c6，含 #79–#93）
+
+- 用户表格以 #78 为基线，已过期：#79/80/81/84 三 Runtime 身份绑定且缺绑定一律拒绝；#83 Bash 纳入未知门禁；
+  #87 未知动作确认展示标识/时间/重试后果；#85/#91 题目+规则摘要、定义哈希、逐轮对比报告进 EvalPanel；
+  #86 令牌缺项提示；#92 asar 硬链接扫描；#93 沙箱保留 Git 身份。
+- Git 词法门禁误拒已实测复现：grep 搜索门禁报错原文即被拒（GIT_INIT + SHELL_COMPOSITION 对整串正则匹配，
+  不区分引号/heredoc/参数文本）。git-command-boundary.ts 仅 31 行。
+- 编排层 canUseTool（agent-orchestrator.ts:798）仍只按 sessionId 复核，无绑定对象。
+- RSI：对比报告已接通，但 compareRecordedEvaluations 因素材/评判者/运行配置未冻结而保守全部不可比。
+- OpenDesign：现有设计明确「不安装、不覆盖工作区文件」，用户需手动下载放入根目录；design-context 已能读取并刷新。
+- Enterprise：成员登记不授予工作区/Runtime 权限（sharedAccessEnabled:false），集中授权是最大块。
+- 评估结论：OpenDesign M｜受控自主 L（含固定构建真实验收则 XL）｜RSI 可比性 M、影子流量等 L 且依赖费用授权｜
+  Harness L（另拆 Git 门禁误拒 S–M 优先）｜Enterprise 代码 L + 客户验收外部依赖。
+
+## 2026-10-31 外网扫描与 Owner 的实际耦合度（评审核查结论）
+
+方案文档《Project Owner 外部变化观察与建议》评审时的核查结论，证据在
+`.context/plan/project-owner-external-watch-p1.md`。
+
+- **外网扫描与 Project Owner 零耦合**：`project-web-watch-service.ts` 只写
+  `projects/web-watch/{id}.json`/`.jsonl`，并在 `ProjectView.tsx` 的「外网扫描」面板展示；
+  `main/lib` 下没有任何 owner 模块引用它。扫描结果进不了 Owner 对话，也不看 goal/plan/授权。
+- **判断是自由文本**：`ProjectWebWatchRun.analysis` 由一次性 LLM 调用产出，无结构化状态；
+  是否通知取决于 `analysis.includes('本次未发现足够相关的新信息')` 的字面匹配（:148）。
+- **去重窗口只有 30 次运行**：`listProjectWebWatchRuns` 按 startedAt 排序截断 30 条（:89），
+  增量判定依赖这份截断后的 `knownVersions`（:138）。
+- **JSONL 只追加不轮转**，读取时截断；磁盘无上界。
+- **同族样板是 `file_change_observation`**：SQLite 表 + hash 身份 + 使用前授权复核 +
+  `recordOwnerConversationMessage` + 协议字段白名单 + 只允许 `conversation_reply`。
+  新增系统来源观察应复制这条链路（六处改动点：shared kind 联合、store 幂等比对、
+  conversation `:125` 触发白名单、planning-protocol 四处、renderer 卡片）。
+- **没有用户反馈机制**：全仓无「有帮助/不相关/暂不关注」实现；`project-owner-delivery-feedback.ts`
+  是把交付意见写进 Goal 草稿约束，不是观察相关性反馈。
+
+## 2026-10-30 macOS 打包缺 node-pty spawn-helper（PR #73）
+
+### 现象
+Package Smoke 的 macOS arm64 作业失败：`Error: posix_spawnp failed.`，栈在
+`app.asar/node_modules/node-pty/lib/unixTerminal.js` 的 `UnixTerminal` 构造器。
+Windows / Linux 同 PR 同提交通过。
+
+### 根因（打包链路，不是业务代码）
+- CI 与 `release.yml` 都直接调用 `electron-builder`，从不执行 `rebuild:natives`，
+  所以 `node_modules/node-pty/build/Release/spawn-helper` 不存在；node-pty 1.1.0
+  实际用的是 npm 包自带的 `prebuilds/darwin-arm64/{pty.node,spawn-helper}`。
+- 旧 `mac.extraFiles` 只从 `build/Release/spawn-helper` 取文件，electron-builder
+  打一行 `file source doesn't exist` 后继续 → 安装包没有
+  `Contents/MacOS/node-pty-spawn-helper`。
+- `unixTerminal.js` 的 helper 解析被 `prepare-node-pty.ts` 修补为指向
+  `Contents/MacOS/node-pty-spawn-helper`，但该修补只在 `rebuild:natives` 里执行，
+  CI 打包时源文件未修补，helper 也不存在 → 一 spawn 就失败。
+- `package-process-smoke.ts` 是本轮新增（覆盖 PTY 停止语义），因此这个既有打包缺陷
+  到本轮才暴露。**发布流水线在同一缺陷下也会产出终端不可用的 macOS 包。**
+
+### 修复
+- `apps/electron/scripts/before-pack.cjs`（electron-builder `beforePack` 钩子）
+  + `node-pty-helper.cjs`：按 `build/Release` → `build/Debug` → `prebuilds/<plat>-<arch>`
+  查找 helper，修补 `unixTerminal.js`（幂等标记 `GRAVITAS_MACOS_PACKAGED_HELPER`），
+  暂存到 `apps/electron/.packaging/node-pty-spawn-helper`；找不到即抛错，打包失败。
+- `mac.extraFiles` 改读 `.packaging/node-pty-spawn-helper`（兼容两种来源）。
+- `prepare-node-pty.ts` 复用同一实现；删除 `node-pty-packaging.ts` 与其测试，
+  新增 `node-pty-helper.test.ts`（7 项，含“缺 helper 必须失败”）。
+- Package Smoke 的 macOS 步骤新增 `test -x "$APP/Contents/MacOS/node-pty-spawn-helper"`。
+
+### 环境限制（下次别重复踩）
+- 本机 Agent seatbelt 内 Electron 起不来（`sandbox initialization failed`），
+  node-pty 也无法真正起 shell（仓库内短路径同样 `posix_spawnp failed`）。
+  **PTY 行为只能以 CI 为准**，本地只能验证打包结构与补丁内容。
+- 模拟 CI 只需把 `node_modules/node-pty/build` 移走再打包，产物断言：
+  helper 存在且 0755、`app.asar.unpacked/.../unixTerminal.js` 含修补标记。
+- 本仓库 `/tmp` 对 Agent 不可写，备份目录要放工作区内的 `.context/tmp/`。
+
+### 顺带教训
+`docs/generated/repository-facts.md` 每次版本号或文件数变化都会让 `docs:check` 失败，
+rebase 后必须重跑 `bun run docs:generate` 并提交，否则 quality 必挂。
+
+## 2026-10-29 项目整体理解（首次通读）
+
+### 一句话定位
+Gravitas 是开源项目 Proma 的衍生版，一个本地优先的 AI Agent 桌面工作台（Electron + React + TypeScript + Bun），把 Chat / Agent / Workflow / 项目管理 / AI 员工 / 领域能力包 / 订阅商业化 / 企业私有化放在同一个客户端。当前版本 `@gravitas/electron` 0.13.460，License BUSL-1.1。
+
+### 仓库规模（实测，2026-10-29）
+| 区域 | 文件数 | 源码行数（不含测试） |
+| --- | ---: | ---: |
+| apps/electron/src/main（主进程 + 服务层） | 1203 | 165,532 |
+| apps/electron/src/renderer（React UI） | 618 | 113,436 |
+| packages/shared | 152 | 21,364 |
+| packages/core | 72 | 9,977 |
+| apps/server（Bun 服务端） | 104 | 8,821 |
+| apps/subscription-service | 32 | 3,956 |
+| apps/web / apps/executor | 6 / 4 | 549 / 150 |
+
+测试文件 767+（`docs/generated/repository-facts.md` 自动生成）。`main/lib/` 是**扁平结构**，706 个条目按文件名前缀分域：`project-owner-*` 77 个、`project-pilot-*` 30 个、`agent-*`、`workflow-*`、`marketing-*` 等。
+
+### 六个可运行体
+- `apps/electron`：桌面应用主体，唯一主线。主进程 `main/`（index / ipc / menu / tray / main-window + lib/），preload 单文件桥接，renderer 为 Vite + Tailwind + Radix。
+- `packages/shared`：类型、IPC 通道常量、`AgentEvent` 转换、权限规则。
+- `packages/core`：Provider 适配器注册表（Anthropic / OpenAI 兼容 / Google / 自定义）+ Shiki 高亮。
+- `packages/ui`：共享 React 组件（CodeBlock、MermaidBlock）。
+- `apps/server`：独立 Bun 服务端，Postgres 多租户、Redis Stream、S3 兼容存储、审计与可观测（私有化路线）。
+- `apps/executor`：Linux bubblewrap 沙箱执行器；`apps/subscription-service`：微信/支付宝订阅；`apps/web`：轻量 Web 前端。
+
+### 必须记住的架构模式
+1. **IPC 四段式**：`shared` 定义通道常量与类型 → `main/ipc.ts` 注册 handler → `preload/index.ts` contextBridge → renderer 经 `window.electronAPI.*` 调用。新增通道必须四处同步。
+2. **状态全部 Jotai**（`renderer/atoms/`），不用其他状态库。Agent IPC 全局监听在 `main.tsx` 顶层挂载（`useGlobalAgentListeners`），永不销毁，保证后台会话流式与权限请求不丢。
+3. **本地优先存储**：JSON / JSONL 追加写在 `~/.gravitas/`（channels / conversations / agent-sessions / agent-workspaces / attachments），项目与营销用本地 SQLite（`projects/paa.db`），Context Store 是可重建索引。不得无迁移方案替换权威数据。
+4. **多 Agent Runtime 并存**：Pi（默认推荐）、AI SDK、Proma、Claude（已软下线）。运行时策略、预算停止阈值、MCP 工具统一在 `main/lib/agent-runtime/`。
+5. **两道正交门禁**：开发阶段门禁 `feature-gate.ts`（功能做完没有）与权益门禁 `entitlement-gate.ts`（用户买没买）。最终可见 = 两者同时放行，禁止合并。
+6. **证据与验收文化**：文档反复强调"测试通过 ≠ 生产验收"。真实 Provider、打包产物、用户签收分别留证；unknown 必须保持 unknown，不得用本地估价或标志位冒充事实。
+
+### 当前工程主线（2026-10）
+`docs/plans/2026-10-28-harness-autonomy-rsi-roadmap/` 是活跃路线图「受控自主」，五个推进序：
+1. 固定首批支持范围（macOS arm64 + Owner AI SDK Runtime）并盘点全部入口；
+2. 隔离与动作门禁（Bash 硬链接、Git config 载体、路径竞态已关闭；GIT_DIR 窗口仍在）；
+3. 停止、撤权与恢复（进程组终止、MCP 受管进程、unknown action 登记）；
+4. 目标—成果—验证闭环；
+5. 固定构建的真实任务验收。
+
+配套重镇：`project-owner-*`（目标/授权/命令账本/研发验收）与 `project-pilot-*`（受控自动派发、readiness、预算预留）。Pilot 当前仍**没有通过 readiness 的真实 Runtime**，被 readiness 阻塞，不能宣称自主闭环。
+
+### 工作区未提交改动（2026-10-29）
+`agent-runtime` 的 unknown-action 门禁加固：`UnknownActionRecord` 新增 `acknowledgedAt`，事件类型扩为 `unknown / unknown_failed / confirmed_applied / resolved`；用户确认"动作已生效"后记录**仍保持 pending**，继续拦截同一指纹重试；失败追加实际原因而不是解除登记。同批改动涉及 `mcp-client`、`mcp-tool-outcome` 及 computer-use / web-bridge 工具的 outcome 上报。对应路线图第 3 条。
+
+### 工程约定（改代码前必读）
+- Bun 替代 npm。全量测试必须 `bun run test`（逐文件独立进程）；裸跑 `bun test` 全量会因跨文件 mock 污染出现假失败；单文件用 `bun test <file>`。
+- 提交前门禁：`bun run typecheck`、`bun run test`、`bun run lint`（Biome）、`bun run docs:check`。
+- 注释和日志优先中文；依赖版本先调研再定；组件化和可读性优先，不过度设计。
+- **修改 `AGENTS.md` / `README.md` 必须先获得用户许可**。
+- 打包必须包含 `default-tools`、`default-skills`、工作流模板；`scripts/package-smoke.ts` 校验。
+- 新共享 Node 工具从 `packages/shared/src/utils/node.ts` 导出。
+
+### 上手命令
+```bash
+bun run dev                     # Vite + Electron 热重载
+bun run electron:build          # 仅构建
+bun run typecheck && bun run test && bun run lint
+cd apps/electron && bun run dist:mac-dev-zip   # 本地打包并存
+```
+
 ## 2026-10-26 生产环境「文件点击不能右侧预览」诊断
 
 **症状**：Gravitas.app stable 0.13.8（10-20 安装）中，点击聊天里生成的文件（Edit/MultiEdit 类），只在聊天下方内联展开 diff，右侧预览面板不打开。

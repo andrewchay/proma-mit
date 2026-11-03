@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { bindTestToolContext } from '../testing/bound-tool-context'
 import { buildElectronMock } from '../testing/electron-mock'
 
 const originalConfig = process.env.PROMA_TEST_CONFIG_DIR
@@ -18,8 +19,9 @@ const { bindCoreToolEffects } = await import('./tool-effects')
 const { createWriteToolDefinition, executeWriteTool } = await import('./tool-impls/write-tool')
 const { createBashToolDefinition, executeBashTool } = await import('./tool-impls/bash-tool')
 
-beforeAll(() => { mkdirSync(join(dir, 'work')) })
-afterAll(() => {
+beforeAll(async () => { mkdirSync(join(dir, 'work')); await (await import('../project-sqlite-store')).initProjectDb() })
+afterAll(async () => {
+  (await import('../project-sqlite-store')).closeProjectDb()
   if (originalConfig === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
   else process.env.PROMA_TEST_CONFIG_DIR = originalConfig
   rmSync(dir, { recursive: true, force: true })
@@ -27,9 +29,10 @@ afterAll(() => {
 const cwd = join(dir, 'work')
 
 const core = new AISDKRuntimeCore()
-const session = (permissionMode: import('./ai-sdk-runtime-core').AISDKRuntimeSessionState['permissionMode'], overrides: Partial<import('./ai-sdk-runtime-core').AISDKRuntimeSessionState> = {}): import('./ai-sdk-runtime-core').AISDKRuntimeSessionState => ({
+// 生产路径里活动会话一定先绑定身份；权限判定现在会比对绑定，测试夹具必须同样绑定。
+const session = (permissionMode: import('./ai-sdk-runtime-core').AISDKRuntimeSessionState['permissionMode'], overrides: Partial<import('./ai-sdk-runtime-core').AISDKRuntimeSessionState> = {}): import('./ai-sdk-runtime-core').AISDKRuntimeSessionState => bindTestToolContext({
   sessionId: 'inv', cwd, model: 'm', permissionMode, planModeEntered: false, ...overrides,
-} as import('./ai-sdk-runtime-core').AISDKRuntimeSessionState)
+} as unknown as { sessionId: string; cwd: string } & Record<string, unknown>) as unknown as import('./ai-sdk-runtime-core').AISDKRuntimeSessionState
 
 const writeTool = bindCoreToolEffects({ ...createWriteToolDefinition(), execute: executeWriteTool })
 const bashTool = bindCoreToolEffects({ ...createBashToolDefinition(), execute: executeBashTool })
@@ -69,9 +72,10 @@ describe('P02 硬底线不被放宽', () => {
     expect(() => resolvePilotRuntimeBudgetLimitUsd('ai-sdk', 0)).toThrow(/无法核验/)
   })
   test('写工具与 Bash 工具经调度器接线后仍返回内容（接线不吞结果）', async () => {
-    const result = await writeTool.execute({ file_path: 'ok.txt', content: 'v' }, { cwd, sessionId: 'inv' } as never)
+    // 直接调用工具实现必须先绑定会话身份，否则只会验证到"缺绑定拒绝"。
+    const result = await writeTool.execute({ file_path: 'ok.txt', content: 'v' }, bindTestToolContext({ cwd, sessionId: 'inv' }))
     expect(result.content).toContain('已写入')
-    const listed = await bashTool.execute({ command: 'ls ok.txt' }, { cwd, sessionId: 'inv' } as never)
+    const listed = await bashTool.execute({ command: 'ls ok.txt' }, bindTestToolContext({ cwd, sessionId: 'inv' }))
     expect(listed.content).toContain('ok.txt')
     void buildTools
   })

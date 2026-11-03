@@ -75,6 +75,21 @@ interface EvalDetail {
     statement: string | null
     rubric: { version: number; items: Array<{ name: string; points: number; check: string }> } | null
   }>
+  /** 样本来源审计（只读）；旧版本主进程可能不返回，按缺省处理。 */
+  audit?: {
+    summary: string
+    quality: {
+      evaluationCount: number
+      comparableReadyCount: number
+      legacyCount: number
+      comparablePairs: number
+      singleRunCases: number
+      runsMissingRubricDigest: number
+      judgeRecordedCount: number
+      runsPerCase: { min: number; median: number; max: number } | null
+      blockingReasons: Array<{ reason: string; count: number }>
+    }
+  }
 }
 
 interface BenchmarkTemplate {
@@ -226,7 +241,20 @@ export function EvalPanel(): React.ReactElement {
     setPendingAdopt(null)
     try {
       const r = await window.electronAPI.runEvalImprove(id)
-      setNotice(`Improve 完成：baseline=${r.baselineScore} → final=${r.finalScore}，接受候选 ${r.acceptedRounds} 轮（未自动写回）`)
+      // 每轮对比结论直接展示：不可比时写「不可比」而不是「无差异」，避免把缺证据读成持平。
+      const roundLines = (r.rounds ?? []).slice(0, 3).map((item) => {
+        const parts = [`第${item.round}轮`, item.accepted ? '接受' : '拒绝']
+        if (item.comparable === false) parts.push('不可比')
+        else if (item.meanDelta !== null) parts.push(`Δ=${item.meanDelta > 0 ? '+' : ''}${item.meanDelta.toFixed(2)}`)
+        if (item.gate === 'cost_exceeded') parts.push('成本超限')
+        else if (item.gate === 'latency_exceeded') parts.push('耗时超限')
+        else if (item.gate === 'unverified') parts.push('资源未核验')
+        return parts.join(' ')
+      })
+      setNotice([
+        `Improve 完成：baseline=${r.baselineScore} → final=${r.finalScore}，接受候选 ${r.acceptedRounds} 轮（未自动写回）`,
+        ...roundLines,
+      ].join('；'))
       // 若存在被接受候选，展示供「审查并采纳」
       const bench = benchmarks.find((b) => b.id === id)
       if (r.bestAcceptedPrompt && bench) {
@@ -435,6 +463,7 @@ export function EvalPanel(): React.ReactElement {
                   {selectedBench && detail && (
                     <div className="mt-3 border-t border-border/50 pt-2">
                       <ScoreTrend detail={detail} />
+                      <SampleAudit audit={detail.audit} />
                     </div>
                   )}
                 </button>
@@ -538,10 +567,10 @@ function ScoreTrend({ detail }: { detail: EvalDetail }): React.ReactElement {
   }
   const latest = evals[evals.length - 1]
   const judgeLabel = latest?.judge?.kind === "llm"
-    ? `LLM 评判 · ${latest.judge.modelId ?? "未记录模型"}${latest.judge.independent ? " · 独立" : " · 同源"}`
+    ? `LLM 评判 · ${latest.judge.modelId ?? "未记录模型"}${latest.judge.independent ? " · 配置标记不同（独立性未核验）" : " · 独立性未确认"}`
     : latest?.judge?.kind === "injected"
-      ? "外部评判器"
-      : "规则关键词评分"
+      ? "外部评判器（来源未核验）"
+      : latest?.judge?.kind === "rule" ? "规则关键词评分" : "评判来源未记录"
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -851,5 +880,38 @@ function CreateBenchmarkForm({ onCancelled, onCreated }: { onCancelled: () => vo
         </div>
       </SettingsCard>
     </SettingsSection>
+  )
+}
+
+/**
+ * 样本来源审计：告诉用户"这些分数能不能拿去比较"。
+ *
+ * 只展示审计结论与计数，不提供任何回填入口——历史缺口按事实保留。
+ */
+function SampleAudit({ audit }: { audit?: EvalDetail['audit'] }): React.ReactElement | null {
+  if (!audit) return null
+  const q = audit.quality
+  const pct = (value: number): string => `${value}`
+  return (
+    <div className="mt-2 rounded-md bg-muted/30 px-2 py-1.5 text-[11px]">
+      <p className="font-medium">样本来源审计</p>
+      <p className="mt-1 text-muted-foreground">{audit.summary}</p>
+      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+        <span>记录 {pct(q.evaluationCount)}</span>
+        <span>来源齐备 {pct(q.comparableReadyCount)}</span>
+        <span>历史遗留 {pct(q.legacyCount)}</span>
+        <span>可对比对 {pct(q.comparablePairs)}</span>
+        <span>评判身份已记录 {pct(q.judgeRecordedCount)}</span>
+        {q.runsPerCase && <span>每 Case 运行 {q.runsPerCase.min}/{q.runsPerCase.median}/{q.runsPerCase.max}（min/中位/max）</span>}
+        {q.singleRunCases > 0 && <span className="text-amber-700 dark:text-amber-300">仅运行 1 次的 Case {pct(q.singleRunCases)}</span>}
+        {q.runsMissingRubricDigest > 0 && <span className="text-amber-700 dark:text-amber-300">缺少题目/规则摘要的 run {pct(q.runsMissingRubricDigest)}</span>}
+      </div>
+      {q.blockingReasons.length > 0 && (
+        <p className="mt-1 text-muted-foreground">
+          主要缺口：{q.blockingReasons.slice(0, 3).map((item) => `${item.reason}（${item.count} 条）`).join("；")}
+        </p>
+      )}
+      <p className="mt-1 text-muted-foreground/70">审计只读，历史缺口不回填；来源不足的记录一律判为不可比。</p>
+    </div>
   )
 }

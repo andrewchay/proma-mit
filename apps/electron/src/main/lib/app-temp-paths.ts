@@ -6,13 +6,13 @@ import { APP_IS_DEV } from './app-identity'
 import { getConfigDir } from './config-paths'
 
 export function getPreviewTempDir(): string {
-  return APP_IS_DEV || (process.env.GRAVITAS_PACKAGE_SMOKE === '1' && process.env.PROMA_TEST_CONFIG_DIR)
+  return APP_IS_DEV || process.env.PROMA_TEST_CONFIG_DIR
     ? join(getConfigDir(), 'cache', 'preview')
     : join(tmpdir(), 'proma-preview')
 }
 
 export function getInstallerTempDir(): string {
-  return APP_IS_DEV || (process.env.GRAVITAS_PACKAGE_SMOKE === '1' && process.env.PROMA_TEST_CONFIG_DIR)
+  return APP_IS_DEV || process.env.PROMA_TEST_CONFIG_DIR
     ? join(getConfigDir(), 'cache', 'installers')
     : join(electron.app.getPath('temp'), 'proma-installers')
 }

@@ -64,23 +64,28 @@ function formatToolName(toolName: string): string {
 /** PermissionBanner 属性接口 */
 interface PermissionBannerProps {
   sessionId: string
+  /** 嵌入Owner面板时禁用全局快捷键，避免一个按键批准多个横幅。 */
+  keyboardShortcuts?: boolean
 }
 
 /** 决策选项 */
 type Decision = 'allow' | 'allowAlways' | 'deny'
 
-export function PermissionBanner({ sessionId }: PermissionBannerProps): React.ReactElement | null {
+export function PermissionBanner({ sessionId, keyboardShortcuts = true }: PermissionBannerProps): React.ReactElement | null {
   const [allRequests, setAllRequests] = useAtom(allPendingPermissionRequestsAtom)
   const setStreamingStates = useSetAtom(agentStreamingStatesAtom)
   const requests = allRequests.get(sessionId) ?? []
+  const [responseError, setResponseError] = React.useState('')
   const [responding, setResponding] = React.useState(false)
   const [focusedIdx, setFocusedIdx] = React.useState(0)
   const respondRef = React.useRef<(behavior: 'allow' | 'deny', alwaysAllow?: boolean) => void>()
 
   const request = requests[0] ?? null
+  const hasRequest = request !== null
+  const batchPlan = React.useMemo(() => resolveBatchAllowPlan(requests), [requests])
 
   // 决策选项构建（根据工具类型决定是否展示"总是允许"）
-  const requiresPerActionApproval = request ? requiresPerActionApprovalTool(request.toolName) : false
+  const requiresPerActionApproval = request ? Boolean(request.requiresPerActionApproval) || requiresPerActionApprovalTool(request.toolName) : false
 
   const decisions = React.useMemo<Array<{ value: Decision; label: string; description: string }>>(() => {
     if (!request) return []
@@ -100,7 +105,7 @@ export function PermissionBanner({ sessionId }: PermissionBannerProps): React.Re
 
   // 键盘导航：↑↓ 选择决策，Enter 确认
   React.useEffect(() => {
-    if (!request || decisions.length === 0) return
+    if (!keyboardShortcuts || !request || decisions.length === 0) return
     const handleKeyDown = (e: KeyboardEvent): void => {
       if (
         e.target instanceof HTMLInputElement ||
@@ -126,7 +131,7 @@ export function PermissionBanner({ sessionId }: PermissionBannerProps): React.Re
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [request?.requestId, request, decisions, focusedIdx])
+  }, [request?.requestId, request, decisions, focusedIdx, keyboardShortcuts])
 
   /** 关闭权限请求 & 终止 Agent */
   const handleDismiss = (): void => {
@@ -149,20 +154,21 @@ export function PermissionBanner({ sessionId }: PermissionBannerProps): React.Re
     window.electronAPI.stopAgent(sessionId).catch(console.error)
   }
 
-  if (!request) return null
-
-  const dangerStyle = DANGER_STYLES[request.dangerLevel] ?? DANGER_STYLES.normal
+  const dangerStyle = request ? DANGER_STYLES[request.dangerLevel] ?? DANGER_STYLES.normal : DANGER_STYLES.normal
   const IconComponent = dangerStyle.icon
-  const isDangerous = request.dangerLevel === 'dangerous'
+  const isDangerous = request?.dangerLevel === 'dangerous'
 
   /** 响应权限请求 */
   const respond = async (behavior: 'allow' | 'deny', alwaysAllow = false): Promise<void> => {
     if (responding) return
     setResponding(true)
+    setResponseError('')
 
     try {
+      const currentRequest = request
+      if (!currentRequest) return
       await window.electronAPI.respondPermission({
-        requestId: request.requestId,
+        requestId: currentRequest.requestId,
         behavior,
         alwaysAllow,
       })
@@ -170,12 +176,13 @@ export function PermissionBanner({ sessionId }: PermissionBannerProps): React.Re
       setAllRequests((prev) => {
         const map = new Map(prev)
         const current = map.get(sessionId) ?? []
-        const newValue = current.filter((r) => r.requestId !== request.requestId)
+        const newValue = current.filter((r) => r.requestId !== currentRequest.requestId)
         if (newValue.length === 0) map.delete(sessionId)
         else map.set(sessionId, newValue)
         return map
       })
     } catch (error) {
+      setResponseError(error instanceof Error ? error.message : '审批未确认成功，请核对后重试')
       console.error('[PermissionBanner] 响应失败:', error)
     } finally {
       setResponding(false)
@@ -186,7 +193,7 @@ export function PermissionBanner({ sessionId }: PermissionBannerProps): React.Re
   respondRef.current = respond
 
   // 批量放行：队首之后紧跟多个同类请求时，一键放行整个连续段
-  const batchPlan = React.useMemo(() => resolveBatchAllowPlan(requests), [requests])
+  const hasToolInput = request ? Object.keys(request.toolInput).length > 0 : false
 
   const handleBatchAllow = async (): Promise<void> => {
     if (!batchPlan || responding) return
@@ -220,7 +227,7 @@ export function PermissionBanner({ sessionId }: PermissionBannerProps): React.Re
     }
   }
 
-  const hasToolInput = Object.keys(request.toolInput).length > 0
+  if (!hasRequest) return null
 
   return (
     <div
@@ -233,7 +240,7 @@ export function PermissionBanner({ sessionId }: PermissionBannerProps): React.Re
         <div className="flex items-center gap-2">
           <IconComponent className={`size-4 ${dangerStyle.iconColor}`} />
           <span className="text-sm font-semibold text-foreground">
-            {isDangerous ? '危险操作需要确认' : '工具调用需要确认'}
+            {request.requiresPerActionApproval ? 'Owner 动作需要逐次确认' : isDangerous ? '危险操作需要确认' : '工具调用需要确认'}
           </span>
           <span className={`shrink-0 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium ${dangerStyle.badgeClass}`}>
             {dangerStyle.label}
@@ -259,8 +266,14 @@ export function PermissionBanner({ sessionId }: PermissionBannerProps): React.Re
         </div>
       </div>
 
+      {responseError && <p role="alert" className="px-4 py-2 text-sm text-destructive">审批失败：{responseError}。原请求仍保留，操作未获新授权。</p>}
       {/* 操作内容 */}
       <div className="px-4 pb-2 space-y-1.5">
+        {request.requiresPerActionApproval && (
+          <p className="rounded-md bg-amber-500/10 px-2.5 py-2 text-xs text-amber-700 dark:text-amber-300">
+            只批准下面这一次精确操作。拒绝会留下本地审计记录，工具不会执行；此决定不会授权后续动作。
+          </p>
+        )}
         {request.sdkTitle && (
           <p className="text-sm text-foreground">{request.sdkTitle}</p>
         )}
@@ -279,7 +292,7 @@ export function PermissionBanner({ sessionId }: PermissionBannerProps): React.Re
               {request.command}
             </pre>
           </div>
-        ) : hasToolInput && !request.sdkTitle ? (
+        ) : hasToolInput && (!request.sdkTitle || request.requiresPerActionApproval) ? (
           <div className="rounded-lg bg-muted/40 p-2.5">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground">
               <FileCode2 className="size-3" />

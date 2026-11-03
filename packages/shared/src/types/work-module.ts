@@ -173,11 +173,78 @@ export const PROJECT_IPC_CHANNELS = {
   // 项目 CRUD
   LIST_PROJECTS: 'project:list-projects',
   GET_PROJECT: 'project:get-project',
+  GET_WEB_WATCH: 'project:get-web-watch',
+  SAVE_WEB_WATCH: 'project:save-web-watch',
+  RUN_WEB_WATCH: 'project:run-web-watch',
+  LIST_WEB_WATCH_RUNS: 'project:list-web-watch-runs',
+  GET_WEB_CHANGE_OBSERVATION: 'project:get-web-change-observation',
+  RECORD_WEB_OBSERVATION_FEEDBACK: 'project:record-web-observation-feedback',
+  GET_WEB_OBSERVATION_QUALITY: 'project:get-web-observation-quality',
   /** 无费用规划草案入口：读取/保存都不创建执行授权或派发。 */
+  GET_OWNER_EXECUTION_GRANT: 'project:get-owner-execution-grant',
+  LIST_OWNER_EXECUTION_GRANT_HISTORY: 'project:list-owner-execution-grant-history',
+  PREVIEW_OWNER_EXECUTION_GRANT_ISSUE: 'project:preview-owner-execution-grant-issue',
+  CONFIRM_OWNER_EXECUTION_GRANT_ISSUE: 'project:confirm-owner-execution-grant-issue',
+  PREVIEW_OWNER_EXECUTION_GRANT_REVOKE: 'project:preview-owner-execution-grant-revoke',
+  CONFIRM_OWNER_EXECUTION_GRANT_REVOKE: 'project:confirm-owner-execution-grant-revoke',
+  GET_OWNER_EXECUTION_REVALIDATION: 'project:get-owner-execution-revalidation',
+  LIST_OWNER_EXECUTION_REVALIDATION_HISTORY: 'project:list-owner-execution-revalidation-history',
+  PREVIEW_OWNER_EXECUTION_REVALIDATION: 'project:preview-owner-execution-revalidation',
+  SAVE_OWNER_EXECUTION_REVALIDATION: 'project:save-owner-execution-revalidation',
+  GET_OWNER_TASK_MATERIALIZATION: 'project:get-owner-task-materialization',
+  LIST_OWNER_TASK_MATERIALIZATION_HISTORY: 'project:list-owner-task-materialization-history',
+  PREVIEW_OWNER_TASK_MATERIALIZATION: 'project:preview-owner-task-materialization',
+  MATERIALIZE_OWNER_TASKS: 'project:materialize-owner-tasks',
+  GET_OWNER_EXECUTION_PREPARATION: 'project:get-owner-execution-preparation',
+  LIST_OWNER_EXECUTION_PREPARATION_HISTORY: 'project:list-owner-execution-preparation-history',
+  LAUNCH_OWNER_PREPARED_EXECUTION: 'project:launch-owner-prepared-execution',
+  SAVE_OWNER_EXECUTION_START_INTENT: 'project:save-owner-execution-start-intent',
+  RESUME_OWNER_EXECUTION_START_INTENT: 'project:resume-owner-execution-start-intent',
+  PREVIEW_OWNER_EXECUTION_PREPARATION: 'project:preview-owner-execution-preparation',
+  SAVE_OWNER_EXECUTION_PREPARATION: 'project:save-owner-execution-preparation',
+  PREPARE_OWNER_EXECUTION_ASSIGNMENT: 'project:prepare-owner-execution-assignment',
+  LIST_OWNER_EXECUTION_ASSIGNMENT_RUNS: 'project:list-owner-execution-assignment-runs',
+  GET_OWNER_AUTONOMOUS_SCHEDULE_STATUS: 'project:get-owner-autonomous-schedule-status',
+  PREVIEW_OWNER_EXECUTION_COMMAND_ACK: 'project:preview-owner-execution-command-ack',
+  QUEUE_OWNER_EXECUTION_COMMAND: 'project:queue-owner-execution-command',
+  LIST_OWNER_EXECUTION_COMMANDS: 'project:list-owner-execution-commands',
+  DISPATCH_OWNER_EXECUTION_COMMAND: 'project:dispatch-owner-execution-command',
+  CANCEL_QUEUED_OWNER_EXECUTION_COMMAND: 'project:cancel-queued-owner-execution-command',
+  PREVIEW_OWNER_PREFLIGHT_RECONCILIATION: 'project:preview-owner-preflight-reconciliation',
+  CONFIRM_OWNER_PREFLIGHT_RECONCILIATION: 'project:confirm-owner-preflight-reconciliation',
+  GET_OWNER_RUNTIME_BINDING: 'project:get-owner-runtime-binding',
+  ENSURE_OWNER_RUNTIME_BINDING: 'project:ensure-owner-runtime-binding',
+  SAVE_OWNER_RUNTIME_BINDING: 'project:save-owner-runtime-binding',
+  PREPARE_OWNER_PLANNING: 'project:prepare-owner-planning',
+  LIST_OWNER_PLANNING_RUNS: 'project:list-owner-planning-runs',
+  GET_OWNER_PLANNING_CONTEXT: 'project:get-owner-planning-context',
+  GET_OWNER_PLAN_DRAFT: 'project:get-owner-plan-draft',
+  LIST_OWNER_PLAN_HISTORY: 'project:list-owner-plan-history',
+  SAVE_OWNER_PLAN_DRAFT: 'project:save-owner-plan-draft',
+  CONFIRM_OWNER_PLAN_DRAFT: 'project:confirm-owner-plan-draft',
+  OWNER_MANAGEMENT_CHANGED: 'project:owner-management-changed',
+  ANSWER_OWNER_MANAGEMENT_QUESTION: 'project:answer-owner-management-question',
+  PREVIEW_OWNER_MANAGEMENT_DELEGATION: 'project:preview-owner-management-delegation',
+  CONFIRM_OWNER_MANAGEMENT_DELEGATION: 'project:confirm-owner-management-delegation',
+  GET_OWNER_MANAGEMENT_DELEGATION: 'project:get-owner-management-delegation',
+  REVOKE_OWNER_MANAGEMENT_DELEGATION: 'project:revoke-owner-management-delegation',
+  GET_OWNER_MANAGEMENT: 'project:get-owner-management',
+  PREVIEW_OWNER_DESIGN_SYSTEM_INSTALL: 'project:preview-owner-design-system-install',
+  INSTALL_OWNER_DESIGN_SYSTEM: 'project:install-owner-design-system',
+  CONFIRM_OWNER_TEAM_WORKSPACE_ACCESS: 'project:confirm-owner-team-workspace-access',
+  SEND_OWNER_MANAGEMENT_MESSAGE: 'project:send-owner-management-message',
+  /** 用户显式要求按当前已确认方案重新安排人员；消耗既有管理额度。 */
+  RETAKE_OWNER_ASSIGNMENT: 'project:retake-owner-assignment',
+  DECIDE_OWNER_CONVERSATION_CHANGE: 'project:decide-owner-conversation-change',
+  SET_OWNER_MANAGEMENT_STATUS: 'project:set-owner-management-status',
   GET_OWNER_GOAL_DRAFT: 'project:get-owner-goal-draft',
   SAVE_OWNER_GOAL_DRAFT: 'project:save-owner-goal-draft',
   CREATE_PROJECT: 'project:create-project',
   UPDATE_PROJECT: 'project:update-project',
+  ARCHIVE_PROJECT: 'project:archive-project',
+  RESTORE_PROJECT: 'project:restore-project',
+  LIST_TASK_ARRANGEMENT_SUGGESTIONS: 'project:list-task-arrangement-suggestions',
+  APPLY_TASK_ARRANGEMENT_SUGGESTION: 'project:apply-task-arrangement-suggestion',
   DELETE_PROJECT: 'project:delete-project',
   /** 项目列表手动拖拽排序：入参为按展示顺序排列的项目 id 数组 */
   REORDER_PROJECTS: 'project:reorder-projects',
@@ -306,7 +373,31 @@ export const PROJECT_IPC_CHANNELS = {
   UNBIND_WORKSPACE: 'project:unbind-workspace',
   LIST_PROJECT_WORKSPACES: 'project:list-project-workspaces',
   LIST_WORKSPACE_PROJECTS: 'project:list-workspace-projects',
+  LIST_WORKSPACE_FILE_CHANGES: 'project:list-workspace-file-changes',
+  GET_WORKSPACE_GIT_DIFF: 'project:get-workspace-git-diff',
+  GET_FILE_CHANGE_POLICY: 'project:get-file-change-policy',
+  SET_FILE_CHANGE_POLICY: 'project:set-file-change-policy',
 } as const
+
+export interface ProjectWorkspaceFileChange {
+  path: string
+  kind: 'added' | 'modified' | 'deleted' | 'renamed'
+  observedAt: number
+  previousPath?: string
+  evidence?: 'content' | 'metadata' | 'matching_digest'
+}
+
+export interface ProjectFileChangePolicy { revision: string; enabledAt: number }
+
+export type ProjectWorkspaceGitDiff = { status: 'available'; text: string } | { status: 'unavailable'; reason: string }
+
+export interface ProjectWorkspaceFileChangesView {
+  changes: ProjectWorkspaceFileChange[]
+  lastScannedAt: number | null
+  baselineReset?: { at: number; reason: 'initial' | 'ignore_changed' } | null
+  scanError: string | null
+  watching: boolean
+}
 
 /** Project ↔ AgentWorkspace 绑定记录：正式绑定仅表示授权，不代表资料共享 */
 export interface ProjectWorkspaceBinding {
@@ -480,6 +571,8 @@ export interface PrepareControlledTaskInput {
   priority?: 'low' | 'medium' | 'high' | 'critical'
 }
 export interface ControlledTaskStartPreview {
+  /** 仅Owner已冻结的JSON资料；无岗位全文/文件/历史/凭据。费用确认不保证金额硬上限。 */
+  ownerPlanning?: { purpose: 'owner_planning' | 'owner_execution_assignment'; linkId: string; ownerName: string; bindingRevision: number; goalRevision: number; planRevision: number; contextFingerprint: string; promptHash: string; protocolVersion: import('./project-owner').OwnerPlanningLink['protocolVersion']; assignmentProtocolVersion?: '2'; reasoningEffort?: 'low'; maxRequests: 1; maxOutputTokens: 4096 | 8192 | 32768; systemPrompt: string; userPrompt: string; context: import('./project-owner').ProjectOwnerPlanningContext; assignmentContext?: import('./project-owner').OwnerExecutionAssignmentContext; managementSupported: boolean; costs: 'unknown_no_hard_cap' }
   taskId: string
   previewHash: string
   expiresAt: number
@@ -569,6 +662,8 @@ export const AGENT_EMPLOYEE_IPC_CHANNELS = {
   PREPARE_APPLY: 'agent-employee:prepare-apply',
   /** 确认应用（二次校验后写入，保留为未提交改动）。 */
   CONFIRM_APPLY: 'agent-employee:confirm-apply',
+  /** 人工拒绝本次应用并持久记录；不写入仓库。 */
+  REJECT_APPLY: 'agent-employee:reject-apply',
   /** 查询应用操作状态与恢复分类。 */
   GET_APPLY_STATUS: 'agent-employee:get-apply-status',
   /** 查询能力版本依赖关系（显式 ID）。 */
@@ -609,6 +704,8 @@ export const AGENT_EMPLOYEE_IPC_CHANNELS = {
 export interface CreateAgentEmployeeInput {
   name: string
   role: string
+  /** 由用户从岗位模板明确选择时记录；不从 role 文本推断。 */
+  roleTemplateId?: string
   avatar?: string
   description: string
   runtime?: 'proma' | 'ai-sdk' | 'pi' | 'claude'
@@ -664,7 +761,17 @@ export interface AgentEmployeeCapabilityHealthResult {
   failureRate: number | null
   cancellationRate: number | null
   decidedSampleCount: number
+  executionDecidedSampleCount: number
+  humanJudgmentEligibleCount: number
+  humanAcceptedCount: number
+  humanChangesRequestedCount: number
   sampleSufficient: boolean
+  executionSampleSufficient: boolean
+  reworkNoiseFloor: number | null
+  historicalReworkRate: number | null
+  noiseFloorMode: 'historical' | 'fixed_fallback'
+  noiseFloorWindowCount: number
+  reworkDeltaExceedsNoiseFloor: boolean | null
   lastExecutedAt?: number
   comparisonVersionId?: string
   reworkRateDelta?: number | null
@@ -734,7 +841,7 @@ export interface AgentEmployeeEvolutionLedgerEntryResult {
   samples: { total: number; pending: number; sanitized: number; excluded: number; cancelled: number }
   decisions: { approved: number; rejected: number; pending: number }
   rollbacks: number
-  observations: { executionCount: number; reworkRate: number | null; failureRate: number | null; decidedSampleCount: number; sampleSufficient: boolean }
+  observations: { executionCount: number; reworkRate: number | null; failureRate: number | null; decidedSampleCount: number; executionDecidedSampleCount: number; sampleSufficient: boolean; executionSampleSufficient: boolean; reworkNoiseFloor: number | null; historicalReworkRate: number | null; noiseFloorMode: 'historical' | 'fixed_fallback'; noiseFloorWindowCount: number }
   evaluationCostUsd: number
   reviewEffortProxy: number
 }
@@ -817,7 +924,7 @@ export interface AgentEmployeeCapabilityEvaluationResult {
   trainingSampleCount: number
   heldOutSampleCount: number
   approvalId?: string
-  status: 'candidate_created' | 'no_accepted_candidate' | 'judge_not_independent' | 'held_out_regression'
+  status: 'candidate_created' | 'no_accepted_candidate' | 'judge_not_independent' | 'held_out_unavailable' | 'held_out_regression'
   message: string
 }
 
@@ -856,6 +963,8 @@ export interface AgentEmployeeResult {
   id: string
   name: string
   role: string
+  /** 稳定岗位模板 ID；旧员工可能缺失。 */
+  roleTemplateId?: string
   avatar?: string
   description: string
   runtime: string
@@ -901,6 +1010,10 @@ export interface AgentExecutionResult {
   /** 调度时冻结的能力版本；旧执行记录可能缺失。 */
   capabilityVersionIds?: string[]
   capabilityContentHash?: string
+  /** 研发执行采用的共享标准版本；旧记录缺失时不得推断为当前版本。 */
+  developmentStandardId?: string
+  developmentStandardVersion?: string
+  developmentStandardHash?: string
 }
 
 // ===== 成员（PH1-A） =====

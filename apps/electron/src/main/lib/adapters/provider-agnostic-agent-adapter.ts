@@ -1,3 +1,4 @@
+import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
 /**
  * Provider-Agnostic Agent 适配器
  *
@@ -11,6 +12,7 @@
  * - 将结果包装为 SDKMessage 格式返回，供 Orchestrator 统一处理
  */
 
+import { resolveChannelContextWindow } from '../model-context-capability'
 import type {
   AgentProviderAdapter,
   AgentQueryInput,
@@ -35,6 +37,7 @@ import type {
   ThinkingBlock,
 } from '@gravitas/core'
 import { assertRuntimePolicy } from '../agent-runtime/harness-policy'
+import { assertRuntimeSessionIdentity, bindRuntimeSessionIdentity, requireBoundSessionId, revokeRuntimeSessionIdentity } from '../agent-runtime/runtime-session-identity'
 import { getAdapter, streamSSE } from '@gravitas/core'
 import { getFetchFn } from '../proxy-fetch'
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
@@ -73,6 +76,12 @@ export type CanUseToolCallback = (
 interface ToolCallExecutionCtx {
   cwd: string
   sessionId: string
+  /** 已绑定会话身份的活动会话对象；工具执行前用它做身份复核（fail-closed）。 */
+  sessionOwner?: object
+  /** 传给工具实现的同一个活动会话对象；工具入口门禁据此校验绑定身份。 */
+  boundSession?: object
+  /** 本 Runtime 身份；与绑定对象比对，防止跨 Runtime 冒用。 */
+  runtime?: 'ai-sdk' | 'pi' | 'proma'
   abortSignal?: AbortSignal
   permissionMode?: PromaPermissionMode
   planModeEntered?: boolean
@@ -91,6 +100,7 @@ interface ToolCallExecutionCtx {
     apiKey: string
     baseUrl: string
     model: string
+    fetchFn?: typeof globalThis.fetch
     audit?: Omit<import('../context-compaction-audit-service').ContextCompactionAuditInput, 'packetVersion'>
   }
   /** 当前工作区 slug（ReadSkill 工具读取 Skill 用） */
@@ -186,13 +196,29 @@ interface ActiveSession {
 
 export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
   private readonly activeSessions = new Map<string, ActiveSession>()
+  private readonly pendingStarts = new Map<string, AbortController>()
 
   constructor(private readonly mcpService: RuntimeMcpService = new ElectronRuntimeMcpService()) {}
 
   /** 发起查询，返回 SDKMessage 异步迭代流 */
   async *query(input: ProviderAgnosticAgentQueryOptions): AsyncIterable<SDKMessage> {
+    if (this.pendingStarts.has(input.sessionId) || this.activeSessions.has(input.sessionId)) throw new Error('Proma 会话已有活动运行')
+    const startController = new AbortController()
+    this.pendingStarts.set(input.sessionId, startController)
+    const abortSignal = input.abortSignal
+      ? AbortSignal.any([input.abortSignal, startController.signal])
+      : startController.signal
+    try {
+      yield* this.querySession({ ...input, abortSignal }, startController)
+    } finally {
+      if (this.pendingStarts.get(input.sessionId) === startController) this.pendingStarts.delete(input.sessionId)
+    }
+  }
+
+  private async *querySession(input: ProviderAgnosticAgentQueryOptions, startController: AbortController): AsyncIterable<SDKMessage> {
     // P01/P03：策略 required 保证不满足时在调用 Provider 前拒绝（fail-closed）。
     assertRuntimePolicy('proma')
+    assertNoOwnerBusinessSession(input.sessionId)
     const {
       sessionId,
       prompt,
@@ -225,6 +251,11 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       throw new Error('Provider-Agnostic Runtime 需要 provider、apiKey、baseUrl、cwd')
     }
 
+    if (this.activeSessions.has(sessionId)) throw new Error('Proma 会话已有活动运行')
+    abortSignal?.throwIfAborted()
+    const capability = await resolveChannelContextWindow({ provider, modelId: model ?? '', channelId: input.channelId })
+    abortSignal?.throwIfAborted()
+    if (this.activeSessions.has(sessionId)) throw new Error('Proma 会话已有活动运行')
     const adapter = getAdapter(adapterProvider ?? provider)
     const controller = new AbortController()
     if (abortSignal) {
@@ -234,12 +265,24 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       controller,
       permissionMode: input.permissionMode ?? 'auto',
     }
+    // 会话身份绑定到活动会话对象：工具执行入口据此 fail-closed（缺失/不匹配/已撤销即拒绝）。
+    const promaSessionIdentity = { sessionId, cwd, runtime: 'proma' as const }
+    bindRuntimeSessionIdentity(activeSession, promaSessionIdentity)
     this.activeSessions.set(sessionId, activeSession)
+    if (this.pendingStarts.get(sessionId) === startController) this.pendingStarts.delete(sessionId)
 
-    if (requestedOperation === 'compact') {
-      try {
+    let mcpRelease: (() => void) | undefined
+    try {
+      const baseFetch = getFetchFn(await getEffectiveProxyUrl())
+      assertNoOwnerBusinessSession(sessionId)
+      const ownerFetch = ((...args: Parameters<typeof globalThis.fetch>) => {
+        assertNoOwnerBusinessSession(sessionId)
+        return baseFetch(...args)
+      }) as typeof globalThis.fetch
+      if (requestedOperation === 'compact') {
         await compactSessionNow({
           sessionId,
+          fetchFn: ownerFetch,
           provider,
           adapterProvider,
           apiKey,
@@ -250,71 +293,67 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
           audit: { sessionId, runtime: 'proma', trigger: 'manual' },
           onLifecycle: (event) => input.onAgentEvent?.({ type: 'compaction_status', ...event }),
         })
-      } finally {
-        this.activeSessions.delete(sessionId)
+        return
       }
-      return
-    }
 
-    // 加载 MCP 工具（优先使用跨会话缓存，减少重复连接）
-    let mcpManager: import('../agent-runtime/mcp-client').McpClientManager | undefined
-    let mcpRelease: (() => void) | undefined
-    let mcpTools: RuntimeToolDefinition[] = []
-    if (!disableTools && mcpServers && Object.keys(mcpServers).length > 0 && workspaceSlug) {
-      try {
-        const acquired = await this.mcpService.acquireClientManager({
-          workspaceSlug,
-          mcpServers,
-          cwd,
-          onMcpAuthRequired,
-        })
-        mcpManager = acquired.manager
-        mcpRelease = acquired.release
-        mcpTools = await mcpManager.listAllTools(controller.signal)
-        console.log(`[Agent Runtime] 已加载 ${mcpTools.length} 个 MCP 工具`)
-      } catch (err) {
-        console.error('[Agent Runtime] 加载 MCP 工具失败，将继续使用核心工具:', err)
+      // 加载 MCP 工具（优先使用跨会话缓存，减少重复连接）
+      let mcpManager: import('../agent-runtime/mcp-client').McpClientManager | undefined
+      let mcpTools: RuntimeToolDefinition[] = []
+      if (!disableTools && mcpServers && Object.keys(mcpServers).length > 0 && workspaceSlug) {
+        try {
+          const acquired = await this.mcpService.acquireClientManager({
+            workspaceSlug,
+            mcpServers,
+            cwd,
+            onMcpAuthRequired,
+          })
+          mcpManager = acquired.manager
+          mcpRelease = acquired.release
+          mcpTools = await mcpManager.listAllTools(controller.signal)
+          console.log(`[Agent Runtime] 已加载 ${mcpTools.length} 个 MCP 工具`)
+        } catch (err) {
+          console.error('[Agent Runtime] 加载 MCP 工具失败，将继续使用核心工具:', err)
+        }
       }
-    }
-    const tools: RuntimeToolDefinition[] = disableTools ? [] : [
-      ...createCoreTools({ workspaceSlug }).filter((tool) => tool.name !== GOAL_CHECKPOINT_TOOL_NAME || Boolean(onGoalCheckpoint)),
-      ...mcpTools,
-      ...(runtimeTools ?? []),
-      ...(extraTools ?? []).map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: { type: 'object' as const, properties: tool.parameters as Record<string, never>, required: [] },
-        async execute(input: unknown): Promise<import('@gravitas/core').ToolResult> {
-          const content = await tool.execute((input ?? {}) as Record<string, unknown>)
-          return { toolCallId: '', content, isError: false }
-        },
-      })),
-    ]
-    const toolMap = new Map(tools.map((t) => [t.name, t]))
-    const effectiveSystemPrompt = buildAgentSystemPrompt(systemPrompt, cwd, buildSkillPromptContext(workspaceSlug))
-    // 用户在消息中显式要求读取的 Skill：注入指令块引导模型先 ReadSkill 再执行
-    const skillRequestedBlock = buildSkillRequestedBlock(skillMentions, prompt)
+      const tools: RuntimeToolDefinition[] = disableTools ? [] : [
+        ...createCoreTools({ workspaceSlug }).filter((tool) => tool.name !== GOAL_CHECKPOINT_TOOL_NAME || Boolean(onGoalCheckpoint)),
+        ...mcpTools,
+        ...(runtimeTools ?? []),
+        ...(extraTools ?? []).map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          parameters: { type: 'object' as const, properties: tool.parameters as Record<string, never>, required: [] },
+          async execute(input: unknown): Promise<import('@gravitas/core').ToolResult> {
+            const content = await tool.execute((input ?? {}) as Record<string, unknown>)
+            return { toolCallId: '', content, isError: false }
+          },
+        })),
+      ]
+      const toolMap = new Map(tools.map((t) => [t.name, t]))
+      const effectiveSystemPrompt = buildAgentSystemPrompt(systemPrompt, cwd, buildSkillPromptContext(workspaceSlug))
+      // 用户在消息中显式要求读取的 Skill：注入指令块引导模型先 ReadSkill 再执行
+      const skillRequestedBlock = buildSkillRequestedBlock(skillMentions, prompt)
 
-    // Plan 模式状态
-    let planModeEntered = activeSession.permissionMode === 'plan'
+      // Plan 模式状态
+      let planModeEntered = activeSession.permissionMode === 'plan'
 
-    // 累积本轮所有消息（用于持久化和事件流）
-    const runtimeMessages: RuntimeMessage[] = []
-    let totalInputTokens = 0
-    let totalOutputTokens = 0
-    let totalCacheReadTokens = 0
-    let totalCacheCreationTokens = 0
+      // 累积本轮所有消息（用于持久化和事件流）
+      const runtimeMessages: RuntimeMessage[] = []
+      let totalInputTokens = 0
+      let totalOutputTokens = 0
+      let totalCacheReadTokens = 0
+      let totalCacheCreationTokens = 0
 
-    try {
-      const proxyUrl = await getEffectiveProxyUrl()
-      const fetchFn = getFetchFn(proxyUrl)
+      const fetchFn = ownerFetch
 
       // 自动上下文压缩：优先按同模型的已报告 token 与已确认窗口判断；缺少观测时兼容历史条数回退。
       // 压缩后以新历史继续本轮；boundary 摘要已持久化，后续 query 自然读到。
       let effectiveHistoryMessages = input.historyMessages ?? []
       if (effectiveHistoryMessages.length > 0 && provider && apiKey && baseUrl) {
         const auto = await maybeAutoCompact({
+          contextWindowOverride: capability.contextWindow,
           sessionId,
+          fetchFn: ownerFetch,
           provider,
           adapterProvider,
           apiKey,
@@ -341,6 +380,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       let contextOverflowRecovered = false
 
       while (!activeSession.cancelled) {
+      assertNoOwnerBusinessSession(sessionId)
         // 本轮产生的 SDKMessage（assistant + tool_result），跨轮追加时纳入历史
         const turnMessages: SDKMessage[] = []
         try {
@@ -374,6 +414,8 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       const maxRetries = input.maxRetries ?? 2
 
       while (round < maxTurns) {
+        assertNoOwnerBusinessSession(sessionId)
+        controller.signal.throwIfAborted()
         round++
 
         const request = adapter.buildStreamRequest({
@@ -472,6 +514,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
 
         const assistantMessage: SDKAssistantMessage = {
           type: 'assistant',
+          _contextWindow: capability.contextWindow,
           message: {
             content: assistantContentBlocks,
             model,
@@ -498,14 +541,21 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
         }
 
         // 执行工具调用（带权限检查）
+        // 进入工具执行前复核会话身份：流式/审批等待期间会话可能已结束或被改写。
+        assertRuntimeSessionIdentity(activeSession, promaSessionIdentity)
         const toolResults = await this.executeToolCalls(currentToolCalls, toolMap, {
           cwd,
           sessionId,
+          sessionOwner: activeSession,
+          // 传给工具的绑定对象：工具入口据此复核身份，不信任调用链上携带的 sessionId。
+          boundSession: activeSession,
+          runtime: 'proma',
           abortSignal: controller.signal,
           permissionMode: activeSession.permissionMode,
           planModeEntered,
           canUseTool: input.canUseTool,
           compaction: {
+            fetchFn: ownerFetch,
             provider,
             adapterProvider,
             apiKey,
@@ -580,6 +630,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
           if (!contextOverflowRecovered && isContextOverflowError(getErrorMessage(error)) && effectiveHistoryMessages.length > 0) {
             const recovered = await compactSessionNow({
               sessionId,
+              fetchFn: ownerFetch,
               provider,
               adapterProvider,
               apiKey,
@@ -623,6 +674,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       const resultMessage: SDKResultMessage = {
         type: 'result',
         subtype: 'success',
+        _contextWindow: capability.contextWindow,
         usage: {
           input_tokens: totalInputTokens,
           output_tokens: totalOutputTokens,
@@ -633,7 +685,9 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       }
       yield resultMessage as unknown as SDKMessage
     } finally {
-      this.activeSessions.delete(sessionId)
+      if (this.activeSessions.get(sessionId) === activeSession) this.activeSessions.delete(sessionId)
+      // 会话结束即撤销身份：迟到/挂起的工具调用此后一律 fail-closed。
+      revokeRuntimeSessionIdentity(activeSession)
       // 释放缓存引用（缓存负责实际断开连接）
       mcpRelease?.()
     }
@@ -641,17 +695,20 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
 
   /** 中止指定会话 */
   abort(sessionId: string): void {
+    this.pendingStarts.get(sessionId)?.abort()
     const session = this.activeSessions.get(sessionId)
     if (session) {
       session.cancelled = true
       session.controller.abort()
       session.resolveQueuedMessage?.()
       this.activeSessions.delete(sessionId)
+      revokeRuntimeSessionIdentity(session)
     }
   }
 
   /** 软中断当前 turn：终止本轮流式输出，等待流式追加消息后继续下一轮 */
   async interruptQuery(sessionId: string): Promise<void> {
+    assertNoOwnerBusinessSession(sessionId)
     const session = this.activeSessions.get(sessionId)
     if (!session) return
     session.interrupted = true
@@ -663,6 +720,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
    * 消息进入队列；query 外层 while 在每轮结束后取出一条作为下一轮用户输入。
    */
   async sendQueuedMessage(sessionId: string, message: SDKUserMessageInput): Promise<void> {
+    assertNoOwnerBusinessSession(sessionId)
     const session = this.activeSessions.get(sessionId)
     if (!session) {
       throw new Error(`[Agent Runtime] 无活跃会话可追加消息: ${sessionId}`)
@@ -683,6 +741,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
 
   /** 动态切换活跃查询的权限模式 */
   async setPermissionMode(sessionId: string, mode: string): Promise<void> {
+    assertNoOwnerBusinessSession(sessionId)
     const session = this.activeSessions.get(sessionId)
     if (!session) return
     if (mode === 'safe' || mode === 'auto' || mode === 'plan' || mode === 'bypassPermissions') {
@@ -692,9 +751,11 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
 
   /** 释放资源 */
   dispose(): void {
+    for (const controller of this.pendingStarts.values()) controller.abort()
     for (const [sessionId, session] of this.activeSessions) {
       session.controller.abort()
       this.activeSessions.delete(sessionId)
+      revokeRuntimeSessionIdentity(session)
     }
   }
 
@@ -711,12 +772,26 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
     toolName: string,
     input: Record<string, unknown>,
     ctx: {
+      sessionId: string
+      cwd?: string
+      boundSession?: object
+      runtime?: 'ai-sdk' | 'pi' | 'proma'
       abortSignal?: AbortSignal
       permissionMode?: PromaPermissionMode
       planModeEntered?: boolean
       canUseTool?: CanUseToolCallback
     },
   ): Promise<ToolPermissionResult> {
+    // 授权依据只取运行时绑定：调用链携带的 sessionId 只参与比对，不能直接当身份用。
+    // 审批等待期间会话可能已被改写，因此在走 canUseTool（可能长时间阻塞）之前先比对一次。
+    let gateSessionId = ctx.sessionId
+    if (ctx.boundSession) {
+      try {
+        gateSessionId = requireBoundSessionId(ctx.boundSession, { sessionId: ctx.sessionId, cwd: ctx.cwd, runtime: ctx.runtime ?? 'proma' })
+      } catch (error) {
+        return { allowed: false, message: `工具执行失败: ${getErrorMessage(error)}` }
+      }
+    }
     if (ctx.permissionMode === 'bypassPermissions') {
       return { allowed: true }
     }
@@ -827,7 +902,10 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
 
     if (ctx.canUseTool) {
       const signal = ctx.abortSignal ?? new AbortController().signal
-      return ctx.canUseTool(toolName, input, signal)
+      assertNoOwnerBusinessSession(gateSessionId)
+      const result = await ctx.canUseTool(toolName, input, signal)
+      assertNoOwnerBusinessSession(gateSessionId)
+      return result
     }
 
     // 本地兜底：只读工具放行，其余拒绝
@@ -857,6 +935,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
     toolMap: Map<string, RuntimeToolDefinition>,
     ctx: ToolCallExecutionCtx,
   ): Promise<ToolResult[]> {
+    const boundCtx = Object.freeze({ ...ctx })
     const results: ToolResult[] = []
     // 可并行执行的工具调用批量缓冲
     let parallelBatch: ToolCall[] = []
@@ -868,7 +947,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       parallelBatch = []
       // 并发放飞所有可并行的单工具执行；各工具通过 tool_use_id 关联，相互独立
       const outcomes = await Promise.all(
-        batch.map(async (tc) => ({ result: await this.executeSingleToolCall(tc, toolMap, ctx) })),
+        batch.map(async (tc) => ({ result: await this.executeSingleToolCall(tc, toolMap, boundCtx) })),
       )
       for (const { result } of outcomes) results.push(result)
     }
@@ -877,7 +956,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       if (SEQUENTIAL_TOOL_NAMES.has(tc.name)) {
         // 遇到必须串行的工具：先按序清空之前累积的并行 batch，再执行本工具
         await flushParallelBatch()
-        results.push(await this.executeSingleToolCall(tc, toolMap, ctx))
+        results.push(await this.executeSingleToolCall(tc, toolMap, boundCtx))
       } else {
         parallelBatch.push(tc)
       }
@@ -895,6 +974,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
     toolMap: Map<string, RuntimeToolDefinition>,
     ctx: ToolCallExecutionCtx,
   ): Promise<ToolResult> {
+    assertNoOwnerBusinessSession(ctx.sessionId)
     // CompactContext：立即压缩当前会话历史（摘要早期 + 保留最近），下一轮生效
     if (tc.name === COMPACT_CONTEXT_TOOL_NAME) {
       if (ctx.compaction) {
@@ -987,11 +1067,25 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
 
     // 权限检查
     const permission = await this.checkToolPermission(tc.name, tc.arguments, ctx)
+    assertNoOwnerBusinessSession(ctx.sessionId)
     if (!permission.allowed) {
       return {
         toolCallId: tc.id,
         content: permission.message || `权限被拒绝：${tc.name}`,
         isError: true,
+      }
+    }
+
+    // 权限回调（可能等待用户审批）返回后、真正执行工具前复核会话身份：
+    // 期间会话可能已结束或被改写，身份缺失/不匹配即拒绝（fail-closed）。
+    // 绑定对象优先于 sessionOwner：前者只在绑定时写入，不会被调用链改写。
+    const identityOwner = ctx.boundSession ?? ctx.sessionOwner
+    if (identityOwner) {
+      try {
+        assertRuntimeSessionIdentity(identityOwner, { sessionId: ctx.sessionId, cwd: ctx.cwd, runtime: 'proma' })
+      } catch (error) {
+        // 身份复核失败只拒绝本次工具调用，不改变既有权限语义。
+        return { toolCallId: tc.id, content: `工具执行失败: ${getErrorMessage(error)}`, isError: true }
       }
     }
 
