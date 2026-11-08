@@ -19,6 +19,11 @@ import { useStickToBottomContext } from 'use-stick-to-bottom'
 /** 模块级缓存：对话/会话 ID → 距底部像素距离 */
 const scrollPositionCache = new Map<string, number>()
 
+/** 有历史阅读位置时，需要完整布局才能按距底部距离准确恢复。 */
+export function hasSavedScrollPosition(id: string): boolean {
+  return (scrollPositionCache.get(id) ?? 0) > 5
+}
+
 /**
  * ScrollPositionManager — 放在 Conversation（StickToBottom）内部
  */

@@ -1,0 +1,49 @@
+import { afterAll, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { build } from 'esbuild'
+import { chromium } from '@playwright/test'
+
+const root = resolve(import.meta.dir, '../../../../../..')
+const renderer = join(root, 'apps/electron/src/renderer')
+const directory = mkdtempSync(join(tmpdir(), 'agent-batch-'))
+afterAll(() => rmSync(directory, { recursive: true, force: true }))
+const browserTest = existsSync(chromium.executablePath()) ? test : test.skip
+
+browserTest('Given 长会话 When 打开记录 Then 先显示最近消息并逐帧补齐历史', async () => {
+  writeFileSync(join(directory, 'entry.tsx'), `
+import React from 'react'; import {createRoot} from 'react-dom/client'; import {Provider} from 'jotai';
+import {AgentMessages} from ${JSON.stringify(join(renderer, 'components/agent/AgentMessages.tsx'))};
+let callbacks = new Map(), next = 0;
+window.requestAnimationFrame = cb => { const id = ++next; callbacks.set(id, cb); return id };
+window.cancelAnimationFrame = id => callbacks.delete(id);
+window.tick = () => { const pending = [...callbacks.values()]; callbacks.clear(); pending.forEach(cb => cb(performance.now())) };
+const messages = Array.from({length: 60}, (_, i) => ({type:'user',uuid:'u'+i,message:{role:'user',content:[{type:'text',text:'历史消息 '+String(i).padStart(2,'0')}]}}));
+const root = createRoot(document.getElementById('root'));
+window.show = (id, records) => root.render(<Provider><AgentMessages sessionId={id} messagesLoaded={true} persistedSDKMessages={records} streaming={false}/></Provider>);
+window.show('batch', messages);
+`)
+  await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.png': 'dataurl', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' }, logLevel: 'silent' })
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'entry.js'))) } })
+  const browser = await chromium.launch({ headless: true })
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  try {
+    await page.goto(`http://127.0.0.1:${server.port}`)
+    await page.getByText('历史消息 59', { exact: true }).waitFor({ state: 'attached' })
+    expect(await page.getByText('历史消息 00', { exact: true }).count()).toBe(0)
+    expect(await page.getByText('历史消息 39', { exact: true }).count()).toBe(0)
+    await page.evaluate('window.tick()')
+    await page.getByText('历史消息 39', { exact: true }).waitFor({ state: 'attached' })
+    expect(await page.getByText('历史消息 00', { exact: true }).count()).toBe(0)
+    await page.evaluate('window.tick()')
+    await page.getByText('历史消息 00', { exact: true }).waitFor({ state: 'attached' })
+    await page.evaluate(`window.show('next', [{type:'user',uuid:'next',message:{role:'user',content:[{type:'text',text:'新会话消息'}]}}])`)
+    await page.getByText('新会话消息', { exact: true }).waitFor({ state: 'attached' })
+    await page.evaluate('window.tick()')
+    expect(await page.getByText('历史消息 59', { exact: true }).count()).toBe(0)
+    expect(errors).toEqual([])
+  } finally { await browser.close(); server.stop(true) }
+}, 30000)

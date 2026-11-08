@@ -30,7 +30,7 @@ import { getModelLogo, resolveModelDisplayName } from '@/lib/model-logo'
 import { userProfileAtom } from '@/atoms/user-profile'
 import { tabMinimapCacheAtom } from '@/atoms/tab-atoms'
 import { channelsAtom } from '@/atoms/chat-atoms'
-import { ScrollPositionManager } from '@/hooks/useScrollPositionMemory'
+import { hasSavedScrollPosition, ScrollPositionManager } from '@/hooks/useScrollPositionMemory'
 import { cn } from '@/lib/utils'
 import { formatAgentRuntimeDisplayLabel } from '@/lib/agent-runtime-display'
 import { Spinner } from '@/components/ui/spinner'
@@ -39,6 +39,8 @@ import { groupIntoTurns, MessageGroupRenderer, getGroupId, getGroupPreview, extr
 import type { AgentEventUsage, RetryAttempt, SDKMessage } from '@gravitas/shared'
 import type { AgentStreamState } from '@/atoms/agent-atoms'
 import { createMessageGroupRenderCache, groupMessagesForRendering } from './message-group-rendering'
+
+const MESSAGE_RENDER_BATCH_SIZE = 20
 
 function stableStringify(value: unknown): string {
   if (value == null || typeof value !== 'object') return JSON.stringify(value) ?? String(value)
@@ -618,6 +620,32 @@ export function AgentMessages({ readOnly = false, sessionId, sessionModelId, mes
     return result.groups
   }, [allSDKMessages, sessionModelId, streaming])
 
+  // 切换会话时先挂载最近的消息，再逐帧补齐更早的消息。
+  // 恢复历史阅读位置需要完整高度，因此该场景直接渲染完整列表。
+  const [renderBatch, setRenderBatch] = React.useState({ sessionId, count: MESSAGE_RENDER_BATCH_SIZE })
+  const visibleCount = renderBatch.sessionId === sessionId ? renderBatch.count : MESSAGE_RENDER_BATCH_SIZE
+  const historyPositionRef = React.useRef({ sessionId, restore: hasSavedScrollPosition(sessionId) })
+  if (historyPositionRef.current.sessionId !== sessionId) {
+    historyPositionRef.current = { sessionId, restore: hasSavedScrollPosition(sessionId) }
+  }
+  const visibleGroups = historyPositionRef.current.restore ? allGroups : allGroups.slice(-visibleCount)
+  const isRenderingHistory = visibleGroups.length < allGroups.length
+
+  React.useEffect(() => {
+    setRenderBatch({ sessionId, count: MESSAGE_RENDER_BATCH_SIZE })
+  }, [sessionId])
+
+  React.useEffect(() => {
+    if (!isRenderingHistory || messagesLoaded === false) return
+    const frame = requestAnimationFrame(() => {
+      setRenderBatch((current) => ({
+        sessionId,
+        count: (current.sessionId === sessionId ? current.count : MESSAGE_RENDER_BATCH_SIZE) + MESSAGE_RENDER_BATCH_SIZE,
+      }))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [sessionId, isRenderingHistory, messagesLoaded, visibleCount])
+
   // 跨 turn 历史 TaskCreate id → subject 映射：顶层算一次，避免每个 AssistantTurnRenderer
   // 都对全量 allMessages 做 O(M) 扫描（流式期间 useMemo 因 allMessages 引用变化失效，
   // 长会话会触发 O(T × M) 雪崩）。
@@ -689,7 +717,7 @@ export function AgentMessages({ readOnly = false, sessionId, sessionModelId, mes
 
   return (
     <BasePathsProvider basePaths={attachedDirs}>
-    <Conversation resize={ready && !transitioning ? 'smooth' : 'instant'} className={ready ? (skipFadeIn ? 'opacity-100' : 'opacity-100 transition-opacity duration-200') : 'opacity-0'}>
+    <Conversation resize={ready && !transitioning && !isRenderingHistory ? 'smooth' : 'instant'} className={ready ? (skipFadeIn ? 'opacity-100' : 'opacity-100 transition-opacity duration-200') : 'opacity-0'}>
       <ScrollPositionManager id={sessionId} ready={ready} />
       <ConversationContent>
         {!hasContent && !streaming ? (
@@ -701,7 +729,7 @@ export function AgentMessages({ readOnly = false, sessionId, sessionModelId, mes
               <TurnDecisionNotice decision={streamState.turnDecision} />
             )}
             {/* 统一消息渲染（持久化 + 实时合并为一个列表，确保 system 消息位置正确） */}
-            {allGroups.map((group, idx) => {
+            {visibleGroups.map((group, idx) => {
               const isLive = liveGroupSet.has(group)
               const isErrorGroup = group.type === 'assistant-turn'
                 && group.assistantMessages.some((m) => !!m.error)
@@ -709,7 +737,7 @@ export function AgentMessages({ readOnly = false, sessionId, sessionModelId, mes
               // 仅在最后一个 assistant-turn 上显示"已被用户中断" badge
               const isLastAssistantTurn = !streaming && stoppedByUser
                 && group.type === 'assistant-turn'
-                && idx === allGroups.findLastIndex((g) => g.type === 'assistant-turn')
+                && idx === visibleGroups.findLastIndex((g) => g.type === 'assistant-turn')
               return (
                 <MessageGroupRenderer
                   key={getGroupId(group)}
