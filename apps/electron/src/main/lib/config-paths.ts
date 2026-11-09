@@ -518,6 +518,24 @@ export function getAgentWorkspacePath(slug: string): string {
   return dir
 }
 
+/**
+ * Owner 规划归档目录（按工作区 slug 隔离）。
+ *
+ * 归档必须落在仓库之外：它由产品自动写入，一旦进到工作区仓库里就会变成未跟踪文件，
+ * 让派发前的「仓库必须干净」检查把后续研发任务全部挡住（产品自己写、自己挡）。
+ *
+ * @param slug 工作区 slug
+ * @returns ~/.gravitas/owner-planning-archives/{slug}/
+ */
+export function getOwnerPlanningArchiveDir(slug: string): string {
+  const dir = join(getConfigDir(), 'owner-planning-archives', slug)
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true })
+    console.log(`[配置] 已创建 Owner 规划归档目录: ${dir}`)
+  }
+  return dir
+}
+
 /** 获取 Workflow Definition 根目录。 */
 export function getWorkflowsDir(): string {
   const dir = join(getConfigDir(), 'workflows')

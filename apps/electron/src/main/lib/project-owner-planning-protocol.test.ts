@@ -17,6 +17,33 @@ function proposal(c: ProjectOwnerPlanningContext) {
     proposal: { summary: '形成定位简报', assumptions: ['受众待验证'], risks: [], steps: [{ key: 'brief', title: '需求整理', outcome: '需求简报', acceptanceCriteria: ['范围明确'], dependencies: [], roleKey: 'requirements-analyst' }] } }
 }
 
+test('Given历史提示已核对过 When再次读取或上下文变化 Then重验完整指纹且不复用可变结果', async () => {
+  const protocol = await import('./project-owner-planning-protocol'), c = context()
+  const request = protocol.buildProjectOwnerPlanningRequest(c, 'fragment', false, false, false, false, false, false, false, false)
+  const hash = createHash('sha256').update(JSON.stringify(request)).digest('hex')
+  const first = protocol.resolveProjectOwnerPlanningRequest(c, hash)
+  first.systemPrompt = '被调用方修改的结果'
+  expect(protocol.resolveProjectOwnerPlanningRequest(c, hash)).toEqual(request)
+  const changed = context()
+  changed.goal.goal.objective = '新的项目目标'
+  changed.fingerprint = createHash('sha256').update(JSON.stringify({ goalRevision: changed.goal.revision, goal: changed.goal.goal, sources: changed.sources })).digest('hex')
+  expect(() => protocol.resolveProjectOwnerPlanningRequest(changed, hash)).toThrow('指纹不属于')
+})
+
+test('Given历史提示不属于已知格式 When重复读取或上下文变化 Then保留拒绝并重新校验结构和新指纹', async () => {
+  const protocol = await import('./project-owner-planning-protocol'), c = context(), unknownHash = '0'.repeat(64)
+  expect(() => protocol.resolveProjectOwnerPlanningRequest(c, unknownHash)).toThrow('指纹不属于')
+  expect(() => protocol.resolveProjectOwnerPlanningRequest(c, unknownHash)).toThrow('指纹不属于')
+  c.goal.revision = 0
+  expect(() => protocol.resolveProjectOwnerPlanningRequest(c, unknownHash)).toThrow('目标快照无效')
+  const valid = context()
+  valid.goal.goal.objective = '新的目标'
+  valid.fingerprint = createHash('sha256').update(JSON.stringify({ goalRevision: valid.goal.revision, goal: valid.goal.goal, sources: valid.sources })).digest('hex')
+  const request = protocol.buildProjectOwnerPlanningRequest(valid)
+  const hash = createHash('sha256').update(JSON.stringify(request)).digest('hex')
+  expect(protocol.resolveProjectOwnerPlanningRequest(valid, hash)).toEqual(request)
+})
+
 test('Given 已存目标与资料快照 When 构建规划请求 Then data-only、不索路径、未调用模型或创建授权', async () => {
   const protocol = await import('./project-owner-planning-protocol')
   const c = context()
@@ -50,6 +77,15 @@ test('Given用户反馈绑定已验收成果 When构建Owner请求 Then提供准
   expect(request.systemPrompt).toContain('不得沿用旧执行授权')
   c.conversation.deliveryFeedback!.artifactHash = 'f'.repeat(64)
   expect(() => protocol.buildProjectOwnerPlanningRequest(c)).toThrow('正文摘要')
+})
+
+test('Given用户要求继续旧计划 When构建对话规划 Then允许Owner基于已知事实重新分类并兼容旧提示', async () => {
+  const protocol = await import('./project-owner-planning-protocol'), c = context()
+  c.conversation = { conversationId: 'conversation', throughMessageId: '2'.repeat(64), historyThroughMessageId: '2'.repeat(64), messages: [{ id: '2'.repeat(64), role: 'user', content: '继续完成' }], truncated: false, currentPlan: null, tasks: [], tasksTruncated: false }
+  expect(protocol.buildProjectOwnerPlanningRequest(c).systemPrompt).toContain('当前计划缺少逐步骤交付类型')
+  const prior = protocol.buildProjectOwnerPlanningRequest(c, 'envelope', true, true, true, true, true, true, true, false)
+  expect(prior.systemPrompt).not.toContain('当前计划缺少逐步骤交付类型')
+  expect(protocol.resolveProjectOwnerPlanningRequest(c, createHash('sha256').update(JSON.stringify(prior)).digest('hex'))).toEqual(prior)
 })
 
 test('Given反馈绑定准确成果 When Owner 提交修订方案 Then逐项评估改动与授权影响并拒绝不完整/错绑判断', async () => {
@@ -159,6 +195,10 @@ test('Given 命令绑定交付反馈 When 构建新规划请求 Then 携带冻�
   c.fingerprint = createHash('sha256').update(JSON.stringify({ goalRevision: c.goal.revision, goal: c.goal.goal, sources: c.sources })).digest('hex')
   const request = protocol.buildProjectOwnerPlanningRequest(c)
   expect(request.userPrompt).toContain('保持正常数量报价行为')
+  expect(request.systemPrompt).toContain('每个步骤须包含deliveryKind')
+  const beforeDeliveryKinds = protocol.buildProjectOwnerPlanningRequest(c, 'envelope', true, true, true, true, true, true, false)
+  const beforeDeliveryKindsHash = createHash('sha256').update(JSON.stringify(beforeDeliveryKinds)).digest('hex')
+  expect(protocol.resolveProjectOwnerPlanningRequest(c, beforeDeliveryKindsHash)).toEqual(beforeDeliveryKinds)
   expect(request.userPrompt).toContain('增加零数量边界用例')
   expect(request.userPrompt).toContain('补充零数量验证')
   expect(request.systemPrompt).toContain('新计划都不沿用旧授权')
@@ -393,4 +433,27 @@ test('员工问题决定绑定准确修订，普通讨论不改目标，权限�
   expect(protocol.parseProjectOwnerPlanningResponse({ ...reply, kind: 'conversation_reply' }, c).kind).toBe('conversation_reply')
   c.conversation.employeeInteractions![0]!.kind = 'permission'
   expect(() => protocol.parseProjectOwnerPlanningResponse(response, c)).toThrow('人工权限审批')
+})
+
+test('Given 模型返回目标修订却漏写kind When change.kind可识别 Then无损补全为conversation_change且不放宽校验', async () => {
+  const protocol = await import('./project-owner-planning-protocol'), c = context()
+  const throughMessageId = '2'.repeat(64)
+  c.conversation = { conversationId: 'c', throughMessageId, historyThroughMessageId: throughMessageId,
+    messages: [{ id: throughMessageId, role: 'user', content: '五年同日要含当年' }],
+    truncated: false, currentPlan: null, tasks: [], tasksTruncated: false, interactionVersion: 2, openQuestions: [] }
+  const goal = { objective: '做一个5年的日记本', constraints: [], acceptanceCriteria: ['五年同日展示包含当年'] }
+  // 真实故障形态：模型输出了 change.goal_revision，但顶层漏写 kind。
+  const revision = { schemaVersion: 1, binding: { projectId: 'p', goalVersion: 1, contextFingerprint: c.fingerprint },
+    messageId: throughMessageId, message: '已把含当年写入完成标准', change: { kind: 'goal_revision', goal } }
+  const parsed = protocol.parseProjectOwnerPlanningResponse(revision, c)
+  expect(parsed.kind).toBe('conversation_change')
+  expect(parsed.kind === 'conversation_change' ? parsed.change : null).toEqual({ kind: 'goal_revision', goal })
+  // 补全只认可识别的变更类型，且不得绕过后续的对话身份核验。
+  expect(() => protocol.parseProjectOwnerPlanningResponse({ ...revision, messageId: '3'.repeat(64) }, c)).toThrow('变更理解不属于本次对话')
+  expect(() => protocol.parseProjectOwnerPlanningResponse({ ...revision, change: { kind: 'unknown_kind', goal } }, c)).toThrow('响应类型不支持')
+  // 缺少 goal 时在字段白名单处即被拒绝（早于约束/完成标准校验），补全不得让缺字段的变更通过。
+  expect(() => protocol.parseProjectOwnerPlanningResponse({ ...revision, change: { kind: 'goal_revision' } }, c)).toThrow()
+  // 无 change 时仍按既有规则落为普通对话回应，不因本次补全改变语义。
+  const { change: _change, ...replyOnly } = revision
+  expect(protocol.parseProjectOwnerPlanningResponse(replyOnly, c).kind).toBe('conversation_reply')
 })

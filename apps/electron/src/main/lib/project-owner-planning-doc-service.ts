@@ -3,7 +3,7 @@ import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { ProjectOwnerPlanDraft } from '@gravitas/shared'
 import { getAgentWorkspace } from './agent-workspace-manager'
-import { getAgentWorkspacePath } from './config-paths'
+import { getOwnerPlanningArchiveDir } from './config-paths'
 import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
 import { getProject, getProjectDb } from './project-sqlite-store'
 
@@ -128,7 +128,8 @@ export function archiveProjectOwnerPlanHistory(projectId: string, plans: Project
     if (!hasProjectWorkspaceBinding(projectId, workspaceId)) throw new Error('Owner规划工作区未获项目授权')
     const workspace = getAgentWorkspace(workspaceId)
     if (!workspace) throw new Error('Owner规划工作区不存在')
-    const root = workspace.rootPath ?? getAgentWorkspacePath(workspace.slug)
+    // 归档写到配置目录而非工作区仓库：产品自动生成的日志不能污染派发前的干净检查。
+    const root = getOwnerPlanningArchiveDir(workspace.slug)
     const scopedPlans = plans.filter((plan) => plan.projectId === projectId)
     appendAtRoot(root, project.title, projectId, scopedPlans)
     return null

@@ -302,7 +302,7 @@ function validateContext(context: ProjectOwnerPlanningContext): void {
 }
 
 /** 此角色描述不创建Owner principal或员工，不授予文件/工具/费用权限。 */
-export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningContext, format: 'legacy' | 'fragment' | 'envelope' = 'envelope', strictOutputHints = true, qualityEnvelope = true, scopedObservationPrompt = true, independentReviewLane = true, explicitQualityQuotes = true, scopedFileChangePrompt = true): ProjectOwnerPlanningRequest {
+export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningContext, format: 'legacy' | 'fragment' | 'envelope' = 'envelope', strictOutputHints = true, qualityEnvelope = true, scopedObservationPrompt = true, independentReviewLane = true, explicitQualityQuotes = true, scopedFileChangePrompt = true, stepDeliveryKinds = true, replanUnclassified = true): ProjectOwnerPlanningRequest {
   validateContext(context)
   const binding = { projectId: context.goal.goal.projectId,
     ...(context.goal.goal.taskId === undefined ? {} : { taskId: context.goal.goal.taskId }),
@@ -329,8 +329,9 @@ export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningCo
     ...(independentReviewLane ? ['系统会在每个实现步骤后独立安排Reviewer检查、Owner质量验收及有限返工，这些是后置流程，不要再次列成普通实现任务。尊重目标约定的步骤数量；对明确要求单步的小型实现，只列一个实现交付步骤，不另列独立评审、测试、返工或汇总交付步骤。'] : []),
     '每个澄清问题必须标注reasonType：普通决定性信息不足用missing_information；不同来源的事实冲突用source_conflict。若是source_conflict，不得自行选择优先级或合并；必须包含sourceReferences，逐项提供本次JSON中实际存在的sourceId和原文quote，至少引用两个不同来源。可引用goal.objective、goal.constraints[i]、goal.acceptanceCriteria[i]、project.title/description、task.title/description及本次code.files[i].excerpts[j]。',
     '不要求用户先拆完任务、提供内部ID或文件路径。代码目标也不默认要求用户手填路径；未实际检索不得伪造代码定位。',
+    ...(stepDeliveryKinds ? ['每个步骤须包含deliveryKind：交付需求、调研、文案、设计说明等文本成果填"text"；需要创建或修改可运行代码文件的步骤填"development"。根据该步骤本身的实际成果判断，不要仅因整个项目包含软件而把文字步骤标为研发。上游文本成果可以作为后续研发的输入；不将检查或评审重复拆成实现步骤。'] : []),
     ...(strictOutputHints ? [
-      `严格输出可由JSON.parse解析的JSON。每个对象属性名后必须使用冒号；字符串使用双引号；acceptanceCriteria与dependencies必须是数组。步骤格式示例：${JSON.stringify({ key: 'step-1', title: '步骤标题', outcome: '明确交付物', acceptanceCriteria: ['明确的验收标准'], dependencies: [], roleKey: context.sources.roles[0]!.key })}`,
+      `严格输出可由JSON.parse解析的JSON。每个对象属性名后必须使用冒号；字符串使用双引号；acceptanceCriteria与dependencies必须是数组。步骤格式示例：${JSON.stringify({ key: 'step-1', title: '步骤标题', outcome: '明确交付物', acceptanceCriteria: ['明确的验收标准'], dependencies: [], roleKey: context.sources.roles[0]!.key, ...(stepDeliveryKinds ? { deliveryKind: 'text' } : {}) })}`,
       `roleKey只能逐字使用本次资料roles数组中已有的key，不得自行发明岗位名或将岗位名称当作key。可用key：${JSON.stringify(context.sources.roles.map(role => role.key))}`,
     ] : []),
     ...(context.conversation?.deliveredArtifacts ? [
@@ -353,15 +354,16 @@ export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningCo
     ] : []),
     ...(context.sources.delivery && format === 'envelope' ? [
       '由于本次包含交付反馈，下一行是完整响应结构示例，示例建议须替换为基于来源的判断。deliveryChangeAssessment只能位于proposal内部，不能放在根层。authorizationImpact和authorizationRationale属于commands中的命令对象，与changes同级，不能放进changes项。',
-      JSON.stringify({ schemaVersion: 1, kind: 'plan_proposal', binding, proposal: { summary: '改动建议摘要', assumptions: [], risks: [], steps: [{ key: 'revision', title: '修订交付', outcome: '可评审的修订建议', acceptanceCriteria: ['逐项说明改动'], dependencies: [], roleKey: context.sources.roles[0]!.key }], deliveryChangeAssessment: { summary: '相对原成果的改动建议', commands: context.sources.delivery.map(item => ({ commandId: item.commandId, changes: item.acceptanceCriteria.map(criterion => ({ criterion, disposition: 'still_open', proposedChange: '尚未实施的改动建议' })), authorizationImpact: 'new_grant_required', authorizationRationale: '新计划不沿用旧授权' })) } } }),
+      JSON.stringify({ schemaVersion: 1, kind: 'plan_proposal', binding, proposal: { summary: '改动建议摘要', assumptions: [], risks: [], steps: [{ key: 'revision', title: '修订交付', outcome: '可评审的修订建议', acceptanceCriteria: ['逐项说明改动'], dependencies: [], roleKey: context.sources.roles[0]!.key, ...(stepDeliveryKinds ? { deliveryKind: 'text' } : {}) }], deliveryChangeAssessment: { summary: '相对原成果的改动建议', commands: context.sources.delivery.map(item => ({ commandId: item.commandId, changes: item.acceptanceCriteria.map(criterion => ({ criterion, disposition: 'still_open', proposedChange: '尚未实施的改动建议' })), authorizationImpact: 'new_grant_required', authorizationRationale: '新计划不沿用旧授权' })) } } }),
       'commands必须逐命令覆盖来源中的commandId；changes须逐字按原顺序覆盖该命令全部冻结验收标准。disposition只能为addressed、still_open或not_applicable；authorizationImpact只能为unchanged、additional_confirmation、new_grant_required或cannot_determine。proposedChange是建议，不得表述成已实施。',
     ] : []),
-    '二选一：kind="plan_proposal"，其余字段仅binding与proposal{summary,assumptions:[],risks:[],steps:[{key,title,outcome,acceptanceCriteria:[],dependencies:[],roleKey,sourceReferences?:[{path,line,sha256}]}]}；',
+    stepDeliveryKinds ? '二选一：kind="plan_proposal"，其余字段仅binding与proposal{summary,assumptions:[],risks:[],steps:[{key,title,outcome,acceptanceCriteria:[],dependencies:[],roleKey,deliveryKind:"text"|"development",sourceReferences?:[{path,line,sha256}]}]}；' : '二选一：kind="plan_proposal"，其余字段仅binding与proposal{summary,assumptions:[],risks:[],steps:[{key,title,outcome,acceptanceCriteria:[],dependencies:[],roleKey,sourceReferences?:[{path,line,sha256}]}]}；',
     '或kind="needs_clarification"，其余字段仅binding与reason、questions:[{key,reasonType:"missing_information"|"source_conflict",question,why,options:[],recommended?,sourceReferences?:[{sourceId,quote}]}]。不夹带proposal，options是可空或2–4项的字符串数组（每项为一个可选答案的完整短句，不得使用对象），recommended有选项时必须逐字来自options；source_conflict必须引用2–4个不同来源且原文精确匹配，missing_information不得附sourceReferences。',
     '不输出actor、grant、权限、费用已授权、执行状态或完成状态。计划与澄清均不是授权。',
     ...(context.conversation ? [
       '本次是持续项目对话。conversation是同一项目截至throughMessageId的冻结消息、当前方案和任务状态，不是新授权；历史包含模型建议与可能过时内容，优先用当前goal/sources/currentPlan/task事实核对。截断历史不得猜测补全。',
       '先理解用户最新消息的意图。普通提问、进度解释或补充讨论应直接自然回应，不机械地重新规划或要求用户选择流程；只有确实请求且适合当前目标的方案修改才输出plan_proposal，新提案仍待内容审批。不得为回答问题而制造新计划。',
+      ...(stepDeliveryKinds && replanUnclassified ? ['当用户要求继续推进，而历史任务或启动过程已停住、当前计划缺少逐步骤交付类型时，结合已知成果、失败和未知事项，为尚未完成的目标提出可执行的更新计划并标注每步deliveryKind；不能把旧任务的状态当成成果质量证据，也不能删除或声称重试旧执行。执行范围和费用仍由系统核验，无法判断的结果应明确保留不确定性。'] : []),
       '任务状态不是成果质量证据。未提供执行记录、文件或评审原文时不得声称已读取、执行、通过或交付。只依据提供的事实说明已知情况、未知项和建议。',
       '本次可额外输出kind="conversation_reply"：其余字段仅binding,messageId,message。messageId必须逐字等于conversation.throughMessageId，message为不超过4000字的自然语言回应，可以提出必要问题或说明建议；不要包含内部ID、JSON或Runtime术语。',
       '用户文字不能替代方案审批、费用/资料/执行许可、暂停或撤权操作。不能声称已改变目标、权限、执行状态或暂停任务；要求改变目标/范围或高风险动作时，解释影响及需要确认的内容。既定目标与约束有冲突时先协商，不能用新计划静默替换目标。',
@@ -402,8 +404,31 @@ export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningCo
     systemPrompt, userPrompt: JSON.stringify({ binding, goal: context.goal.goal, sources, ...(context.conversation ? { conversation: context.conversation } : {}) }) }
 }
 
-/** 历史提示只按完整hash精确识别；既不改旧记录，也不把新提示套到旧付费许可上。 */
+type HistoricalPlanningOptions = Parameters<typeof buildProjectOwnerPlanningRequest> extends [ProjectOwnerPlanningContext, ...infer Rest] ? Rest : never
+const historicalPlanningOptions = new Map<string, HistoricalPlanningOptions>()
+const historicalPlanningMisses = new Map<string, true>()
+const HISTORICAL_PLANNING_CACHE_LIMIT = 128
+
+/** 历史提示只按完整hash精确识别；缓存仅保存格式选项，每次仍重新构建并验证完整指纹。 */
 export function resolveProjectOwnerPlanningRequest(context: ProjectOwnerPlanningContext, promptHash: string): ProjectOwnerPlanningRequest {
+  const cached = historicalPlanningOptions.get(promptHash)
+  if (cached) {
+    const request = buildProjectOwnerPlanningRequest(context, ...cached)
+    if (createHash('sha256').update(JSON.stringify(request)).digest('hex') === promptHash) {
+      historicalPlanningOptions.delete(promptHash)
+      historicalPlanningOptions.set(promptHash, cached)
+      return request
+    }
+    historicalPlanningOptions.delete(promptHash)
+  }
+  // 只缓存完整输入的“未知格式”结论，不缓存正文或跳过结构检查。
+  validateContext(context)
+  const missKey = createHash('sha256').update(JSON.stringify(context)).update('\0').update(promptHash).digest('hex')
+  if (historicalPlanningMisses.has(missKey)) {
+    historicalPlanningMisses.delete(missKey)
+    historicalPlanningMisses.set(missKey, true)
+    throw new Error('Owner冻结提示指纹不属于已知历史格式')
+  }
   for (const format of ['envelope', 'fragment', 'legacy'] as const) {
     for (const strictOutputHints of [true, false]) {
       for (const qualityEnvelope of [true, false]) {
@@ -411,8 +436,16 @@ export function resolveProjectOwnerPlanningRequest(context: ProjectOwnerPlanning
           for (const independentReviewLane of [true, false]) {
             for (const explicitQualityQuotes of [true, false]) {
               for (const scopedFileChangePrompt of [true, false]) {
-                const request = buildProjectOwnerPlanningRequest(context, format, strictOutputHints, qualityEnvelope, scopedObservationPrompt, independentReviewLane, explicitQualityQuotes, scopedFileChangePrompt)
-                if (createHash('sha256').update(JSON.stringify(request)).digest('hex') === promptHash) return request
+                for (const stepDeliveryKinds of [true, false]) {
+                  for (const replanUnclassified of [true, false]) {
+                    const request = buildProjectOwnerPlanningRequest(context, format, strictOutputHints, qualityEnvelope, scopedObservationPrompt, independentReviewLane, explicitQualityQuotes, scopedFileChangePrompt, stepDeliveryKinds, replanUnclassified)
+                    if (createHash('sha256').update(JSON.stringify(request)).digest('hex') === promptHash) {
+                      historicalPlanningOptions.set(promptHash, [format, strictOutputHints, qualityEnvelope, scopedObservationPrompt, independentReviewLane, explicitQualityQuotes, scopedFileChangePrompt, stepDeliveryKinds, replanUnclassified])
+                      if (historicalPlanningOptions.size > HISTORICAL_PLANNING_CACHE_LIMIT) historicalPlanningOptions.delete(historicalPlanningOptions.keys().next().value!)
+                      return request
+                    }
+                  }
+                }
               }
             }
           }
@@ -420,6 +453,8 @@ export function resolveProjectOwnerPlanningRequest(context: ProjectOwnerPlanning
       }
     }
   }
+  historicalPlanningMisses.set(missKey, true)
+  if (historicalPlanningMisses.size > HISTORICAL_PLANNING_CACHE_LIMIT) historicalPlanningMisses.delete(historicalPlanningMisses.keys().next().value!)
   throw new Error('Owner冻结提示指纹不属于已知历史格式')
 }
 function question(input: unknown, sources: Map<string, string>): ProjectOwnerClarificationQuestion {
@@ -499,6 +534,14 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
   // 仅当前完整独立评审上下文可识别缺省的质量类型；决定内容及所有绑定仍逐项严格校验。
   if (!('kind' in response) && context.conversation?.deliveryReview?.qualityDecisionVersion === 1 && 'decision' in response
     && !['proposal', 'reason', 'questions', 'change'].some(key => key in response)) response = { ...response, kind: 'quality_decision' }
+  // 模型按提示词输出目标修订/答复理解时可能漏写顶层kind；仅当 change.kind 已是协议内可识别类型时补全。
+  // 补全只决定走哪条分支，消息身份、绑定与 change 内容仍由下方 conversation_change 分支逐项严格核验。
+  if (!('kind' in response) && context.conversation?.interactionVersion === 2 && 'change' in response
+    && !['proposal', 'reason', 'questions', 'decision'].some(key => key in response)) {
+    const changeKind = response.change && typeof response.change === 'object' && !Array.isArray(response.change)
+      ? (response.change as Record<string, unknown>).kind : undefined
+    if (changeKind === 'goal_revision' || changeKind === 'clarification_answers') response = { ...response, kind: 'conversation_change' }
+  }
   const raw = record(response, ['schemaVersion', 'kind', 'projectId', 'taskId', 'goalVersion', 'contextFingerprint', 'proposal', 'reason', 'questions', 'messageId', 'message', 'change', 'decision'])
   if (context.conversation?.fileChangeObservation && raw.kind !== 'conversation_reply') throw new Error('文件变化观察只允许分析回应')
   if (context.conversation?.webChangeObservation && raw.kind !== 'conversation_reply') throw new Error('外部变化观察只允许分析回应')
