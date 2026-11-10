@@ -226,3 +226,19 @@ test('Given 已明确绑定其他模型且随后新增GLM When 渠道配置刷�
   expect(result).toMatchObject({ revision: 2, channelId: first.channelId, modelId: first.modelId })
   expect(service.getOwnerRuntimeBinding(f.project.id, 1)).toEqual(first)
 })
+
+test('Given 绑定内容完全未变 When 以当前版本再次保存 Then 幂等返回原版本且不新增revision', () => {
+  const f = fixture()
+  const first = service.saveOwnerRuntimeBinding(f.project.id, 0, f.binding)
+  expect(first.revision).toBe(1)
+  const countRevisions = () => (store.getProjectDb().prepare('SELECT COUNT(*) AS n FROM project_owner_runtime_revisions WHERE project_id = ?').get(f.project.id) as { n: number }).n
+  // 同一份配置重复保存：版本必须保持不变，否则已签发委托会因「配置已变化」失效。
+  const again = service.saveOwnerRuntimeBinding(f.project.id, first.revision, f.binding)
+  expect(again.revision).toBe(1)
+  expect(countRevisions()).toBe(1)
+  // 真实变更仍然新增版本：换一个载体必须被记录。
+  const other = employees.createAgentEmployee({ name: '另一载体', role: '规划', description: '', executionProfile: 'controlled', permissionMode: 'safe', runtime: 'ai-sdk', channelId: f.employee.channelId, modelId: f.employee.modelId ?? 'deepseek-flash', workspaceIds: [f.workspace.id] })
+  const changed = service.saveOwnerRuntimeBinding(f.project.id, again.revision, { ...f.binding, carrierId: other.id, changeReason: '更换载体' })
+  expect(changed.revision).toBe(2)
+  expect(countRevisions()).toBe(2)
+})

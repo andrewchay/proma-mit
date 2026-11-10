@@ -269,8 +269,12 @@ export function getOwnerManagementDelegation(projectId: string, taskId?: string)
       localConfigurationFailure = true
       continue
     }
-    const protocolRejected = Boolean(receipt && value && (receipt.purpose === 'owner_planning' && (value.detail.startsWith('Owner规划') || ['Owner质量决定未按准确标准逐项判断或引用不符', 'Owner质量决定与准确评审/成果不匹配'].includes(value.detail))
-      || receipt.purpose === 'owner_execution_assignment' && (value.detail.startsWith('Owner安排') || value.detail.startsWith('Owner人员安排'))))
+    // 优先用 outcome 里的显式标记判断「模型响应未通过协议校验」。
+    // 历史记录没有该标记，回退到旧的文案前缀匹配以保持兼容。
+    const protocolRejected = Boolean(receipt && value && (
+      value.protocolRejected === true
+      || (receipt.purpose === 'owner_planning' && (value.detail.startsWith('Owner规划') || ['Owner质量决定未按准确标准逐项判断或引用不符', 'Owner质量决定与准确评审/成果不匹配'].includes(value.detail)))
+      || (receipt.purpose === 'owner_execution_assignment' && (value.detail.startsWith('Owner安排') || value.detail.startsWith('Owner人员安排')))))
     const rejectedReply = value?.state === 'failed'
       && protocolRejected
       && receipt?.validTerminal === true
@@ -378,7 +382,10 @@ export function claimOwnerManagementTask(taskId: string, executionId: string): v
   const source = resolveOwnerPlanningTask(taskId)
   if (!source) throw new Error('管理委托只适用于Owner受限推理')
   const view = getOwnerManagementDelegation(source.link.projectId, source.link.targetTaskId)
-  if (view.state !== 'active' || !view.delegation) throw new Error(view.detail || '没有有效管理委托')
+  // 与对话层共用同一判定：上一条请求只是「结论不可继续」且仍在预算内时，新消息照常占额发送。
+  // 旧请求保持原记录、不重试、不补造用量；这里只决定「这条新消息能否发出」。
+  const carryover = (require('./project-owner-management-conversation') as typeof import('./project-owner-management-conversation')).decideAttentionCarryover(view)
+  if ((view.state !== 'active' && carryover !== 'proceed') || !view.delegation) throw new Error(view.detail || '没有有效管理委托')
   if (source.context.conversation?.executionObservation && view.delegation.executionFollowupEnabled !== true) throw new Error('旧管理委托不包含业务结果主动跟进，请重新确认管理范围')
   if (source.context.conversation?.deliveryReview && view.delegation.fullDeliveryReviewEnabled !== true) throw new Error('旧管理委托未包含完整成果读取，请重新确认管理范围')
   if (source.context.conversation?.deliveryReview?.qualityDecisionVersion === 1 && view.delegation.qualityDecisionEnabled !== true) throw new Error('旧管理委托未包含质量决定')

@@ -127,6 +127,11 @@ export function saveOwnerRuntimeBinding(projectId: string, expectedRevision: num
     const current = getOwnerRuntimeBinding(projectId)
     if ((current?.revision ?? 0) !== expectedRevision) throw new Error('Owner绑定已更新，请比较后重试')
     const facts = getOwnerCarrierFacts(projectId, carrierId, workspaceId)
+    // 内容未变时幂等返回：管理委托绑定的是 revision，无意义的版本递增会让已签发委托
+    // 因「配置已变化」失效，而实际配置一个字节都没改。真实变更仍然新增版本。
+    if (current && current.carrierId === carrierId && current.workspaceId === workspaceId
+      && current.ownerName === ownerName
+      && ownerCarrierBindingMatches(current, facts)) return current
     const result: OwnerRuntimeBinding = { schemaVersion: 1, projectId, revision: expectedRevision + 1, ownerRole: 'project_owner', ownerName, carrierId, workspaceId, ...facts, actor: 'local-user', savedAt: Date.now(), changeReason }
     store.getProjectDb().prepare('INSERT INTO project_owner_runtime_revisions (project_id, revision, payload) VALUES (?, ?, ?)').run(projectId, result.revision, JSON.stringify(result))
     recordOwnerManagementBinding(projectId, result.revision)
