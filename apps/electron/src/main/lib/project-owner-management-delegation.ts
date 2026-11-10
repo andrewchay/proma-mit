@@ -10,6 +10,7 @@ export function ownerPlanningOutputCeiling(modelId: string, provider: string): 8
 /** 有界管理委托：复用Owner零工具出口，永久占用每次保守上界；无退款或未知状态自动重试。 */
 import { createHash, randomUUID } from 'node:crypto'
 import type { OwnerManagementAttentionCheck, OwnerManagementDelegation, OwnerManagementDelegationInput, OwnerManagementDelegationPreview, OwnerManagementDelegationView } from '@gravitas/shared'
+import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
 import { getAgentProviderProtocol } from '@gravitas/shared'
 import * as store from './project-sqlite-store'
 import { getChannelById } from './channel-manager'
@@ -382,10 +383,9 @@ export function claimOwnerManagementTask(taskId: string, executionId: string): v
   const source = resolveOwnerPlanningTask(taskId)
   if (!source) throw new Error('管理委托只适用于Owner受限推理')
   const view = getOwnerManagementDelegation(source.link.projectId, source.link.targetTaskId)
-  // 与对话层共用同一判定：上一条请求只是「结论不可继续」且仍在预算内时，新消息照常占额发送。
-  // 旧请求保持原记录、不重试、不补造用量；这里只决定「这条新消息能否发出」。
-  const carryover = (require('./project-owner-management-conversation') as typeof import('./project-owner-management-conversation')).decideAttentionCarryover(view)
-  if ((view.state !== 'active' && carryover !== 'proceed') || !view.delegation) throw new Error(view.detail || '没有有效管理委托')
+  // 与对话层、调度器共用同一判定：上一条请求只是「结论不可继续」且仍在预算内时，
+  // 新消息照常占额发送。旧请求保持原记录、不重试、不补造用量。
+  if ((view.state !== 'active' && decideAttentionCarryover(view) !== 'proceed') || !view.delegation) throw new Error(view.detail || '没有有效管理委托')
   if (source.context.conversation?.executionObservation && view.delegation.executionFollowupEnabled !== true) throw new Error('旧管理委托不包含业务结果主动跟进，请重新确认管理范围')
   if (source.context.conversation?.deliveryReview && view.delegation.fullDeliveryReviewEnabled !== true) throw new Error('旧管理委托未包含完整成果读取，请重新确认管理范围')
   if (source.context.conversation?.deliveryReview?.qualityDecisionVersion === 1 && view.delegation.qualityDecisionEnabled !== true) throw new Error('旧管理委托未包含质量决定')
