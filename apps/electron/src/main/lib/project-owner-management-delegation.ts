@@ -83,14 +83,29 @@ function scope(projectId: string, taskId?: string, conversationEnabled = false, 
   const price = getPilotReviewedPriceEvidenceForModel(binding.modelId, kind)
   if (!price || price.maxModelOutputTokens < 8192) throw new Error(`当前 Owner 模型「${binding.modelId}」暂不支持项目预算内的持续管理。请点击“更换 Owner 模型”选择支持的模型，再核对项目预算；添加渠道模型不会自动切换项目 Owner。`)
   const context = getProjectOwnerPlanningContext(projectId, taskId)
+  // 只把「配置内容」纳入指纹：revision / savedAt / changeReason 是版本元数据，
+  // 同一份配置被重新保存（哪怕只是换了变更说明）也会让它们变化。
+  // 若把它们算进 scopeHash，已签发的委托会因「配置已变化」失效，而实际配置一个字节都没改。
+  const { revision: _revision, savedAt: _savedAt, changeReason: _changeReason, ...bindingContent } = binding
   // 不保存渠道凭据；配置/资料摘要用于每次发送前复核。
-  const scopeHash = hash({ ownerId: manager.ownerId, binding, configurationFingerprint: facts.carrierConfigurationFingerprint, sources: context.sources, price, ...(conversationEnabled ? { conversationEnabled: true } : {}), ...(executionFollowupEnabled ? { executionFollowupEnabled: true } : {}), ...(fullDeliveryReviewEnabled ? { fullDeliveryReviewEnabled: true } : {}), ...(qualityDecisionEnabled ? { qualityDecisionEnabled: true } : {}) })
+  const scopeHash = hash({ ownerId: manager.ownerId, binding: bindingContent, configurationFingerprint: facts.carrierConfigurationFingerprint, sources: context.sources, price,
+    ...(conversationEnabled ? { conversationEnabled: true } : {}), ...(executionFollowupEnabled ? { executionFollowupEnabled: true } : {}),
+    ...(fullDeliveryReviewEnabled ? { fullDeliveryReviewEnabled: true } : {}), ...(qualityDecisionEnabled ? { qualityDecisionEnabled: true } : {}) })
+  // 旧算法：完整 binding（含 revision/savedAt/changeReason）。历史上 flags 是逐个加入的，
+  // 因此穷举 16 种组合，任一命中即视为同一份配置。
+  const legacyBase = { ownerId: manager.ownerId, binding, configurationFingerprint: facts.carrierConfigurationFingerprint, sources: context.sources, price }
+  const legacyScopeHashes = new Set<string>()
+  for (let mask = 0; mask < 16; mask++) {
+    legacyScopeHashes.add(hash({ ...legacyBase,
+      ...(mask & 1 ? { conversationEnabled: true } : {}), ...(mask & 2 ? { executionFollowupEnabled: true } : {}),
+      ...(mask & 4 ? { fullDeliveryReviewEnabled: true } : {}), ...(mask & 8 ? { qualityDecisionEnabled: true } : {}) }))
+  }
   const outputCeiling = ownerPlanningOutputCeiling(binding.modelId, getChannelById(binding.channelId)!.provider)
   const inputCeiling = usesBoundedOwnerPlanningEnvelope(binding.modelId, channel.provider)
     ? Math.min(price.maxModelInputTokens, OWNER_PLANNING_V6_INPUT_TOKEN_CEILING) : price.maxModelInputTokens
   const perRequestCeilingMicros = Number((BigInt(inputCeiling) * BigInt(price.inputMicrosPerMillion) + BigInt(outputCeiling) * BigInt(price.outputMicrosPerMillion) + 999999n) / 1000000n) + price.extraCostCeilingMicros
   if (!Number.isSafeInteger(perRequestCeilingMicros) || perRequestCeilingMicros < 1) throw new Error('Owner管理请求费用上界无效')
-  return { binding, context, scopeHash, perRequestCeilingMicros, priceEvidenceId: price.evidenceId, outputCeiling }
+  return { binding, context, scopeHash, legacyScopeHashes, perRequestCeilingMicros, priceEvidenceId: price.evidenceId, outputCeiling }
 }
 export function previewOwnerManagementDelegation(raw: unknown): OwnerManagementDelegationPreview {
   const input = parse(raw), current = scope(input.projectId, input.taskId, true, true, true, true)
@@ -246,7 +261,10 @@ function assertGoalLineage(delegation: OwnerManagementDelegation, currentRevisio
 function assertCurrent(delegation: OwnerManagementDelegation): void {
   if (!delegation.autonomousExecution && delegation.maxRequests > MAX_MANAGEMENT_REQUESTS) throw new Error('管理委托超过当前调用安全上限，请重新确认预算与期限')
   const current = scope(delegation.projectId, delegation.taskId, delegation.conversationEnabled === true, delegation.executionFollowupEnabled === true, delegation.fullDeliveryReviewEnabled === true, delegation.qualityDecisionEnabled === true)
-  if (current.scopeHash !== delegation.scopeHash || current.binding.revision !== delegation.bindingRevision || current.perRequestCeilingMicros !== delegation.perRequestCeilingMicros) throw new Error('Owner管理委托的配置、资料或价格已变化')
+  // 配置内容一致即视为当前：revision 只作历史标识，不参与「是否变化」判定。
+  // 同时接受旧算法（含版本元数据）算出的哈希，以兼容存量委托。
+  const scopeMatches = current.scopeHash === delegation.scopeHash || current.legacyScopeHashes.has(delegation.scopeHash)
+  if (!scopeMatches || current.perRequestCeilingMicros !== delegation.perRequestCeilingMicros) throw new Error('Owner管理委托的配置、资料或价格已变化')
   assertGoalLineage(delegation, current.context.goal.revision)
 }
 export function getOwnerManagementDelegation(projectId: string, taskId?: string): OwnerManagementDelegationView {
