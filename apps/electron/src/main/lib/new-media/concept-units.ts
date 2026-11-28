@@ -22,8 +22,14 @@ interface DomNode {
 
 type Element = DomNode & { type: 'tag'; name: string }
 
-/** 整棵子树丢弃的标签（内容也不保留）。 */
-const DROP_WITH_SUBTREE = new Set(['script', 'style', 'nav', 'noscript', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'select', 'textarea'])
+/**
+ * 整棵子树丢弃的标签（内容也不保留）。
+ *
+ * svg 必须丢：图表里的 <text> 是坐标轴标签（「查表区」「预测区」），
+ * 混进正文会变成没有上下文的碎片。
+ * footer 与 header 同性质：文档元信息，不属于正文。
+ */
+const DROP_WITH_SUBTREE = new Set(['script', 'style', 'nav', 'noscript', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'select', 'textarea', 'svg', 'footer'])
 
 /** 版式容器：与正文重复，整块丢弃。 */
 const DROP_CONTAINERS = new Set(['doc-header', 'toc'])
@@ -89,10 +95,58 @@ function flatten(nodes: readonly DomNode[], out: Block[] = []): Block[] {
       continue
     }
 
-    // 其余容器（section/div/article/...）透明穿透。
-    if (element.children) flatten(element.children, out)
+    // 其余容器（section/div/article/...）：先把紧跟其下的行内内容聚成一段，
+    // 再递归处理块级子节点。
+    //
+    // 为什么需要这一步：<div class="neg"><strong>反向清单</strong>：正文…</div>
+    // 里的 strong 和裸文本都不是块级标签，直接递归会被静默丢弃，
+    // 而这恰恰是真实正文。丢内容比多切一段更糟。
+    collectInline(element, out)
   }
   return out
+}
+
+/**
+ * 行内标签白名单。
+ *
+ * 不在名单里的标签一律交给 flatten 处理——那里有统一的丢弃规则
+ * （DROP_WITH_SUBTREE / DROP_CONTAINERS）和容器穿透逻辑。
+ * 用白名单而不是黑名单，是为了让「新出现的未知标签」默认走 flatten，
+ * 而不是被误当成行内内容并进段落。
+ */
+const INLINE_TAGS = new Set(['strong', 'b', 'em', 'i', 'a', 'span', 'code', 'sub', 'sup', 'small', 'mark', 'u', 's', 'del', 'ins', 'abbr', 'time', 'kbd', 'samp', 'var', 'cite', 'q', 'dfn'])
+
+/**
+ * 把一个容器元素的内容分成「行内段」与「块级子节点」两类，按出现顺序处理。
+ *
+ * - 连续的行内节点（文本、strong、em、a、span…）聚合成一个段落块；
+ * - 遇到非行内标签就先 flush 当前聚合，再交给 flatten。
+ */
+function collectInline(container: Element, out: Block[]): void {
+  let buffer: DomNode[] = []
+
+  const flush = (): void => {
+    if (buffer.length === 0) return
+    const text = normalizeSpace(textOf({ type: 'fragment', children: buffer }))
+    if (text) out.push({ kind: 'paragraph', text })
+    buffer = []
+  }
+
+  for (const child of container.children ?? []) {
+    if (child.type === 'text') {
+      buffer.push(child)
+      continue
+    }
+    if (child.type !== 'tag') continue
+    if (INLINE_TAGS.has((child as Element).name?.toLowerCase() ?? '')) {
+      buffer.push(child)
+      continue
+    }
+    // 非行内：先收口当前段落，再交给 flatten（它负责丢弃与穿透）。
+    flush()
+    flatten([child], out)
+  }
+  flush()
 }
 
 /** 压掉多余空白，保留中文之间的原始间隔语义。 */

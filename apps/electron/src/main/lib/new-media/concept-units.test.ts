@@ -67,3 +67,30 @@ describe('extractConceptUnits 章节边界', () => {
     expect(units[0]?.text).toBe('只有一段。')
   })
 })
+
+describe('extractConceptUnits 行内内容不丢失', () => {
+  test('容器内的行内内容聚合成段落，不静默丢弃', () => {
+    // 真实原文的形态：<div class="neg"><strong>反向清单</strong>：正文…</div>
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch8">第八章</h2><div class="neg"><strong>反向清单（慎入）</strong>：纯生成应用——变现慢。</div>
+    `))
+    expect(units[0]?.text).toContain('反向清单（慎入）')
+    expect(units[0]?.text).toContain('纯生成应用')
+  })
+
+  test('svg 里的图表标签不算正文', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2><p>正文。</p><svg viewBox="0 0 10 10"><text x="1" y="1">查表区</text><g><text>预测区</text></g></svg>
+    `))
+    expect(units[0]?.text).toBe('正文。')
+    expect(units[0]?.text).not.toContain('查表区')
+  })
+
+  test('footer 与 header 同样整块丢弃', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2><p>正文。</p>
+      <footer><p>电池经济学 · 学术改写版</p><p>2026 年 11 月 · 个人知识库归档</p></footer>
+    `))
+    expect(units[0]?.text).toBe('正文。')
+  })
+})
