@@ -5,12 +5,9 @@ import { clearNewMediaRecordsForTests, getNewMediaRecord, listNewMediaRecords, p
 export type NewMediaPlatform = 'xiaohongshu' | 'wechat-official-account'
 export type PublicationStatus = 'draft' | 'scheduled' | 'pending_approval' | 'published' | 'failed'
 
-export interface NewMediaContentDraft {
-  id: string
-  sourceText: string
-  platformCopies: Partial<Record<NewMediaPlatform, { title: string; body: string; hashtags: string[] }>>
-  createdAt: number
-}
+// 草稿结构统一来自 shared，避免主进程与渲染进程各存一份而漂移。
+export type { NewMediaContentDraft } from '@gravitas/shared'
+import type { NewMediaContentDraft } from '@gravitas/shared'
 
 export interface PublicationJob {
   id: string

@@ -13,6 +13,9 @@ export function WechatDirectorDraft({ draftId }: { draftId: string }): React.Rea
   const [checking, setChecking] = React.useState(false)
   const [statusFailed, setStatusFailed] = React.useState(false)
   const [verifiedAbsent, setVerifiedAbsent] = React.useState(false)
+  /** 同步成功后的平台草稿 ID；发布审批的 targetId 必须是它，不能是本地 content-draft ID。 */
+  const [remoteDraftId, setRemoteDraftId] = React.useState('')
+  const [publishNotice, setPublishNotice] = React.useState('')
   React.useEffect(() => {
     let active = true
     void Promise.all([window.electronAPI.paa.newMedia.content.getDirectorDesignPreview(draftId), window.electronAPI.paa.newMedia.accounts.list()])
@@ -28,8 +31,8 @@ export function WechatDirectorDraft({ draftId }: { draftId: string }): React.Rea
     setVerifiedAbsent(false)
     if (!accountId) return () => { active = false }
     setChecking(true)
-    void window.electronAPI.paa.newMedia.content.getWechatSyncStatus({ draftId, accountId })
-      .then(value => { if (active) setStatus(value) })
+    void window.electronAPI.paa.newMedia.content.getWechatSyncDetail({ draftId, accountId })
+      .then(value => { if (active) { setStatus(value?.status ?? null); setRemoteDraftId(value?.remoteDraftId ?? '') } })
       .catch(() => { if (active) { setStatusFailed(true); setNotice('同步状态读取失败，请刷新后重试。') } })
       .finally(() => { if (active) setChecking(false) })
     return () => { active = false }
@@ -52,13 +55,43 @@ export function WechatDirectorDraft({ draftId }: { draftId: string }): React.Rea
     try {
       const record = await window.electronAPI.paa.newMedia.content.syncWechatDraft({ draftId, accountId, assetId: preview.assetId })
       setStatus(record.status === 'synced' && record.platformMediaId ? 'synced' : 'creating')
+      setRemoteDraftId(record.platformMediaId ? record.id : '')
       setNotice(record.status === 'synced' && record.platformMediaId ? '已同步到公众号草稿箱，尚未发布。请在公众号后台检查后确认发布。' : '同步结果未确认，请前往公众号草稿箱核对。')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '同步结果未确认，请先到公众号草稿箱核对。')
-      try { setStatus(await window.electronAPI.paa.newMedia.content.getWechatSyncStatus({ draftId, accountId })) } catch { setStatusFailed(true) }
+      try {
+        const detail = await window.electronAPI.paa.newMedia.content.getWechatSyncDetail({ draftId, accountId })
+        setStatus(detail?.status ?? null)
+        setRemoteDraftId(detail?.remoteDraftId ?? '')
+      } catch { setStatusFailed(true) }
     }
     finally { setBusy(false) }
   }
+  /**
+   * 创建发布审批。
+   *
+   * targetId 必须是 wechat-draft 记录 ID（remoteDraftId），
+   * 传本地 content-draft ID 会让执行器 draft_not_found。
+   * 这里只创建待审批记录，不会发布；真正发布需要到「外发」页再次确认。
+   */
+  const requestPublish = async (): Promise<void> => {
+    if (!remoteDraftId || !accountId) return
+    setBusy(true)
+    setPublishNotice('')
+    try {
+      await window.electronAPI.paa.newMedia.controlledOutbound.request({
+        kind: 'publish',
+        platform: 'wechat-official-account',
+        targetId: remoteDraftId,
+        accountId,
+        summary: '公众号草稿发布',
+      })
+      setPublishNotice('已创建待审批的发布请求，请到「外发」页确认后执行。')
+    } catch (error) {
+      setPublishNotice(error instanceof Error ? error.message : '创建发布请求失败')
+    } finally { setBusy(false) }
+  }
+
   return <div className="mt-3 space-y-2">
     {preview && <img src={preview.dataUrl} alt="待审核的公众号封面" className="max-h-56 rounded-lg object-contain" />}
     {!loading && !preview && <p className="text-xs text-amber-700 dark:text-amber-300">尚无封面，请先让总监制作并保存封面。</p>}
@@ -71,6 +104,11 @@ export function WechatDirectorDraft({ draftId }: { draftId: string }): React.Rea
     </div>}
     {status === 'synced' && <p className="text-xs text-foreground/65">已同步到公众号草稿箱，尚未发布。</p>}
     <button disabled={loading || checking || statusFailed || busy || status === 'creating' || status === 'synced' || !preview || !accountId} onClick={() => void sync()} className="text-xs text-primary hover:underline disabled:opacity-50">{busy ? '正在同步…' : '核对后同步到公众号草稿箱'}</button>
+    {status === 'synced' && remoteDraftId && <div className="space-y-1">
+      <button disabled={busy} onClick={() => void requestPublish()} className="text-xs text-primary hover:underline disabled:opacity-50">创建发布审批</button>
+      <p className="text-xs text-foreground/50">发布后微信侧无法撤回，需在「外发」页二次确认。</p>
+    </div>}
     {notice && <p role="status" className="text-xs text-foreground/65">{notice}</p>}
+    {publishNotice && <p role="status" className="text-xs text-foreground/65">{publishNotice}</p>}
   </div>
 }

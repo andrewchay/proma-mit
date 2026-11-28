@@ -1130,6 +1130,7 @@ export const NEW_MEDIA_IPC_CHANNELS = {
   IMPORT_WECHAT_CREDENTIAL: 'new-media:import-wechat-credential',
   SYNC_DIRECTOR_WECHAT_DRAFT: 'new-media:sync-director-wechat-draft',
   GET_DIRECTOR_WECHAT_SYNC_STATUS: 'new-media:get-director-wechat-sync-status',
+  GET_DIRECTOR_WECHAT_SYNC_DETAIL: 'new-media:get-director-wechat-sync-detail',
   CONFIRM_DIRECTOR_WECHAT_NOT_CREATED: 'new-media:confirm-director-wechat-not-created',
   LIST_XHS_HANDOFFS: 'new-media:list-xhs-handoffs',
   PREPARE_XHS_HANDOFF: 'new-media:prepare-xhs-handoff',
@@ -1629,7 +1630,31 @@ export interface NewMediaContentDraft {
   directorPlanId?: string
   sourceText: string
   platformCopies: Partial<Record<NewMediaPlatform, { title: string; body: string; hashtags: string[] }>>
+  /** 公众号正文图片清单；正文里以 nm-img:N 占位，同步时替换为平台 URL。 */
+  bodyImages?: WechatBodyImage[]
   createdAt: number
+}
+
+/**
+ * 公众号正文图片。
+ *
+ * 三种来源共用同一结构：
+ * - imported：从 Markdown 引用的本地文件
+ * - generated：设计角色生成的图片（由 SVG 渲染）
+ * - uploaded：用户单独提供的图片
+ */
+export interface WechatBodyImage {
+  /** 与正文里 nm-img:N 的 N 对应。 */
+  index: number
+  source: 'imported' | 'generated' | 'uploaded'
+  alt: string
+  /** imported/uploaded 的本地绝对路径；generated 为渲染产物路径。 */
+  localPath?: string
+  /** 生成来源的模型标识（provenance 用）。 */
+  generatedByModel?: string
+  /** 图片尺寸，便于前端预览排版。 */
+  width?: number
+  height?: number
 }
 
 export type XiaohongshuHandoffStatus = 'draft_ready' | 'handed_off' | 'user_confirmed_published'

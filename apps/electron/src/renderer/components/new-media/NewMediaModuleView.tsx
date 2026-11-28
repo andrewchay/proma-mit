@@ -155,7 +155,18 @@ export function NewMediaModuleView(): React.ReactElement {
     await refresh()
   }
 
+  /**
+   * 为通用草稿创建排程与审批。
+   *
+   * 注意：公众号只有在草稿同步到平台后才有 wechat-draft 记录，
+   * 通用 content-draft 没有平台草稿，创建发布审批必然 draft_not_found。
+   * 公众号发布请走「总监草稿 → 同步 → 创建发布审批」这条链路。
+   */
   const requestPublish = async (draft: NewMediaContentDraft, platform: NewMediaPlatform): Promise<void> => {
+    if (platform === 'wechat-official-account') {
+      setOutboundNotice('公众号通用草稿未同步到平台，无法发布；请使用新媒体总监生成草稿并同步后再创建发布审批。')
+      return
+    }
     await window.electronAPI.paa.newMedia.content.schedulePublication({
       draftId: draft.id, platform, accountId: 'local-placeholder', scheduledAt: Date.now() + 60 * 60 * 1000,
     })

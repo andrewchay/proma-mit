@@ -2286,6 +2286,7 @@ export interface ElectronAPI {
         getDirectorDesignPreview: (draftId: string) => Promise<{ assetId: string; dataUrl: string } | null>
         syncWechatDraft: (input: { draftId: string; accountId: string; assetId: string }) => Promise<import('@gravitas/shared').WechatDraftRecord>
         getWechatSyncStatus: (input: { draftId: string; accountId: string }) => Promise<'uploading' | 'creating' | 'upload_failed' | 'not_created' | 'synced' | null>
+        getWechatSyncDetail: (input: { draftId: string; accountId: string }) => Promise<{ status: 'uploading' | 'creating' | 'upload_failed' | 'not_created' | 'synced'; remoteDraftId?: string } | null>
         confirmWechatNotCreated: (input: { draftId: string; accountId: string; confirmed: true }) => Promise<void>
         listPublicationJobs: () => Promise<import('@gravitas/shared').NewMediaPublicationJob[]>
         schedulePublication: (input: { draftId: string; platform: import('@gravitas/shared').NewMediaPlatform; accountId: string; scheduledAt: number }) => Promise<import('@gravitas/shared').NewMediaPublicationJob>
@@ -2312,7 +2313,7 @@ export interface ElectronAPI {
       }
       controlledOutbound: {
         list: () => Promise<import('@gravitas/shared').NewMediaControlledAction[]>
-        request: (input: { kind: 'publish' | 'send-reply'; platform: import('@gravitas/shared').NewMediaPlatform; targetId: string; summary: string }) => Promise<import('@gravitas/shared').NewMediaControlledAction>
+        request: (input: { kind: 'publish' | 'send-reply'; platform: import('@gravitas/shared').NewMediaPlatform; targetId: string; summary: string; accountId?: string }) => Promise<import('@gravitas/shared').NewMediaControlledAction>
         approve: (actionId: string) => Promise<import('@gravitas/shared').NewMediaControlledAction>
         reject: (actionId: string, reason: string) => Promise<import('@gravitas/shared').NewMediaControlledAction>
         simulate: (actionId: string) => Promise<import('@gravitas/shared').NewMediaControlledAction>
@@ -5213,6 +5214,7 @@ const electronAPI: ElectronAPI = {
         getDirectorDesignPreview: (draftId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_DESIGN_PREVIEW, draftId),
         syncWechatDraft: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SYNC_DIRECTOR_WECHAT_DRAFT, input),
         getWechatSyncStatus: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_WECHAT_SYNC_STATUS, input),
+        getWechatSyncDetail: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_WECHAT_SYNC_DETAIL, input),
         confirmWechatNotCreated: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_DIRECTOR_WECHAT_NOT_CREATED, input),
         listPublicationJobs: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_PUBLICATION_JOBS),
         schedulePublication: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SCHEDULE_PUBLICATION, input),

@@ -155,6 +155,8 @@ export function registerNewMediaIpcHandlers(): void {
       platform: v.requirePlatform(payload.platform) as import('@gravitas/shared').NewMediaPlatform,
       targetId: v.requireId(payload.targetId, 'targetId'),
       summary: v.requireString(payload.summary, 'summary', v.NEW_MEDIA_LIMITS.summary),
+      // 发布执行器必须靠 accountId 解析凭据；缺了会在执行阶段才失败，因此在这里透传。
+      accountId: v.optionalId(payload.accountId, 'accountId'),
     })
   })
   handle(NEW_MEDIA_IPC_CHANNELS.APPROVE_CONTROLLED_ACTION, async (_: unknown, actionId: unknown) => {
@@ -265,6 +267,13 @@ export function registerNewMediaIpcHandlers(): void {
     const v = await nmValidation()
     const payload = v.assertPlainObject(input, 'input')
     return (await import('./wechat-director-sync')).getWechatDirectorSyncStatus(v.requireId(payload.draftId, 'draftId'), v.requireId(payload.accountId, 'accountId'))
+  })
+
+  // 发布审批需要 wechat-draft 记录 ID；工作台刷新后从这里取回。
+  handle(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_WECHAT_SYNC_DETAIL, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const payload = v.assertPlainObject(input, 'input')
+    return (await import('./wechat-director-sync')).getWechatDirectorSyncDetail(v.requireId(payload.draftId, 'draftId'), v.requireId(payload.accountId, 'accountId'))
   })
 
   handle(NEW_MEDIA_IPC_CHANNELS.CONFIRM_DIRECTOR_WECHAT_NOT_CREATED, async (_: unknown, input: unknown) => {
