@@ -291,3 +291,91 @@ describe('extractConceptUnits 异常输入', () => {
     expect(() => extractConceptUnits('<html><body><p>正文</p></body></html>')).not.toThrow()
   })
 })
+
+describe('extractConceptUnits 审查修复', () => {
+  test('title 不进正文', () => {
+    const units = extractConceptUnits('<html><head><title>页面标题</title></head><body><p>正文。</p></body></html>')
+    expect(units).toHaveLength(1)
+    expect(units[0]?.text).toBe('正文。')
+    expect(units[0]?.text).not.toContain('页面标题')
+  })
+
+  test('空 body 只有 title 时必须报错，不能产出一个垃圾单元', () => {
+    // 这正是「前端动态渲染」的形态：<title> 有值但 body 是空的。
+    // 不修的话默认守卫会被 title 骗过去。
+    expect(() => extractConceptUnits('<html><head><title>某动态页面</title></head><body></body></html>'))
+      .toThrow('未找到可提取的正文结构')
+  })
+
+  test('sourceAnchor 在缺少 id 时按序号区分', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2>甲</h2><p>一</p><h2>乙</h2><p>二</p><h2>丙</h2><p>三</p>
+    `))
+    expect(units).toHaveLength(3)
+    expect(new Set(units.map((unit) => unit.sourceAnchor)).size).toBe(3)
+  })
+
+  test('有 id 时 sourceAnchor 仍用 id', () => {
+    const units = extractConceptUnits(wrap(`<h2 id="ch9">第九章</h2><p>正文。</p>`))
+    expect(units[0]?.sourceAnchor).toBe('ch9')
+  })
+
+  test('p 内嵌的 script 不泄漏到正文', () => {
+    const units = extractConceptUnits(wrap(`<p>正文<script>alert("泄漏")</script>后文</p>`))
+    expect(units[0]?.text).toBe('正文后文')
+  })
+
+  test('p 内嵌的 svg 不泄漏到正文', () => {
+    const units = extractConceptUnits(wrap(`<p>正文<svg viewBox="0 0 1 1"><text>坐标轴</text></svg>后文</p>`))
+    expect(units[0]?.text).toBe('正文后文')
+  })
+
+  test('maxChars 非法时明确报错', () => {
+    const html = wrap('<p>甲</p>')
+    expect(() => extractConceptUnits(html, { maxChars: 0 })).toThrow('maxChars')
+    expect(() => extractConceptUnits(html, { maxChars: -5 })).toThrow('maxChars')
+    expect(() => extractConceptUnits(html, { maxChars: Number.NaN })).toThrow('maxChars')
+  })
+})
+
+describe('extractConceptUnits 未知行内标签', () => {
+  test('未知行内标签不切断句子', () => {
+    // <font> 不在白名单里，但它显然不是块级元素，不应把一句话拆成三段。
+    const units = extractConceptUnits(wrap(`<p>句子前半<font color="red">重点</font>句子后半</p>`))
+    expect(units).toHaveLength(1)
+    expect(units[0]?.text).toBe('句子前半重点句子后半')
+  })
+
+  test('未知行内标签在容器里也不切断', () => {
+    // 断言完整文本，不能只 contain——被拆成三块再用 \n 拼起来也能通过 contain。
+    const units = extractConceptUnits(wrap(`<div>前半<ruby>汉<rt>han</rt></ruby>后半</div>`))
+    expect(units).toHaveLength(1)
+    expect(units[0]?.text).toBe('前半汉han后半')
+  })
+
+  test('含块级后代的标签仍然分段，但同一章节内合成一个单元', () => {
+    // 分段发生在 Block 层，单元是章节级；这里验证 \n 分段保住了边界。
+    const units = extractConceptUnits(wrap(`<div>前<div>块</div>后</div>`))
+    expect(units).toHaveLength(1)
+    expect(units[0]?.text).toBe('前\n块\n后')
+  })
+})
+
+describe('extractConceptUnits 丢弃集合优先于行内判定', () => {
+  test('容器里的 svg 不因为是「无块级后代」就被当成行内', () => {
+    // 回归：isEffectivelyInline 曾把 <svg> 判成行内，导致坐标轴标签漏进正文。
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2>
+      <div>正文前<svg viewBox="0 0 10 10"><text>查表区</text><text>预测区</text></svg>正文后</div>
+    `))
+    // svg 两侧是独立的 block，用 \n 分隔；关键是 svg 里的文字不能出现。
+    expect(units[0]?.text).toBe('正文前\n正文后')
+    expect(units[0]?.text).not.toContain('查表区')
+    expect(units[0]?.text).not.toContain('预测区')
+  })
+
+  test('容器里的 script 不泄漏', () => {
+    const units = extractConceptUnits(wrap(`<div>前<script>alert(1)</script>后</div>`))
+    expect(units[0]?.text).toBe('前后')
+  })
+})

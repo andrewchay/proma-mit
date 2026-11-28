@@ -69,6 +69,8 @@ function collectStrongs(nodes: readonly DomNode[], out: string[] = []): string[]
     if (node.type !== 'tag') continue
     const element = node as Element
     const name = element.name?.toLowerCase() ?? ''
+    // 丢弃的子树里也可能有 strong（例如 nav 里的强调），不能收进 terms。
+    if (DROP_WITH_SUBTREE.has(name)) continue
     if (name === 'strong' || name === 'b') {
       const text = normalizeSpace(textOf(element))
       if (text && !out.includes(text)) out.push(text)
@@ -77,6 +79,21 @@ function collectStrongs(nodes: readonly DomNode[], out: string[] = []): string[]
     if (element.children) collectStrongs(element.children, out)
   }
   return out
+}
+
+/**
+ * 取元素内的纯文本，但跳过整棵丢弃的子树。
+ *
+ * 为什么不能直接用 textOf：`<p>正文<script>alert(1)</script>后文</p>` 是合法
+ * HTML，textOf 会把脚本源码一起拼进来。同理 `<p>` 里的内联 `<svg>` 会把坐标轴
+ * 标签混进正文。这两个都是真实成品 HTML 里会出现的形态。
+ */
+function textWithoutDropped(node: DomNode): string {
+  if (node.type === 'text') return node.data ?? ''
+  if (node.type !== 'tag') return ''
+  const name = (node as Element).name?.toLowerCase() ?? ''
+  if (DROP_WITH_SUBTREE.has(name)) return ''
+  return (node.children ?? []).map(textWithoutDropped).join('')
 }
 
 /** 把 DOM 拍平成顺序的块列表，容器透明穿透。 */
@@ -96,20 +113,20 @@ function flatten(nodes: readonly DomNode[], out: Block[] = []): Block[] {
         .filter((child): child is Element => child.type === 'tag' && (child.name ?? '').toLowerCase() === 'span' && classList(child as Element).includes('chn'))
         .map((child) => textOf(child).trim())
         .filter(Boolean)[0]
-      const full = normalizeSpace(textOf(element))
+      const full = normalizeSpace(textWithoutDropped(element))
       const title = chn && full.startsWith(chn) ? normalizeSpace(full.slice(chn.length)) : full
       out.push({ kind: 'heading', text: title, anchor: attrOf(element, 'id'), chapterNumber: chn, strongs: [] })
       continue
     }
 
     if (name === 'blockquote' && classList(element).includes('core')) {
-      const text = normalizeSpace(textOf(element))
+      const text = normalizeSpace(textWithoutDropped(element))
       if (text) out.push({ kind: 'thesis', text, strongs: collectStrongs(element.children ?? []) })
       continue
     }
 
     if (name === 'p' || name === 'li' || name === 'h3' || name === 'h4') {
-      const text = normalizeSpace(textOf(element))
+      const text = normalizeSpace(textWithoutDropped(element))
       if (text) out.push({ kind: 'paragraph', text, strongs: collectStrongs(element.children ?? []) })
       continue
     }
@@ -133,7 +150,32 @@ function flatten(nodes: readonly DomNode[], out: Block[] = []): Block[] {
  * 用白名单而不是黑名单，是为了让「新出现的未知标签」默认走 flatten，
  * 而不是被误当成行内内容并进段落。
  */
-const INLINE_TAGS = new Set(['strong', 'b', 'em', 'i', 'a', 'span', 'code', 'sub', 'sup', 'small', 'mark', 'u', 's', 'del', 'ins', 'abbr', 'time', 'kbd', 'samp', 'var', 'cite', 'q', 'dfn'])
+const INLINE_TAGS = new Set(['strong', 'b', 'em', 'i', 'a', 'span', 'code', 'sub', 'sup', 'small', 'mark', 'u', 's', 'del', 'ins', 'abbr', 'time', 'kbd', 'samp', 'var', 'cite', 'q', 'dfn', 'ruby', 'rt', 'rp', 'bdi', 'wbr', 'font', 'big', 'tt', 'strike'])
+
+/** 含这些后代就当块级处理——否则会把一整个段落并进行内聚合。 */
+const BLOCK_DESCENDANTS = new Set(['p', 'div', 'section', 'article', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ul', 'ol', 'li', 'table', 'pre', 'figure', 'header', 'footer', 'main', 'aside', 'svg', 'script', 'style', 'nav', 'iframe', 'object', 'embed', 'form'])
+
+/**
+ * 未知标签里只要没有块级后代，就当行内处理。
+ *
+ * 白名单能覆盖常见标签，但成品 HTML 里总会有 <font>、自定义元素这类东西。
+ * 直接当块级会把一句话拆成几段（`前半\n重点\n后半`），读起来是断的。
+ */
+function isEffectivelyInline(element: Element): boolean {
+  const name = element.name?.toLowerCase() ?? ''
+  // 丢弃集合优先：<svg> 里的 <text> 是坐标轴标签，不能因为「没有块级后代」
+  // 就被当成行内内容并进段落。
+  if (DROP_WITH_SUBTREE.has(name)) return false
+  if (INLINE_TAGS.has(name)) return true
+  if (BLOCK_DESCENDANTS.has(name)) return false
+  const walk = (nodes: readonly DomNode[]): boolean => nodes.every((node) => {
+    if (node.type !== 'tag') return true
+    const childName = (node as Element).name?.toLowerCase() ?? ''
+    if (BLOCK_DESCENDANTS.has(childName)) return false
+    return walk((node as Element).children ?? [])
+  })
+  return walk(element.children ?? [])
+}
 
 /**
  * 把一个容器元素的内容分成「行内段」与「块级子节点」两类，按出现顺序处理。
@@ -157,7 +199,7 @@ function collectInline(container: Element, out: Block[]): void {
       continue
     }
     if (child.type !== 'tag') continue
-    if (INLINE_TAGS.has((child as Element).name?.toLowerCase() ?? '')) {
+    if (isEffectivelyInline(child as Element)) {
       buffer.push(child)
       continue
     }
@@ -202,8 +244,10 @@ const MIN_TAIL_CHARS = 300
  * 单个段落本身超限时不再硬切——宁可产出一个超长单元让上层阻断，
  * 也不要在句子中间下刀，那样切出来的两半都没法用。
  */
-function splitSection(section: Section, maxChars: number): SectionChunk[] {
-  const anchor = section.anchor ?? 'section'
+function splitSection(section: Section, maxChars: number, sectionIndex: number): SectionChunk[] {
+  // 没有 id 的章节用序号兜底。全部退化成 'section' 的话，sourceAnchor
+  // 就没法定位到具体是哪一节了——它是下游回溯原文的唯一钩子。
+  const anchor = section.anchor ?? `section-${sectionIndex}`
   const make = (blocks: Block[]): SectionChunk => ({
     headingPath: section.headingPath,
     anchor,
@@ -246,10 +290,28 @@ export interface ExtractConceptUnitsOptions {
   maxChars?: number
 }
 
+/**
+ * 取 <body> 的子节点；没有 <body> 时退回文档根（处理 HTML 片段）。
+ *
+ * 必须从 body 开始：htmlparser2 会构造完整的 <head> 树，<title> 的文本
+ * 不是正文，但它会通过 collectInline 变成一个正常段落。
+ */
+function findBodyChildren(document: ReturnType<typeof parseDocument>): DomNode[] {
+  const roots = [...((document.children ?? []) as DomNode[])]
+  const htmlElement = roots.find((node): node is Element => node.type === 'tag' && (node.name ?? '').toLowerCase() === 'html')
+  const bodyElement = (htmlElement?.children ?? []).find((node): node is Element => node.type === 'tag' && (node.name ?? '').toLowerCase() === 'body')
+  return bodyElement ? [...(bodyElement.children ?? [])] : roots
+}
+
 export function extractConceptUnits(source: string, options: ExtractConceptUnitsOptions = {}): ConceptUnit[] {
   const maxChars = options.maxChars ?? 900
+  if (!Number.isFinite(maxChars) || maxChars <= 0) {
+    throw new Error(`maxChars 必须是正数，收到 ${String(options.maxChars)}`)
+  }
   const document = parseDocument(source)
-  const blocks = flatten([...((document.children ?? []) as DomNode[])])
+  // 从 <body> 开始，不要从文档根开始：<head> 里的 <title> 会掉进正文，
+  // 让「空页面必须报错」的守卫被一个标题骗过去。
+  const blocks = flatten(findBodyChildren(document))
 
   const sections: Section[] = []
   let current: Section = { headingPath: [], blocks: [] }
@@ -268,9 +330,10 @@ export function extractConceptUnits(source: string, options: ExtractConceptUnits
   }
   if (current.blocks.length > 0 || current.headingPath.length > 0) sections.push(current)
 
+  // 先 filter 再 flatMap：序号要落在「有内容的章节」上，否则空章节会占号。
   const chunks = sections
     .filter((section) => section.blocks.length > 0)
-    .flatMap((section) => splitSection(section, maxChars))
+    .flatMap((section, sectionIndex) => splitSection(section, maxChars, sectionIndex))
 
   // 空结果必须是错误，不能默默返回 []——调用方拿到空数组会以为「提取成功但没内容」，
   // 一路走到组稿才发现没东西可发。
