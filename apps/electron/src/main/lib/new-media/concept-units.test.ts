@@ -211,6 +211,31 @@ describe('extractConceptUnits 超长切分', () => {
     expect(units).toHaveLength(2)
   })
 
+  test('尾块过小时合并回前一块，不留孤儿', () => {
+    // 第七章的真实形态：893 + 31，31 字独立成篇没有意义。
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch7">第七章</h2>${para('甲', 893)}${para('乙', 31)}
+    `), { maxChars: 900 })
+    expect(units).toHaveLength(1)
+    expect(units[0]?.charCount).toBe(924)
+  })
+
+  test('尾块足够大时保持独立', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch7">第七章</h2>${para('甲', 600)}${para('乙', 500)}
+    `), { maxChars: 900 })
+    expect(units).toHaveLength(2)
+    expect(units[1]?.charCount).toBe(500)
+  })
+
+  test('只有一个大段落时不合并（没有前一块可并）', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch7">第七章</h2>${para('甲', 1200)}
+    `), { maxChars: 900 })
+    expect(units).toHaveLength(1)
+    expect(units[0]?.charCount).toBe(1200)
+  })
+
   test('切分后 thesis 跟随其所在块，不重复到每一块', () => {
     // 第一段正好占满上限，核心论断只能落进第二块。
     const units = extractConceptUnits(wrap(`

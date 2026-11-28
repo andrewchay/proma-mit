@@ -187,6 +187,15 @@ interface SectionChunk {
 }
 
 /**
+ * 尾块低于这个字数就并回前一块。
+ *
+ * 贪心打包会在章节末尾留下零头：真实原文第七章是 893 + 31 字，
+ * 那 31 字是「所以值得给这张图补一句注释」，独立成篇毫无意义。
+ * 宁可让前一块略微超过上限（组稿时还能再拆），也不要产出孤儿块。
+ */
+const MIN_TAIL_CHARS = 300
+
+/**
  * 按段落边界把超长章节切成多块。
  *
  * 单个段落本身超限时不再硬切——宁可产出一个超长单元让上层阻断，
@@ -202,22 +211,33 @@ function splitSection(section: Section, maxChars: number): SectionChunk[] {
     terms: [...new Set(blocks.flatMap((block) => block.strongs))],
   })
 
-  const chunks: SectionChunk[] = []
+  const chunks: Block[][] = []
   let buffer: Block[] = []
   let bufferChars = 0
 
   for (const block of section.blocks) {
     const blockChars = countChars(block.text)
     if (buffer.length > 0 && bufferChars + blockChars > maxChars) {
-      chunks.push(make(buffer))
+      chunks.push(buffer)
       buffer = []
       bufferChars = 0
     }
     buffer.push(block)
     bufferChars += blockChars
   }
-  if (buffer.length > 0) chunks.push(make(buffer))
-  return chunks
+  if (buffer.length > 0) chunks.push(buffer)
+
+  // 尾块过小就并回前一块。只在确实有前一块时才合并——
+  // 单段超限的情况没有前一块，保持原样交给上层判断。
+  if (chunks.length > 1) {
+    const tail = chunks[chunks.length - 1]!
+    const tailChars = tail.reduce((sum, block) => sum + countChars(block.text), 0)
+    if (tailChars < MIN_TAIL_CHARS) {
+      chunks[chunks.length - 2]!.push(...chunks.pop()!)
+    }
+  }
+
+  return chunks.map(make)
 }
 
 export interface ExtractConceptUnitsOptions {
