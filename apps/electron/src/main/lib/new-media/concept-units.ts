@@ -268,20 +268,27 @@ export function extractConceptUnits(source: string, options: ExtractConceptUnits
   }
   if (current.blocks.length > 0 || current.headingPath.length > 0) sections.push(current)
 
-  return sections
+  const chunks = sections
     .filter((section) => section.blocks.length > 0)
     .flatMap((section) => splitSection(section, maxChars))
-    .map((chunk, index) => ({
-      // 加 index 后缀：同一章节切出的多块文本可能相同（例如都是短段落），
-      // 只靠文本 hash 会撞 id。
-      id: `${chunk.anchor}-${hashText(chunk.text)}-${index}`,
-      headingPath: chunk.headingPath,
-      text: chunk.text,
-      charCount: countChars(chunk.text),
-      thesis: chunk.thesis,
-      terms: chunk.terms,
-      sourceAnchor: chunk.anchor,
-    }))
+
+  // 空结果必须是错误，不能默默返回 []——调用方拿到空数组会以为「提取成功但没内容」，
+  // 一路走到组稿才发现没东西可发。
+  if (chunks.length === 0) {
+    throw new Error('未找到可提取的正文结构：文件可能是空页、纯脚本页，或正文由前端动态渲染')
+  }
+
+  return chunks.map((chunk, index) => ({
+    // 加 index 后缀：同一章节切出的多块文本可能相同（例如都是短段落），
+    // 只靠文本 hash 会撞 id。
+    id: `${chunk.anchor}-${hashText(chunk.text)}-${index}`,
+    headingPath: chunk.headingPath,
+    text: chunk.text,
+    charCount: countChars(chunk.text),
+    thesis: chunk.thesis,
+    terms: chunk.terms,
+    sourceAnchor: chunk.anchor,
+  }))
 }
 
 /** 只数可见字符（含中英文与标点），用于和小红书字数上限对齐。 */

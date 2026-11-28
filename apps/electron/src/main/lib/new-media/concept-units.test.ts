@@ -267,3 +267,27 @@ describe('fingerprintSource', () => {
     expect(fingerprintSource('<p>任意内容</p>')).toMatch(/^[0-9a-f]{16}$/)
   })
 })
+
+describe('extractConceptUnits 异常输入', () => {
+  test('空字符串报错而不是返回空数组', () => {
+    expect(() => extractConceptUnits('')).toThrow('未找到可提取的正文结构')
+  })
+
+  test('只有空白报错', () => {
+    expect(() => extractConceptUnits('   \n\t  ')).toThrow('未找到可提取的正文结构')
+  })
+
+  test('只有 script/style 报错', () => {
+    expect(() => extractConceptUnits('<html><body><script>alert(1)</script></body></html>'))
+      .toThrow('未找到可提取的正文结构')
+  })
+
+  test('只有 nav 报错', () => {
+    expect(() => extractConceptUnits('<html><body><nav class="toc"><ol><li>目录</li></ol></nav></body></html>'))
+      .toThrow('未找到可提取的正文结构')
+  })
+
+  test('正常内容不报错', () => {
+    expect(() => extractConceptUnits('<html><body><p>正文</p></body></html>')).not.toThrow()
+  })
+})
