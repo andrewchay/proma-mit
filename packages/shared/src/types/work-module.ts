@@ -1625,6 +1625,28 @@ export interface NewMediaAccountAuditEntry {
   createdAt: number
 }
 
+/**
+ * 概念单元：从 HTML 确定性提取的语义块，是小红书系列组稿的最小单位。
+ *
+ * 关键约束：**单元之间不重叠**。只有 <h2> 章节是单元边界；
+ * thesis 与 terms 是章节内的标注，不单独成单元——否则同一段文字会被提取两次。
+ */
+export interface ConceptUnit {
+  /** 稳定标识：sourceAnchor + 文本 hash，重跑不变。 */
+  id: string
+  /** 所属章节路径，如 ['第五章', '三条成本曲线与一个四象限框架']。 */
+  headingPath: string[]
+  /** 原文纯文本，未改写，覆盖该章节全部正文。 */
+  text: string
+  charCount: number
+  /** 章节内的核心论断原文（来自 blockquote.core）。 */
+  thesis: string[]
+  /** 章节内被 <strong> 强调的术语。 */
+  terms: string[]
+  /** 原 HTML 的 id 或段落序号，便于回溯定位。 */
+  sourceAnchor: string
+}
+
 export interface NewMediaContentDraft {
   id: string
   directorPlanId?: string
