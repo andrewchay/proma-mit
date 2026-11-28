@@ -43,6 +43,8 @@ interface Block {
   anchor?: string
   /** heading 的编号部分（span.chn）。 */
   chapterNumber?: string
+  /** 本块内被 <strong> 强调的术语（保序去重）。 */
+  strongs: string[]
 }
 
 function textOf(node: DomNode): string {
@@ -58,6 +60,22 @@ function attrOf(element: Element, name: string): string | undefined {
 
 function classList(element: Element): string[] {
   return (attrOf(element, 'class') ?? '').split(/\s+/).filter(Boolean)
+}
+
+/** 递归收集节点内所有 <strong>/<b> 的文本，保序去重。 */
+function collectStrongs(nodes: readonly DomNode[], out: string[] = []): string[] {
+  for (const node of nodes) {
+    if (node.type !== 'tag') continue
+    const element = node as Element
+    const name = element.name?.toLowerCase() ?? ''
+    if (name === 'strong' || name === 'b') {
+      const text = normalizeSpace(textOf(element))
+      if (text && !out.includes(text)) out.push(text)
+      continue
+    }
+    if (element.children) collectStrongs(element.children, out)
+  }
+  return out
 }
 
 /** 把 DOM 拍平成顺序的块列表，容器透明穿透。 */
@@ -79,19 +97,19 @@ function flatten(nodes: readonly DomNode[], out: Block[] = []): Block[] {
         .filter(Boolean)[0]
       const full = normalizeSpace(textOf(element))
       const title = chn && full.startsWith(chn) ? normalizeSpace(full.slice(chn.length)) : full
-      out.push({ kind: 'heading', text: title, anchor: attrOf(element, 'id'), chapterNumber: chn })
+      out.push({ kind: 'heading', text: title, anchor: attrOf(element, 'id'), chapterNumber: chn, strongs: [] })
       continue
     }
 
     if (name === 'blockquote' && classList(element).includes('core')) {
       const text = normalizeSpace(textOf(element))
-      if (text) out.push({ kind: 'thesis', text })
+      if (text) out.push({ kind: 'thesis', text, strongs: collectStrongs(element.children ?? []) })
       continue
     }
 
     if (name === 'p' || name === 'li' || name === 'h3' || name === 'h4') {
       const text = normalizeSpace(textOf(element))
-      if (text) out.push({ kind: 'paragraph', text })
+      if (text) out.push({ kind: 'paragraph', text, strongs: collectStrongs(element.children ?? []) })
       continue
     }
 
@@ -128,7 +146,7 @@ function collectInline(container: Element, out: Block[]): void {
   const flush = (): void => {
     if (buffer.length === 0) return
     const text = normalizeSpace(textOf({ type: 'fragment', children: buffer }))
-    if (text) out.push({ kind: 'paragraph', text })
+    if (text) out.push({ kind: 'paragraph', text, strongs: collectStrongs(buffer) })
     buffer = []
   }
 
@@ -192,7 +210,7 @@ export function extractConceptUnits(source: string): ConceptUnit[] {
         text,
         charCount: countChars(text),
         thesis: section.blocks.filter((block) => block.kind === 'thesis').map((block) => block.text),
-        terms: [],
+        terms: [...new Set(section.blocks.flatMap((block) => block.strongs))],
         sourceAnchor: anchor,
       }
     })

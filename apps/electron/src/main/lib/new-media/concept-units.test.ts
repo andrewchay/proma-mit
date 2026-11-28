@@ -94,3 +94,58 @@ describe('extractConceptUnits 行内内容不丢失', () => {
     expect(units[0]?.text).toBe('正文。')
   })
 })
+
+describe('extractConceptUnits 标注', () => {
+  test('blockquote.core 进入 thesis，同时也算正文', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2>
+      <p>前文。</p>
+      <blockquote class="core"><p>复用 × 被避免的生成成本 ＞ 存储成本 ＋ 变质代价</p></blockquote>
+      <p>后文。</p>
+    `))
+    expect(units[0]?.thesis).toEqual(['复用 × 被避免的生成成本 ＞ 存储成本 ＋ 变质代价'])
+    expect(units[0]?.text).toContain('复用')
+    expect(units[0]?.text).toContain('前文')
+    expect(units[0]?.text).toContain('后文')
+  })
+
+  test('普通 blockquote 不算 thesis', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2><blockquote><p>普通引用</p></blockquote>
+    `))
+    expect(units[0]?.thesis).toEqual([])
+    expect(units[0]?.text).toContain('普通引用')
+  })
+
+  test('strong 进入 terms，去重且保序', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2>
+      <p>这叫<strong>生成成本</strong>，另一样叫<strong>存储成本</strong>。</p>
+      <p>再说一次<strong>生成成本</strong>。</p>
+    `))
+    expect(units[0]?.terms).toEqual(['生成成本', '存储成本'])
+  })
+
+  test('terms 不跨章节串台', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2><p><strong>甲</strong></p>
+      <h2 id="ch2">第二章</h2><p><strong>乙</strong></p>
+    `))
+    expect(units[0]?.terms).toEqual(['甲'])
+    expect(units[1]?.terms).toEqual(['乙'])
+  })
+
+  test('空白 strong 不进入 terms', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2><p>正文<strong>   </strong>结束。</p>
+    `))
+    expect(units[0]?.terms).toEqual([])
+  })
+
+  test('容器内行内聚合出的 strong 也进入 terms', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2><div><strong>术语甲</strong>：说明。</div>
+    `))
+    expect(units[0]?.terms).toEqual(['术语甲'])
+  })
+})
