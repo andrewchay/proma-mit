@@ -8,6 +8,7 @@
  *
  * 纯函数：不读写文件、不调用 AI、不碰 Electron API。
  */
+import { createHash } from 'node:crypto'
 import { parseDocument } from 'htmlparser2'
 import type { ConceptUnit } from '@gravitas/shared'
 
@@ -295,4 +296,15 @@ function hashText(text: string): string {
     hash = (Math.imul(hash, 31) + text.charCodeAt(index)) | 0
   }
   return (hash >>> 0).toString(36).padStart(7, '0').slice(0, 7)
+}
+
+/**
+ * 源内容指纹。
+ *
+ * 只做去空白归一化——HTML 保存时会带出缩进和换行差异，
+ * 但语义没变，不应让组稿方案失效。
+ */
+export function fingerprintSource(source: string): string {
+  const normalized = source.replace(/\s+/g, ' ').trim()
+  return createHash('sha256').update(normalized, 'utf8').digest('hex').slice(0, 16)
 }

@@ -7,7 +7,7 @@
  * - 超长章节按段落边界切分，不切断句子。
  */
 import { describe, expect, test } from 'bun:test'
-import { extractConceptUnits } from './concept-units'
+import { extractConceptUnits, fingerprintSource } from './concept-units'
 
 function wrap(body: string): string {
   return `<html><body>${body}</body></html>`
@@ -247,5 +247,23 @@ describe('extractConceptUnits 超长切分', () => {
     expect(units).toHaveLength(2)
     expect(units[0]?.thesis).toEqual([])
     expect(units[1]?.thesis).toEqual(['核心论断'])
+  })
+})
+
+describe('fingerprintSource', () => {
+  test('相同输入得到相同指纹', () => {
+    expect(fingerprintSource('<p>甲</p>')).toBe(fingerprintSource('<p>甲</p>'))
+  })
+
+  test('内容不同则指纹不同', () => {
+    expect(fingerprintSource('<p>甲</p>')).not.toBe(fingerprintSource('<p>乙</p>'))
+  })
+
+  test('空白差异不影响指纹', () => {
+    expect(fingerprintSource('<p>甲</p>\n\n  ')).toBe(fingerprintSource('<p>甲</p>'))
+  })
+
+  test('指纹是固定长度十六进制串', () => {
+    expect(fingerprintSource('<p>任意内容</p>')).toMatch(/^[0-9a-f]{16}$/)
   })
 })
