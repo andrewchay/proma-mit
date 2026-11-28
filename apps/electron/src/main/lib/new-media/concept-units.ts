@@ -178,7 +178,55 @@ interface Section {
   blocks: Block[]
 }
 
-export function extractConceptUnits(source: string): ConceptUnit[] {
+interface SectionChunk {
+  headingPath: string[]
+  anchor: string
+  text: string
+  thesis: string[]
+  terms: string[]
+}
+
+/**
+ * 按段落边界把超长章节切成多块。
+ *
+ * 单个段落本身超限时不再硬切——宁可产出一个超长单元让上层阻断，
+ * 也不要在句子中间下刀，那样切出来的两半都没法用。
+ */
+function splitSection(section: Section, maxChars: number): SectionChunk[] {
+  const anchor = section.anchor ?? 'section'
+  const make = (blocks: Block[]): SectionChunk => ({
+    headingPath: section.headingPath,
+    anchor,
+    text: blocks.map((block) => block.text).join('\n'),
+    thesis: blocks.filter((block) => block.kind === 'thesis').map((block) => block.text),
+    terms: [...new Set(blocks.flatMap((block) => block.strongs))],
+  })
+
+  const chunks: SectionChunk[] = []
+  let buffer: Block[] = []
+  let bufferChars = 0
+
+  for (const block of section.blocks) {
+    const blockChars = countChars(block.text)
+    if (buffer.length > 0 && bufferChars + blockChars > maxChars) {
+      chunks.push(make(buffer))
+      buffer = []
+      bufferChars = 0
+    }
+    buffer.push(block)
+    bufferChars += blockChars
+  }
+  if (buffer.length > 0) chunks.push(make(buffer))
+  return chunks
+}
+
+export interface ExtractConceptUnitsOptions {
+  /** 单单元字数上限，超过则按段落边界切分。默认 900（为小红书 1000 字上限留余量）。 */
+  maxChars?: number
+}
+
+export function extractConceptUnits(source: string, options: ExtractConceptUnitsOptions = {}): ConceptUnit[] {
+  const maxChars = options.maxChars ?? 900
   const document = parseDocument(source)
   const blocks = flatten([...((document.children ?? []) as DomNode[])])
 
@@ -201,19 +249,18 @@ export function extractConceptUnits(source: string): ConceptUnit[] {
 
   return sections
     .filter((section) => section.blocks.length > 0)
-    .map((section, index) => {
-      const text = section.blocks.map((block) => block.text).join('\n')
-      const anchor = section.anchor ?? `section-${index}`
-      return {
-        id: `${anchor}-${hashText(text)}`,
-        headingPath: section.headingPath,
-        text,
-        charCount: countChars(text),
-        thesis: section.blocks.filter((block) => block.kind === 'thesis').map((block) => block.text),
-        terms: [...new Set(section.blocks.flatMap((block) => block.strongs))],
-        sourceAnchor: anchor,
-      }
-    })
+    .flatMap((section) => splitSection(section, maxChars))
+    .map((chunk, index) => ({
+      // 加 index 后缀：同一章节切出的多块文本可能相同（例如都是短段落），
+      // 只靠文本 hash 会撞 id。
+      id: `${chunk.anchor}-${hashText(chunk.text)}-${index}`,
+      headingPath: chunk.headingPath,
+      text: chunk.text,
+      charCount: countChars(chunk.text),
+      thesis: chunk.thesis,
+      terms: chunk.terms,
+      sourceAnchor: chunk.anchor,
+    }))
 }
 
 /** 只数可见字符（含中英文与标点），用于和小红书字数上限对齐。 */

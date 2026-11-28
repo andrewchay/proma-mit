@@ -149,3 +149,78 @@ describe('extractConceptUnits 标注', () => {
     expect(units[0]?.terms).toEqual(['术语甲'])
   })
 })
+
+describe('extractConceptUnits 超长切分', () => {
+  /** 生成恰好 n 个汉字的一段。 */
+  function para(ch: string, n: number): string {
+    return `<p>${ch.repeat(n)}</p>`
+  }
+
+  test('超过上限的章节被切成多个单元', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch4">第四章</h2>${para('甲', 600)}${para('乙', 600)}
+    `), { maxChars: 900 })
+    expect(units).toHaveLength(2)
+    expect(units[0]?.charCount).toBeLessThanOrEqual(900)
+    expect(units[1]?.charCount).toBeLessThanOrEqual(900)
+  })
+
+  test('切分点落在段落边界，不切断段落', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch4">第四章</h2>${para('甲', 600)}${para('乙', 600)}
+    `), { maxChars: 900 })
+    expect(units[0]?.text).toBe('甲'.repeat(600))
+    expect(units[1]?.text).toBe('乙'.repeat(600))
+  })
+
+  test('切分出的多个单元共享同一 headingPath', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch4"><span class="chn">第四章</span>基础设施</h2>${para('甲', 600)}${para('乙', 600)}
+    `), { maxChars: 900 })
+    expect(units[0]?.headingPath).toEqual(['第四章', '基础设施'])
+    expect(units[1]?.headingPath).toEqual(['第四章', '基础设施'])
+  })
+
+  test('切分出的多个单元 id 不重复', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch4">第四章</h2>${para('甲', 600)}${para('乙', 600)}
+    `), { maxChars: 900 })
+    expect(units[0]?.id).not.toBe(units[1]?.id)
+  })
+
+  test('单个段落本身超限时独占一个单元，不再硬切', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch4">第四章</h2>${para('甲', 1200)}
+    `), { maxChars: 900 })
+    expect(units).toHaveLength(1)
+    expect(units[0]?.text).toBe('甲'.repeat(1200))
+  })
+
+  test('未超限的章节不切分', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2>${para('甲', 100)}${para('乙', 100)}
+    `), { maxChars: 900 })
+    expect(units).toHaveLength(1)
+    expect(units[0]?.charCount).toBe(200)
+  })
+
+  test('默认上限是 900', () => {
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch1">第一章</h2>${para('甲', 600)}${para('乙', 600)}
+    `))
+    expect(units).toHaveLength(2)
+  })
+
+  test('切分后 thesis 跟随其所在块，不重复到每一块', () => {
+    // 第一段正好占满上限，核心论断只能落进第二块。
+    const units = extractConceptUnits(wrap(`
+      <h2 id="ch4">第四章</h2>
+      ${para('甲', 900)}
+      <blockquote class="core"><p>核心论断</p></blockquote>
+      ${para('乙', 600)}
+    `), { maxChars: 900 })
+    expect(units).toHaveLength(2)
+    expect(units[0]?.thesis).toEqual([])
+    expect(units[1]?.thesis).toEqual(['核心论断'])
+  })
+})
