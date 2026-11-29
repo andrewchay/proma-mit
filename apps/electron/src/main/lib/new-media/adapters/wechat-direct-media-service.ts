@@ -33,17 +33,24 @@ const TEMPORARY_REUSE_WINDOW_MS = Math.round(2.5 * 24 * 60 * 60 * 1000)
  *
  * source 记为官方文档；verifiedAt 记录核对时间。任何数值在真机验收前都只是本地预检，
  * 不是对平台行为的断言。
+ *
+ * 2026-11-29 通过微信官方文档 MCP 核对：
+ * - `api_uploadimage.md`（正文图）：仅支持 jpg/png，且必须小于 1MB。
+ *   早期实现放行了 gif/bmp，会被平台拒绝——本地拦下比上传后报错更容易定位。
+ * - `api_addmaterial.md`（永久素材）：图片 10M，支持 bmp/png/jpeg/jpg/gif；
+ *   缩略图 64KB，仅 JPG。
  */
 export const WECHAT_MEDIA_LIMITS_SOURCE = {
-  verifiedAt: '2026-09',
-  source: '微信公众平台素材接口文档（本地预检快照，需在真机验收时重新核对）',
+  verifiedAt: '2026-11-29',
+  source: '微信公众平台「上传发表内容中的图片」「新增永久素材」接口文档（已用官方文档 MCP 核对）',
 } as const
 
 export const WECHAT_MEDIA_LIMITS = {
   image: {
     temporary: { maxBytes: 10 * 1024 * 1024, formats: ['jpg', 'jpeg', 'png', 'gif', 'bmp'] },
     permanent: { maxBytes: 10 * 1024 * 1024, formats: ['jpg', 'jpeg', 'png', 'gif', 'bmp'] },
-    inline: { maxBytes: 1 * 1024 * 1024, formats: ['jpg', 'jpeg', 'png', 'gif', 'bmp'] },
+    // 正文内嵌图走 uploadimg：官方明确仅 jpg/png，大小必须 1MB 以下。
+    inline: { maxBytes: 1 * 1024 * 1024, formats: ['jpg', 'jpeg', 'png'] },
   },
   thumb: {
     // 缩略图只支持永久素材，且体积上限明显更小。

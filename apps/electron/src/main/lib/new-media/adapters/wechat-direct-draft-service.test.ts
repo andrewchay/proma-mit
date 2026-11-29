@@ -98,9 +98,18 @@ describe('P2-04 草稿预检', () => {
     expect(many.problems.join()).toContain('最多')
   })
 
-  test('限制数值标注为本地快照，不作为平台承诺', () => {
-    expect(WECHAT_DRAFT_LIMITS.source).toContain('需在真机验收时重新核对')
+  test('限制数值标注来源与核对时间', () => {
+    // 已通过微信官方文档 MCP 核对，不再是「待真机核对」的猜测值。
+    // 真机验收仍然需要：文档只保证接口契约，不保证账号权限。
+    expect(WECHAT_DRAFT_LIMITS.source).toContain('官方文档 MCP 核对')
     expect(WECHAT_DRAFT_LIMITS.verifiedAt).toBeTruthy()
+  })
+
+  test('标题与作者上限与官方一致', () => {
+    // 官方：标题不超过 32 个字，作者不超过 16 个字。
+    // 这两个值早期写错过（64/8），超长标题会放行到平台侧才被拒。
+    expect(WECHAT_DRAFT_LIMITS.titleMaxChars).toBe(32)
+    expect(WECHAT_DRAFT_LIMITS.authorMaxChars).toBe(16)
   })
 })
 

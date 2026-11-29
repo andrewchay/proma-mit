@@ -29,14 +29,22 @@ const REQUEST_TIMEOUT_MS = 20_000
 
 /**
  * 本地校验快照（非平台承诺）。
- * 数值来自官方草稿接口文档的某一时点，需在真机验收时重新核对。
+ *
+ * 2026-11-29 已通过微信官方文档 MCP
+ * （`POST https://developers.weixin.qq.com/doc/api/tool/read_doc`，
+ * path=`doc/service/api/draftbox/draftmanage/api_draft_add.md`）逐项核对。
+ *
+ * 修正了两处早期凭印象写下的值：
+ * - titleMaxChars 64 → 32（官方：标题总长度不超过 32 个字）
+ * - authorMaxChars 8 → 16（官方：作者总长度不超过 16 个字）
+ * 旧值会让超长标题一路放行到平台侧才被拒，报错时机晚且不易定位。
  */
 export const WECHAT_DRAFT_LIMITS = {
-  verifiedAt: '2026-09',
-  source: '微信公众平台草稿箱接口文档（本地预检快照，需在真机验收时重新核对）',
+  verifiedAt: '2026-11-29',
+  source: '微信公众平台「新增草稿」接口文档（已用官方文档 MCP 核对）',
   maxArticles: 8,
-  titleMaxChars: 64,
-  authorMaxChars: 8,
+  titleMaxChars: 32,
+  authorMaxChars: 16,
   digestMaxChars: 120,
   contentMaxChars: 20_000,
   urlMaxChars: 512,

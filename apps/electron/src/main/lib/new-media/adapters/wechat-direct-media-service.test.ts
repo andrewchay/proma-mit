@@ -98,10 +98,30 @@ describe('P2-03 素材预检', () => {
     expect(WECHAT_MEDIA_LIMITS.image.temporary.maxBytes).toBeLessThan(WECHAT_MEDIA_LIMITS.image.permanent.maxBytes + 1)
     expect(WECHAT_MEDIA_LIMITS.image.inline.maxBytes).toBeLessThan(WECHAT_MEDIA_LIMITS.image.permanent.maxBytes)
     // 限制数值必须标注来源与核对时间，避免被当作平台承诺
-    expect(WECHAT_MEDIA_LIMITS_SOURCE.source).toContain('需在真机验收时重新核对')
+    expect(WECHAT_MEDIA_LIMITS_SOURCE.source).toContain('官方文档 MCP 核对')
     expect(WECHAT_MEDIA_LIMITS_SOURCE.verifiedAt).toBeTruthy()
     const inlineTooBig = precheckWechatMedia({ fileName: 'inline.png', bytes: fakeImage('png', WECHAT_MEDIA_LIMITS.image.inline.maxBytes + 1), type: 'image', mode: 'inline' })
     expect(inlineTooBig.ok).toBe(false)
+  })
+
+  test('正文图仅接受 jpg/png，gif 与 bmp 在本地拒绝', () => {
+    // 官方 api_uploadimage：图片仅支持 jpg/png。永久素材才收 gif/bmp。
+    // 本地拦住比上传后被平台拒更容易定位。
+    for (const format of ['gif', 'bmp'] as const) {
+      const result = precheckWechatMedia({ fileName: `a.${format}`, bytes: fakeImage(format), type: 'image', mode: 'inline' })
+      expect(result.ok).toBe(false)
+      // 报错要写清支持哪些格式，否则用户不知道要转成什么。
+      expect(result.problems.join()).toContain('支持：jpg、jpeg、png')
+    }
+    for (const format of ['jpg', 'png'] as const) {
+      expect(precheckWechatMedia({ fileName: `a.${format}`, bytes: fakeImage(format), type: 'image', mode: 'inline' }).ok).toBe(true)
+    }
+  })
+
+  test('永久素材仍接受 gif/bmp', () => {
+    for (const format of ['gif', 'bmp'] as const) {
+      expect(precheckWechatMedia({ fileName: `a.${format}`, bytes: fakeImage(format), type: 'image', mode: 'permanent' }).ok).toBe(true)
+    }
   })
 })
 
