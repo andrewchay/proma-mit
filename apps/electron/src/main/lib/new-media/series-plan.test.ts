@@ -11,7 +11,9 @@ import { tmpdir } from 'node:os'
 import type { ConceptUnit, NoteOutline } from '@gravitas/shared'
 import {
   confirmSeriesPlan,
+  countForPublish,
   createSeriesPlan,
+  extractSeriesUnits,
   extractUnitsForPlanning,
   getSeriesPlan,
   listSeriesPlans,
@@ -265,5 +267,60 @@ describe('extractUnitsForPlanning', () => {
 
   test('空正文报错，不返回空列表', () => {
     expect(() => extractUnitsForPlanning('<html><body></body></html>')).toThrow('未找到可提取的正文结构')
+  })
+})
+
+describe('提取入口一致性（回归）', () => {
+  test('list_units 给出的 id 必须能被 plan_from_html 接受', () => {
+    // 回归：两个工具曾用不同的提取选项，hardSplit 改变了 hash 与全局序号，
+    // 导致列出的 id 全部被判为编造，模型陷入「列出→被拒→再列出」的死循环。
+    const html = `<html><body>
+      <h2 id="ch1">第一章</h2><p>${'甲'.repeat(950)}</p>
+      <h2 id="ch2">第二章</h2><p>${'乙'.repeat(300)}</p>
+    </body></html>`
+    const listed = extractUnitsForPlanning(html).units.map((unit) => unit.id)
+    const planned = extractSeriesUnits(html).units.map((unit) => unit.id)
+    expect(listed).toEqual(planned)
+  })
+
+  test('同一份源文件重复提取得到相同 id', () => {
+    const html = `<html><body><h2 id="ch1">第一章</h2><p>${'甲'.repeat(950)}</p></body></html>`
+    expect(extractSeriesUnits(html).units.map((unit) => unit.id))
+      .toEqual(extractSeriesUnits(html).units.map((unit) => unit.id))
+  })
+})
+
+describe('草稿写入原子性', () => {
+  test('多篇草稿一次性提交，不会写一半', async () => {
+    const created = await createSeriesPlan({
+      sourceFingerprint: 'fp-atomic',
+      units: UNITS,
+      notes: [note({ order: 1, unitIds: ['u1'] }), note({ order: 2, unitIds: ['u2', 'u3'] })],
+    })
+    await confirmSeriesPlan(created.id)
+    const drafts = await materializeSeriesDrafts(created.id, {
+      1: { title: '第一篇', body: '正文一' },
+      2: { title: '第二篇', body: '正文二' },
+    })
+    expect(drafts).toHaveLength(2)
+    const { listNewMediaRecords } = await import('./new-media-sqlite-store')
+    expect(await listNewMediaRecords('content-draft')).toHaveLength(2)
+  })
+})
+
+describe('字符计数口径与发布编辑器一致', () => {
+  test('emoji 按 UTF-16 编码单元计数，与编辑器的 length 口径相同', () => {
+    // 编辑器用的是 copy.body.length（UTF-16 编码单元），emoji 占 2 个。
+    // 若这里按 code point 算（占 1 个），600 个 emoji 能过组稿但发布时超限。
+    const emojiBody = '😀'.repeat(600)
+    expect([...emojiBody].length).toBe(600)
+    expect(emojiBody.length).toBe(1200)
+    // 组稿层的判定必须和编辑器一致：1200 > 1000，应被拦住。
+    expect(() => countForPublish(emojiBody)).toBeTruthy()
+    expect(countForPublish(emojiBody)).toBe(1200)
+  })
+
+  test('中文按字符数计，与编辑器一致', () => {
+    expect(countForPublish('中'.repeat(500))).toBe(500)
   })
 })

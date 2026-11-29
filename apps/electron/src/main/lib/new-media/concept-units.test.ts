@@ -414,3 +414,33 @@ describe('extractConceptUnits 硬切模式', () => {
     expect(units[0]?.charCount).toBe(1200)
   })
 })
+
+describe('hardSplit 阈值独立于打包粒度', () => {
+  test('950 字段落不被硬切——它本来就装得进 1000 字的一篇', () => {
+    const units = extractConceptUnits(wrap(`<h2 id="ch1">第一章</h2><p>${'字'.repeat(950)}</p>`), {
+      maxChars: 900,
+      hardSplit: true,
+      hardSplitMaxChars: 1000,
+    })
+    expect(units).toHaveLength(1)
+    expect(units[0]?.charCount).toBe(950)
+  })
+
+  test('超过 hardSplitMaxChars 才切', () => {
+    const units = extractConceptUnits(wrap(`<h2 id="ch1">第一章</h2><p>${'字'.repeat(1200)}</p>`), {
+      maxChars: 900,
+      hardSplit: true,
+      hardSplitMaxChars: 1000,
+    })
+    expect(units.length).toBeGreaterThan(1)
+    expect(units.every((unit) => unit.charCount <= 1000)).toBe(true)
+  })
+
+  test('不传 hardSplitMaxChars 时退回 maxChars', () => {
+    const units = extractConceptUnits(wrap(`<h2 id="ch1">第一章</h2><p>${'字'.repeat(950)}</p>`), {
+      maxChars: 900,
+      hardSplit: true,
+    })
+    expect(units.length).toBeGreaterThan(1)
+  })
+})

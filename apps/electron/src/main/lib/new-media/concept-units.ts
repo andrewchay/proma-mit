@@ -244,7 +244,7 @@ const MIN_TAIL_CHARS = 300
  * 单个段落本身超限时不再硬切——宁可产出一个超长单元让上层阻断，
  * 也不要在句子中间下刀，那样切出来的两半都没法用。
  */
-function splitSection(section: Section, maxChars: number, sectionIndex: number, hardSplit: boolean): SectionChunk[] {
+function splitSection(section: Section, maxChars: number, sectionIndex: number, hardSplit: boolean, hardSplitMaxChars: number): SectionChunk[] {
   // 没有 id 的章节用序号兜底。全部退化成 'section' 的话，sourceAnchor
   // 就没法定位到具体是哪一节了——它是下游回溯原文的唯一钩子。
   const anchor = section.anchor ?? `section-${sectionIndex}`
@@ -286,7 +286,7 @@ function splitSection(section: Section, maxChars: number, sectionIndex: number, 
   const hardSplitChunks: Block[][] = []
   for (const chunk of chunks) {
     const chunkChars = chunk.reduce((sum, block) => sum + countChars(block.text), 0)
-    if (!hardSplit || chunkChars <= maxChars) {
+    if (!hardSplit || chunkChars <= hardSplitMaxChars) {
       hardSplitChunks.push(chunk)
       continue
     }
@@ -294,7 +294,7 @@ function splitSection(section: Section, maxChars: number, sectionIndex: number, 
     let bufferChars = 0
     for (const block of chunk) {
       const blockChars = countChars(block.text)
-      if (blockChars <= maxChars) {
+      if (blockChars <= hardSplitMaxChars) {
         if (buffer.length > 0 && bufferChars + blockChars > maxChars) {
           hardSplitChunks.push(buffer)
           buffer = []
@@ -311,8 +311,8 @@ function splitSection(section: Section, maxChars: number, sectionIndex: number, 
         bufferChars = 0
       }
       const chars = [...block.text]
-      for (let offset = 0; offset < chars.length; offset += maxChars) {
-        hardSplitChunks.push([{ ...block, text: chars.slice(offset, offset + maxChars).join(''), strongs: [] }])
+      for (let offset = 0; offset < chars.length; offset += hardSplitMaxChars) {
+        hardSplitChunks.push([{ ...block, text: chars.slice(offset, offset + hardSplitMaxChars).join(''), strongs: [] }])
       }
     }
     if (buffer.length > 0) hardSplitChunks.push(buffer)
@@ -332,6 +332,14 @@ export interface ExtractConceptUnitsOptions {
    * 调用方要为此承担可读性代价。
    */
   hardSplit?: boolean
+  /**
+   * 硬切的触发阈值，默认等于 maxChars。
+   *
+   * 需要与打包粒度分开：maxChars=900 是「尽量每块不超过 900」的装箱目标，
+   * 而硬切只在「这块根本装不进一篇」时才该发生。950 字的段落装得进
+   * 1000 字上限，硬切一刀反而把句子劈开了。
+   */
+  hardSplitMaxChars?: number
 }
 
 /**
@@ -349,7 +357,7 @@ function findBodyChildren(document: ReturnType<typeof parseDocument>): DomNode[]
 
 export function extractConceptUnits(source: string, options: ExtractConceptUnitsOptions = {}): ConceptUnit[] {
   const maxChars = options.maxChars ?? 900
-  if (!Number.isFinite(maxChars) || maxChars <= 0) {
+  if (!Number.isInteger(maxChars) || maxChars <= 0) {
     throw new Error(`maxChars 必须是正数，收到 ${String(options.maxChars)}`)
   }
   const document = parseDocument(source)
@@ -377,7 +385,7 @@ export function extractConceptUnits(source: string, options: ExtractConceptUnits
   // 先 filter 再 flatMap：序号要落在「有内容的章节」上，否则空章节会占号。
   const chunks = sections
     .filter((section) => section.blocks.length > 0)
-    .flatMap((section, sectionIndex) => splitSection(section, maxChars, sectionIndex, options.hardSplit === true))
+    .flatMap((section, sectionIndex) => splitSection(section, maxChars, sectionIndex, options.hardSplit === true, options.hardSplitMaxChars ?? maxChars))
 
   // 空结果必须是错误，不能默默返回 []——调用方拿到空数组会以为「提取成功但没内容」，
   // 一路走到组稿才发现没东西可发。

@@ -10,6 +10,7 @@ import { getSocialReport, getTrendOpportunities, ingestMetricSnapshot, ingestTre
 import { getControlledActionAudit, requestControlledAction, simulateControlledAction } from '../new-media/controlled-actions'
 import { createDirectorBrand, updateDirectorBrand, listDirectorBrands, createDirectorPlan, listDirectorPlans, createDirectorXiaohongshuDraft, createDirectorWechatDraft, listDirectorRoleResults } from '../new-media/director-workflow'
 import { executeDirectorConfirm, executeDirectorDelegate } from '../new-media/director-interaction-tools'
+import { executeSeriesConfirm } from '../new-media/series-plan'
 import { saveDirectorBodyImage, saveDirectorDesign } from '../new-media/director-design'
 import { assertDirectorToolActive } from '../new-media/director-tool-gate'
 import { executeXiaohongshuDraftTakeover } from '../new-media/xiaohongshu-draft-takeover'
@@ -243,10 +244,11 @@ function contentTools(): RuntimeToolDefinition[] {
           if (!filePath) throw new Error('请提供 HTML 文件路径')
           if (!/\.html?$/i.test(filePath)) throw new Error('仅支持 .html 文件')
           const { readFile } = await import('node:fs/promises')
-          const { extractConceptUnits, fingerprintSource } = await import('../new-media/concept-units')
-          const { createSeriesPlan } = await import('../new-media/series-plan')
+          // 必须走 extractSeriesUnits：与 nm_series_list_units 用同一次提取，
+          // 否则 hardSplit 会让两边的 id 对不上，列出的 id 全被判为编造。
+          const { extractSeriesUnits, createSeriesPlan } = await import('../new-media/series-plan')
           const source = await readFile(filePath, 'utf8')
-          const units = extractConceptUnits(source)
+          const { sourceFingerprint, units } = extractSeriesUnits(source)
           const rawNotes = Array.isArray(args.notes) ? args.notes : []
           const notes = rawNotes.map((item) => {
             const record = item as Record<string, unknown>
@@ -258,7 +260,7 @@ function contentTools(): RuntimeToolDefinition[] {
               angle: String(record.angle ?? ''),
             }
           })
-          const plan = await createSeriesPlan({ sourceFingerprint: fingerprintSource(source), units, notes })
+          const plan = await createSeriesPlan({ sourceFingerprint, units, notes })
           return {
             toolCallId: '',
             content: JSON.stringify({
@@ -272,6 +274,16 @@ function contentTools(): RuntimeToolDefinition[] {
           return { toolCallId: '', content: error instanceof Error ? error.message : '创建系列方案失败', isError: true }
         }
       },
+    },
+    {
+      name: 'nm_series_confirm_plan',
+      description: '请用户确认系列编排。确认前不能生成草稿。会展示每篇的标题与字数供用户判断。',
+      parameters: {
+        type: 'object',
+        properties: { plan_id: { type: 'string' } },
+        required: ['plan_id'],
+      },
+      execute: executeSeriesConfirm,
     },
     {
       name: 'nm_series_materialize_drafts',
@@ -690,7 +702,10 @@ function contentTools(): RuntimeToolDefinition[] {
     if (!tool.name.startsWith('nm_director_') && !tool.name.startsWith('nm_series_')) return [tool]
     if (!hasNewMediaContentCapability()) return []
     // 等待型入口保留函数身份，以便调度器只信任对应实现。
-    if (tool.execute === executeDirectorConfirm || tool.execute === executeDirectorDelegate || tool.execute === executeXiaohongshuDraftTakeover) return [tool]
+    // 等待型入口必须保留函数身份：包装器会把 onAskUser 的 promise 一起吞掉，
+    // 用户永远等不到确认框。
+    if (tool.execute === executeDirectorConfirm || tool.execute === executeDirectorDelegate ||
+      tool.execute === executeXiaohongshuDraftTakeover || tool.execute === executeSeriesConfirm) return [tool]
     return [{ ...tool, execute: async (input: unknown, ctx: import('../agent-runtime/types').ToolContext) => {
       try { assertDirectorToolActive(ctx); return await tool.execute(input, ctx) }
       catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '新媒体能力不可用', isError: true } }

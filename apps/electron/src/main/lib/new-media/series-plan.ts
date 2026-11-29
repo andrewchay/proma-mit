@@ -16,13 +16,27 @@ import type {
   SeriesPlan,
   SeriesPlanValidation,
 } from '@gravitas/shared'
-import { getNewMediaRecord, listNewMediaRecords, putNewMediaRecord } from './new-media-sqlite-store'
+import { getNewMediaRecord, listNewMediaRecords, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
 import { extractConceptUnits, fingerprintSource } from './concept-units'
+import type { RuntimeToolDefinition, ToolContext } from '../agent-runtime/types'
+import { assertDirectorToolActive } from './director-tool-gate'
 
-/** 小红书正文上限（与 xiaohongshu-draft-editor.ts 的口径一致）。 */
+/** 小红书正文上限。 */
 const MAX_BODY_CHARS = 1000
 /** 小红书标题上限。 */
 const MAX_TITLE_CHARS = 20
+
+/**
+ * 按发布编辑器的口径数长度。
+ *
+ * 必须用 UTF-16 编码单元（`String.prototype.length`），不能用 code point：
+ * `xiaohongshu-draft-editor.ts` 判的是 `copy.body.length`，emoji 占 2。
+ * 若这里按 code point 算，600 个 emoji 能通过组稿校验，却会在发布时
+ * 因 1200 > 1000 被判超限——用户已经在组稿阶段被告知「没问题」了。
+ */
+export function countForPublish(text: string): number {
+  return text.length
+}
 
 /**
  * 校验大纲。
@@ -56,8 +70,8 @@ export function validateSeriesPlan(
 
     if (!note.title.trim()) {
       errors.push(`${position}标题不能为空`)
-    } else if ([...note.title].length > MAX_TITLE_CHARS) {
-      errors.push(`${position}标题超过 ${MAX_TITLE_CHARS} 字（当前 ${[...note.title].length} 字）`)
+    } else if (countForPublish(note.title) > MAX_TITLE_CHARS) {
+      errors.push(`${position}标题超过 ${MAX_TITLE_CHARS} 字（当前 ${countForPublish(note.title)} 字）`)
     }
 
     if (note.unitIds.length === 0) {
@@ -182,23 +196,13 @@ export async function materializeSeriesDrafts(
     const position = `第 ${note.order} 篇`
     if (!content) throw new Error(`${position}缺少正文`)
     if (!content.title.trim()) throw new Error(`${position}标题不能为空`)
-    if ([...content.title].length > MAX_TITLE_CHARS) throw new Error(`${position}标题超过 ${MAX_TITLE_CHARS} 字`)
+    if (countForPublish(content.title) > MAX_TITLE_CHARS) throw new Error(`${position}标题超过 ${MAX_TITLE_CHARS} 字`)
     if (!content.body.trim()) throw new Error(`${position}正文不能为空`)
-    if ([...content.body].length > MAX_BODY_CHARS) throw new Error(`${position}正文超过 ${MAX_BODY_CHARS} 字`)
+    if (countForPublish(content.body) > MAX_BODY_CHARS) throw new Error(`${position}正文超过 ${MAX_BODY_CHARS} 字`)
     return content
   })
 
-  // 串行写入，不用 Promise.all：sql.js 的语句在每次 run 后会被 free，
-  // 并发写同一张表会触发 "Statement closed"（见项目 CLAUDE.md 的说明）。
-  const drafts: NewMediaContentDraft[] = []
-  for (const content of prepared) {
-    drafts.push(await createDraftForNote(content))
-  }
-  return drafts
-}
-
-async function createDraftForNote(content: SeriesNoteContent): Promise<NewMediaContentDraft> {
-  const draft: NewMediaContentDraft = {
+  const drafts: NewMediaContentDraft[] = prepared.map((content) => ({
     id: randomUUID(),
     sourceText: content.body,
     platformCopies: {
@@ -209,8 +213,13 @@ async function createDraftForNote(content: SeriesNoteContent): Promise<NewMediaC
       },
     },
     createdAt: Date.now(),
-  }
-  return putNewMediaRecord('content-draft', draft)
+  }))
+
+  // 一次性事务写入。逐条 putNewMediaRecord 会在第 N 条失败时留下前 N-1 条，
+  // 用户面对「不知道哪几篇成功了」的状态——这正是要避免的。
+  // 顺带避免 N 次全库导出（每次 export + 原子写文件）。
+  await putNewMediaRecords(drafts.map((draft) => ({ kind: 'content-draft', value: draft })))
+  return drafts
 }
 
 /** 给模型看的单元摘要：只保留编排需要的信息，不塞全文。 */
@@ -237,12 +246,33 @@ const PREVIEW_CHARS = 80
  * `section-0-13sen8f-0`），模型无法从 HTML 推导出来。没有这个出口，
  * 模型就只能编造 id，而编造会被校验层拒绝——整条链路不可用。
  */
-export function extractUnitsForPlanning(source: string): PlanningUnits {
+/**
+ * 组稿层唯一的提取入口。
+ *
+ * 所有涉及单元 id 的路径都必须走这里——`nm_series_list_units` 列出的 id
+ * 与 `nm_series_plan_from_html` 校验时的 id 必须来自同一次提取。
+ * 曾经两边各用不同选项，hardSplit 改变了 hash 与全局序号，
+ * 结果列出的 id 全被判为编造，模型陷入死循环。
+ */
+export function extractSeriesUnits(source: string): { sourceFingerprint: string; units: ConceptUnit[] } {
   // 硬切是必须的：组稿层强制每篇 ≤1000 字，而原文有 1031 / 1128 字的单段。
   // 不硬切的话那些段落永远编排不进任何一篇。
-  const units = extractConceptUnits(source, { hardSplit: true })
   return {
     sourceFingerprint: fingerprintSource(source),
+    units: extractConceptUnits(source, {
+      maxChars: 900,
+      // 硬切阈值用发布上限，不是打包粒度：950 字的段落装得进一篇，
+      // 切一刀只会把句子劈开。
+      hardSplit: true,
+      hardSplitMaxChars: MAX_BODY_CHARS,
+    }),
+  }
+}
+
+export function extractUnitsForPlanning(source: string): PlanningUnits {
+  const { sourceFingerprint, units } = extractSeriesUnits(source)
+  return {
+    sourceFingerprint,
     units: units.map((unit) => ({
       id: unit.id,
       label: unit.headingPath.join(' / ') || '(无标题)',
@@ -250,4 +280,60 @@ export function extractUnitsForPlanning(source: string): PlanningUnits {
       preview: [...unit.text].slice(0, PREVIEW_CHARS).join(''),
     })),
   }
+}
+
+/**
+ * 等待用户确认系列方案。
+ *
+ * 与总监链路的 nm_director_confirm_plan 同构：不占用共享资源锁，
+ * 确认后单独串行化写入。没有这个入口，materializeSeriesDrafts 的
+ * 「必须先确认」永远无法满足——阶段二不可达。
+ */
+export async function executeSeriesConfirm(input: unknown, ctx: ToolContext) {
+  try {
+    assertDirectorToolActive(ctx)
+    const planId = String((input as Record<string, unknown> | undefined)?.plan_id ?? '')
+    const plan = await getSeriesPlan(planId)
+    if (!plan) throw new Error('方案不存在')
+    if (plan.status === 'confirmed') return { toolCallId: '', content: JSON.stringify(plan) }
+    if (!ctx.onAskUser || !ctx.abortSignal) throw new Error('当前会话无法请求用户确认，方案仍未确认')
+
+    const lines = plan.notes.map((note) => {
+      const chars = note.unitIds
+        .map((unitId) => plan.units.find((unit) => unit.id === unitId)?.charCount ?? 0)
+        .reduce((sum, value) => sum + value, 0)
+      return `${note.order}. ${note.title}（约 ${chars} 字）\n   ${note.angle}`
+    })
+    const question = [
+      `请确认这 ${plan.notes.length} 篇的编排，确认后才开始生成草稿：`,
+      '',
+      ...lines,
+    ].join('\n')
+
+    const answer = await ctx.onAskUser(
+      { questions: [{ question, header: '确认系列编排', options: [{ label: '确认并生成草稿' }, { label: '需要修改' }] }] },
+      ctx.abortSignal,
+    )
+    const accepted = answer.behavior === 'allow' && (answer.answers[question] ?? answer.answers['0']) === '确认并生成草稿'
+    if (!accepted || ctx.abortSignal.aborted) throw new Error('方案尚未确认，请根据用户反馈调整编排')
+
+    const { runGuardedToolCall } = await import('../agent-runtime/tool-scheduler-service')
+    const saved = await runGuardedToolCall({
+      tool: seriesConfirmWrite,
+      args: { planId: plan.id },
+      ctx,
+      signal: ctx.abortSignal,
+      execute: () => { assertDirectorToolActive(ctx); return confirmSeriesPlan(plan.id) },
+    })
+    return { toolCallId: '', content: JSON.stringify(saved) }
+  } catch (error) {
+    return { toolCallId: '', content: error instanceof Error ? error.message : '确认方案失败', isError: true }
+  }
+}
+
+const seriesConfirmWrite: RuntimeToolDefinition = {
+  name: 'nm_internal_series_confirm_write',
+  description: '保存用户对系列方案的确认',
+  parameters: { type: 'object', properties: {} },
+  execute: async () => ({ toolCallId: '', content: '' }),
 }
