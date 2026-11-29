@@ -8,7 +8,9 @@
  * 核心不信任假设：AI 返回的 unitIds 可能是编造的、重复的、遗漏的。
  * 校验层必须逐条核对，编造即报错——静默通过会一路流到发布环节。
  */
-import type { ConceptUnit, NoteOutline, SeriesPlanValidation } from '@gravitas/shared'
+import { randomUUID } from 'node:crypto'
+import type { ConceptUnit, NoteOutline, SeriesPlan, SeriesPlanValidation } from '@gravitas/shared'
+import { getNewMediaRecord, listNewMediaRecords, putNewMediaRecord } from './new-media-sqlite-store'
 
 /** 小红书正文上限（与 xiaohongshu-draft-editor.ts 的口径一致）。 */
 const MAX_BODY_CHARS = 1000
@@ -90,4 +92,57 @@ export function validateSeriesPlan(
   }
 
   return { errors, warnings, unusedUnitIds }
+}
+
+const SERIES_PLAN_KIND = 'series-plan'
+
+export interface CreateSeriesPlanInput {
+  sourceFingerprint: string
+  units: ConceptUnit[]
+  notes: NoteOutline[]
+}
+
+/**
+ * 创建方案。
+ *
+ * 校验不通过直接抛错，不落库——半成品方案比没有方案更危险，
+ * 因为 UI 会把它当成可确认的对象。
+ */
+export async function createSeriesPlan(input: CreateSeriesPlanInput): Promise<SeriesPlan> {
+  if (!input.sourceFingerprint.trim()) throw new Error('源内容指纹不能为空')
+  const validation = validateSeriesPlan(input.units, input.notes)
+  if (validation.errors.length > 0) {
+    throw new Error(`大纲校验未通过：\n${validation.errors.join('\n')}`)
+  }
+  const plan: SeriesPlan = {
+    id: randomUUID(),
+    sourceFingerprint: input.sourceFingerprint,
+    units: input.units,
+    notes: input.notes,
+    status: 'proposed',
+    createdAt: Date.now(),
+  }
+  return putNewMediaRecord(SERIES_PLAN_KIND, plan)
+}
+
+export async function getSeriesPlan(planId: string): Promise<SeriesPlan | undefined> {
+  if (!planId.trim()) throw new Error('方案 ID 不能为空')
+  return getNewMediaRecord<SeriesPlan>(SERIES_PLAN_KIND, planId)
+}
+
+export async function listSeriesPlans(): Promise<SeriesPlan[]> {
+  return listNewMediaRecords<SeriesPlan>(SERIES_PLAN_KIND)
+}
+
+/** 确认方案。幂等：已确认的直接返回，不刷新时间戳。 */
+export async function confirmSeriesPlan(planId: string): Promise<SeriesPlan> {
+  const plan = await getSeriesPlan(planId)
+  if (!plan) throw new Error('方案不存在')
+  if (plan.status === 'confirmed') return plan
+  return putNewMediaRecord(SERIES_PLAN_KIND, { ...plan, status: 'confirmed', confirmedAt: Date.now() })
+}
+
+/** 源文件变化后方案是否已失效。 */
+export function isSeriesPlanStale(plan: SeriesPlan, currentFingerprint: string): boolean {
+  return plan.sourceFingerprint !== currentFingerprint
 }

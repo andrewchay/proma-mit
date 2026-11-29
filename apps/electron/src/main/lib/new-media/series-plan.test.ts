@@ -4,9 +4,19 @@
  * 重点覆盖：AI 输出不可信——编造 id、重复引用、字数超限、标题过长
  * 都必须被拦住，不能静默流到发布环节。
  */
-import { describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import type { ConceptUnit, NoteOutline } from '@gravitas/shared'
-import { validateSeriesPlan } from './series-plan'
+import { confirmSeriesPlan, createSeriesPlan, getSeriesPlan, listSeriesPlans, validateSeriesPlan } from './series-plan'
+import { clearNewMediaRecordsForTests, closeNewMediaDb } from './new-media-sqlite-store'
+
+// 持久化用例会写入新媒体数据库，必须指向临时目录，避免污染开发者的 ~/.gravitas-dev。
+let testDir = ''
+beforeAll(() => { testDir = mkdtempSync(join(tmpdir(), 'gravitas-nm-series-plan-')); process.env.PROMA_TEST_CONFIG_DIR = testDir })
+afterEach(async () => { await clearNewMediaRecordsForTests() })
+afterAll(() => { closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rmSync(testDir, { recursive: true, force: true }) })
 
 function unit(id: string, text = '正文内容'): ConceptUnit {
   return {
@@ -101,5 +111,49 @@ describe('validateSeriesPlan 警告', () => {
   test('标题正好 20 字不报错', () => {
     const result = validateSeriesPlan([unit('u1')], [note({ title: '一'.repeat(20) })])
     expect(result.errors).toEqual([])
+  })
+})
+
+describe('SeriesPlan 持久化', () => {
+  test('创建后能按 id 读回', async () => {
+    await clearNewMediaRecordsForTests()
+    const created = await createSeriesPlan({ sourceFingerprint: 'fp1', units: UNITS, notes: [note({ unitIds: ['u1', 'u2', 'u3'] })] })
+    const found = await getSeriesPlan(created.id)
+    expect(found?.sourceFingerprint).toBe('fp1')
+    expect(found?.status).toBe('proposed')
+  })
+
+  test('校验失败时不落库', async () => {
+    await clearNewMediaRecordsForTests()
+    await expect(createSeriesPlan({ sourceFingerprint: 'fp1', units: UNITS, notes: [note({ unitIds: ['编造'] })] }))
+      .rejects.toThrow('不存在')
+    expect(await listSeriesPlans()).toEqual([])
+  })
+
+  test('确认后状态变为 confirmed', async () => {
+    await clearNewMediaRecordsForTests()
+    const created = await createSeriesPlan({ sourceFingerprint: 'fp1', units: UNITS, notes: [note({ unitIds: ['u1', 'u2', 'u3'] })] })
+    const confirmed = await confirmSeriesPlan(created.id)
+    expect(confirmed.status).toBe('confirmed')
+    expect(confirmed.confirmedAt).toBeGreaterThan(0)
+  })
+
+  test('重复确认是幂等的', async () => {
+    await clearNewMediaRecordsForTests()
+    const created = await createSeriesPlan({ sourceFingerprint: 'fp1', units: UNITS, notes: [note({ unitIds: ['u1', 'u2', 'u3'] })] })
+    const first = await confirmSeriesPlan(created.id)
+    const second = await confirmSeriesPlan(created.id)
+    expect(second.confirmedAt).toBe(first.confirmedAt)
+  })
+
+  test('读取不存在的方案返回 undefined', async () => {
+    await clearNewMediaRecordsForTests()
+    expect(await getSeriesPlan('不存在')).toBeUndefined()
+  })
+
+  test('源指纹随方案一起保存', async () => {
+    await clearNewMediaRecordsForTests()
+    const created = await createSeriesPlan({ sourceFingerprint: 'abc123', units: UNITS, notes: [note({ unitIds: ['u1', 'u2', 'u3'] })] })
+    expect((await getSeriesPlan(created.id))?.sourceFingerprint).toBe('abc123')
   })
 })
