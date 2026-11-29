@@ -10,6 +10,7 @@ import type {
 import type { NewMediaAuditEntry } from './new-media-audit'
 import { appendNewMediaAudit, createNewMediaAuditEntry, listNewMediaAudit } from './new-media-audit'
 import { getNewMediaRecord, listNewMediaRecords } from './new-media-sqlite-store'
+import { getNewMediaAccount } from './new-media-account-service'
 import { getLatestDirectorDesign, readDirectorDesign } from './director-design'
 import { withDirectorDraftLock } from './director-draft-lock'
 import { getDirectorPlan } from './director-workflow'
@@ -23,7 +24,8 @@ const HANDOFF_KIND = 'xiaohongshu-handoff'
  *
  * 多账号改造之前的 handoff 没有 accountId。给它们一个固定的哨兵值，
  * 让它们继续用旧的共享 partition——这样旧交接仍然能打开，
- * 而新建的交接走账号隔离。用户可以在 UI 里把历史记录重新绑定到具体账号。
+ * 而新建的交接走账号隔离。历史记录会一直留在共享 partition 上——
+ * 目前没有重新绑定的入口，要换号只能新建草稿。
  */
 export const LEGACY_XHS_ACCOUNT_ID = 'legacy-default'
 
@@ -59,17 +61,35 @@ async function requireDraft(draftId: string): Promise<NewMediaContentDraft> {
   return draft
 }
 
-export async function prepareXiaohongshuHandoff(draftId: string, expectedDesignAssetId?: string | null, accountId?: string): Promise<XiaohongshuHandoff> {
-  return withDirectorDraftLock(draftId, () => prepareXiaohongshuHandoffLocked(draftId, expectedDesignAssetId, accountId))
+/**
+ * 准备发布交接。
+ *
+ * 账号放在第二位且必填——与 preload / IPC 的参数顺序保持一致。
+ * 顺序不一致的话，新调用方写 `(draftId, accountId)` 能编译通过，
+ * 却在运行时把账号当成了封面 id。
+ */
+export async function prepareXiaohongshuHandoff(draftId: string, accountId: string, expectedDesignAssetId?: string | null): Promise<XiaohongshuHandoff> {
+  return withDirectorDraftLock(draftId, () => prepareXiaohongshuHandoffLocked(draftId, accountId, expectedDesignAssetId))
 }
 
-async function prepareXiaohongshuHandoffLocked(draftId: string, expectedDesignAssetId?: string | null, accountId?: string): Promise<XiaohongshuHandoff> {
-  const trimmedAccountId = (accountId ?? '').trim()
+async function prepareXiaohongshuHandoffLocked(draftId: string, accountId: string, expectedDesignAssetId?: string | null): Promise<XiaohongshuHandoff> {
+  const trimmedAccountId = accountId.trim()
   if (!trimmedAccountId) throw new Error('必须指定发布账号')
+  // 账号必须真实存在且是小红书账号。否则任意字符串都能建出一个隔离的
+  // 浏览器资料目录；更糟的是传 'legacy-default' 会静默落回共享登录态，
+  // 正是这个特性要防的事。
+  const account = await getNewMediaAccount(trimmedAccountId)
+  if (!account) throw new Error('发布账号不存在')
+  if (account.platform !== 'xiaohongshu') throw new Error('该账号不是小红书账号')
   const draft = await requireDraft(draftId)
   const existing = (await listNewMediaRecords<XiaohongshuHandoff>(HANDOFF_KIND)).find((item) => item.draftId === draftId)
   if (existing) {
     if (expectedDesignAssetId !== undefined && (existing.designAssetId ?? null) !== expectedDesignAssetId) throw new Error('交接绑定的封面与当前预览不一致，请刷新后检查')
+    // 已有交接时不能静默忽略新选的账号——那会变成「发到了我没选的那个号」。
+    const boundAccountId = existing.accountId ?? LEGACY_XHS_ACCOUNT_ID
+    if (boundAccountId !== trimmedAccountId) {
+      throw new Error(`这篇草稿已绑定账号「${boundAccountId}」，要换号请新建草稿`)
+    }
     return withLegacyAccount(existing)
   }
   const copy = draft.platformCopies.xiaohongshu!

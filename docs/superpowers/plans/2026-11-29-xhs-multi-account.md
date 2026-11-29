@@ -28,7 +28,7 @@
 - `xiaohongshu-draft-browser.ts:33` 是 `partition: 'persist:gravitas-xiaohongshu-creator'`
 - `assertActive(handoffId)` 是内部函数，四处调用
 - `prepareXiaohongshuHandoff(draftId, expectedDesignAssetId?)` 有两个调用方：IPC handler 与 `package-smoke.ts`
-- 测试命令：`cd apps/electron && bun test src/main/lib/new-media/xiaohongshu-handoff.test.ts`
+- 测试命令：`bun test apps/electron/src/main/lib/new-media/xiaohongshu-handoff.test.ts`
 - 现有测试已配好临时目录隔离（`PROMA_TEST_CONFIG_DIR`），直接复用
 
 ---
@@ -124,7 +124,7 @@ describe('多账号绑定', () => {
 - [ ] **Step 4: 运行测试确认失败**
 
 ```bash
-cd apps/electron && bun test src/main/lib/new-media/xiaohongshu-handoff.test.ts
+bun test apps/electron/src/main/lib/new-media/xiaohongshu-handoff.test.ts
 ```
 
 预期：FAIL，`handoff.accountId` 是 `undefined` 或签名不匹配
@@ -155,7 +155,7 @@ async function prepareXiaohongshuHandoffLocked(draftId: string, expectedDesignAs
 - [ ] **Step 6: 运行测试确认通过**
 
 ```bash
-cd apps/electron && bun test src/main/lib/new-media/xiaohongshu-handoff.test.ts
+bun test apps/electron/src/main/lib/new-media/xiaohongshu-handoff.test.ts
 ```
 
 - [ ] **Step 7: 提交**
@@ -237,7 +237,7 @@ describe('resolveHandoffWindow', () => {
 - [ ] **Step 2: 运行测试确认失败**
 
 ```bash
-cd apps/electron && bun test src/main/lib/new-media/xiaohongshu-draft-browser.test.ts
+bun test apps/electron/src/main/lib/new-media/xiaohongshu-draft-browser.test.ts
 ```
 
 预期：FAIL，`Cannot find module` 或导出不存在
@@ -334,7 +334,7 @@ export async function requireHandoffAccountId(handoffId: string): Promise<{ acco
 - [ ] **Step 4: 运行测试确认通过**
 
 ```bash
-cd apps/electron && bun test src/main/lib/new-media/xiaohongshu-draft-browser.test.ts
+bun test apps/electron/src/main/lib/new-media/xiaohongshu-draft-browser.test.ts
 ```
 
 预期：`8 pass`

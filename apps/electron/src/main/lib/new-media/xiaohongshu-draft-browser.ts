@@ -22,6 +22,12 @@ export function describePartition(accountId: string): string {
   const trimmed = accountId.trim()
   if (!trimmed) throw new Error('账号标识不能为空')
   if (trimmed === LEGACY_XHS_ACCOUNT_ID) return 'persist:gravitas-xiaohongshu-creator'
+  // partition 最终会变成磁盘目录名。ipc 的 requireId 只拦控制字符，
+  // 「../」能一路穿到 Electron 的资料目录之外——安全边界必须放在
+  // 真正产生路径的这一层。
+  if (!/^[A-Za-z0-9_-]+$/.test(trimmed)) {
+    throw new Error('账号标识只能包含字母、数字、下划线和连字符')
+  }
   return `persist:gravitas-xiaohongshu-creator-${trimmed}`
 }
 

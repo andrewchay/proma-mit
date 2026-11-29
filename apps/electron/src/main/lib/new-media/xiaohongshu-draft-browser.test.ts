@@ -48,3 +48,21 @@ describe('resolveHandoffWindow', () => {
     expect(resolveHandoffWindow(windows, 'handoff-2')?.handoffId).toBe('handoff-2')
   })
 })
+
+describe('describePartition 路径安全', () => {
+  test('拒绝路径穿越', () => {
+    expect(() => describePartition('../../etc')).toThrow('只能包含')
+    expect(() => describePartition('a/b')).toThrow('只能包含')
+    expect(() => describePartition('..')).toThrow('只能包含')
+  })
+
+  test('拒绝反斜杠与空字节', () => {
+    expect(() => describePartition('a\\b')).toThrow('只能包含')
+    expect(() => describePartition('a\u0000b')).toThrow('只能包含')
+  })
+
+  test('接受 UUID 形态的账号 id', () => {
+    const uuid = '3f2504e0-4f89-41d3-9a0c-0305e82c3301'
+    expect(describePartition(uuid)).toContain(uuid)
+  })
+})

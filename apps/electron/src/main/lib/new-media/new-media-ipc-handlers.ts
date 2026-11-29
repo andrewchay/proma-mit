@@ -449,8 +449,8 @@ export function registerNewMediaIpcHandlers(): void {
     const expected = expectedDesignAssetId === undefined || expectedDesignAssetId === null ? expectedDesignAssetId : v.requireId(expectedDesignAssetId, 'expectedDesignAssetId')
     return (await import('./xiaohongshu-handoff')).prepareXiaohongshuHandoff(
       v.requireId(draftId, 'draftId'),
-      expected,
       v.requireId(accountId, 'accountId'),
+      expected,
     )
   })
   handle(NEW_MEDIA_IPC_CHANNELS.OPEN_XHS_DRAFT_BROWSER, async (_: unknown, handoffId: unknown) => {
