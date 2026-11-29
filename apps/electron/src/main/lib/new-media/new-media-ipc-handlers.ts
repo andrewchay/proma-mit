@@ -462,6 +462,10 @@ export function registerNewMediaIpcHandlers(): void {
     const id = (await nmValidation()).requireId(handoffId, 'handoffId')
     await (await import('./xiaohongshu-draft-browser')).openXiaohongshuDraftBrowser(id)
   })
+  handle(NEW_MEDIA_IPC_CHANNELS.UPLOAD_XHS_COVER, async (_: unknown, handoffId: unknown) => {
+    const id = (await nmValidation()).requireId(handoffId, 'handoffId')
+    await (await import('./xiaohongshu-draft-browser')).uploadXiaohongshuCover(id)
+  })
   handle(NEW_MEDIA_IPC_CHANNELS.FILL_XHS_DRAFT_BROWSER, async (_: unknown, handoffId: unknown) => {
     const id = (await nmValidation()).requireId(handoffId, 'handoffId')
     await (await import('./xiaohongshu-draft-browser')).operateXiaohongshuDraftBrowser(id, 'fill')
@@ -470,6 +474,7 @@ export function registerNewMediaIpcHandlers(): void {
     const id = (await nmValidation()).requireId(handoffId, 'handoffId')
     await (await import('./xiaohongshu-draft-browser')).operateXiaohongshuDraftBrowser(id, 'verify')
   })
+
   handle(NEW_MEDIA_IPC_CHANNELS.EXPORT_XHS_COVER, async (event, handoffId: unknown) => {
     const id = (await nmValidation()).requireId(handoffId, 'handoffId')
     const png = await (await import('./xiaohongshu-handoff')).readXiaohongshuHandoffCover(id)

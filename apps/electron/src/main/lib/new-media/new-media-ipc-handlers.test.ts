@@ -154,6 +154,27 @@ describe('新媒体 IPC 处理器', () => {
   })
 })
 
+describe('封面上传 IPC', () => {
+  test('交接不存在时报错', async () => {
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.UPLOAD_XHS_COVER, 'not-exist')).rejects.toThrow('不存在')
+  })
+
+  test('创作窗口没打开时提示先打开', async () => {
+    const { createDirectorBrand, createDirectorPlan, confirmDirectorPlan, createDirectorXiaohongshuDraft } = await import('./director-workflow')
+    const { saveDirectorDesign } = await import('./director-design')
+    const { prepareXiaohongshuHandoff } = await import('./xiaohongshu-handoff')
+    const { PNG } = await import('pngjs')
+    const brand = await createDirectorBrand('上传测试品牌', '简报')
+    const plan = await createDirectorPlan(brand.id, 'xiaohongshu', '方案')
+    await confirmDirectorPlan(plan.id)
+    const draft = await createDirectorXiaohongshuDraft({ planId: plan.id, title: '标题', body: '正文', hashtags: [] })
+    // 交接必须带封面，否则会先报「没有可保存的封面」，测不到窗口提示。
+    await saveDirectorDesign(draft.id, '<svg viewBox="0 0 10 10"></svg>', async () => PNG.sync.write(new PNG({ width: 1, height: 1 })))
+    const handoff = await prepareXiaohongshuHandoff(draft.id, 'account-a')
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.UPLOAD_XHS_COVER, handoff.id)).rejects.toThrow('创作页')
+  })
+})
+
 describe('系列方案 IPC', () => {
   test('列出方案时返回空数组而不是报错', async () => {
     // 清一次库，避免其他用例残留的 series-plan 记录污染断言。
