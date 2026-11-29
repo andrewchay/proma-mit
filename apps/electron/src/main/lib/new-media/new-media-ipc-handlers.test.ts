@@ -79,7 +79,7 @@ describe('新媒体 IPC 处理器', () => {
     expect(schema.version).toBeGreaterThanOrEqual(2)
     expect(schema.unknownKinds).toEqual([])
 
-    const handoff = await invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id) as { status: string; id: string }
+    const handoff = await invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, 'test-account') as { status: string; id: string }
     expect(handoff.status).toBe('draft_ready')
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_XHS_PUBLISHED, handoff.id, 'Carol')).rejects.toThrow('必须先完成发布交接')
     const audit = await invoke(NEW_MEDIA_IPC_CHANNELS.GET_XHS_HANDOFF_AUDIT, handoff.id) as Array<{ event: string }>
@@ -98,8 +98,8 @@ describe('新媒体 IPC 处理器', () => {
     const asset = await saveDirectorDesign(draft.id, '<svg viewBox="0 0 10 10"></svg>', async () => png)
     const preview = await invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_DESIGN_PREVIEW, draft.id)
     expect(preview).toEqual({ assetId: asset.id, dataUrl: `data:image/png;base64,${png.toString('base64')}` })
-    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, 'stale-asset')).rejects.toThrow('封面已变化')
-    expect((await invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, asset.id) as { designAssetId: string }).designAssetId).toBe(asset.id)
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, 'test-account', 'stale-asset')).rejects.toThrow('封面已变化')
+    expect((await invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, 'test-account', asset.id) as { designAssetId: string }).designAssetId).toBe(asset.id)
     expect(String(preview)).not.toContain(testDir)
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_DESIGN_PREVIEW, '')).rejects.toThrow('new_media:invalid_text:draftId')
   })

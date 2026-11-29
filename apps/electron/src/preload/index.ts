@@ -2372,7 +2372,7 @@ export interface ElectronAPI {
       }
       xiaohongshuHandoff: {
         list: () => Promise<import('@gravitas/shared').XiaohongshuHandoff[]>
-        prepare: (draftId: string, expectedDesignAssetId?: string | null) => Promise<import('@gravitas/shared').XiaohongshuHandoff>
+        prepare: (draftId: string, accountId: string, expectedDesignAssetId?: string | null) => Promise<import('@gravitas/shared').XiaohongshuHandoff>
         openDraftBrowser: (handoffId: string) => Promise<void>
         fillDraftBrowser: (handoffId: string) => Promise<void>
         verifyDraftBrowser: (handoffId: string) => Promise<void>
@@ -5300,7 +5300,7 @@ const electronAPI: ElectronAPI = {
       },
       xiaohongshuHandoff: {
         list: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_XHS_HANDOFFS),
-        prepare: (draftId, expectedDesignAssetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draftId, expectedDesignAssetId),
+        prepare: (draftId, accountId, expectedDesignAssetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draftId, accountId, expectedDesignAssetId),
         openDraftBrowser: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.OPEN_XHS_DRAFT_BROWSER, handoffId),
         fillDraftBrowser: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.FILL_XHS_DRAFT_BROWSER, handoffId),
         verifyDraftBrowser: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.VERIFY_XHS_DRAFT_BROWSER, handoffId),

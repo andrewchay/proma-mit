@@ -51,7 +51,7 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><NewM
     await page.getByText('已核对小红书草稿文案').waitFor()
     await page.getByRole('button', { name: '与总监对话' }).click()
     const state = await page.evaluate(() => (window as unknown as { fixture: { state: () => { calls: unknown[]; sessions: unknown[]; draft: string; view: string } } }).fixture.state())
-    expect(state.calls).toEqual([['prepare', ['draft-1', 'asset-1']], ['cover', 'handoff-1'], ['open', 'handoff-1'], ['fill', 'handoff-1'], ['verify', 'handoff-1'], ['settings', { newMediaCapabilities: ['content-operations'] }], ['session', ['新媒体总监', 'channel-1', 'workspace-1']]])
+    expect(state.calls).toEqual([['prepare', ['draft-1', '', 'asset-1']], ['cover', 'handoff-1'], ['open', 'handoff-1'], ['fill', 'handoff-1'], ['verify', 'handoff-1'], ['settings', { newMediaCapabilities: ['content-operations'] }], ['session', ['新媒体总监', 'channel-1', 'workspace-1']]])
     expect(state.sessions).toHaveLength(1)
     expect(state.draft).toContain('先和我确认')
     expect(state.view).toBe('conversations')

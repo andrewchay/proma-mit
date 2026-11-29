@@ -444,10 +444,14 @@ export function registerNewMediaIpcHandlers(): void {
   })
 
   handle(NEW_MEDIA_IPC_CHANNELS.LIST_XHS_HANDOFFS, async () => (await import('./xiaohongshu-handoff')).listXiaohongshuHandoffs())
-  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, async (_: unknown, draftId: unknown, expectedDesignAssetId: unknown) => {
+  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, async (_: unknown, draftId: unknown, accountId: unknown, expectedDesignAssetId: unknown) => {
     const v = await nmValidation()
     const expected = expectedDesignAssetId === undefined || expectedDesignAssetId === null ? expectedDesignAssetId : v.requireId(expectedDesignAssetId, 'expectedDesignAssetId')
-    return (await import('./xiaohongshu-handoff')).prepareXiaohongshuHandoff(v.requireId(draftId, 'draftId'), expected)
+    return (await import('./xiaohongshu-handoff')).prepareXiaohongshuHandoff(
+      v.requireId(draftId, 'draftId'),
+      expected,
+      v.requireId(accountId, 'accountId'),
+    )
   })
   handle(NEW_MEDIA_IPC_CHANNELS.OPEN_XHS_DRAFT_BROWSER, async (_: unknown, handoffId: unknown) => {
     const id = (await nmValidation()).requireId(handoffId, 'handoffId')

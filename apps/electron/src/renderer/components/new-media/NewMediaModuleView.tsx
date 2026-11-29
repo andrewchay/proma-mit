@@ -175,7 +175,9 @@ export function NewMediaModuleView(): React.ReactElement {
   }
 
   const prepareHandoff = async (draftId: string, expectedDesignAssetId?: string | null): Promise<void> => {
-    await window.electronAPI.paa.newMedia.xiaohongshuHandoff.prepare(draftId, expectedDesignAssetId)
+    // TODO(Task 4): 接入账号选择器。空账号会被主进程校验拒绝，
+    // 避免所有新交接落到共享 partition 导致串号。
+    await window.electronAPI.paa.newMedia.xiaohongshuHandoff.prepare(draftId, '', expectedDesignAssetId)
     await refresh()
   }
 
