@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron'
-import { getXiaohongshuBrowserDraft, recordXiaohongshuDraftReadback, requireHandoffAccountId, LEGACY_XHS_ACCOUNT_ID } from './xiaohongshu-handoff'
+import { getXiaohongshuBrowserDraft, readXiaohongshuHandoffCover, recordXiaohongshuDraftReadback, requireHandoffAccountId, LEGACY_XHS_ACCOUNT_ID } from './xiaohongshu-handoff'
 import { runXiaohongshuDraftEditor, XHS_CREATOR_ORIGIN, XHS_IMAGE_EDITOR_PATH } from './xiaohongshu-draft-editor'
+import { uploadCoverToWindow, writeCoverTempFile } from './xiaohongshu-cover-upload'
 
 const EDITOR_URL = `${XHS_CREATOR_ORIGIN}${XHS_IMAGE_EDITOR_PATH}?target=image`
 
@@ -139,11 +140,9 @@ export async function operateXiaohongshuDraftBrowser(handoffId: string, action: 
  */
 export async function uploadXiaohongshuCover(handoffId: string): Promise<void> {
   // 先验交接和封面本身：交接不存在却说「请先打开创作页」会把用户引向错误的方向。
-  const { readXiaohongshuHandoffCover } = await import('./xiaohongshu-handoff')
   const png = await readXiaohongshuHandoffCover(handoffId)
   const window = assertActive(handoffId)
-  const { writeCoverTempFile, uploadCoverToWindow } = await import('./xiaohongshu-cover-upload')
   const coverPath = writeCoverTempFile(png, handoffId)
-  if (window.isDestroyed()) throw new Error('创作窗口已关闭，请重新打开')
+  if (window.isDestroyed()) throw new Error('创作窗口已关闭，请重新打开。')
   await uploadCoverToWindow(window, coverPath)
 }

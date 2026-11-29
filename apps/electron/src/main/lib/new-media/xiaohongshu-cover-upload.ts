@@ -18,6 +18,46 @@ const FILE_INPUT_SELECTORS = [
   'input[type="file"]',
 ]
 
+/** 图文发布页的路径。与 xiaohongshu-draft-editor.ts 的判定口径一致。 */
+const PUBLISH_PATH = '/publish/publish'
+
+/**
+ * 当前页面是不是图文发布页。
+ *
+ * 必须有这道守卫：兜底选择器 `input[type="file"]` 会匹配页面上**任意**
+ * file input（头像、视频……）。同 origin 下用户点到别的页面是允许的，
+ * 不校验就会把封面静默传进头像控件——正好违背「宁可失败也不误导」。
+ */
+export function isCoverUploadPage(url: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  return parsed.origin === 'https://creator.xiaohongshu.com'
+    && parsed.pathname === PUBLISH_PATH
+    && parsed.searchParams.get('target') === 'image'
+}
+
+/** CDP 命令的超时。页面主线程卡住时 sendCommand 可能永不 settle。 */
+const CDP_TIMEOUT_MS = 8000
+
+/** 给 CDP 命令加超时——否则页面卡死会让 IPC 永不返回，按钮永久锁死。 */
+async function withTimeout<T>(promise: Promise<T>, method: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`页面无响应（${method} 超时），请重新打开创作页后重试`)), CDP_TIMEOUT_MS)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 /** 上传前的路径校验。错了会静默传错文件，所以单独抽出来测。 */
 export function assertCoverPath(filePath: string): void {
   if (!filePath.trim()) throw new Error('封面路径不能为空')
@@ -75,6 +115,12 @@ export async function uploadCoverToWindow(window: BrowserWindow, coverPath: stri
   assertCoverPath(coverPath)
   assertCoverFileUsable(coverPath)
 
+  // URL 守卫必须在 attach 之前：兜底选择器会匹配页面上任意 file input，
+  // 停在头像页也会「成功」，把封面传错地方。
+  if (!isCoverUploadPage(window.webContents.getURL())) {
+    throw new Error('请先在创作窗口打开图文发布页，再上传封面。')
+  }
+
   const debuggerClient = window.webContents.debugger
   let attachedHere = false
   try {
@@ -87,24 +133,38 @@ export async function uploadCoverToWindow(window: BrowserWindow, coverPath: stri
   }
 
   try {
-    await debuggerClient.sendCommand('DOM.enable')
+    await withTimeout(debuggerClient.sendCommand('DOM.enable'), 'DOM.enable')
 
-    const evaluated = await debuggerClient.sendCommand('Runtime.evaluate', {
+    const evaluated = await withTimeout(debuggerClient.sendCommand('Runtime.evaluate', {
       expression: `(${String(findFileInputSelector)})(${JSON.stringify(FILE_INPUT_SELECTORS)})`,
       returnByValue: true,
-    }) as { result: { value?: string | null } }
+    }), 'Runtime.evaluate') as {
+      result: { value?: string | null }
+      exceptionDetails?: { text?: string }
+    }
+
+    // 页面脚本抛异常时 value 是 undefined，会被误判成「没找到控件」。
+    // 分开报，否则归因错误会把人引向错误的方向。
+    if (evaluated.exceptionDetails) {
+      throw new Error(`页面脚本执行失败：${evaluated.exceptionDetails.text ?? '未知错误'}。请刷新创作页后重试。`)
+    }
 
     const selector = evaluated.result.value
     if (!selector) throw new Error(describeCdpFailure('no_file_input'))
 
-    const { root } = await debuggerClient.sendCommand('DOM.getDocument') as { root: { nodeId: number } }
-    const { nodeId } = await debuggerClient.sendCommand('DOM.querySelector', {
+    const { root } = await withTimeout(debuggerClient.sendCommand('DOM.getDocument'), 'DOM.getDocument') as { root: { nodeId: number } }
+    const { nodeId } = await withTimeout(debuggerClient.sendCommand('DOM.querySelector', {
       nodeId: root.nodeId,
       selector,
-    }) as { nodeId: number }
+    }), 'DOM.querySelector') as { nodeId: number }
     if (!nodeId) throw new Error(describeCdpFailure('no_file_input'))
 
-    await debuggerClient.sendCommand('DOM.setFileInputFiles', { nodeId, files: [coverPath] })
+    await withTimeout(debuggerClient.sendCommand('DOM.setFileInputFiles', { nodeId, files: [coverPath] }), 'DOM.setFileInputFiles')
+  } catch (error) {
+    // 已知错误（带中文提示的）原样抛；CDP 的英文原始错误翻译成可操作的话。
+    if (error instanceof Error && /[一-龥]/.test(error.message)) throw error
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`上传控件已失效（${detail}）。请刷新创作页后重试。`)
   } finally {
     // 只 detach 自己 attach 的，避免影响别处正在用的调试会话。
     if (attachedHere && debuggerClient.isAttached()) {

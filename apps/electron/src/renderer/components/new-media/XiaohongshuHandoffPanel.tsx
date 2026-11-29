@@ -58,7 +58,7 @@ export function XiaohongshuHandoffPanel({ drafts, handoffs, accounts, onRefresh 
       const browser = window.electronAPI.paa.newMedia.xiaohongshuHandoff
       if (action === 'open') {
         await browser.openDraftBrowser(handoffId)
-        setNotice('在创作窗口登录并上传封面，进入空白图文编辑器后，回到这里点击「填入文案」。')
+        setNotice('在创作窗口登录，确认停在图文发布页后，回到这里点「上传封面」和「填入文案」。')
       } else if (action === 'fill') {
         await browser.fillDraftBrowser(handoffId)
         setNotice('文案已填入编辑器。请检查封面和话题，点击「暂存离开」，重新打开草稿后回来核对。')
