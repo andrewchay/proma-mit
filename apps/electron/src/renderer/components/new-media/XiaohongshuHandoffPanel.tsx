@@ -52,7 +52,7 @@ export function XiaohongshuHandoffPanel({ drafts, handoffs, accounts, onRefresh 
     await onRefresh()
   }
 
-  const useDraftBrowser = async (handoffId: string, action: 'open' | 'fill' | 'verify' | 'cover'): Promise<void> => {
+  const useDraftBrowser = async (handoffId: string, action: 'open' | 'fill' | 'verify' | 'cover' | 'upload'): Promise<void> => {
     setBrowserBusy(true)
     try {
       const browser = window.electronAPI.paa.newMedia.xiaohongshuHandoff
@@ -66,6 +66,9 @@ export function XiaohongshuHandoffPanel({ drafts, handoffs, accounts, onRefresh 
         await browser.verifyDraftBrowser(handoffId)
         await onRefresh()
         setNotice('小红书草稿页显示的标题和正文与交接文案一致。')
+      } else if (action === 'upload') {
+        await browser.uploadCover(handoffId)
+        setNotice('封面已上传。请在小红书确认图片显示正常，再点「填入文案」。')
       } else if (await browser.exportCover(handoffId)) {
         setNotice('已保存封面 PNG。请在小红书图文创作页选择这张图片。')
       }
@@ -90,6 +93,7 @@ export function XiaohongshuHandoffPanel({ drafts, handoffs, accounts, onRefresh 
           {handoff.warnings.map((warning) => <div key={warning} className="mt-2 text-xs text-amber-700 dark:text-amber-300">{warning}</div>)}
           <div className="mt-3 flex flex-wrap justify-end gap-2">
             {canUseBrowser && <>
+              {handoff.designAssetId && <button disabled={browserBusy} onClick={() => void useDraftBrowser(handoff.id, 'upload')} className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary disabled:opacity-50">上传封面</button>}
               {handoff.designAssetId && <button disabled={browserBusy} onClick={() => void useDraftBrowser(handoff.id, 'cover')} className="rounded-lg px-3 py-1.5 text-xs hover:bg-background disabled:opacity-50">保存封面</button>}
               <button disabled={browserBusy} onClick={() => void useDraftBrowser(handoff.id, 'open')} className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs hover:bg-background disabled:opacity-50"><ExternalLink size={13} />打开创作页</button>
               <button disabled={browserBusy} onClick={() => void useDraftBrowser(handoff.id, 'fill')} className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary disabled:opacity-50">填入文案</button>

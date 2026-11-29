@@ -26,6 +26,7 @@ const empty=async()=>[];
 window.electronAPI={getSettings:async()=>settings,updateSettings:async patch=>{calls.push(['settings',patch]);settings={...settings,...patch}},createAgentSession:async(...args)=>{calls.push(['session',args]);return {id:'session-1',title:'新媒体总监',workspaceId:'workspace-1'}},paa:{newMedia:{content:{listDrafts:async()=>[draft],listPublicationJobs:empty,getDirectorDesignPreview:async()=> ({assetId:'asset-1',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='})},controlledOutbound:{list:empty,listExecutors:empty},community:{listEngagements:empty},listening:{listQueries:empty,listMentions:empty},analytics:{listSnapshots:empty,listTrends:empty,getReport:async()=>null},xiaohongshuHandoff:{
   list:async()=>handoffs, prepare:async(...args)=>{calls.push(['prepare',args]);handoffs=[{id:'handoff-1',draftId:'draft-1',status:'draft_ready',designAssetId:'asset-1',warnings:[]}]},
   exportCover:async id=>{calls.push(['cover',id]);return true},
+  uploadCover:async id=>{calls.push(['upload',id])},
   openDraftBrowser:async id=>{calls.push(['open',id])},
   fillDraftBrowser:async id=>{calls.push(['fill',id])},
   verifyDraftBrowser:async id=>{calls.push(['verify',id]);handoffs=[{...handoffs[0],draftReadbackAt:2}]}
@@ -46,6 +47,8 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><NewM
     // 先选发布账号——未选时「准备交接」会被挡住，避免所有交接落到共享登录态。
     await page.getByRole('combobox').selectOption('account-1')
     await page.getByRole('button', { name: '准备官方发布交接' }).click()
+    await page.getByRole('button', { name: '上传封面', exact: true }).click()
+    await page.getByText('封面已上传。').waitFor()
     await page.getByRole('button', { name: '保存封面', exact: true }).click()
     await page.getByText('已保存封面 PNG。').waitFor()
     await page.getByRole('button', { name: '打开创作页' }).click()
@@ -56,7 +59,7 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><NewM
     await page.getByText('已核对小红书草稿文案').waitFor()
     await page.getByRole('button', { name: '与总监对话' }).click()
     const state = await page.evaluate(() => (window as unknown as { fixture: { state: () => { calls: unknown[]; sessions: unknown[]; draft: string; view: string } } }).fixture.state())
-    expect(state.calls).toEqual([['prepare', ['draft-1', 'account-1', 'asset-1']], ['cover', 'handoff-1'], ['open', 'handoff-1'], ['fill', 'handoff-1'], ['verify', 'handoff-1'], ['settings', { newMediaCapabilities: ['content-operations'] }], ['session', ['新媒体总监', 'channel-1', 'workspace-1']]])
+    expect(state.calls).toEqual([['prepare', ['draft-1', 'account-1', 'asset-1']], ['upload', 'handoff-1'], ['cover', 'handoff-1'], ['open', 'handoff-1'], ['fill', 'handoff-1'], ['verify', 'handoff-1'], ['settings', { newMediaCapabilities: ['content-operations'] }], ['session', ['新媒体总监', 'channel-1', 'workspace-1']]])
     expect(state.sessions).toHaveLength(1)
     expect(state.draft).toContain('先和我确认')
     expect(state.view).toBe('conversations')
