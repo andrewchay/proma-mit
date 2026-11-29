@@ -2370,6 +2370,10 @@ export interface ElectronAPI {
         listRows: (batchId?: string) => Promise<import('@gravitas/shared').NewMediaImportedReportRow[]>
         getInsightReport: (periodStart: number, periodEnd: number) => Promise<import('@gravitas/shared').NewMediaInsightReport>
       }
+      seriesPlan: {
+        list: () => Promise<import('@gravitas/shared').SeriesPlan[]>
+        confirm: (planId: string) => Promise<import('@gravitas/shared').SeriesPlan>
+      }
       xiaohongshuHandoff: {
         list: () => Promise<import('@gravitas/shared').XiaohongshuHandoff[]>
         prepare: (draftId: string, accountId: string, expectedDesignAssetId?: string | null) => Promise<import('@gravitas/shared').XiaohongshuHandoff>
@@ -5297,6 +5301,10 @@ const electronAPI: ElectronAPI = {
         listBatches: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_IMPORT_BATCHES),
         listRows: (batchId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_IMPORTED_ROWS, batchId),
         getInsightReport: (periodStart, periodEnd) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_INSIGHT_REPORT, periodStart, periodEnd),
+      },
+      seriesPlan: {
+        list: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_SERIES_PLANS) as Promise<import('@gravitas/shared').SeriesPlan[]>,
+        confirm: (planId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_SERIES_PLAN, planId) as Promise<import('@gravitas/shared').SeriesPlan>,
       },
       xiaohongshuHandoff: {
         list: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_XHS_HANDOFFS),
