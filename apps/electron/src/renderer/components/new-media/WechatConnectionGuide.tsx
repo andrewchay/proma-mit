@@ -12,8 +12,14 @@ const REASON_LABEL: Record<WechatDirectCapabilityState['reason'], string> = {
   ip_whitelist_required: '需要 IP 白名单',
 }
 
+/**
+ * 账号类型标签。
+ *
+ * 2026-11 微信文档把「公众号」拆成并列的公众号（原订阅号）与服务号，
+ * 「公众号」不再是上位概念。这里与主进程 accountTypeLabel 保持同一口径。
+ */
 const ACCOUNT_TYPE_LABEL: Record<WechatDirectAccountProfile['accountType'], string> = {
-  subscription: '订阅号',
+  subscription: '公众号（原订阅号）',
   service: '服务号',
   test: '测试号',
 }

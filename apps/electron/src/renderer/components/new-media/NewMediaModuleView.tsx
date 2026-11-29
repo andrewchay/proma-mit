@@ -17,15 +17,12 @@ import { AccountsPanel } from './AccountsPanel'
 import { XiaohongshuHandoffPanel } from './XiaohongshuHandoffPanel'
 import { DirectorDesignPreview } from './DirectorDesignPreview'
 import { WechatDirectorDraft } from './WechatDirectorDraft'
+import { PLATFORM_LABEL } from './labels'
 
 type SubView = 'accounts' | 'content' | 'community' | 'listening' | 'import' | 'insights' | 'outbound' | 'publish' | 'automation'
 
 const ALL_NEW_MEDIA_CAPABILITIES = ['content-operations', 'community-operations', 'social-listening', 'social-analytics', 'trend-radar', 'controlled-outbound']
 
-const PLATFORM_LABEL: Record<NewMediaPlatform, string> = {
-  xiaohongshu: '小红书',
-  'wechat-official-account': '公众号',
-}
 
 const ACTION_STATUS: Record<NewMediaControlledAction['status'], string> = {
   pending_approval: '待审批',

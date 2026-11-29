@@ -7,11 +7,7 @@ import type {
   WechatDirectCapabilityState,
 } from '@gravitas/shared'
 import { WechatConnectionGuide } from './WechatConnectionGuide'
-
-const PLATFORM_LABEL: Record<NewMediaPlatform, string> = {
-  xiaohongshu: '小红书',
-  'wechat-official-account': '微信公众号',
-}
+import { PLATFORM_LABEL } from './labels'
 
 const STATUS_LABEL: Record<NewMediaConnectedAccount['status'], string> = {
   disconnected: '未连接',
