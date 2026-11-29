@@ -138,9 +138,10 @@ export async function operateXiaohongshuDraftBrowser(handoffId: string, action: 
  * 避免传错账号把封面传到别人的窗口。
  */
 export async function uploadXiaohongshuCover(handoffId: string): Promise<void> {
-  const window = assertActive(handoffId)
+  // 先验交接和封面本身：交接不存在却说「请先打开创作页」会把用户引向错误的方向。
   const { readXiaohongshuHandoffCover } = await import('./xiaohongshu-handoff')
   const png = await readXiaohongshuHandoffCover(handoffId)
+  const window = assertActive(handoffId)
   const { writeCoverTempFile, uploadCoverToWindow } = await import('./xiaohongshu-cover-upload')
   const coverPath = writeCoverTempFile(png, handoffId)
   if (window.isDestroyed()) throw new Error('创作窗口已关闭，请重新打开')
