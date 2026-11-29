@@ -1698,6 +1698,43 @@ export interface XiaohongshuHandoff {
   createdAt: number
   updatedAt: number
 }
+/** 单篇笔记大纲：AI 组稿的产出单位。 */
+export interface NoteOutline {
+  /** 在系列中的序号，从 1 开始。 */
+  order: number
+  /** 标题，≤20 字（小红书上限）。 */
+  title: string
+  /** 前 3 行的钩子，用于抓注意力。 */
+  hook: string
+  /** 本篇引用哪些概念单元（ConceptUnit.id）。 */
+  unitIds: string[]
+  /** 本篇的切入角度，供人工审阅。 */
+  angle: string
+}
+
+/** 系列方案：从一份长文拆出的一组笔记。 */
+export interface SeriesPlan {
+  id: string
+  /** 源 HTML 内容指纹；源文件变化时方案失效。 */
+  sourceFingerprint: string
+  /** 提取时的单元快照，保证可复现。 */
+  units: ConceptUnit[]
+  notes: NoteOutline[]
+  status: 'proposed' | 'confirmed'
+  createdAt: number
+  confirmedAt?: number
+}
+
+/** 大纲校验结果：错误阻断，警告只提醒。 */
+export interface SeriesPlanValidation {
+  /** 阻断性问题：必须修掉才能继续。 */
+  errors: string[]
+  /** 提醒性问题：可以继续，但需要人工确认。 */
+  warnings: string[]
+  /** 没有被任何笔记引用的单元 id。 */
+  unusedUnitIds: string[]
+}
+
 export type XiaohongshuHandoffAuditEvent = 'prepared' | 'exported' | 'draft_readback_verified' | 'user_confirmed_published'
 export interface XiaohongshuHandoffAuditEntry {
   id: string
