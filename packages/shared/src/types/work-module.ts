@@ -1133,6 +1133,8 @@ export const NEW_MEDIA_IPC_CHANNELS = {
   GET_DIRECTOR_WECHAT_SYNC_DETAIL: 'new-media:get-director-wechat-sync-detail',
   CONFIRM_DIRECTOR_WECHAT_NOT_CREATED: 'new-media:confirm-director-wechat-not-created',
   LIST_XHS_HANDOFFS: 'new-media:list-xhs-handoffs',
+  LIST_SERIES_PLANS: 'new-media:list-series-plans',
+  CONFIRM_SERIES_PLAN: 'new-media:confirm-series-plan',
   PREPARE_XHS_HANDOFF: 'new-media:prepare-xhs-handoff',
   OPEN_XHS_DRAFT_BROWSER: 'new-media:open-xhs-draft-browser',
   FILL_XHS_DRAFT_BROWSER: 'new-media:fill-xhs-draft-browser',

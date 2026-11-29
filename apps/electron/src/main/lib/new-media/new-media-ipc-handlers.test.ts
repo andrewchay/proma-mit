@@ -153,3 +153,30 @@ describe('新媒体 IPC 处理器', () => {
     expect(audit.map((entry) => entry.event)).toEqual(['requested', 'approved', 'rejected'])
   })
 })
+
+describe('系列方案 IPC', () => {
+  test('列出方案时返回空数组而不是报错', async () => {
+    // 清一次库，避免其他用例残留的 series-plan 记录污染断言。
+    const { clearNewMediaRecordsForTests } = await import('./new-media-sqlite-store')
+    await clearNewMediaRecordsForTests()
+    expect(await invoke(NEW_MEDIA_IPC_CHANNELS.LIST_SERIES_PLANS)).toEqual([])
+  })
+
+  test('确认不存在的方案报错', async () => {
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_SERIES_PLAN, 'not-exist')).rejects.toThrow('方案不存在')
+  })
+
+  test('确认后状态变为 confirmed', async () => {
+    const { createSeriesPlan } = await import('./series-plan')
+    const plan = await createSeriesPlan({
+      sourceFingerprint: 'fp-ipc',
+      units: [{
+        id: 'u1', headingPath: ['第一章'], text: '正文', charCount: 2,
+        thesis: [], terms: [], sourceAnchor: 'u1',
+      }],
+      notes: [{ order: 1, title: '标题', hook: '钩子', unitIds: ['u1'], angle: '切口' }],
+    })
+    const confirmed = await invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_SERIES_PLAN, plan.id) as { status: string }
+    expect(confirmed.status).toBe('confirmed')
+  })
+})
