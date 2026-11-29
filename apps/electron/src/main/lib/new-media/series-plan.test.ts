@@ -9,7 +9,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { ConceptUnit, NoteOutline } from '@gravitas/shared'
-import { confirmSeriesPlan, createSeriesPlan, getSeriesPlan, listSeriesPlans, validateSeriesPlan } from './series-plan'
+import {
+  confirmSeriesPlan,
+  createSeriesPlan,
+  getSeriesPlan,
+  listSeriesPlans,
+  materializeSeriesDrafts,
+  validateSeriesPlan,
+} from './series-plan'
 import { clearNewMediaRecordsForTests, closeNewMediaDb } from './new-media-sqlite-store'
 
 // 持久化用例会写入新媒体数据库，必须指向临时目录，避免污染开发者的 ~/.gravitas-dev。
@@ -155,5 +162,70 @@ describe('SeriesPlan 持久化', () => {
     await clearNewMediaRecordsForTests()
     const created = await createSeriesPlan({ sourceFingerprint: 'abc123', units: UNITS, notes: [note({ unitIds: ['u1', 'u2', 'u3'] })] })
     expect((await getSeriesPlan(created.id))?.sourceFingerprint).toBe('abc123')
+  })
+})
+
+describe('materializeSeriesDrafts', () => {
+  test('未确认的方案不能产出草稿', async () => {
+    const created = await createSeriesPlan({ sourceFingerprint: 'fp1', units: UNITS, notes: [note({ unitIds: ['u1', 'u2', 'u3'] })] })
+    await expect(materializeSeriesDrafts(created.id, {})).rejects.toThrow('确认')
+  })
+
+  test('缺少某篇正文时报错并指出是哪一篇', async () => {
+    const created = await createSeriesPlan({
+      sourceFingerprint: 'fp1',
+      units: UNITS,
+      notes: [note({ order: 1, unitIds: ['u1'] }), note({ order: 2, unitIds: ['u2', 'u3'] })],
+    })
+    await confirmSeriesPlan(created.id)
+    // 只给了第二篇，第一篇缺失。
+    const drafts = { 2: { title: '第二篇', body: '正文二' } }
+    await expect(materializeSeriesDrafts(created.id, drafts)).rejects.toThrow('第 1 篇')
+  })
+
+  test('正文超 1000 字被拦住', async () => {
+    const created = await createSeriesPlan({ sourceFingerprint: 'fp1', units: UNITS, notes: [note({ unitIds: ['u1', 'u2', 'u3'] })] })
+    await confirmSeriesPlan(created.id)
+    await expect(materializeSeriesDrafts(created.id, { 1: { title: '标题', body: '字'.repeat(1001) } }))
+      .rejects.toThrow('1000')
+  })
+
+  test('标题超 20 字被拦住', async () => {
+    const created = await createSeriesPlan({ sourceFingerprint: 'fp1', units: UNITS, notes: [note({ unitIds: ['u1', 'u2', 'u3'] })] })
+    await confirmSeriesPlan(created.id)
+    await expect(materializeSeriesDrafts(created.id, { 1: { title: '一'.repeat(21), body: '正文' } }))
+      .rejects.toThrow('20')
+  })
+
+  test('全部就绪时按顺序产出草稿', async () => {
+    const created = await createSeriesPlan({
+      sourceFingerprint: 'fp1',
+      units: UNITS,
+      notes: [note({ order: 1, unitIds: ['u1'] }), note({ order: 2, unitIds: ['u2', 'u3'] })],
+    })
+    await confirmSeriesPlan(created.id)
+    const result = await materializeSeriesDrafts(created.id, {
+      1: { title: '第一篇', body: '正文一' },
+      2: { title: '第二篇', body: '正文二' },
+    })
+    expect(result).toHaveLength(2)
+    expect(result[0]?.platformCopies.xiaohongshu?.title).toBe('第一篇')
+    expect(result[1]?.platformCopies.xiaohongshu?.title).toBe('第二篇')
+  })
+
+  test('校验失败时不写入任何草稿', async () => {
+    const created = await createSeriesPlan({
+      sourceFingerprint: 'fp1',
+      units: UNITS,
+      notes: [note({ order: 1, unitIds: ['u1'] }), note({ order: 2, unitIds: ['u2', 'u3'] })],
+    })
+    await confirmSeriesPlan(created.id)
+    // 第一篇合法，第二篇超长——整体应该失败，不能写一半。
+    await expect(materializeSeriesDrafts(created.id, {
+      1: { title: '第一篇', body: '正文一' },
+      2: { title: '第二篇', body: '字'.repeat(1001) },
+    })).rejects.toThrow('1000')
+    const { listNewMediaRecords } = await import('./new-media-sqlite-store')
+    expect(await listNewMediaRecords('content-draft')).toEqual([])
   })
 })

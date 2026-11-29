@@ -9,7 +9,13 @@
  * 校验层必须逐条核对，编造即报错——静默通过会一路流到发布环节。
  */
 import { randomUUID } from 'node:crypto'
-import type { ConceptUnit, NoteOutline, SeriesPlan, SeriesPlanValidation } from '@gravitas/shared'
+import type {
+  ConceptUnit,
+  NewMediaContentDraft,
+  NoteOutline,
+  SeriesPlan,
+  SeriesPlanValidation,
+} from '@gravitas/shared'
 import { getNewMediaRecord, listNewMediaRecords, putNewMediaRecord } from './new-media-sqlite-store'
 
 /** 小红书正文上限（与 xiaohongshu-draft-editor.ts 的口径一致）。 */
@@ -145,4 +151,63 @@ export async function confirmSeriesPlan(planId: string): Promise<SeriesPlan> {
 /** 源文件变化后方案是否已失效。 */
 export function isSeriesPlanStale(plan: SeriesPlan, currentFingerprint: string): boolean {
   return plan.sourceFingerprint !== currentFingerprint
+}
+
+/** 单篇正文。 */
+export interface SeriesNoteContent {
+  title: string
+  body: string
+  hashtags?: string[]
+}
+
+/**
+ * 把已确认的方案转成草稿。
+ *
+ * 正文由调用方（AI 或人工）提供，本函数只做校验与落库——
+ * 这样它可以被完整测试，不需要模拟 AI。
+ *
+ * 分两轮：先全部校验，再统一写入。避免产出「一半有一半没有」的半成品。
+ */
+export async function materializeSeriesDrafts(
+  planId: string,
+  contents: Record<number, SeriesNoteContent>,
+): Promise<NewMediaContentDraft[]> {
+  const plan = await getSeriesPlan(planId)
+  if (!plan) throw new Error('方案不存在')
+  if (plan.status !== 'confirmed') throw new Error('请先确认方案，再生成草稿')
+
+  const prepared = plan.notes.map((note) => {
+    const content = contents[note.order]
+    const position = `第 ${note.order} 篇`
+    if (!content) throw new Error(`${position}缺少正文`)
+    if (!content.title.trim()) throw new Error(`${position}标题不能为空`)
+    if ([...content.title].length > MAX_TITLE_CHARS) throw new Error(`${position}标题超过 ${MAX_TITLE_CHARS} 字`)
+    if (!content.body.trim()) throw new Error(`${position}正文不能为空`)
+    if ([...content.body].length > MAX_BODY_CHARS) throw new Error(`${position}正文超过 ${MAX_BODY_CHARS} 字`)
+    return content
+  })
+
+  // 串行写入，不用 Promise.all：sql.js 的语句在每次 run 后会被 free，
+  // 并发写同一张表会触发 "Statement closed"（见项目 CLAUDE.md 的说明）。
+  const drafts: NewMediaContentDraft[] = []
+  for (const content of prepared) {
+    drafts.push(await createDraftForNote(content))
+  }
+  return drafts
+}
+
+async function createDraftForNote(content: SeriesNoteContent): Promise<NewMediaContentDraft> {
+  const draft: NewMediaContentDraft = {
+    id: randomUUID(),
+    sourceText: content.body,
+    platformCopies: {
+      xiaohongshu: {
+        title: content.title,
+        body: content.body,
+        hashtags: content.hashtags ?? [],
+      },
+    },
+    createdAt: Date.now(),
+  }
+  return putNewMediaRecord('content-draft', draft)
 }
