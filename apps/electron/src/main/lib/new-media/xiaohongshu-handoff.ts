@@ -18,6 +18,15 @@ import type { XiaohongshuEditorCopy } from './xiaohongshu-draft-editor'
 const DRAFT_KIND = 'content-draft'
 const HANDOFF_KIND = 'xiaohongshu-handoff'
 
+/**
+ * 历史记录的账号哨兵值。
+ *
+ * 多账号改造之前的 handoff 没有 accountId。给它们一个固定的哨兵值，
+ * 让它们继续用旧的共享 partition——这样旧交接仍然能打开，
+ * 而新建的交接走账号隔离。用户可以在 UI 里把历史记录重新绑定到具体账号。
+ */
+export const LEGACY_XHS_ACCOUNT_ID = 'legacy-default'
+
 /** 发布交接审计统一写入 new-media-audit，读取时映射回既有形状。 */
 function audit(handoffId: string, event: XiaohongshuHandoffAuditEntry['event'], actor: string, detail: string, metadata?: Record<string, unknown>) {
   return createNewMediaAuditEntry({ domain: 'handoff', event, actor, subjectId: handoffId, detail, metadata })
@@ -32,10 +41,15 @@ function safeName(title: string): string {
   return (value || 'xiaohongshu-draft').slice(0, 48)
 }
 
+/** 历史记录没有 accountId，统一回填哨兵值。 */
+function withLegacyAccount(handoff: XiaohongshuHandoff): XiaohongshuHandoff {
+  return { ...handoff, accountId: handoff.accountId ?? LEGACY_XHS_ACCOUNT_ID }
+}
+
 async function requireHandoff(handoffId: string): Promise<XiaohongshuHandoff> {
   const value = await getNewMediaRecord<XiaohongshuHandoff>(HANDOFF_KIND, handoffId)
   if (!value) throw new Error('小红书发布交接不存在')
-  return value
+  return withLegacyAccount(value)
 }
 
 async function requireDraft(draftId: string): Promise<NewMediaContentDraft> {
@@ -45,16 +59,18 @@ async function requireDraft(draftId: string): Promise<NewMediaContentDraft> {
   return draft
 }
 
-export async function prepareXiaohongshuHandoff(draftId: string, expectedDesignAssetId?: string | null): Promise<XiaohongshuHandoff> {
-  return withDirectorDraftLock(draftId, () => prepareXiaohongshuHandoffLocked(draftId, expectedDesignAssetId))
+export async function prepareXiaohongshuHandoff(draftId: string, expectedDesignAssetId?: string | null, accountId?: string): Promise<XiaohongshuHandoff> {
+  return withDirectorDraftLock(draftId, () => prepareXiaohongshuHandoffLocked(draftId, expectedDesignAssetId, accountId))
 }
 
-async function prepareXiaohongshuHandoffLocked(draftId: string, expectedDesignAssetId?: string | null): Promise<XiaohongshuHandoff> {
+async function prepareXiaohongshuHandoffLocked(draftId: string, expectedDesignAssetId?: string | null, accountId?: string): Promise<XiaohongshuHandoff> {
+  const trimmedAccountId = (accountId ?? '').trim()
+  if (!trimmedAccountId) throw new Error('必须指定发布账号')
   const draft = await requireDraft(draftId)
   const existing = (await listNewMediaRecords<XiaohongshuHandoff>(HANDOFF_KIND)).find((item) => item.draftId === draftId)
   if (existing) {
     if (expectedDesignAssetId !== undefined && (existing.designAssetId ?? null) !== expectedDesignAssetId) throw new Error('交接绑定的封面与当前预览不一致，请刷新后检查')
-    return existing
+    return withLegacyAccount(existing)
   }
   const copy = draft.platformCopies.xiaohongshu!
   const design = await getLatestDirectorDesign(draftId)
@@ -63,6 +79,7 @@ async function prepareXiaohongshuHandoffLocked(draftId: string, expectedDesignAs
   const handoff: XiaohongshuHandoff = {
     id: randomUUID(),
     draftId,
+    accountId: trimmedAccountId,
     status: 'draft_ready',
     packageVersion: 1,
     packageFileName: `${safeName(copy.title)}-小红书交付包.zip`,
@@ -80,7 +97,7 @@ async function prepareXiaohongshuHandoffLocked(draftId: string, expectedDesignAs
 }
 
 export async function listXiaohongshuHandoffs(): Promise<XiaohongshuHandoff[]> {
-  return listNewMediaRecords(HANDOFF_KIND)
+  return (await listNewMediaRecords<XiaohongshuHandoff>(HANDOFF_KIND)).map(withLegacyAccount)
 }
 
 export async function getPreparedXiaohongshuHandoff(draftId: string): Promise<XiaohongshuHandoff> {

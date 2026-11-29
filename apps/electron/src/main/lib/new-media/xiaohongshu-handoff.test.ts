@@ -28,7 +28,7 @@ afterAll(() => { closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rm
 describe('小红书发布交接', () => {
   test('浏览器交接只读取已确认总监方案的文案', async () => {
     const local = await createContentDraft('旧草稿', ['xiaohongshu'])
-    const localHandoff = await prepareXiaohongshuHandoff(local.id)
+    const localHandoff = await prepareXiaohongshuHandoff(local.id, undefined, 'account-a')
     await expect(getXiaohongshuBrowserDraft(localHandoff.id)).rejects.toThrow('请先确认')
     const brand = await createDirectorBrand('英语品牌', '成人英语练习')
     const plan = await createDirectorPlan(brand.id, 'xiaohongshu', '每日口语')
@@ -36,7 +36,7 @@ describe('小红书发布交接', () => {
     const draft = await createDirectorXiaohongshuDraft({ planId: plan.id, title: '英语练习', body: '练习正文', hashtags: ['口语', '#英语'] })
     const png = PNG.sync.write(new PNG({ width: 1, height: 1 }))
     const asset = await saveDirectorDesign(draft.id, '<svg viewBox="0 0 1080 1440"></svg>', async () => png)
-    const handoff = await prepareXiaohongshuHandoff(draft.id, asset.id)
+    const handoff = await prepareXiaohongshuHandoff(draft.id, asset.id, 'account-a')
     expect(await getXiaohongshuBrowserDraft(handoff.id)).toEqual({ title: '英语练习', body: '练习正文\n\n#口语 #英语' })
     expect(await readXiaohongshuHandoffCover(handoff.id)).toEqual(png)
     let checks = 0
@@ -57,7 +57,7 @@ describe('小红书发布交接', () => {
 
   test('准备交接不会伪装成已发布', async () => {
     const draft = await createContentDraft('秋季新品体验 #新品', ['xiaohongshu'])
-    const handoff = await prepareXiaohongshuHandoff(draft.id)
+    const handoff = await prepareXiaohongshuHandoff(draft.id, undefined, 'account-a')
     expect(handoff.status).toBe('draft_ready')
     expect(handoff.warnings).toContain('当前草稿未关联封面或媒体素材，请在小红书发布页补充并核验。')
     await expect(confirmXiaohongshuPublished(handoff.id, 'Carol')).rejects.toThrow('必须先完成发布交接')
@@ -65,7 +65,7 @@ describe('小红书发布交接', () => {
 
   test('交付包使用稳定文件且不包含本地绝对路径', async () => {
     const draft = await createContentDraft('真实体验分享 #测评', ['xiaohongshu'])
-    const handoff = await prepareXiaohongshuHandoff(draft.id)
+    const handoff = await prepareXiaohongshuHandoff(draft.id, undefined, 'account-a')
     const buffer = await buildXiaohongshuHandoffPackage(handoff.id)
     const zip = new AdmZip(buffer)
     expect(zip.getEntries().map((entry) => entry.entryName).sort()).toEqual(['README.md', 'content.json', 'content.txt', 'manifest.json'])
@@ -75,7 +75,7 @@ describe('小红书发布交接', () => {
 
   test('导出后只能由用户确认发布，并保留审计', async () => {
     const draft = await createContentDraft('门店活动内容', ['xiaohongshu'])
-    const handoff = await prepareXiaohongshuHandoff(draft.id)
+    const handoff = await prepareXiaohongshuHandoff(draft.id, undefined, 'account-a')
     const destination = join(testDir, handoff.packageFileName)
     const exported = await exportXiaohongshuHandoff(handoff.id, destination)
     expect(existsSync(destination)).toBe(true)
@@ -86,5 +86,39 @@ describe('小红书发布交接', () => {
     const confirmed = await confirmXiaohongshuPublished(handoff.id, 'Carol')
     expect(confirmed.status).toBe('user_confirmed_published')
     expect((await getXiaohongshuHandoffAudit(handoff.id)).map((entry) => entry.event)).toEqual(['prepared', 'exported', 'user_confirmed_published'])
+  })
+})
+
+describe('多账号绑定', () => {
+  test('新建交接必须指定账号', async () => {
+    const brand = await createDirectorBrand('测试品牌', '测试简报')
+    const plan = await createDirectorPlan(brand.id, 'xiaohongshu', '测试方案')
+    await confirmDirectorPlan(plan.id)
+    const draft = await createDirectorXiaohongshuDraft({ planId: plan.id, title: '标题', body: '正文', hashtags: [] })
+    const handoff = await prepareXiaohongshuHandoff(draft.id, undefined, 'account-a')
+    expect(handoff.accountId).toBe('account-a')
+  })
+
+  test('账号 id 为空时报错', async () => {
+    const brand = await createDirectorBrand('测试品牌', '测试简报')
+    const plan = await createDirectorPlan(brand.id, 'xiaohongshu', '测试方案')
+    await confirmDirectorPlan(plan.id)
+    const draft = await createDirectorXiaohongshuDraft({ planId: plan.id, title: '标题', body: '正文', hashtags: [] })
+    await expect(prepareXiaohongshuHandoff(draft.id, undefined, '  ')).rejects.toThrow('账号')
+  })
+
+  test('历史记录读取时回填哨兵值', async () => {
+    const brand = await createDirectorBrand('测试品牌', '测试简报')
+    const plan = await createDirectorPlan(brand.id, 'xiaohongshu', '测试方案')
+    await confirmDirectorPlan(plan.id)
+    const draft = await createDirectorXiaohongshuDraft({ planId: plan.id, title: '标题', body: '正文', hashtags: [] })
+    const handoff = await prepareXiaohongshuHandoff(draft.id, undefined, 'account-a')
+    // 模拟历史记录：直接写一条没有 accountId 的。
+    const { putNewMediaRecord } = await import('./new-media-sqlite-store')
+    const legacy = { ...handoff, accountId: undefined }
+    await putNewMediaRecord('xiaohongshu-handoff', legacy)
+    const { getPreparedXiaohongshuHandoff } = await import('./xiaohongshu-handoff')
+    const loaded = await getPreparedXiaohongshuHandoff(draft.id)
+    expect(loaded.accountId).toBe('legacy-default')
   })
 })

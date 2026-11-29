@@ -117,7 +117,7 @@ test('总监在接管期间暂停，只有用户明确完成后才核对草稿',
     { draft_id: draft.id }, { toolCallId: 'takeover', messages: [], context: {} },
   )
   expect((await invoke()).content).toContain('预览并准备')
-  const handoff = await prepareXiaohongshuHandoff(draft.id)
+  const handoff = await prepareXiaohongshuHandoff(draft.id, undefined, 'account-a')
   const canceled = invoke()
   const cancel = await request.promise
   expect(xhsBrowserCalls).toEqual([`reveal:${handoff.id}`])

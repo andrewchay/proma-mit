@@ -61,7 +61,7 @@ const JUGUANG = [
 describe('P1-10 小红书交接与报表导入端到端', () => {
   test('交接全链路不自动发布，未导出不得标记已发布', async () => {
     const draft = await createContentDraft('秋日穿搭分享 #穿搭', ['xiaohongshu'])
-    const handoff = await prepareXiaohongshuHandoff(draft.id)
+    const handoff = await prepareXiaohongshuHandoff(draft.id, undefined, 'account-a')
     expect(handoff.status).toBe('draft_ready')
     await expect(confirmXiaohongshuPublished(handoff.id, 'Carol')).rejects.toThrow('必须先完成发布交接')
 

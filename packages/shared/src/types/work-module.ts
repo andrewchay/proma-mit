@@ -1683,6 +1683,14 @@ export type XiaohongshuHandoffStatus = 'draft_ready' | 'handed_off' | 'user_conf
 export interface XiaohongshuHandoff {
   id: string
   draftId: string
+  /**
+   * 绑定的新媒体账号 id。
+   *
+   * 历史记录（多账号改造之前创建）没有这个字段，读取时统一回填
+   * `LEGACY_XHS_ACCOUNT_ID`，并在 UI 显示为「默认账号（历史）」。
+   * 不猜测归属——猜错会导致两个号互相顶号，比留空更危险。
+   */
+  accountId: string
   status: XiaohongshuHandoffStatus
   packageVersion: 1
   packageFileName: string
