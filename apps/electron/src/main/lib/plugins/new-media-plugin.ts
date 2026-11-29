@@ -136,6 +136,44 @@ function parseBodyImagesInput(value: unknown): WechatBodyImage[] | undefined {
   })
 }
 
+/**
+ * 系列组稿的大纲参数。
+ *
+ * 与 BODY_IMAGES_PARAMETER 同理：嵌套的 items 超出 ToolParameterProperty，
+ * 内联字面量会触发 excess property 检查，改用模块级常量按结构兼容通过。
+ */
+const SERIES_NOTES_PARAMETER = {
+  type: 'array',
+  description: '每篇的大纲。order 从 1 连续递增；unitIds 必须来自提取结果，编造会被拒绝',
+  items: {
+    type: 'object',
+    properties: {
+      order: { type: 'number' },
+      title: { type: 'string', description: '不超过 20 字' },
+      hook: { type: 'string', description: '前 3 行钩子' },
+      unit_ids: { type: 'array', items: { type: 'string' } },
+      angle: { type: 'string', description: '本篇切入角度' },
+    },
+    required: ['order', 'title', 'hook', 'unit_ids', 'angle'],
+  },
+}
+
+/** 系列组稿的正文参数；理由同 SERIES_NOTES_PARAMETER。 */
+const SERIES_CONTENTS_PARAMETER = {
+  type: 'array',
+  description: '每篇的正文，order 需与大纲一致',
+  items: {
+    type: 'object',
+    properties: {
+      order: { type: 'number' },
+      title: { type: 'string', description: '不超过 20 字' },
+      body: { type: 'string', description: '不超过 1000 字' },
+      hashtags: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['order', 'title', 'body'],
+  },
+}
+
 function contentTools(): RuntimeToolDefinition[] {
   const tools: RuntimeToolDefinition[] = [
     {
@@ -157,6 +195,91 @@ function contentTools(): RuntimeToolDefinition[] {
       execute: async (input) => {
         try { return { toolCallId: '', content: JSON.stringify(await listDirectorRoleResults(String((input as Record<string, unknown> | undefined)?.plan_id ?? ''))) } }
         catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '读取结果失败', isError: true } }
+      },
+    },
+    {
+      name: 'nm_series_plan_from_html',
+      description: '读取本地 HTML 长文，提取概念单元并保存为待确认的系列方案。不会生成正文，也不会发布。调用前应先读取提取结果，再据此编排 notes。',
+      parameters: {
+        type: 'object',
+        properties: {
+          file_path: { type: 'string', description: '本地 .html 文件绝对路径' },
+          notes: SERIES_NOTES_PARAMETER,
+        },
+        required: ['file_path', 'notes'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          assertDirectorToolActive(ctx)
+          const filePath = String(args.file_path ?? '').trim()
+          if (!filePath) throw new Error('请提供 HTML 文件路径')
+          if (!/\.html?$/i.test(filePath)) throw new Error('仅支持 .html 文件')
+          const { readFile } = await import('node:fs/promises')
+          const { extractConceptUnits, fingerprintSource } = await import('../new-media/concept-units')
+          const { createSeriesPlan } = await import('../new-media/series-plan')
+          const source = await readFile(filePath, 'utf8')
+          const units = extractConceptUnits(source)
+          const rawNotes = Array.isArray(args.notes) ? args.notes : []
+          const notes = rawNotes.map((item) => {
+            const record = item as Record<string, unknown>
+            return {
+              order: Number(record.order),
+              title: String(record.title ?? ''),
+              hook: String(record.hook ?? ''),
+              unitIds: Array.isArray(record.unit_ids) ? record.unit_ids.map(String) : [],
+              angle: String(record.angle ?? ''),
+            }
+          })
+          const plan = await createSeriesPlan({ sourceFingerprint: fingerprintSource(source), units, notes })
+          return {
+            toolCallId: '',
+            content: JSON.stringify({
+              planId: plan.id,
+              noteCount: plan.notes.length,
+              unitCount: plan.units.length,
+              message: '方案已保存，等待用户确认。确认后才能生成草稿。',
+            }),
+          }
+        } catch (error) {
+          return { toolCallId: '', content: error instanceof Error ? error.message : '创建系列方案失败', isError: true }
+        }
+      },
+    },
+    {
+      name: 'nm_series_materialize_drafts',
+      description: '把已确认的系列方案转成草稿。正文由你提供，全部校验通过才写入。不会发布。方案未确认时会拒绝。',
+      parameters: {
+        type: 'object',
+        properties: {
+          plan_id: { type: 'string' },
+          contents: SERIES_CONTENTS_PARAMETER,
+        },
+        required: ['plan_id', 'contents'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          assertDirectorToolActive(ctx)
+          const { materializeSeriesDrafts } = await import('../new-media/series-plan')
+          const raw = Array.isArray(args.contents) ? args.contents : []
+          const contents: Record<number, { title: string; body: string; hashtags?: string[] }> = {}
+          for (const item of raw) {
+            const record = item as Record<string, unknown>
+            contents[Number(record.order)] = {
+              title: String(record.title ?? ''),
+              body: String(record.body ?? ''),
+              ...(Array.isArray(record.hashtags) ? { hashtags: record.hashtags.map(String) } : {}),
+            }
+          }
+          const drafts = await materializeSeriesDrafts(String(args.plan_id ?? ''), contents)
+          return {
+            toolCallId: '',
+            content: JSON.stringify(drafts.map((draft) => ({ id: draft.id, title: draft.platformCopies.xiaohongshu?.title }))),
+          }
+        } catch (error) {
+          return { toolCallId: '', content: error instanceof Error ? error.message : '产出草稿失败', isError: true }
+        }
       },
     },
     {
