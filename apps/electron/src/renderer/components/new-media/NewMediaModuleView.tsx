@@ -1,11 +1,11 @@
 import * as React from 'react'
-import { Bot, FileText, FileSpreadsheet, ShieldCheck, RefreshCw, MessageCircle, Radar, BarChart3, Send, UserRound } from 'lucide-react'
+import { Bot, FileText, FileSpreadsheet, ShieldCheck, RefreshCw, MessageCircle, Radar, BarChart3, Send, UserRound, Layers } from 'lucide-react'
 import { ModuleBackButton } from '@/components/app-shell/ModuleBackButton'
 import { cn } from '@/lib/utils'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { agentChannelIdAtom, agentModelIdAtom, agentSessionsAtom, agentSessionChannelMapAtom, agentSessionModelMapAtom, agentSessionDraftsAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { useOpenSession } from '@/hooks/useOpenSession'
-import type { NewMediaConnectedAccount, NewMediaContentDraft, NewMediaControlledAction, NewMediaEngagementItem, NewMediaListeningQuery, NewMediaMention, NewMediaMetricSnapshot, NewMediaPlatform, NewMediaPublicationJob, NewMediaSocialReport, NewMediaTrendItem, XiaohongshuHandoff } from '@gravitas/shared'
+import type { NewMediaConnectedAccount, NewMediaContentDraft, NewMediaControlledAction, NewMediaEngagementItem, NewMediaListeningQuery, NewMediaMention, NewMediaMetricSnapshot, NewMediaPlatform, NewMediaPublicationJob, NewMediaSocialReport, NewMediaTrendItem, SeriesPlan, XiaohongshuHandoff } from '@gravitas/shared'
 import { CommunityPanel } from './CommunityPanel'
 import { ListeningPanel } from './ListeningPanel'
 import { InsightsPanel } from './InsightsPanel'
@@ -15,11 +15,12 @@ import { ReportImportPanel } from './ReportImportPanel'
 import { WechatAnalyticsPanel } from './WechatAnalyticsPanel'
 import { AccountsPanel } from './AccountsPanel'
 import { XiaohongshuHandoffPanel } from './XiaohongshuHandoffPanel'
+import { SeriesPlanPanel } from './SeriesPlanPanel'
 import { DirectorDesignPreview } from './DirectorDesignPreview'
 import { WechatDirectorDraft } from './WechatDirectorDraft'
 import { PLATFORM_LABEL } from './labels'
 
-type SubView = 'accounts' | 'content' | 'community' | 'listening' | 'import' | 'insights' | 'outbound' | 'publish' | 'automation'
+type SubView = 'accounts' | 'content' | 'series' | 'community' | 'listening' | 'import' | 'insights' | 'outbound' | 'publish' | 'automation'
 
 const ALL_NEW_MEDIA_CAPABILITIES = ['content-operations', 'community-operations', 'social-listening', 'social-analytics', 'trend-radar', 'controlled-outbound']
 
@@ -56,6 +57,7 @@ export function NewMediaModuleView(): React.ReactElement {
   const [trends, setTrends] = React.useState<NewMediaTrendItem[]>([])
   const [report, setReport] = React.useState<NewMediaSocialReport | null>(null)
   const [handoffs, setHandoffs] = React.useState<XiaohongshuHandoff[]>([])
+  const [seriesPlans, setSeriesPlans] = React.useState<SeriesPlan[]>([])
   const [accounts, setAccounts] = React.useState<NewMediaConnectedAccount[]>([])
   /** 当前选中的发布账号。所有小红书交接都用它，避免每张卡片各选一次。 */
   const [selectedAccountId, setSelectedAccountId] = React.useState('')
@@ -92,7 +94,7 @@ export function NewMediaModuleView(): React.ReactElement {
     setLoading(true)
     try {
       const now = Date.now()
-      const [nextDrafts, nextJobs, nextActions, nextEngagements, nextQueries, nextMentions, nextSnapshots, nextTrends, nextReport, nextHandoffs, nextAccounts] = await Promise.all([
+      const [nextDrafts, nextJobs, nextActions, nextEngagements, nextQueries, nextMentions, nextSnapshots, nextTrends, nextReport, nextHandoffs, nextAccounts, nextSeriesPlans] = await Promise.all([
         window.electronAPI.paa.newMedia.content.listDrafts(),
         window.electronAPI.paa.newMedia.content.listPublicationJobs(),
         window.electronAPI.paa.newMedia.controlledOutbound.list(),
@@ -104,12 +106,14 @@ export function NewMediaModuleView(): React.ReactElement {
         window.electronAPI.paa.newMedia.analytics.getReport(now - 30 * 24 * 60 * 60 * 1000, now),
         window.electronAPI.paa.newMedia.xiaohongshuHandoff.list(),
         window.electronAPI.paa.newMedia.accounts.list(),
+        window.electronAPI.paa.newMedia.seriesPlan.list(),
       ])
       setExecutors(await window.electronAPI.paa.newMedia.controlledOutbound.listExecutors())
       setDesignRevision(value => value + 1)
       setDrafts(nextDrafts); setJobs(nextJobs); setActions(nextActions); setEngagements(nextEngagements)
       setQueries(nextQueries); setMentions(nextMentions); setSnapshots(nextSnapshots); setTrends(nextTrends); setReport(nextReport); setHandoffs(nextHandoffs)
       setAccounts(nextAccounts)
+      setSeriesPlans(nextSeriesPlans)
     } finally {
       setLoading(false)
     }
@@ -246,7 +250,7 @@ export function NewMediaModuleView(): React.ReactElement {
       </header>
 
       <div className="flex gap-1 border-b border-border/40 px-4 py-2">
-        {([['accounts', '账号', UserRound], ['content', '内容与排程', FileText], ['community', '互动', MessageCircle], ['listening', '聆听', Radar], ['import', '报表导入', FileSpreadsheet], ['insights', '洞察', BarChart3], ['outbound', '外发审批', ShieldCheck], ['publish', '发布回执', Send], ['automation', '自动化', Bot]] as const).map(([id, label, Icon]) => (
+        {([['accounts', '账号', UserRound], ['content', '内容与排程', FileText], ['series', '系列方案', Layers], ['community', '互动', MessageCircle], ['listening', '聆听', Radar], ['import', '报表导入', FileSpreadsheet], ['insights', '洞察', BarChart3], ['outbound', '外发审批', ShieldCheck], ['publish', '发布回执', Send], ['automation', '自动化', Bot]] as const).map(([id, label, Icon]) => (
           <button key={id} onClick={() => setSubView(id)} className={cn('inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm', subView === id ? 'bg-primary text-primary-foreground' : 'text-foreground/60 hover:bg-muted')}>
             <Icon size={14} />{label}
           </button>
@@ -254,7 +258,7 @@ export function NewMediaModuleView(): React.ReactElement {
       </div>
 
       <main className="flex-1 overflow-y-auto p-5">
-        {subView === 'accounts' ? <AccountsPanel /> : subView === 'community' ? <CommunityPanel items={engagements} onRefresh={refresh} /> : subView === 'listening' ? <ListeningPanel queries={queries} mentions={mentions} onRefresh={refresh} /> : subView === 'import' ? <ReportImportPanel onRefresh={refresh} /> : subView === 'insights' ? <InsightsPanel snapshots={snapshots} trends={trends} report={report} onRefresh={refresh} /> : subView === 'content' ? (
+        {subView === 'accounts' ? <AccountsPanel /> : subView === 'series' ? <SeriesPlanPanel plans={seriesPlans} onConfirm={async (planId) => { await window.electronAPI.paa.newMedia.seriesPlan.confirm(planId); await refresh() }} /> : subView === 'community' ? <CommunityPanel items={engagements} onRefresh={refresh} /> : subView === 'listening' ? <ListeningPanel queries={queries} mentions={mentions} onRefresh={refresh} /> : subView === 'import' ? <ReportImportPanel onRefresh={refresh} /> : subView === 'insights' ? <InsightsPanel snapshots={snapshots} trends={trends} report={report} onRefresh={refresh} /> : subView === 'content' ? (
           <div className="mx-auto max-w-5xl space-y-5">
             <section className="rounded-2xl bg-background p-4 shadow-sm">
               <h2 className="font-medium">与新媒体总监协作</h2>

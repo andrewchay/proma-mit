@@ -29,7 +29,7 @@ window.electronAPI={getSettings:async()=>settings,updateSettings:async patch=>{c
   openDraftBrowser:async id=>{calls.push(['open',id])},
   fillDraftBrowser:async id=>{calls.push(['fill',id])},
   verifyDraftBrowser:async id=>{calls.push(['verify',id]);handoffs=[{...handoffs[0],draftReadbackAt:2}]}
-},accounts:{list:async()=>accounts}}}};
+},accounts:{list:async()=>accounts},seriesPlan:{list:async()=>[],confirm:async()=>({})}}}};
 window.fixture={state:()=>({calls,sessions:store.get(agentSessionsAtom),draft:store.get(agentSessionDraftsAtom).get('session-1'),view:store.get(activeViewAtom)})};
 createRoot(document.getElementById('root')).render(<Provider store={store}><NewMediaModuleView/></Provider>);
 `)
