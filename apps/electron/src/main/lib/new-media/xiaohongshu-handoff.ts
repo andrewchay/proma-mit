@@ -231,6 +231,12 @@ async function confirmXiaohongshuPublishedLocked(handoffId: string, actor: strin
   return confirmed
 }
 
+/** 读取交接绑定的账号 id；历史记录回填哨兵值。 */
+export async function requireHandoffAccountId(handoffId: string): Promise<{ accountId: string }> {
+  const handoff = await requireHandoff(handoffId)
+  return { accountId: handoff.accountId }
+}
+
 export async function getXiaohongshuHandoffAudit(handoffId: string): Promise<XiaohongshuHandoffAuditEntry[]> {
   const order = ['prepared', 'exported', 'draft_readback_verified', 'user_confirmed_published']
   const entries = await listNewMediaAudit({ domain: 'handoff', subjectId: handoffId })

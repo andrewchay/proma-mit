@@ -1,13 +1,45 @@
 import { BrowserWindow } from 'electron'
-import { getXiaohongshuBrowserDraft, recordXiaohongshuDraftReadback } from './xiaohongshu-handoff'
+import { getXiaohongshuBrowserDraft, recordXiaohongshuDraftReadback, requireHandoffAccountId, LEGACY_XHS_ACCOUNT_ID } from './xiaohongshu-handoff'
 import { runXiaohongshuDraftEditor, XHS_CREATOR_ORIGIN, XHS_IMAGE_EDITOR_PATH } from './xiaohongshu-draft-editor'
 
 const EDITOR_URL = `${XHS_CREATOR_ORIGIN}${XHS_IMAGE_EDITOR_PATH}?target=image`
-let active: { handoffId: string; window: BrowserWindow } | undefined
+
+/** 每个账号一个创作窗口；不同账号的登录态互不影响。 */
+export interface ActiveDraftWindow {
+  handoffId: string
+  window: BrowserWindow
+}
+
+const activeByAccount = new Map<string, ActiveDraftWindow>()
+
+/**
+ * 账号对应的 Electron session partition。
+ *
+ * 历史记录（哨兵值）继续用旧的共享 partition——它们创建时还没有账号概念，
+ * 换 partition 会让用户丢失登录态。新建的交接按账号隔离。
+ */
+export function describePartition(accountId: string): string {
+  const trimmed = accountId.trim()
+  if (!trimmed) throw new Error('账号标识不能为空')
+  if (trimmed === LEGACY_XHS_ACCOUNT_ID) return 'persist:gravitas-xiaohongshu-creator'
+  return `persist:gravitas-xiaohongshu-creator-${trimmed}`
+}
+
+/** 按 handoffId 找窗口。找不到返回 undefined。 */
+export function resolveHandoffWindow(
+  windows: ReadonlyMap<string, ActiveDraftWindow>,
+  handoffId: string,
+): ActiveDraftWindow | undefined {
+  for (const entry of windows.values()) {
+    if (entry.handoffId === handoffId) return entry
+  }
+  return undefined
+}
 
 function assertActive(handoffId: string): BrowserWindow {
-  if (active?.handoffId !== handoffId || active.window.isDestroyed()) throw new Error('请先打开这篇草稿的小红书创作页。')
-  return active.window
+  const entry = resolveHandoffWindow(activeByAccount, handoffId)
+  if (!entry || entry.window.isDestroyed()) throw new Error('请先打开这篇草稿的小红书创作页。')
+  return entry.window
 }
 
 export function revealXiaohongshuDraftBrowser(handoffId: string): void {
@@ -19,25 +51,32 @@ export function revealXiaohongshuDraftBrowser(handoffId: string): void {
 
 export async function openXiaohongshuDraftBrowser(handoffId: string): Promise<void> {
   await getXiaohongshuBrowserDraft(handoffId)
-  if (active && !active.window.isDestroyed()) {
-    if (active.handoffId !== handoffId) throw new Error('请先完成当前小红书草稿并关闭创作窗口，再打开另一篇。')
-    active.window.show()
+  // 账号从交接里读，不由调用方传——漏传一处就会串号。
+  const { accountId } = await requireHandoffAccountId(handoffId)
+  const existing = activeByAccount.get(accountId)
+  if (existing && !existing.window.isDestroyed()) {
+    if (existing.handoffId !== handoffId) {
+      throw new Error(`账号 ${accountId} 的创作窗口正在处理另一篇草稿，请先完成并关闭。`)
+    }
+    existing.window.show()
     return
   }
   const window = new BrowserWindow({
     width: 1200,
     height: 820,
-    title: '小红书官方创作平台',
+    title: `小红书官方创作平台 · ${accountId}`,
     autoHideMenuBar: true,
     webPreferences: {
-      partition: 'persist:gravitas-xiaohongshu-creator',
+      partition: describePartition(accountId),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   })
-  active = { handoffId, window }
-  window.on('closed', () => { if (active?.window === window) active = undefined })
+  activeByAccount.set(accountId, { handoffId, window })
+  window.on('closed', () => {
+    if (activeByAccount.get(accountId)?.window === window) activeByAccount.delete(accountId)
+  })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   const allowOfficialOrigin = (event: Electron.Event, url: string) => {
     if (URL.parse(url)?.origin !== XHS_CREATOR_ORIGIN) event.preventDefault()
