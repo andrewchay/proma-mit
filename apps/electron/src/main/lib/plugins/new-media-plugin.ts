@@ -198,8 +198,35 @@ function contentTools(): RuntimeToolDefinition[] {
       },
     },
     {
+      name: 'nm_series_list_units',
+      description: '只读：提取本地 HTML 长文的概念单元，返回每篇的 id、章节标签、字数与正文开头。编排系列方案前必须先调用它拿到合法 id——id 是内容 hash，无法从原文推导。不会写入任何数据。',
+      parameters: {
+        type: 'object',
+        properties: {
+          file_path: { type: 'string', description: '本地 .html 文件绝对路径' },
+        },
+        required: ['file_path'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          assertDirectorToolActive(ctx)
+          const filePath = String(args.file_path ?? '').trim()
+          if (!filePath) throw new Error('请提供 HTML 文件路径')
+          if (!/\.html?$/i.test(filePath)) throw new Error('仅支持 .html 文件')
+          const { readFile } = await import('node:fs/promises')
+          const { extractUnitsForPlanning } = await import('../new-media/series-plan')
+          const source = await readFile(filePath, 'utf8')
+          const { sourceFingerprint, units } = extractUnitsForPlanning(source)
+          return { toolCallId: '', content: JSON.stringify({ sourceFingerprint, unitCount: units.length, units }, null, 2) }
+        } catch (error) {
+          return { toolCallId: '', content: error instanceof Error ? error.message : '读取单元失败', isError: true }
+        }
+      },
+    },
+    {
       name: 'nm_series_plan_from_html',
-      description: '读取本地 HTML 长文，提取概念单元并保存为待确认的系列方案。不会生成正文，也不会发布。调用前应先读取提取结果，再据此编排 notes。',
+      description: '读取本地 HTML 长文，提取概念单元并保存为待确认的系列方案。不会生成正文，也不会发布。unitIds 必须来自 nm_series_list_units 的返回，编造会被拒绝。',
       parameters: {
         type: 'object',
         properties: {
@@ -658,7 +685,9 @@ function contentTools(): RuntimeToolDefinition[] {
     )
   }
   return tools.flatMap(tool => {
-    if (!tool.name.startsWith('nm_director_')) return [tool]
+    // 系列组稿与总监链路属于同一套内容能力，过滤条件必须一致——
+    // 否则能力关闭时它们仍会出现在工具列表里，模型看得到却用不了。
+    if (!tool.name.startsWith('nm_director_') && !tool.name.startsWith('nm_series_')) return [tool]
     if (!hasNewMediaContentCapability()) return []
     // 等待型入口保留函数身份，以便调度器只信任对应实现。
     if (tool.execute === executeDirectorConfirm || tool.execute === executeDirectorDelegate || tool.execute === executeXiaohongshuDraftTakeover) return [tool]

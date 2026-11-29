@@ -12,6 +12,7 @@ import type { ConceptUnit, NoteOutline } from '@gravitas/shared'
 import {
   confirmSeriesPlan,
   createSeriesPlan,
+  extractUnitsForPlanning,
   getSeriesPlan,
   listSeriesPlans,
   materializeSeriesDrafts,
@@ -227,5 +228,42 @@ describe('materializeSeriesDrafts', () => {
     })).rejects.toThrow('1000')
     const { listNewMediaRecords } = await import('./new-media-sqlite-store')
     expect(await listNewMediaRecords('content-draft')).toEqual([])
+  })
+})
+
+describe('extractUnitsForPlanning', () => {
+  test('返回模型可用的单元摘要，含 id 与可读标签', async () => {
+    const html = `<html><body>
+      <h2 id="ch1"><span class="chn">第一章</span>引言</h2><p>${'字'.repeat(500)}</p>
+      <h2 id="ch2">第二章</h2><p>${'文'.repeat(300)}</p>
+    </body></html>`
+    const result = extractUnitsForPlanning(html)
+    expect(result.units).toHaveLength(2)
+    // 模型必须能拿到 id，否则无法编排。
+    expect(result.units[0]?.id).toBeTruthy()
+    expect(result.units[0]?.label).toBe('第一章 / 引言')
+    expect(result.units[0]?.charCount).toBe(500)
+  })
+
+  test('摘要里带正文开头，便于模型判断该放哪一篇', () => {
+    const html = `<html><body><h2 id="ch1">第一章</h2><p>凌晨三时，居民用电处于全日的最低点。</p></body></html>`
+    const result = extractUnitsForPlanning(html)
+    expect(result.units[0]?.preview).toContain('凌晨三时')
+  })
+
+  test('预览被截断，不会把整篇正文塞给模型', () => {
+    const html = `<html><body><h2 id="ch1">第一章</h2><p>${'字'.repeat(900)}</p></body></html>`
+    const result = extractUnitsForPlanning(html)
+    expect(result.units[0]!.preview.length).toBeLessThanOrEqual(80)
+  })
+
+  test('返回源指纹，供后续创建方案时复用', () => {
+    const html = '<html><body><p>正文</p></body></html>'
+    const result = extractUnitsForPlanning(html)
+    expect(result.sourceFingerprint).toMatch(/^[0-9a-f]{16}$/)
+  })
+
+  test('空正文报错，不返回空列表', () => {
+    expect(() => extractUnitsForPlanning('<html><body></body></html>')).toThrow('未找到可提取的正文结构')
   })
 })

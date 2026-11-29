@@ -17,6 +17,7 @@ import type {
   SeriesPlanValidation,
 } from '@gravitas/shared'
 import { getNewMediaRecord, listNewMediaRecords, putNewMediaRecord } from './new-media-sqlite-store'
+import { extractConceptUnits, fingerprintSource } from './concept-units'
 
 /** 小红书正文上限（与 xiaohongshu-draft-editor.ts 的口径一致）。 */
 const MAX_BODY_CHARS = 1000
@@ -210,4 +211,43 @@ async function createDraftForNote(content: SeriesNoteContent): Promise<NewMediaC
     createdAt: Date.now(),
   }
   return putNewMediaRecord('content-draft', draft)
+}
+
+/** 给模型看的单元摘要：只保留编排需要的信息，不塞全文。 */
+export interface PlanningUnitSummary {
+  id: string
+  label: string
+  charCount: number
+  /** 正文开头，供模型判断这一节讲什么。 */
+  preview: string
+}
+
+export interface PlanningUnits {
+  sourceFingerprint: string
+  units: PlanningUnitSummary[]
+}
+
+/** 预览长度：够模型判断内容，又不至于把整篇塞进上下文。 */
+const PREVIEW_CHARS = 80
+
+/**
+ * 提取单元并转成模型可用的摘要。
+ *
+ * 为什么需要这个：`extractConceptUnits` 产出的 id 是内容 hash（如
+ * `section-0-13sen8f-0`），模型无法从 HTML 推导出来。没有这个出口，
+ * 模型就只能编造 id，而编造会被校验层拒绝——整条链路不可用。
+ */
+export function extractUnitsForPlanning(source: string): PlanningUnits {
+  // 硬切是必须的：组稿层强制每篇 ≤1000 字，而原文有 1031 / 1128 字的单段。
+  // 不硬切的话那些段落永远编排不进任何一篇。
+  const units = extractConceptUnits(source, { hardSplit: true })
+  return {
+    sourceFingerprint: fingerprintSource(source),
+    units: units.map((unit) => ({
+      id: unit.id,
+      label: unit.headingPath.join(' / ') || '(无标题)',
+      charCount: unit.charCount,
+      preview: [...unit.text].slice(0, PREVIEW_CHARS).join(''),
+    })),
+  }
 }

@@ -379,3 +379,38 @@ describe('extractConceptUnits 丢弃集合优先于行内判定', () => {
     expect(units[0]?.text).toBe('前后')
   })
 })
+
+describe('extractConceptUnits 硬切模式', () => {
+  test('硬切模式下超长单段被强制切开', () => {
+    // 真实场景：第三章 1031 字、第六章 1128 字，都是单个长段落。
+    // 不硬切的话它们永远无法变成 ≤1000 字的笔记。
+    const units = extractConceptUnits(wrap(`<h2 id="ch3">第三章</h2><p>${'字'.repeat(1200)}</p>`), {
+      maxChars: 900,
+      hardSplit: true,
+    })
+    expect(units.length).toBeGreaterThan(1)
+    expect(units.every((unit) => unit.charCount <= 900)).toBe(true)
+  })
+
+  test('硬切后总字数不丢', () => {
+    const units = extractConceptUnits(wrap(`<h2 id="ch3">第三章</h2><p>${'字'.repeat(1200)}</p>`), {
+      maxChars: 900,
+      hardSplit: true,
+    })
+    expect(units.reduce((sum, unit) => sum + unit.charCount, 0)).toBe(1200)
+  })
+
+  test('硬切后各单元 id 不重复', () => {
+    const units = extractConceptUnits(wrap(`<h2 id="ch3">第三章</h2><p>${'字'.repeat(1200)}</p>`), {
+      maxChars: 900,
+      hardSplit: true,
+    })
+    expect(new Set(units.map((unit) => unit.id)).size).toBe(units.length)
+  })
+
+  test('默认不硬切（保持原有行为）', () => {
+    const units = extractConceptUnits(wrap(`<h2 id="ch3">第三章</h2><p>${'字'.repeat(1200)}</p>`), { maxChars: 900 })
+    expect(units).toHaveLength(1)
+    expect(units[0]?.charCount).toBe(1200)
+  })
+})
