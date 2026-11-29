@@ -42,7 +42,7 @@ export function resolveHandoffWindow(
   return undefined
 }
 
-function assertActive(handoffId: string): BrowserWindow {
+export function assertActive(handoffId: string): BrowserWindow {
   const entry = resolveHandoffWindow(activeByAccount, handoffId)
   if (!entry || entry.window.isDestroyed()) throw new Error('请先打开这篇草稿的小红书创作页。')
   return entry.window
@@ -129,4 +129,20 @@ export async function operateXiaohongshuDraftBrowser(handoffId: string, action: 
   if (result === 'occupied') throw new Error('编辑器已有内容。请先暂存当前内容，再新建空白图文。')
   if (result === 'editor_unavailable') throw new Error('未找到图文编辑字段。请先上传图片进入编辑器，或复制文案后手动填写。')
   throw new Error('无法确认文案已完整填入，请在小红书检查编辑器中的内容。')
+}
+
+/**
+ * 把封面传到当前交接的创作窗口。
+ *
+ * 复用 assertActive 的窗口查找——账号从交接里读，调用方不传，
+ * 避免传错账号把封面传到别人的窗口。
+ */
+export async function uploadXiaohongshuCover(handoffId: string): Promise<void> {
+  const window = assertActive(handoffId)
+  const { readXiaohongshuHandoffCover } = await import('./xiaohongshu-handoff')
+  const png = await readXiaohongshuHandoffCover(handoffId)
+  const { writeCoverTempFile, uploadCoverToWindow } = await import('./xiaohongshu-cover-upload')
+  const coverPath = writeCoverTempFile(png, handoffId)
+  if (window.isDestroyed()) throw new Error('创作窗口已关闭，请重新打开')
+  await uploadCoverToWindow(window, coverPath)
 }
