@@ -54,6 +54,20 @@ function NoteRow({ note, units }: { note: NoteOutline; units: ConceptUnit[] }): 
 
 export function SeriesPlanPanel({ plans, onConfirm }: Props): React.ReactElement {
   const [busy, setBusy] = React.useState('')
+  const [error, setError] = React.useState('')
+
+  /** 确认失败必须让用户看见——否则点了没反应，会以为按钮坏了。 */
+  const confirm = async (planId: string): Promise<void> => {
+    setBusy(planId)
+    setError('')
+    try {
+      await onConfirm(planId)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '确认失败，请重试')
+    } finally {
+      setBusy('')
+    }
+  }
 
   if (plans.length === 0) {
     return (
@@ -70,6 +84,9 @@ export function SeriesPlanPanel({ plans, onConfirm }: Props): React.ReactElement
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
+      {error && (
+        <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{error}</p>
+      )}
       {plans.map((plan) => {
         const byId = new Map(plan.units.map((unit) => [unit.id, unit]))
         const totalChars = plan.notes.reduce((sum, note) =>
@@ -91,10 +108,7 @@ export function SeriesPlanPanel({ plans, onConfirm }: Props): React.ReactElement
                   <button
                     type="button"
                     disabled={busy === plan.id}
-                    onClick={async () => {
-                      setBusy(plan.id)
-                      try { await onConfirm(plan.id) } finally { setBusy('') }
-                    }}
+                    onClick={() => void confirm(plan.id)}
                     className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-50"
                   >
                     <CheckCircle2 size={13} />{busy === plan.id ? '确认中…' : '确认编排'}
