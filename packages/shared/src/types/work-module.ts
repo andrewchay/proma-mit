@@ -1728,6 +1728,8 @@ export interface SeriesPlan {
   id: string
   /** 源 HTML 内容指纹；源文件变化时方案失效。 */
   sourceFingerprint: string
+  /** 新建方案记录源文件，用于确认和生成前复核；旧方案可能没有此字段。 */
+  sourcePath?: string
   /** 提取时的单元快照，保证可复现。 */
   units: ConceptUnit[]
   notes: NoteOutline[]

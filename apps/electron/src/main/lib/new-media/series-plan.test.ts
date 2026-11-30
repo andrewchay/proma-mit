@@ -5,7 +5,7 @@
  * 都必须被拦住，不能静默流到发布环节。
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { ConceptUnit, NoteOutline } from '@gravitas/shared'
@@ -169,6 +169,25 @@ describe('SeriesPlan 持久化', () => {
 })
 
 describe('materializeSeriesDrafts', () => {
+  test('源文件在确认前变化时拒绝确认', async () => {
+    const sourcePath = join(testDir, 'source.html')
+    writeFileSync(sourcePath, '<h2>原文</h2><p>内容</p>')
+    const { sourceFingerprint, units } = extractSeriesUnits('<h2>原文</h2><p>内容</p>')
+    const created = await createSeriesPlan({ sourcePath, sourceFingerprint, units, notes: [note({ unitIds: [units[0]!.id] })] })
+    writeFileSync(sourcePath, '<h2>改后</h2><p>内容</p>')
+    await expect(confirmSeriesPlan(created.id)).rejects.toThrow('源文件已变化')
+  })
+
+  test('确认后源文件变化时拒绝生成草稿', async () => {
+    const sourcePath = join(testDir, 'source.html')
+    writeFileSync(sourcePath, '<h2>原文</h2><p>内容</p>')
+    const { sourceFingerprint, units } = extractSeriesUnits('<h2>原文</h2><p>内容</p>')
+    const created = await createSeriesPlan({ sourcePath, sourceFingerprint, units, notes: [note({ unitIds: [units[0]!.id] })] })
+    await confirmSeriesPlan(created.id)
+    writeFileSync(sourcePath, '<h2>改后</h2><p>内容</p>')
+    await expect(materializeSeriesDrafts(created.id, { 1: { title: '标题', body: '正文' } })).rejects.toThrow('源文件已变化')
+  })
+
   test('未确认的方案不能产出草稿', async () => {
     const created = await createSeriesPlan({ sourceFingerprint: 'fp1', units: UNITS, notes: [note({ unitIds: ['u1', 'u2', 'u3'] })] })
     await expect(materializeSeriesDrafts(created.id, {})).rejects.toThrow('确认')

@@ -9,6 +9,7 @@
  * 校验层必须逐条核对，编造即报错——静默通过会一路流到发布环节。
  */
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import type {
   ConceptUnit,
   NewMediaContentDraft,
@@ -119,6 +120,7 @@ const SERIES_PLAN_KIND = 'series-plan'
 
 export interface CreateSeriesPlanInput {
   sourceFingerprint: string
+  sourcePath?: string
   units: ConceptUnit[]
   notes: NoteOutline[]
 }
@@ -138,6 +140,7 @@ export async function createSeriesPlan(input: CreateSeriesPlanInput): Promise<Se
   const plan: SeriesPlan = {
     id: randomUUID(),
     sourceFingerprint: input.sourceFingerprint,
+    ...(input.sourcePath ? { sourcePath: input.sourcePath } : {}),
     units: input.units,
     notes: input.notes,
     status: 'proposed',
@@ -159,6 +162,7 @@ export async function listSeriesPlans(): Promise<SeriesPlan[]> {
 export async function confirmSeriesPlan(planId: string): Promise<SeriesPlan> {
   const plan = await getSeriesPlan(planId)
   if (!plan) throw new Error('方案不存在')
+  await assertSeriesSourceCurrent(plan)
   if (plan.status === 'confirmed') return plan
   return putNewMediaRecord(SERIES_PLAN_KIND, { ...plan, status: 'confirmed', confirmedAt: Date.now() })
 }
@@ -166,6 +170,20 @@ export async function confirmSeriesPlan(planId: string): Promise<SeriesPlan> {
 /** 源文件变化后方案是否已失效。 */
 export function isSeriesPlanStale(plan: SeriesPlan, currentFingerprint: string): boolean {
   return plan.sourceFingerprint !== currentFingerprint
+}
+
+/** 旧方案没有保存路径，继续使用创建时的内容快照。 */
+async function assertSeriesSourceCurrent(plan: SeriesPlan): Promise<void> {
+  if (!plan.sourcePath) return
+  let source: string
+  try {
+    source = await readFile(plan.sourcePath, 'utf8')
+  } catch {
+    throw new Error('无法读取系列方案的源文件，请恢复文件或重新创建方案')
+  }
+  if (isSeriesPlanStale(plan, fingerprintSource(source))) {
+    throw new Error('源文件已变化，请重新创建并确认系列方案')
+  }
 }
 
 /** 单篇正文。 */
@@ -190,6 +208,7 @@ export async function materializeSeriesDrafts(
   const plan = await getSeriesPlan(planId)
   if (!plan) throw new Error('方案不存在')
   if (plan.status !== 'confirmed') throw new Error('请先确认方案，再生成草稿')
+  await assertSeriesSourceCurrent(plan)
 
   const prepared = plan.notes.map((note) => {
     const content = contents[note.order]
@@ -295,7 +314,10 @@ export async function executeSeriesConfirm(input: unknown, ctx: ToolContext) {
     const planId = String((input as Record<string, unknown> | undefined)?.plan_id ?? '')
     const plan = await getSeriesPlan(planId)
     if (!plan) throw new Error('方案不存在')
-    if (plan.status === 'confirmed') return { toolCallId: '', content: JSON.stringify(plan) }
+    if (plan.status === 'confirmed') {
+      await assertSeriesSourceCurrent(plan)
+      return { toolCallId: '', content: JSON.stringify(plan) }
+    }
     if (!ctx.onAskUser || !ctx.abortSignal) throw new Error('当前会话无法请求用户确认，方案仍未确认')
 
     const lines = plan.notes.map((note) => {

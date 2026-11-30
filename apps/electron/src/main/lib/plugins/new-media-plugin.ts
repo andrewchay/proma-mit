@@ -260,7 +260,8 @@ function contentTools(): RuntimeToolDefinition[] {
               angle: String(record.angle ?? ''),
             }
           })
-          const plan = await createSeriesPlan({ sourceFingerprint, units, notes })
+          const { resolve } = await import('node:path')
+          const plan = await createSeriesPlan({ sourceFingerprint, sourcePath: resolve(filePath), units, notes })
           return {
             toolCallId: '',
             content: JSON.stringify({
