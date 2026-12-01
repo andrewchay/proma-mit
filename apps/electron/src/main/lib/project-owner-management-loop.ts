@@ -1,10 +1,10 @@
 import { hasUnstartedOwnerConversation, preparePendingOwnerConversation } from './project-owner-management-conversation'
 import { prepareOwnerManagementAssignment, projectOwnerManagementAssignmentResult, queueOwnerAssignmentProtocolRetry, isRecoverableOwnerAssignmentRejection } from './project-owner-management-assignment'
-import { getOwnerManagementDelegation, hasActiveOwnerManagementRequest } from './project-owner-management-delegation'
+import { getOwnerManagementDelegation, hasActiveOwnerManagementRequest, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import type { OwnerManagementEvent } from '@gravitas/shared'
 import { prepareOwnerUnchangedAnswer, projectOwnerManagementRunResult } from './project-owner-management-questions'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { confirmProjectOwnerPlanDraftForOwner, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext } from './project-owner-plan-service'
+import { confirmProjectOwnerPlanDraftForOwner, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, ownerPlanNeedsDeliveryScopeConfirmation } from './project-owner-plan-service'
 import { getOwnerRuntimeBinding, prepareOwnerPlanning, resolveOwnerRuntimeBindingFromDefaults } from './project-owner-runtime-binding'
 import { onOwnerManagementChanged, onOwnerManagementWake, type OwnerManagementChanged } from './project-owner-management-events'
 import { appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManager, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentRecheck, recordStaleOwnerManagementTrace } from './project-owner-management-store'
@@ -65,6 +65,16 @@ function handleTeamChange(event: OwnerManagementEvent): void {
   }
 }
 
+function waitForDeliveryScopeConfirmation(plan: NonNullable<ReturnType<typeof getProjectOwnerPlanDraft>>): boolean {
+  if (!ownerPlanNeedsDeliveryScopeConfirmation(plan)) return false
+  const { projectId, taskId, revision } = plan
+  appendOwnerManagementMessage({
+    projectId, taskId, eventId: `owner-delivery-scope:${projectId}:${taskId ?? 'project'}:${revision}`, role: 'assistant', kind: 'attention',
+    content: '新方案涉及交付范围或验收标准变化。请检查方案，再确认是否按新范围继续。',
+  })
+  return true
+}
+
 function acceptPlanAndArrange(event: OwnerManagementEvent, proposed: NonNullable<ReturnType<typeof getProjectOwnerPlanDraft>>): void {
   const delegation = getOwnerManagementDelegation(event.projectId, event.taskId)
   if (delegation.state !== 'active' || !delegation.delegation) return
@@ -72,6 +82,7 @@ function acceptPlanAndArrange(event: OwnerManagementEvent, proposed: NonNullable
     prepareOwnerManagementAssignment(event)
     return
   }
+  if (waitForDeliveryScopeConfirmation(proposed)) return
   const accepted = confirmProjectOwnerPlanDraftForOwner(event.projectId, proposed.goalRevision, proposed.revision, event.taskId)
   prepareOwnerManagementAssignment({ ...event, id: `owner-plan-accepted:${event.id}:${accepted.revision}`, kind: 'plan_confirmed', sourceRevision: accepted.revision })
 }
@@ -188,7 +199,7 @@ export function reconcileOwnerManagement(projectId: string): void {
       console.warn('[Owner管理] 当前事件需要核对', event.id, cause)
       db.transaction(() => {
         if (getOwnerManager(projectId)?.status !== 'active' || !listPendingOwnerManagementEvents(projectId).some(item => item.id === event.id)) return
-        appendOwnerManagementMessage({ projectId, eventId: event.id, ...(event.taskId ? { taskId: event.taskId } : {}), role: 'assistant', kind: 'attention', content: '准备项目方案时遇到需要核对的内部条件。目标和历史已保留；我会先检查原因，并在这里说明对方案的具体影响。如果需要你决定资料范围或授权，我会单独提出。' })
+        appendOwnerManagementMessage({ projectId, eventId: event.id, ...(event.taskId ? { taskId: event.taskId } : {}), role: 'assistant', kind: 'attention', content: '本轮 Owner 处理遇到异常，已暂停。目标和历史已保留。你可以在这里回复，说明要补充的资料、希望调整的范围，或请我重新核对。' })
         consumeOwnerManagementEvent(event)
       })()
     }
@@ -198,7 +209,7 @@ export function reconcileOwnerManagement(projectId: string): void {
   const subjects = store.getProjectDb().prepare('SELECT DISTINCT subject_key FROM project_owner_revisions WHERE project_id = ?').all(projectId) as { subject_key: string }[]
   for (const { subject_key: key } of subjects) {
     const taskId = key === 'project' ? undefined : key.startsWith('task:') ? key.slice(5) : null
-    if (taskId === null || !hasUnstartedOwnerConversation(projectId, taskId)) continue
+    if (taskId === null || reportOwnerProjectBudgetCheckpoint(projectId, taskId) || !hasUnstartedOwnerConversation(projectId, taskId)) continue
     preparePendingOwnerConversation(projectId, taskId)
   }
   recoverMissingOwnerDefaultTeams(projectId)
@@ -293,6 +304,7 @@ function recoverMissingProposedPlanAssignment(projectId: string): void {
     if (!plan || plan.state !== 'proposed') continue
     const delegation = getOwnerManagementDelegation(projectId, taskId)
     if (delegation.state !== 'active' || !delegation.delegation) continue
+    if (delegation.delegation.autonomousExecution && waitForDeliveryScopeConfirmation(plan)) continue
     const assignments = listOwnerExecutionAssignmentRuns({ projectId, ...(taskId ? { taskId } : {}) })
     if (assignments.some(run => run.link.planRevision === plan.revision && run.sourceStatus === 'current')) continue
     const blocked = store.getProjectDb().prepare("SELECT 1 FROM project_owner_management_events e JOIN project_owner_management_messages m ON m.event_id = e.id WHERE e.project_id = ? AND json_extract(e.payload, '$.kind') = 'delegation_confirmed' AND json_extract(e.payload, '$.sourceId') = ? AND json_extract(e.payload, '$.taskId') IS ? AND json_extract(m.payload, '$.kind') IN ('attention', 'configuration_required', 'clarification') LIMIT 1")
@@ -400,7 +412,8 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
           if (store.listAgentExecutionsByEntity('task', link.planning_task_id).length) continue
           subjects.add(subjectKey)
           // 已有调用时等待完成回调；先入队再失败回滚会产生新唤醒，造成忙重试。
-          if (view.state !== 'active' || !view.delegation || hasActiveOwnerManagementRequest(view.delegation.id)) continue
+          if (view.state !== 'active' || !view.delegation || hasActiveOwnerManagementRequest(view.delegation.id)
+            || reportOwnerProjectBudgetCheckpoint(projectId, subject.targetTaskId)) continue
           if (readOwnerPlanningSnapshot(link.planning_task_id)?.context.conversation?.executionObservation && view.delegation?.executionFollowupEnabled !== true) {
             appendOwnerManagementMessage({ projectId, eventId: `followup-scope:${link.planning_task_id}`, role: 'assistant', kind: 'attention', ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), content: '执行结果已保留。此前管理委托未包含主动跟进分析；重新确认管理范围后，我才能在额度内分析，不会自动消耗旧许可。' })
             continue
@@ -431,8 +444,9 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
             appendOwnerManagementTrace({ eventId: `owner-run:${link.planning_task_id}:${started.status}`, projectId, ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), phase: responseRun ? 'owner_response' : 'assignment_run', state: started.status === 'queued' ? 'queued' : started.status === 'completed' ? 'completed' : 'started', createdAt: Date.now(), detailCode: started.status === 'completed' ? 'result_ready' : 'provider_pending' })
             appendOwnerManagementMessage({ projectId, eventId: `delegation-start:${view.delegation!.id}:${link.planning_task_id}`, role: 'assistant', kind: 'management_progress', ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), planningTaskId: link.planning_task_id, content: started.status === 'queued' ? '已在你确认的管理额度内排队，等待可用运行位置。' : started.status === 'completed' ? '本次管理请求已完成，正在整理方案或需要与你商量的问题。' : responseRun ? '我正在处理你的补充或最新项目进展；完成后会在这里回应。' : '已在你确认的管理额度内启动规划。我会继续整理方案，有需要决定的问题会在这里与你商量。' })
           } catch (cause) {
+            if (reportOwnerProjectBudgetCheckpoint(projectId, subject.targetTaskId)) break
             console.warn('[Owner管理] 委托调用需要核对', cause)
-            appendOwnerManagementMessage({ projectId, eventId: `delegation:${view.delegation!.id}:${link.planning_task_id}`, role: 'assistant', kind: 'attention', content: '管理调用尚未继续，当前来源、额度或运行需要核对。原目标与记录已保留，不会自动重试已发送请求。' })
+            appendOwnerManagementMessage({ projectId, eventId: `delegation:${view.delegation!.id}:${link.planning_task_id}`, role: 'assistant', kind: 'attention', ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), content: '管理调用尚未继续，当前来源、额度或运行需要核对。原目标与记录已保留，不会自动重试已发送请求。' })
           }
           break
         }

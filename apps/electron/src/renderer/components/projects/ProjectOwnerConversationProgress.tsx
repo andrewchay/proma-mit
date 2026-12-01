@@ -71,7 +71,9 @@ export function ProjectOwnerConversationProgress({ subject }: { subject: Project
   const conversationView = useMemo(() => atom(get => getOwnerManagementEditor(get(ownerManagementEditorsAtom), subject.projectId).view), [subject.projectId])
   const progress = useAtomValue(progressView)
   const conversation = useAtomValue(conversationView)
-  const waitingForUser = isOwnerWaitingForUser(conversation?.messages ?? [], subject.taskId)
+  const messages = conversation?.messages ?? []
+  const waitingForUser = messages.some(message => message.taskId === subject.taskId && (conversation?.budgetCheckpointMessageIds?.includes(message.id) || conversation?.sourcePromptMessageIds?.includes(message.id) || conversation?.toolPromptMessageIds?.includes(message.id)))
+    || isOwnerWaitingForUser(messages.filter(message => message.kind !== 'attention' || (!message.eventId.startsWith('owner-budget:') && !message.eventId.startsWith('owner-source-wait:') && !message.eventId.startsWith('owner-tool-wait:'))), subject.taskId)
   const refresh = useSetAtom(loadOwnerCommandProgressAtom)
   const editMessage = useSetAtom(editOwnerMessageAtom)
   const store = useStore()

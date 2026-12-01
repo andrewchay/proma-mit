@@ -73,27 +73,32 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const latestUserMessageIndex = messages.findLastIndex(message => message.role === 'user')
   const latestUserMessage = latestUserMessageIndex >= 0 ? messages[latestUserMessageIndex] : undefined
   const latestAssistantMessage = messages.findLast(message => message.role === 'assistant')
-  const latestAttention = latestAssistantMessage?.kind === 'attention' ? latestAssistantMessage : undefined
+  const budgetCheckpoint = messages.find(message => editor.view?.budgetCheckpointMessageIds?.includes(message.id))
+  const sourcePrompt = messages.find(message => editor.view?.sourcePromptMessageIds?.includes(message.id))
+  const toolPrompt = messages.find(message => editor.view?.toolPromptMessageIds?.includes(message.id))
+  const isHistoricalPrompt = (eventId: string) => eventId.startsWith('owner-budget:') || eventId.startsWith('owner-source-wait:') || eventId.startsWith('owner-tool-wait:')
+  const latestAttention = budgetCheckpoint ?? sourcePrompt ?? toolPrompt ?? (latestAssistantMessage?.kind === 'attention'
+    && !isHistoricalPrompt(latestAssistantMessage.eventId) ? latestAssistantMessage : undefined)
   const latestOwnerResponse = latestUserMessageIndex >= 0 ? messages.slice(latestUserMessageIndex + 1).findLast(message =>
     message.role === 'assistant' && ['reply', 'conversation', 'clarification', 'answer', 'plan_proposal', 'change_proposal', 'change_decision', 'delivery'].includes(message.kind),
   ) : undefined
-  const allTraces = editor.view?.trace ?? []
-  const assignmentRunIndex = allTraces.findLastIndex(entry => entry.phase === 'assignment_run' && (taskId === undefined || entry.taskId === taskId))
+  const allTraces = (editor.view?.trace ?? []).filter(entry => entry.taskId === taskId)
+  const finishedAt = messages.reduce((last, message) =>
+    message.kind === 'delivery' || (message.kind === 'attention' && !isHistoricalPrompt(message.eventId))
+      ? Math.max(last, message.createdAt) : last, -1)
+  const assignmentRunIndex = allTraces.findLastIndex(entry => entry.phase === 'assignment_run')
   const latestAssignmentRun = assignmentRunIndex >= 0 ? allTraces[assignmentRunIndex] : undefined
-  const assignmentSuperseded = latestAssignmentRun && (allTraces.slice(assignmentRunIndex + 1).some(entry => (taskId === undefined || entry.taskId === taskId) && ['execution_start', 'executor', 'reviewer', 'owner_quality', 'owner_response'].includes(entry.phase))
-    || messages.some(message => message.kind === 'delivery' && message.createdAt >= latestAssignmentRun.createdAt))
+  const assignmentSuperseded = latestAssignmentRun && (allTraces.slice(assignmentRunIndex + 1).some(entry => ['execution_start', 'executor', 'reviewer', 'owner_quality', 'owner_response'].includes(entry.phase))
+    || finishedAt >= latestAssignmentRun.createdAt)
   const assignmentTrace = assignmentSuperseded ? undefined : latestAssignmentRun
   const assignmentActive = assignmentTrace && ['queued', 'started'].includes(assignmentTrace.state)
-  const scopedTraces = allTraces.filter(entry => taskId === undefined || entry.taskId === taskId)
-  const latestTraceByPhase = new Map(scopedTraces.map(entry => [entry.phase, entry]))
-  const deliveryTimes = messages.filter(message => message.kind === 'delivery').map(message => message.createdAt)
+  const latestTraceByPhase = new Map(allTraces.map(entry => [entry.phase, entry]))
   const phases = ['assignment_preparation', 'assignment_run', 'execution_start', 'executor', 'reviewer', 'owner_quality', 'owner_response']
   const hasActiveTrace = [...latestTraceByPhase.entries()].some(([phase, entry]) => {
     if (entry.state !== 'queued' && entry.state !== 'started') return false
     const phaseIndex = phases.indexOf(phase)
     const supersededByLaterPhase = [...latestTraceByPhase.entries()].some(([laterPhase, laterEntry]) => phases.indexOf(laterPhase) > phaseIndex && laterEntry.createdAt >= entry.createdAt)
-    const supersededByDelivery = deliveryTimes.some(createdAt => createdAt >= entry.createdAt)
-    return !supersededByLaterPhase && !supersededByDelivery
+    return !supersededByLaterPhase && finishedAt < entry.createdAt
   })
   useEffect(() => {
     if (!assignmentActive) return
@@ -115,7 +120,8 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   }, [load, projectId])
   // 项目Owner消息属于同一段持续对话：执行、确认与交付都必须留在用户眼前，
   // 不能因为写入时的目标版本较旧就在确认后整段消失。
-  const waitingForUser = isOwnerWaitingForUser(messages)
+  const waitingForUser = Boolean(budgetCheckpoint || sourcePrompt || toolPrompt)
+    || isOwnerWaitingForUser(messages.filter(message => !isHistoricalPrompt(message.eventId) || message.kind !== 'attention'), taskId)
   const ownerProcessing = (composer.sending || hasActiveTrace) && !waitingForUser
     && editor.view?.manager?.status !== 'paused' && delegation.view?.state !== 'stale' && delegation.view?.state !== 'attention'
   const focusLatestRecord = (): void => {
@@ -128,6 +134,14 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
       reply?.focus()
     })
   }
+  const prepareDecisionReply = (): void => {
+    const budgetReply = budgetCheckpoint?.content.match(/继续预算 (?:50|75)%/)?.[0]
+    if (!composer.text.trim() && !composer.sending && !composer.pending && !composer.deliveryReference) {
+      const text = budgetReply ?? (sourcePrompt ? '补充原文：' : '')
+      if (text) edit({ subject, text })
+    }
+    focusReplyComposer()
+  }
   const referencedDelivery = composer.deliveryReference
     ? findReferencedDelivery(editor.view?.messages ?? [], taskId, composer.deliveryReference)
     : undefined
@@ -137,15 +151,21 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     {editor.loading && <p role="status" className="text-sm text-muted-foreground">正在读取 Owner 对话…</p>}
     {editor.error && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">Owner对话读取失败：{editor.error}</p><button type="button" className="text-xs text-primary underline" disabled={editor.loading} onClick={() => void load(projectId)}>重新读取 Owner 对话</button></div>}
     {!editor.view?.manager && delegation.view?.state === 'none' && !plan.snapshot && <p role="status" className="rounded-xl bg-primary/5 px-4 py-3 text-sm leading-6">Owner尚未开始规划：当前没有已确认的项目总模型费用额度。请在下方确认预算与有效期；确认后，Owner会在额度内自动整理方案并回到这里回应。</p>}
+    {!taskId && editor.view?.interventionReview && <details className="rounded-xl bg-muted/30 px-4 py-2 text-sm">
+      <summary className="cursor-pointer">Owner 提醒与反馈</summary>
+      <p className="mt-2">交付提醒{editor.view.interventionReview.deliveryNotices ? '已开启' : '已关闭'}。你可以回复“以后项目交付完成时也提醒我”或“以后项目交付完成时不用提醒我”。</p>
+      <p className="mt-1 text-muted-foreground">已收到 {editor.view.interventionReview.reported.total} 条判断反馈。漏问 {editor.view.interventionReview.reported.missed}，晚问 {editor.view.interventionReview.reported.late}，多问 {editor.view.interventionReview.reported.unnecessary}。</p>
+      <p className="mt-1 text-muted-foreground">可在原对话直接反馈“应该先问我”“这次问晚了”或“这次不用问我”。</p>
+    </details>}
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(20rem,0.85fr)]" aria-label="Owner当前工作台">
     <section className="min-w-0 rounded-2xl bg-card p-4 shadow-sm sm:p-5" aria-label="现阶段最需要关注">
       <h3 className="text-base font-semibold">现在最需要关注</h3>
-      {(assignmentTrace || ownerProcessing) && <div className="mt-3 rounded-xl bg-primary/5 px-4 py-3 text-sm" role="status" aria-label="Owner组织进度">
+      {(assignmentTrace || ownerProcessing || waitingForUser) && <div className="mt-3 rounded-xl bg-primary/5 px-4 py-3 text-sm" role="status" aria-label="Owner组织进度">
       <div className="flex items-center gap-2">
         {ownerProcessing && <span className="sidebar-breathe-dot sidebar-breathe-running size-2 flex-shrink-0 bg-current text-blue-500" aria-label="Owner正在处理" />}
         <p>{waitingForUser ? 'Owner正在等你处理一项待确认内容。' : assignmentTrace ? ownerTraceStatus(assignmentTrace) : 'Owner正在处理你的消息。'}</p>
       </div>
-      {waitingForUser && <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-500/10 p-3"><p>查看 Owner 的最新说明后，可以直接在对话里回复。</p><button type="button" className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground" onClick={focusReplyComposer}>回复 Owner</button></div>}
+      {waitingForUser && <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-500/10 p-3"><p>查看 Owner 的最新说明后，可以直接在对话里回复。</p><button type="button" className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground" onClick={prepareDecisionReply}>{budgetCheckpoint ? '回复预算决定' : sourcePrompt ? '补充原文' : '回复 Owner'}</button></div>}
       {assignmentActive && !waitingForUser && <p className="mt-1 text-xs text-muted-foreground">{elapsedLabel(clock - assignmentTrace.createdAt)}；这类安排没有可靠的固定预计时长。{clock - assignmentTrace.createdAt >= ORGANIZATION_STALL_HINT_MS ? '暂时还没有新进展；Owner会继续检查处理状态，你不必重复发送。收到结果或需要你决定的事项时，我会在这里更新。' : ''}</p>}
       </div>}
       {latestAttention && <section className="mt-3 space-y-2 rounded-xl bg-amber-500/10 p-4" role="alert" aria-label="Owner最新处理结果">

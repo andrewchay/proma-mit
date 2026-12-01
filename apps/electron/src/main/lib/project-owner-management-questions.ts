@@ -1,3 +1,5 @@
+import { readOwnerInterventionReview } from './project-owner-intervention-review'
+import { listPendingOwnerSourcePrompts } from './project-owner-source-recovery'
 import { applyOwnerQualityDecision } from './project-owner-quality-actions'
 import { readOwnerClaimFacts, stripUnsupportedClaims } from './project-owner-claim-audit'
 import { createHash } from 'node:crypto'
@@ -6,7 +8,7 @@ import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt } from './projec
 import { readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
 import { appendOwnerManagementMessage, appendOwnerManagementTrace, recordOwnerManagementAnswer, getOwnerManager, getOwnerManagementView } from './project-owner-management-store'
 import { getProjectOwnerGoalDraft, saveProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { assertLocalActorEnabled, getProjectOwnerPlanDraft } from './project-owner-plan-service'
+import { assertLocalActorEnabled, getProjectOwnerPlanDraft, ownerPlanNeedsDeliveryScopeConfirmation } from './project-owner-plan-service'
 import { getOwnerManagementDelegation } from './project-owner-management-delegation'
 import * as store from './project-sqlite-store'
 
@@ -56,7 +58,25 @@ export function listOwnerManagementQuestions(projectId: string): OwnerManagement
 }
 export function getOwnerManagementConversation(projectId: string): OwnerManagementView {
   const changes = require('./project-owner-management-changes') as typeof import('./project-owner-management-changes')
-  return { ...getOwnerManagementView(projectId), questions: listOwnerManagementQuestions(projectId), changes: changes.listOwnerConversationChanges(projectId) }
+  const view = getOwnerManagementView(projectId)
+  const { readOwnerProjectBudgetCheckpoint } = require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation')
+  const subjects = view.manager ? store.getProjectDb().prepare(
+    "SELECT DISTINCT json_extract(payload, '$.taskId') AS taskId FROM project_owner_management_delegations WHERE project_id = ?",
+  ).all(projectId) as { taskId: string | null }[] : []
+  const checkpoints = subjects.flatMap(({ taskId }) => {
+    const message = readOwnerProjectBudgetCheckpoint(projectId, taskId ?? undefined)?.prompt
+    return message && message.taskId === (taskId ?? undefined) ? [message] : []
+  })
+  const sourcePrompts = view.manager?.status === 'active' ? listPendingOwnerSourcePrompts(projectId) : []
+  const toolPrompts = view.manager?.status === 'active' ? listPendingOwnerSourcePrompts(projectId, 'tool') : []
+  const scopePrompts = view.manager?.status === 'active' ? view.messages.filter(message => {
+    if (!message.eventId.startsWith('owner-delivery-scope:')) return false
+    const plan = getProjectOwnerPlanDraft(projectId, message.taskId)
+    return plan?.state === 'proposed' && message.eventId === `owner-delivery-scope:${projectId}:${message.taskId ?? 'project'}:${plan.revision}`
+  }) : []
+  const messageIds = new Set(view.messages.map(message => message.id))
+  const messages = [...[...checkpoints, ...sourcePrompts, ...toolPrompts].filter(message => !messageIds.has(message.id)), ...view.messages]
+  return { ...view, messages, budgetCheckpointMessageIds: checkpoints.map(message => message.id), sourcePromptMessageIds: sourcePrompts.map(message => message.id), toolPromptMessageIds: toolPrompts.map(message => message.id), scopePromptMessageIds: scopePrompts.map(message => message.id), ...(view.manager ? { interventionReview: readOwnerInterventionReview(projectId) } : {}), questions: listOwnerManagementQuestions(projectId), changes: changes.listOwnerConversationChanges(projectId) }
 }
 
 /** 仅从真实处理结论重建问题，不接受Renderer提供问题文本或模型自述的授权。 */
@@ -79,7 +99,15 @@ export function projectOwnerManagementRunResult(projectId: string, executionId: 
   }
   if (outcome.qualityDecision) {
     const action = applyOwnerQualityDecision(projectId, executionId)
-    appendOwnerManagementMessage({ projectId, eventId, ...(snapshot.link.targetTaskId ? { taskId: snapshot.link.targetTaskId } : {}), role: 'assistant', kind: 'reply', planningTaskId: receipt.planningTaskId, content: `${action.detail}\n判断依据：${action.decision.reason}` })
+    const awaitingUser = action.state === 'blocked' || action.state === 'escalated'
+    const detail = awaitingUser ? safeFailureDetail(action.detail) : action.detail
+    appendOwnerManagementMessage({
+      projectId, eventId, taskId: snapshot.link.targetTaskId, role: 'assistant', kind: awaitingUser ? 'attention' : 'reply',
+      planningTaskId: receipt.planningTaskId,
+      content: awaitingUser
+        ? `本轮质量处理已暂停。${detail ?? ''}\n判断依据：${action.decision.reason}\n请在这里回复你希望怎么处理。`
+        : `${detail}\n判断依据：${action.decision.reason}`,
+    })
     return
   }
   if (outcome.state === 'replied' && outcome.reply) {
@@ -112,13 +140,19 @@ export function projectOwnerManagementRunResult(projectId: string, executionId: 
     const delegation = getOwnerManagementDelegation(projectId, snapshot.link.targetTaskId)
     const content = delegation.state !== 'active' || !delegation.delegation
       ? `方案已保存。${plan.proposal.summary}\n当前持续管理授权已失效；我没有安排团队或启动员工。重新核对并确认项目授权后，我会继续。`
-      : delegation.delegation.autonomousExecution
+      : delegation.delegation.autonomousExecution && ownerPlanNeedsDeliveryScopeConfirmation(plan)
+        ? `新方案已准备好。${plan.proposal.summary}\n交付范围或验收标准有变化，等你确认后再安排团队。`
+        : delegation.delegation.autonomousExecution
         ? `方案已准备好。${plan.proposal.summary}\n我会在已确认范围内自动安排团队并推进，不需要你批准普通计划或再次点击开工。`
         : `方案已准备好。${plan.proposal.summary}\n我正在为方案准备内部安排，不会提前启动员工。请审阅结果与完成标准；需要调整时直接告诉我，确认开始后我会负责执行。`
     appendOwnerManagementMessage({ projectId, eventId, ...(snapshot.link.targetTaskId ? { taskId: snapshot.link.targetTaskId } : {}), role: 'assistant', kind: 'plan_proposal', content })
   } else {
     const reason = safeFailureDetail(outcome.detail)
-    appendOwnerManagementMessage({ projectId, eventId, ...(snapshot.link.targetTaskId ? { taskId: snapshot.link.targetTaskId } : {}), role: 'assistant', kind: 'attention', runEvidence: buildOwnerRunEvidence(receipt), content: `这次规划未得到可继续使用的结果。我已保留记录；${reason ? `失败原因：${reason}。` : ''}${ownerRunEvidenceSummary(receipt)}费用或运行状态未知时不会自动重复调用。` })
+    if (snapshot.link.conversationMessageId) appendOwnerManagementTrace({
+      eventId: `${eventId}:response-failed`, projectId, taskId: snapshot.link.targetTaskId,
+      phase: 'owner_response', state: 'failed', createdAt: Date.now(), detailCode: 'decision_required',
+    })
+    appendOwnerManagementMessage({ projectId, eventId, ...(snapshot.link.targetTaskId ? { taskId: snapshot.link.targetTaskId } : {}), role: 'assistant', kind: 'attention', runEvidence: buildOwnerRunEvidence(receipt), content: `这次规划未得到可继续使用的结果。我已保留记录；${reason ? `失败原因：${reason}。` : ''}${ownerRunEvidenceSummary(receipt)}费用或运行状态未知时不会自动重复调用。请在此回复你希望如何继续，例如补充资料、调整范围，或先核对运行记录。` })
   }
 }
 

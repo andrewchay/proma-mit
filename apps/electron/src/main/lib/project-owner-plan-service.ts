@@ -370,6 +370,16 @@ export function confirmProjectOwnerPlanDraft(projectId: string, expectedGoalRevi
 }
 
 /** 已授权的项目Owner在原目标/资料范围内接纳自身生成的方案；不是伪造用户审批。 */
+export function ownerPlanNeedsDeliveryScopeConfirmation(plan: ProjectOwnerPlanDraft): boolean {
+  const assessment = plan.proposal.deliveryFeedbackAssessment
+  if (assessment && assessment.authorizationImpact !== 'within_confirmed_boundary') return true
+  const previous = listProjectOwnerPlanHistory(plan.projectId, plan.taskId).findLast(item => item.state === 'confirmed')
+  if (!previous) return false
+  const deliverables = (draft: ProjectOwnerPlanDraft) => draft.proposal.steps.map(step =>
+    JSON.stringify([step.outcome, [...step.acceptanceCriteria].sort()])).sort()
+  return JSON.stringify(deliverables(plan)) !== JSON.stringify(deliverables(previous))
+}
+
 export function confirmProjectOwnerPlanDraftForOwner(projectId: string, expectedGoalRevision: number, expectedRevision: number, taskId?: string): ProjectOwnerPlanDraft {
   return confirmProjectOwnerPlanDraftAs(projectId, expectedGoalRevision, expectedRevision, taskId, 'system:owner-manager')
 }
@@ -384,6 +394,7 @@ function confirmProjectOwnerPlanDraftAs(projectId: string, expectedGoalRevision:
     if (current.state === 'stale') throw new ProjectOwnerPlanConflictError()
     if (current.state === 'confirmed') { recordOwnerManagementPlanConfirmed(current); return current }
     if (actor === 'system:owner-manager' && !((current.origin === 'generated' && current.sourceRun) || (current.origin === 'manual' && current.actor === 'local-user'))) throw new Error('Owner只能接纳有可信来源的待审方案')
+    if (actor === 'system:owner-manager' && ownerPlanNeedsDeliveryScopeConfirmation(current)) throw new Error('交付范围变化需要你确认')
     const confirmed: ProjectOwnerPlanDraft = { ...current, revision: current.revision + 1, state: 'confirmed', actor, savedAt: Date.now() }
     append(confirmed)
     recordOwnerManagementPlanConfirmed(confirmed)

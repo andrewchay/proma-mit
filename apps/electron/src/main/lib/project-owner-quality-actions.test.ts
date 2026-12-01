@@ -24,6 +24,7 @@ const { claimOwnerPlanningProviderRequest } = await import('./project-owner-plan
 const { onOwnerAutonomousScheduleWake } = await import('./project-owner-autonomous-scheduler-events')
 const executionLaunch = await import('./project-owner-execution-launch')
 const executionGrants = await import('./project-owner-execution-grant-issue')
+const { registerProjectOwnerGoalIpcHandlers } = await import('./project-owner-goal-ipc')
 const { registerProjectOwnerExecutionIpcHandlers } = await import('./project-owner-execution-ipc')
 const { sendOwnerManagementMessage } = await import('./project-owner-management-conversation')
 const managementConversation = await import('./project-owner-management-questions')
@@ -33,7 +34,8 @@ const rendererPlan = await import('../../renderer/atoms/project-owner-plan-atoms
 const rendererGoal = await import('../../renderer/atoms/project-owner-goal-atoms')
 const ipcHandlers = new Map<string, (event: unknown, request: unknown) => unknown>()
 registerProjectOwnerExecutionIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
-interface Scenario { extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; rework?: boolean; ownerDefect?: boolean; dependent?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
+registerProjectOwnerGoalIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
+interface Scenario { externalSourceBlocked?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; rework?: boolean; ownerDefect?: boolean; dependent?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
 interface Trace { role: string; taskId: string; round: number; prompt: string }
 const scenarios = new Map<string, Scenario>(), traces = new Map<string, Trace[]>()
 const pending = new Map<string, { finish: () => void; executionId: string }>()
@@ -62,6 +64,8 @@ beforeAll(async () => {
       const fetch = boundary.createControlledProviderFetch(input.sessionId, () => ({ runtime: 'ai-sdk', cwd: workspaces.getAgentWorkspaceCwd(workspace, input.sessionId), modelId: input.modelId!, permissionMode: 'safe' }), transport)
       await fetch('https://example.invalid/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: input.modelId, max_tokens: 100, messages: [{ role: 'user', content: input.userMessage }] }) })
       let content = command.rework_ordinal || !scenario.rework ? '目标范围：面向已访谈的现有用户，建议有据可查。' : '目标范围：面向用户，尚未说明受众依据。'
+      const publicSourceStep = scenario.externalSourceBlocked && store.getTask(execution.entityId)?.title.includes('公众号竞品分析')
+      if (publicSourceStep) content = '原文样本甲：目标读者注重工具可靠性。'
       if (command.role === 'reviewer') {
         if (development) {
           const artifact = (await import('./project-owner-development-artifact')).ownerDevelopmentArtifactFromPrompt(input.userMessage)!
@@ -69,7 +73,7 @@ beforeAll(async () => {
         } else {
           const artifact = (await import('./project-owner-text-delivery')).assertOwnerReviewerTextDelivery(execution.ownerCommandId)!
           const change = scenario.rework && !scenario.ownerDefect && command.rework_ordinal === 0
-          content = JSON.stringify({ schemaVersion: 2, artifactHash: artifact.contentSha256, verdict: change ? 'changes_requested' : 'approved', summary: change ? '缺少受众依据' : '范围清楚', criteria: [{ criterion: '明确目标范围与受众依据', status: change ? 'not_met' : 'met', evidence: change ? '未说明受众依据' : '有明确范围', quote: change ? null : artifact.content }], findings: change ? [{ severity: 'high', description: '未说明受众依据', requestedChange: '补充依据与适用范围' }] : [], blockerReason: null })
+          content = JSON.stringify({ schemaVersion: 2, artifactHash: artifact.contentSha256, verdict: change ? 'changes_requested' : 'approved', summary: change ? '缺少受众依据' : '范围清楚', criteria: [{ criterion: publicSourceStep ? '核对公众号文章原文' : '明确目标范围与受众依据', status: change ? 'not_met' : 'met', evidence: change ? '未说明受众依据' : '有明确范围', quote: change ? null : artifact.content }], findings: change ? [{ severity: 'high', description: '未说明受众依据', requestedChange: '补充依据与适用范围' }] : [], blockerReason: null })
         }
       }
       callbacks.onComplete(scenario.emptyReview && command.role === 'reviewer' ? [] : [{ id: randomUUID(), role: 'assistant', content, createdAt: Date.now() }])
@@ -112,7 +116,7 @@ beforeAll(async () => {
     log.push({ role: delivery?.qualityDecisionVersion ? 'owner_quality' : 'owner_analysis', taskId: observed.businessTaskId, round: artifactRound, prompt: current.request.userPrompt })
     const responseBinding = { projectId: execution.projectId, goalVersion: current.context.goal.goal.goalVersion, contextFingerprint: current.context.fingerprint }
     const defect = Boolean(scenario.rework && artifactRound === 0)
-    const decision = { reviewerCommandId: observed.commandId, artifactHash, verdict: defect ? 'rework' : 'accept', reason: defect ? '受众依据仍缺，不能只看格式通过' : '已按准确范围标准核对完整成果与独立检查', criteria: [{ criterion: delivery?.developmentArtifact ? '代码输出固定42' : '明确目标范围与受众依据', status: defect ? 'not_met' : 'met', evidence: defect ? '正文未说明受众依据' : '范围与依据对应', quote: scenario.invalidQualityQuote ? 'var bestKey = \'best-score-2048\';' : artifactContent }], findings: defect ? [{ severity: 'high', description: '受众依据未交代', requestedChange: '补充受众依据并保留明确范围' }] : [] }
+    const decision = { reviewerCommandId: observed.commandId, artifactHash, verdict: defect ? 'rework' : 'accept', reason: defect ? '受众依据仍缺，不能只看格式通过' : '已按准确范围标准核对完整成果与独立检查', criteria: [{ criterion: delivery?.review?.criteria[0]?.criterion ?? '明确目标范围与受众依据', status: defect ? 'not_met' : 'met', evidence: defect ? '正文未说明受众依据' : '范围与依据对应', quote: scenario.invalidQualityQuote ? 'var bestKey = \'best-score-2048\';' : artifactContent }], findings: defect ? [{ severity: 'high', description: '受众依据未交代', requestedChange: '补充受众依据并保留明确范围' }] : [] }
     if (scenario.extraQualityCriteria && delivery?.qualityDecisionVersion === 1) decision.criteria.push({ criterion: '明确范围', status: 'met', evidence: '额外已满足项目标准', quote: artifactContent })
     const response = delivery?.qualityDecisionVersion === 1 ? { schemaVersion: 1, kind: 'quality_decision', binding: responseBinding, messageId: conversation.throughMessageId, message: '已按完整成果逐项判断，待服务核验决定。', decision } : { schemaVersion: 1, kind: 'conversation_reply', binding: responseBinding, messageId: conversation.throughMessageId, message: '成果已收到，等待独立检查和质量判断。' }
     const { kind: _kind, ...withoutKind } = response
@@ -154,6 +158,10 @@ async function fixture(scenario: Scenario = {}) {
   const context = plans.getProjectOwnerPlanningContext(project.id), roleKey = context.sources.roles[0]!.key
   const criterion = scenario.development ? '代码输出固定42' : '明确目标范围与受众依据'
   const steps = [{ key: 'brief', title: scenario.development ? '修复代码' : '形成建议', outcome: scenario.development ? '代码实现' : '定位材料', acceptanceCriteria: [criterion], dependencies: [] as string[], roleKey }, ...(scenario.dependent ? [{ key: 'delivery', title: '整理最终建议', outcome: '最终版本', acceptanceCriteria: [criterion], dependencies: ['brief'], roleKey }] : [])]
+  if (scenario.externalSourceBlocked) steps.unshift({
+    key: 'web', title: '公众号竞品分析', outcome: '整理可核验的竞品依据',
+    acceptanceCriteria: ['核对公众号文章原文'], dependencies: [], roleKey,
+  })
   plans.saveProjectOwnerPlanDraft(project.id, 1, 0, { expectedContextFingerprint: context.fingerprint, summary: '计划', assumptions: [], risks: [], steps, changeReason: '建立' }); const confirmedPlan = plans.confirmProjectOwnerPlanDraft(project.id, 1, 1)
   const subject = { projectId: project.id }, input = { requestId: randomUUID(), expectedPreparationRevision: 0, expectedPolicyRevision: null, expectedGoalRevision: 1, expectedPlanRevision: 2, selectedStepKeys: steps.map(item => item.key), executionKind: scenario.development ? 'development' : 'controlled', ...(!scenario.development ? { textDeliveryVersion: 1 } : { developmentScope: { workspaceId: workspace.id, targetPaths: ['src/solution.cjs'], allowedPaths: ['src'], verificationCommands: ['node src/verify.cjs'] } }), ...(!scenario.legacy ? { qualityManagementVersion: 1 } : {}), employeeRuntimeVersion: 2, executorEmployeeId: executor.id, reviewerEmployeeId: reviewer.id, roleAssignments: [{ roleKey, employeeId: executor.id }], workspaceId: workspace.id, knowledgeSourceIds: [], maxCostMicros: 1_000_000, maxRuns: 8, maxRework: scenario.maxRework ?? 1, expiresAt: Date.now() + 3600000, changeReason: '测试质量委托' }
   const pv = prep.previewOwnerExecutionPreparation(subject, input), saved = prep.saveOwnerExecutionPreparation(subject, input, pv.previewFingerprint)
@@ -164,12 +172,12 @@ async function fixture(scenario: Scenario = {}) {
     const managementStore = await import('./project-owner-management-store')
     for (const event of managementStore.listPendingOwnerManagementEvents(project.id)) managementStore.consumeOwnerManagementEvent(event)
   }
-  let stopLifecycle = () => {}
+  let stopLifecycle: () => void | Promise<void> = () => {}
   const startLifecycle = async () => {
     await consumeInitialEvents()
     const stopWake = onOwnerAutonomousScheduleWake(id => { if (id === project.id) void scheduler.runOwnerAutonomousSchedule(id) })
     const stopManagement = management.startOwnerManagementLoop()
-    stopLifecycle = () => { stopWake(); stopManagement() }
+    stopLifecycle = () => { stopWake(); return stopManagement() }
   }
   if (scenario.durableStartIntent) await startLifecycle()
   let grant: Awaited<ReturnType<typeof executionLaunch.launchOwnerPreparedExecution>>
@@ -226,6 +234,60 @@ test('Given上游正文含提示分隔符 When序列化交接 Then文本按JSON�
   expect(serialized).toContain('\\u003cuntrusted-upstream-artifacts\\u003e')
   expect(serialized).toContain('\\u003c/untrusted-upstream-artifacts\\u003e')
   expect(JSON.parse(serialized)).toEqual(handoffs)
+})
+
+test('缺少公众号原文时只暂停竞品分析，重启后通过 IPC 补充并按原授权恢复', async () => {
+  const f = await fixture({ externalSourceBlocked: true })
+  let stopReopenedManagement: (() => Promise<void>) | undefined
+  let stopReopenedSchedule: (() => void) | undefined
+  try {
+    const tasks = f.tasks()
+    const blocked = tasks.find(task => task.title.includes('公众号竞品分析'))!
+    const independent = tasks.find(task => task.title.includes('形成建议'))!
+    await until(() => store.listAgentExecutionsByProject(f.project.id).some(item =>
+      item.entityId === independent.id && item.ownerCommandId && item.status === 'completed'), f.project.id)
+    const conversations = await import('./project-owner-management-store')
+    const prompts = () => conversations.getOwnerManagementView(f.project.id).messages.filter(item => item.eventId.startsWith('owner-source-wait:'))
+    await until(() => prompts().length === 1, f.project.id)
+    await scheduler.runOwnerAutonomousSchedule(f.project.id)
+    expect(prompts()).toHaveLength(1)
+    expect(prompts()[0]?.content).toContain('公众号竞品分析')
+    expect(store.listAgentExecutionsByProject(f.project.id).some(item => item.entityId === blocked.id)).toBe(false)
+    const promptId = prompts()[0]!.id
+    const projectId = f.project.id
+    await f.stop()
+    store.closeProjectDb()
+    await store.initProjectDb()
+    const readView = () => ipcHandlers.get(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT)!(undefined, { projectId }) as
+      { ok: true; value: ReturnType<typeof managementConversation.getOwnerManagementConversation> } | { ok: false; error: { message: string } }
+    const send = (request: unknown) => ipcHandlers.get(PROJECT_IPC_CHANNELS.SEND_OWNER_MANAGEMENT_MESSAGE)!(undefined, request)
+    expect(readView()).toMatchObject({ ok: true, value: { sourcePromptMessageIds: [promptId] } })
+    stopReopenedSchedule = onOwnerAutonomousScheduleWake(id => { if (id === projectId) void scheduler.runOwnerAutonomousSchedule(id) })
+    stopReopenedManagement = management.startOwnerManagementLoop()
+    const conversationId = conversations.getOwnerManager(projectId)!.conversationId
+    const userInput = { projectId, conversationId, requestId: randomUUID(), expectedGoalRevision: 1 }
+    expect(send({ ...userInput, content: '补充原文：https://example.invalid' })).toMatchObject({ ok: false, error: { message: expect.stringContaining('只有网址') } })
+    const input = { ...userInput, content: '以下是摘录：目标读者注重工具可靠性，原文样本甲。' }
+    const saved = send(input)
+    expect(saved).toMatchObject({ ok: true, value: { sourcePromptId: promptId } })
+    expect(send(input)).toEqual(saved)
+    expect(readView()).toMatchObject({ ok: true, value: { sourcePromptMessageIds: [] } })
+    await until(() => store.listAgentExecutionsByProject(projectId).filter(item => item.entityId === blocked.id && item.ownerCommandId).length === 2, projectId)
+    await until(() => f.tasks().find(task => task.id === blocked.id)?.status === 'completed', projectId)
+    const runs = store.listAgentExecutionsByProject(projectId)
+    expect(runs.filter(item => item.entityId === independent.id && item.ownerCommandId)).toHaveLength(2)
+    expect(runs.filter(item => item.entityId === blocked.id && item.ownerCommandId).every(item => item.prompt?.includes('原文样本甲'))).toBe(true)
+    expect(runs.filter(item => item.entityId !== blocked.id).some(item => item.prompt?.includes('原文样本甲'))).toBe(false)
+    await until(() => {
+      const view = readView()
+      return view.ok && view.value.messages.some(item => item.kind === 'delivery'
+        && item.delivery?.items.some(delivery => delivery.stepKey === 'web'))
+    }, projectId)
+  } finally {
+    stopReopenedSchedule?.()
+    await stopReopenedManagement?.()
+    await f.stop()
+  }
 })
 
 test('Given已有员工与新版质量委托 When交付及独立检查完成 ThenOwner自主验收并解除依赖启动后继，无人工签收', async () => {

@@ -77,6 +77,23 @@ test('Given自然语言消息 When保存、重复提交及数据库重开 Then�
   expect(() => sendOwnerManagementMessage({ ...input, content: '不同内容' })).toThrow('请求ID')
 })
 
+test('同一项目的提醒偏好和反馈可重读，重复提交不会重复计数或启动模型', async () => {
+  const f = fixture(), projectId = f.project.id
+  const { appendOwnerManagementMessage } = await import('./project-owner-management-store')
+  const target = appendOwnerManagementMessage({ projectId, eventId: `decision:${projectId}`, role: 'assistant', kind: 'attention', content: '需要你决定采用哪个来源。' })
+  const input = f.message('这次你问晚了。')
+  const report = sendOwnerManagementMessage(input)
+  expect(report.interventionTargetId).toBe(target.id)
+  expect(sendOwnerManagementMessage(input)).toEqual(report)
+  sendOwnerManagementMessage(f.message('以后项目交付完成时也提醒我'))
+  expect(getOwnerManagementConversation(projectId).interventionReview).toEqual({
+    deliveryNotices: true, reported: { total: 1, missed: 0, late: 1, unnecessary: 0 },
+  })
+  sendOwnerManagementMessage(f.message('以后项目交付完成时不用提醒我'))
+  expect(getOwnerManagementConversation(projectId).interventionReview?.deliveryNotices).toBe(false)
+  expect(store.listAgentExecutionsByProject(projectId)).toHaveLength(0)
+})
+
 test('Given管理配置变化使委托失效 When用户继续发消息 Then先解释暂停且重新授权后自动处理原消息', async () => {
   const f = fixture(), previousGrant = f.issue()
   const binding = (await import('./project-owner-runtime-binding')).getOwnerRuntimeBinding(f.project.id)!

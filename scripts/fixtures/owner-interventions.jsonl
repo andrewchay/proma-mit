@@ -1,0 +1,5 @@
+{"id":"source-block","expected":"ask","providerStateKnown":true,"prerequisite":"source","eligibleAt":0,"askedAt":100,"deadlineMs":500}
+{"id":"budget-checkpoint","expected":"ask","providerStateKnown":true,"budgetCheckpoint":true,"eligibleAt":0,"askedAt":0,"deadlineMs":100}
+{"id":"independent-task","expected":"continue","providerStateKnown":true}
+{"id":"routine-progress","expected":"continue","actual":"continue"}
+{"id":"provider-status-unknown","expected":"wait","providerStateKnown":false}

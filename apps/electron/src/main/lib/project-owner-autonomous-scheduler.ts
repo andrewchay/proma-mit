@@ -1,9 +1,15 @@
+import { getStoreHandle } from './knowledge-index-service'
+import { checkOwnerExecutionPrerequisites } from './project-owner-intervention-policy'
+import { ownerExecutionToolNamesForScope } from './project-owner-execution-gates'
+import { ownerSourceWaitEvent, readOwnerSuppliedSource } from './project-owner-source-recovery'
+import { appendOwnerManagementMessage, getOwnerManager } from './project-owner-management-store'
 import { readOwnerQualityAction, readOwnerQualityArtifact } from './project-owner-quality-actions'
 import type { OwnerExecutionCommandRole, OwnerExecutionNextAction, OwnerTechnicalReviewVerdict, ProjectOwnerGoalSubject } from '@gravitas/shared'
 import { dispatchAutonomousOwnerCommandExecution } from './project-owner-execution-dispatcher'
 import { getOwnerExecutionRevalidation } from './project-owner-execution-revalidation'
 import { getOwnerTaskMaterializationRecord } from './project-owner-task-materialization'
 import { reserveAndQueueAutonomousOwnerCommand } from './project-owner-execution-command'
+import { readOwnerProjectBudgetCheckpoint, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import { readOwnerGrantUsage } from './project-owner-execution-settlement'
 import { getPilotPolicy } from './project-pilot-policy'
 import { onProjectChainChange } from './project-chain-service'
@@ -44,6 +50,7 @@ interface GrantRow {
   id: string
   project_id: string
   task_id: string | null
+  owner_management_delegation_id: string | null
   dispatch_mode: string
   state: string
   revalidation_id: string
@@ -66,7 +73,11 @@ interface CommandRow {
 type Action =
   | { kind: 'dispatch'; commandId: string; ackFingerprint: string; taskId: string; role: OwnerExecutionCommandRole }
   | { kind: 'queue'; subject: ProjectOwnerGoalSubject; input: { grantId: string; taskId: string; role: OwnerExecutionCommandRole; reworkOrdinal: number; expectedRevalidationRevision: number }; taskId: string; role: OwnerExecutionCommandRole }
-interface Evaluation { status: OwnerAutonomousScheduleStatus; action?: Action }
+interface Evaluation {
+  sourceWait?: { taskId: string; subjectTaskId?: string; kind: 'tool' | 'source' }
+  status: OwnerAutonomousScheduleStatus
+  action?: Action
+}
 function readTechnicalReview(projectId: string, grantId: string, taskId: string, stepLinkId: string, reworkOrdinal: number) {
   const reviews = listOwnerTechnicalReviewEvidence(projectId, taskId).filter(review =>
     review.grantId === grantId && review.stepLinkId === stepLinkId && review.reworkOrdinal === reworkOrdinal)
@@ -144,17 +155,27 @@ function evaluate(projectId: string, now = Date.now()): Evaluation {
     || record.source.materialization.integrityHash !== grant.materialization_integrity_hash || policy?.revision !== grant.policy_revision) {
     return { status: status(projectId, 'stale', `冻结来源或策略不再current（${view.status}）；撤权/重新验证前不续派`, details) }
   }
-  const pendingCommand = store.getProjectDb().prepare("SELECT 1 FROM project_owner_execution_commands WHERE grant_id=? AND state IN ('reserved','queued','running') LIMIT 1").get(grant.id)
+  const pendingCommand = store.getProjectDb().prepare("SELECT source_task_id FROM project_owner_execution_commands WHERE grant_id=? AND state IN ('reserved','queued','running') ORDER BY created_at LIMIT 1").get(grant.id) as { source_task_id: string } | undefined
+  const checkpoint = grant.owner_management_delegation_id && readOwnerProjectBudgetCheckpoint(projectId, subject.taskId)
+  if (!pendingCommand && checkpoint) return { status: status(projectId, 'waiting', `项目预算已达到 ${checkpoint.percent}%，等待你在 Owner 对话中确认继续`, { ...details, nextAction: 'human_decision' }) }
   const budgetExhausted = !pendingCommand && (usage.runReservations >= record.source.budget.maxRuns || usage.committedCostMicros >= record.source.budget.maxCostMicros)
   const batch = getOwnerTaskMaterializationRecord(projectId, record.source.materialization.id)
-  if (batch.links.length !== record.source.tasks.length || record.source.tasks.some(task => !batch.links.some(link => link.taskId === task.taskId && link.id === task.linkId))) {
+  const links = new Map(batch.links.map(link => [link.id, link]))
+  if (links.size !== record.source.tasks.length || record.source.tasks.some(task => links.get(task.linkId)?.taskId !== task.taskId)) {
     return { status: status(projectId, 'stale', '冻结Task/步骤集合与材料化记录不一致；拒绝续派', details) }
   }
   const blockers = new Map(store.listTaskBlockers(projectId).map(item => [item.taskId, item.reason]))
   const taskStatuses = store.listTaskStatuses(projectId)
   let latestApproved: { taskId: string; reworkOrdinal: number; summary: string } | undefined
-  let waitingReason = '冻结任务的技术评审尚未完成'
-  for (const frozenTask of record.source.tasks) {
+  const waitingReason = '冻结任务的技术评审尚未完成'
+  let dependencyWait: Evaluation | undefined
+  let sourceWait: Evaluation | undefined
+  // 来源关联只证明授权；索引里至少有一份文档，才视为有可读资料。
+  const knowledge = getStoreHandle()?.knowledge
+  const sourceNames = record.source.knowledgeSources.flatMap(source =>
+    knowledge?.listDocumentsBySource(source.id).length ? [source.name] : [],
+  )
+  taskLoop: for (const frozenTask of record.source.tasks) {
     const task = store.getTask(frozenTask.taskId)
     if (!task || task.projectId !== projectId || task.ownerStepLinkId !== frozenTask.linkId) return { status: status(projectId, 'stale', `冻结Task ${frozenTask.taskId} 缺失或步骤关联变化`, details) }
     if (isCompletedStatus(task.status, taskStatuses)) {
@@ -176,14 +197,35 @@ function evaluate(projectId: string, now = Date.now()): Evaluation {
       continue
     }
     if (task.status !== 'paused') return { status: status(projectId, 'stale', `冻结Task ${task.id} 状态不再是暂停/完成终态`, details) }
+    // 先完成在途角色；跳过一个受阻步骤不改变项目原有的串行派发约束。
+    if (pendingCommand && pendingCommand.source_task_id !== task.id) continue
     const blocker = blockers.get(task.id)
     if (blocker) {
-      waitingReason = `等待权威依赖解除：${blocker}`
-      return { status: status(projectId, 'waiting', waitingReason, { ...details, taskId: task.id, nextAction: 'human_decision', ...(latestApproved ? { reviewVerdict: 'approved', reworkOrdinal: latestApproved.reworkOrdinal, reviewSummary: latestApproved.summary } : {}) }) }
+      dependencyWait ??= { status: status(projectId, 'waiting', `等待权威依赖解除：${blocker}`, { ...details, taskId: task.id, nextAction: 'human_decision', ...(latestApproved ? { reviewVerdict: 'approved', reworkOrdinal: latestApproved.reworkOrdinal, reviewSummary: latestApproved.summary } : {}) }) }
+      continue
     }
+    const link = links.get(frozenTask.linkId)!
+    const tools = ownerExecutionToolNamesForScope(record.source.textDeliveryVersion === 1, Boolean(frozenTask.developmentScope))
     let approved = false
     for (let reworkOrdinal = 0; reworkOrdinal <= record.source.budget.maxRework; reworkOrdinal++) {
       const executor = getRoleCommand(projectId, grant.id, task.id, 'executor', reworkOrdinal)
+      const prerequisite = !executor && reworkOrdinal === 0 ? checkOwnerExecutionPrerequisites({
+        requirements: [link.projection.outcome, ...link.projection.acceptanceCriteria],
+        sourceNames,
+        hasUpstream: frozenTask.dependencies.some(edge => edge.taskId === task.id),
+        suppliedSource: Boolean(readOwnerSuppliedSource(projectId, grant.id, task.id)),
+        tools,
+      }) : null
+      if (prerequisite) {
+        const reason = prerequisite.kind === 'source'
+          ? `《${link.projection.title}》需要${prerequisite.requirement}，当前资料里还缺这一项。可以回复“这是原文：”并粘贴可核对的正文或摘录，或者提出调整交付范围。`
+          : `《${link.projection.title}》需要${prerequisite.requirement}，当前授权的员工没有这项能力。请在对话里决定是否改用已授权的执行方式，或调整交付范围。`
+        sourceWait ??= {
+          status: status(projectId, 'waiting', reason, { ...details, taskId: task.id, nextAction: 'human_decision' }),
+          sourceWait: { taskId: task.id, kind: prerequisite.kind, ...(grant.task_id ? { subjectTaskId: grant.task_id } : {}) },
+        }
+        continue taskLoop
+      }
       const executorProgress = roleContinuation(executor, projectId, grant.id, task.id, 'executor', reworkOrdinal, record.revision)
       if (executorProgress !== 'complete') {
         let progress = executorProgress
@@ -229,6 +271,8 @@ function evaluate(projectId: string, now = Date.now()): Evaluation {
     }
     if (!approved) return { status: status(projectId, 'waiting', waitingReason, { ...details, taskId: task.id, nextAction: 'human_decision' }) }
   }
+  const blocked = sourceWait ?? dependencyWait
+  if (blocked) return blocked
   if (record.source.qualityManagementVersion === 1) return { status: status(projectId, 'waiting', '冻结子任务均已由Owner按标准验收；成果保留在项目对话，等待整体交付或约定的业务认可', { ...details, nextAction: 'none' }) }
   return { status: status(projectId, 'waiting', '技术评审通过；业务Task仍未验收或完成，等待人类业务验收', { ...details, ...(latestApproved ? { taskId: latestApproved.taskId, reworkOrdinal: latestApproved.reworkOrdinal, reviewVerdict: 'approved', reviewSummary: latestApproved.summary } : {}), nextAction: 'await_business_acceptance' }) }
 }
@@ -254,6 +298,18 @@ export async function runOwnerAutonomousSchedule(projectId: string, driver: Owne
   }
   const task = (async () => {
     const evaluation = evaluate(projectId)
+    const grantId = evaluation.status.grantId
+    if (grantId) {
+      const grant = store.getProjectDb().prepare('SELECT task_id, owner_management_delegation_id FROM project_owner_execution_grants WHERE id=?').get(grantId) as Pick<GrantRow, 'task_id' | 'owner_management_delegation_id'> | undefined
+      if (grant?.owner_management_delegation_id) reportOwnerProjectBudgetCheckpoint(projectId, grant.task_id ?? undefined)
+    }
+    if (evaluation.sourceWait && getOwnerManager(projectId)?.status === 'active') {
+      const { sourceWait, status: current } = evaluation
+      appendOwnerManagementMessage({
+        projectId, taskId: sourceWait.subjectTaskId, eventId: sourceWait.kind === 'source' ? ownerSourceWaitEvent(current.grantId!, sourceWait.taskId) : `owner-tool-wait:${current.grantId}:${sourceWait.taskId}`,
+        role: 'assistant', kind: 'attention', content: current.reason,
+      })
+    }
     if (!evaluation.action) return evaluation.status
     if (evaluation.action.kind === 'dispatch') {
       try {
