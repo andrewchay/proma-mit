@@ -1,11 +1,7 @@
 import * as React from 'react'
 import { Bot, Pause, Play, Trash2 } from 'lucide-react'
 import type { NewMediaAutomationRule, NewMediaPlatform } from '@gravitas/shared'
-
-const PLATFORM_LABEL: Record<NewMediaPlatform, string> = {
-  xiaohongshu: '小红书',
-  'wechat-official-account': '微信公众号',
-}
+import { PLATFORM_LABEL } from './labels'
 
 function cadenceLabel(rule: NewMediaAutomationRule): string {
   return rule.cadence.type === 'daily'

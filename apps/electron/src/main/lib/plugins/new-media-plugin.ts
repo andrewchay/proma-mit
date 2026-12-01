@@ -1,6 +1,6 @@
 import type { RuntimeToolDefinition } from '../agent-runtime/types'
 import type { BuiltinPluginRuntime } from '../plugin-manager'
-import type { PluginSkillContribution } from '@gravitas/shared'
+import type { PluginSkillContribution, WechatBodyImage } from '@gravitas/shared'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { getNewMediaSkillsDir, parseSkillVersion } from '../config-paths'
@@ -10,7 +10,8 @@ import { getSocialReport, getTrendOpportunities, ingestMetricSnapshot, ingestTre
 import { getControlledActionAudit, requestControlledAction, simulateControlledAction } from '../new-media/controlled-actions'
 import { createDirectorBrand, updateDirectorBrand, listDirectorBrands, createDirectorPlan, listDirectorPlans, createDirectorXiaohongshuDraft, createDirectorWechatDraft, listDirectorRoleResults } from '../new-media/director-workflow'
 import { executeDirectorConfirm, executeDirectorDelegate } from '../new-media/director-interaction-tools'
-import { saveDirectorDesign } from '../new-media/director-design'
+import { executeSeriesConfirm } from '../new-media/series-plan'
+import { saveDirectorBodyImage, saveDirectorDesign } from '../new-media/director-design'
 import { assertDirectorToolActive } from '../new-media/director-tool-gate'
 import { executeXiaohongshuDraftTakeover } from '../new-media/xiaohongshu-draft-takeover'
 
@@ -85,6 +86,95 @@ function isPlatform(value: unknown): value is NewMediaPlatform {
 
 const HASHTAGS_PARAMETER = { type: 'array', description: '话题标签字符串数组', items: { type: 'string' } }
 
+/**
+ * 正文图片清单参数。
+ *
+ * 抽成模块级常量而不是内联字面量：ToolParameterProperty 只声明了 type/description/enum，
+ * 嵌套的 items 超出该类型。内联会触发 excess property 检查，常量引用则按结构兼容通过。
+ */
+const BODY_IMAGES_PARAMETER = {
+  type: 'array',
+  description: '正文图片清单；序号需与正文里的 nm-img:N 对应。设计角色生成的图用 generated，并在 local_path 指向渲染产物。',
+  items: {
+    type: 'object',
+    properties: {
+      index: { type: 'number' },
+      source: { type: 'string', enum: ['imported', 'generated', 'uploaded'] },
+      alt: { type: 'string' },
+      local_path: { type: 'string' },
+      generated_by_model: { type: 'string' },
+    },
+    required: ['index', 'source'],
+  },
+}
+
+/**
+ * 解析正文图片清单。
+ *
+ * 模型传参不可信：序号、来源枚举、路径都必须显式校验，
+ * 否则会把非法路径带到同步阶段。字段名用 snake_case 与工具入参一致。
+ */
+function parseBodyImagesInput(value: unknown): WechatBodyImage[] | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw new Error('body_images 必须是数组')
+  if (value.length > 50) throw new Error('正文图片不能超过 50 张')
+  return value.map((item, position) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`第 ${position + 1} 张图片格式不正确`)
+    const record = item as Record<string, unknown>
+    const index = record.index
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 1) throw new Error(`第 ${position + 1} 张图片序号必须是从 1 开始的整数`)
+    const source = record.source
+    if (source !== 'imported' && source !== 'generated' && source !== 'uploaded') throw new Error(`第 ${position + 1} 张图片来源无效`)
+    const localPath = typeof record.local_path === 'string' && record.local_path.trim() ? record.local_path.trim() : undefined
+    if (source !== 'generated' && !localPath) throw new Error(`第 ${position + 1} 张图片缺少 local_path`)
+    return {
+      index,
+      source,
+      alt: typeof record.alt === 'string' ? record.alt : '',
+      ...(localPath ? { localPath } : {}),
+      ...(typeof record.generated_by_model === 'string' && record.generated_by_model.trim() ? { generatedByModel: record.generated_by_model.trim() } : {}),
+    }
+  })
+}
+
+/**
+ * 系列组稿的大纲参数。
+ *
+ * 与 BODY_IMAGES_PARAMETER 同理：嵌套的 items 超出 ToolParameterProperty，
+ * 内联字面量会触发 excess property 检查，改用模块级常量按结构兼容通过。
+ */
+const SERIES_NOTES_PARAMETER = {
+  type: 'array',
+  description: '每篇的大纲。order 从 1 连续递增；unitIds 必须来自提取结果，编造会被拒绝',
+  items: {
+    type: 'object',
+    properties: {
+      order: { type: 'number' },
+      title: { type: 'string', description: '不超过 20 字' },
+      hook: { type: 'string', description: '前 3 行钩子' },
+      unit_ids: { type: 'array', items: { type: 'string' } },
+      angle: { type: 'string', description: '本篇切入角度' },
+    },
+    required: ['order', 'title', 'hook', 'unit_ids', 'angle'],
+  },
+}
+
+/** 系列组稿的正文参数；理由同 SERIES_NOTES_PARAMETER。 */
+const SERIES_CONTENTS_PARAMETER = {
+  type: 'array',
+  description: '每篇的正文，order 需与大纲一致',
+  items: {
+    type: 'object',
+    properties: {
+      order: { type: 'number' },
+      title: { type: 'string', description: '不超过 20 字' },
+      body: { type: 'string', description: '不超过 1000 字' },
+      hashtags: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['order', 'title', 'body'],
+  },
+}
+
 function contentTools(): RuntimeToolDefinition[] {
   const tools: RuntimeToolDefinition[] = [
     {
@@ -106,6 +196,130 @@ function contentTools(): RuntimeToolDefinition[] {
       execute: async (input) => {
         try { return { toolCallId: '', content: JSON.stringify(await listDirectorRoleResults(String((input as Record<string, unknown> | undefined)?.plan_id ?? ''))) } }
         catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '读取结果失败', isError: true } }
+      },
+    },
+    {
+      name: 'nm_series_list_units',
+      description: '只读：提取本地 HTML 长文的概念单元，返回每篇的 id、章节标签、字数与正文开头。编排系列方案前必须先调用它拿到合法 id——id 是内容 hash，无法从原文推导。不会写入任何数据。',
+      parameters: {
+        type: 'object',
+        properties: {
+          file_path: { type: 'string', description: '本地 .html 文件绝对路径' },
+        },
+        required: ['file_path'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          assertDirectorToolActive(ctx)
+          const filePath = String(args.file_path ?? '').trim()
+          if (!filePath) throw new Error('请提供 HTML 文件路径')
+          if (!/\.html?$/i.test(filePath)) throw new Error('仅支持 .html 文件')
+          const { readFile } = await import('node:fs/promises')
+          const { extractUnitsForPlanning } = await import('../new-media/series-plan')
+          const source = await readFile(filePath, 'utf8')
+          const { sourceFingerprint, units } = extractUnitsForPlanning(source)
+          return { toolCallId: '', content: JSON.stringify({ sourceFingerprint, unitCount: units.length, units }, null, 2) }
+        } catch (error) {
+          return { toolCallId: '', content: error instanceof Error ? error.message : '读取单元失败', isError: true }
+        }
+      },
+    },
+    {
+      name: 'nm_series_plan_from_html',
+      description: '读取本地 HTML 长文，提取概念单元并保存为待确认的系列方案。不会生成正文，也不会发布。unitIds 必须来自 nm_series_list_units 的返回，编造会被拒绝。',
+      parameters: {
+        type: 'object',
+        properties: {
+          file_path: { type: 'string', description: '本地 .html 文件绝对路径' },
+          notes: SERIES_NOTES_PARAMETER,
+        },
+        required: ['file_path', 'notes'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          assertDirectorToolActive(ctx)
+          const filePath = String(args.file_path ?? '').trim()
+          if (!filePath) throw new Error('请提供 HTML 文件路径')
+          if (!/\.html?$/i.test(filePath)) throw new Error('仅支持 .html 文件')
+          const { readFile } = await import('node:fs/promises')
+          // 必须走 extractSeriesUnits：与 nm_series_list_units 用同一次提取，
+          // 否则 hardSplit 会让两边的 id 对不上，列出的 id 全被判为编造。
+          const { extractSeriesUnits, createSeriesPlan } = await import('../new-media/series-plan')
+          const source = await readFile(filePath, 'utf8')
+          const { sourceFingerprint, units } = extractSeriesUnits(source)
+          const rawNotes = Array.isArray(args.notes) ? args.notes : []
+          const notes = rawNotes.map((item) => {
+            const record = item as Record<string, unknown>
+            return {
+              order: Number(record.order),
+              title: String(record.title ?? ''),
+              hook: String(record.hook ?? ''),
+              unitIds: Array.isArray(record.unit_ids) ? record.unit_ids.map(String) : [],
+              angle: String(record.angle ?? ''),
+            }
+          })
+          const { resolve } = await import('node:path')
+          const plan = await createSeriesPlan({ sourceFingerprint, sourcePath: resolve(filePath), units, notes })
+          return {
+            toolCallId: '',
+            content: JSON.stringify({
+              planId: plan.id,
+              noteCount: plan.notes.length,
+              unitCount: plan.units.length,
+              message: '方案已保存，等待用户确认。确认后才能生成草稿。',
+            }),
+          }
+        } catch (error) {
+          return { toolCallId: '', content: error instanceof Error ? error.message : '创建系列方案失败', isError: true }
+        }
+      },
+    },
+    {
+      name: 'nm_series_confirm_plan',
+      description: '请用户确认系列编排。确认前不能生成草稿。会展示每篇的标题与字数供用户判断。',
+      parameters: {
+        type: 'object',
+        properties: { plan_id: { type: 'string' } },
+        required: ['plan_id'],
+      },
+      execute: executeSeriesConfirm,
+    },
+    {
+      name: 'nm_series_materialize_drafts',
+      description: '把已确认的系列方案转成草稿。正文由你提供，全部校验通过才写入。不会发布。方案未确认时会拒绝。',
+      parameters: {
+        type: 'object',
+        properties: {
+          plan_id: { type: 'string' },
+          contents: SERIES_CONTENTS_PARAMETER,
+        },
+        required: ['plan_id', 'contents'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          assertDirectorToolActive(ctx)
+          const { materializeSeriesDrafts } = await import('../new-media/series-plan')
+          const raw = Array.isArray(args.contents) ? args.contents : []
+          const contents: Record<number, { title: string; body: string; hashtags?: string[] }> = {}
+          for (const item of raw) {
+            const record = item as Record<string, unknown>
+            contents[Number(record.order)] = {
+              title: String(record.title ?? ''),
+              body: String(record.body ?? ''),
+              ...(Array.isArray(record.hashtags) ? { hashtags: record.hashtags.map(String) } : {}),
+            }
+          }
+          const drafts = await materializeSeriesDrafts(String(args.plan_id ?? ''), contents)
+          return {
+            toolCallId: '',
+            content: JSON.stringify(drafts.map((draft) => ({ id: draft.id, title: draft.platformCopies.xiaohongshu?.title }))),
+          }
+        } catch (error) {
+          return { toolCallId: '', content: error instanceof Error ? error.message : '产出草稿失败', isError: true }
+        }
       },
     },
     {
@@ -144,24 +358,121 @@ function contentTools(): RuntimeToolDefinition[] {
     },
     {
       name: 'nm_director_save_design',
-      description: '为已确认方案的小红书或公众号草稿保存设计角色创作的 SVG，并渲染为可预览的 PNG。SVG 必须有 viewBox，不允许脚本、外部资源、内嵌图片、style 或 url()。仅保存本地文件，不会发布。',
-      parameters: { type: 'object', properties: { draft_id: { type: 'string' }, svg: { type: 'string' } }, required: ['draft_id', 'svg'] },
+      description: '为已确认方案的草稿保存设计角色创作的 SVG 并渲染为 PNG。不传 body_index 保存封面（公众号 900×383）；传 body_index 保存正文配图（900×506），序号需与正文 nm-img:N 对应。SVG 必须有 viewBox，不允许脚本、外部资源、内嵌图片、style 或 url()。仅保存本地文件，不会发布。',
+      parameters: {
+        type: 'object',
+        properties: {
+          draft_id: { type: 'string' },
+          svg: { type: 'string' },
+          body_index: { type: 'number', description: '正文配图序号（对应 nm-img:N）；省略表示保存封面' },
+        },
+        required: ['draft_id', 'svg'],
+      },
       execute: async (input, ctx) => {
         const args = (input ?? {}) as Record<string, unknown>
         try {
-          const asset = await saveDirectorDesign(typeof args.draft_id === 'string' ? args.draft_id : '', typeof args.svg === 'string' ? args.svg : '', undefined, ctx)
+          const draftId = typeof args.draft_id === 'string' ? args.draft_id : ''
+          const svg = typeof args.svg === 'string' ? args.svg : ''
+          const bodyIndex = args.body_index === undefined ? undefined : Number(args.body_index)
+          const asset = bodyIndex === undefined
+            ? await saveDirectorDesign(draftId, svg, undefined, ctx)
+            : await saveDirectorBodyImage(draftId, bodyIndex, svg, undefined, ctx)
           return { toolCallId: '', content: JSON.stringify({ assetId: asset.id, draftId: asset.draftId, message: '已保存 SVG 和 PNG；请在新媒体工作台预览、审核后准备交接。' }) }
         } catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '保存设计失败', isError: true } }
       },
     },
     {
-      name: 'nm_director_save_wechat_copy',
-      description: '将已确认方案制作的公众号标题和正文保存为本地草稿，需在工作台选择账号并同步到微信草稿箱，不会发布。',
-      parameters: { type: 'object', properties: { plan_id: { type: 'string' }, title: { type: 'string' }, body: { type: 'string' } }, required: ['plan_id', 'title', 'body'] },
+      name: 'nm_director_import_markdown',
+      description: '读取本地 Markdown 文件并解析为公众号文章结构：标题、正文、正文图片清单。图片在正文中以 nm-img:N 占位，同步时才上传。不会发布。',
+      parameters: {
+        type: 'object',
+        properties: {
+          plan_id: { type: 'string', description: '已确认的公众号方案 ID' },
+          file_path: { type: 'string', description: '本地 .md 文件绝对路径' },
+        },
+        required: ['plan_id', 'file_path'],
+      },
       execute: async (input, ctx) => {
         const args = (input ?? {}) as Record<string, unknown>
         try {
-          return { toolCallId: '', content: JSON.stringify(await createDirectorWechatDraft({ planId: String(args.plan_id ?? ''), title: String(args.title ?? ''), body: String(args.body ?? '') }, () => assertDirectorToolActive(ctx))) }
+          assertDirectorToolActive(ctx)
+          const { readFile } = await import('node:fs/promises')
+          const { basename } = await import('node:path')
+          const { assertMarkdownSize, markdownBaseDir, parseMarkdownArticle } = await import('../new-media/wechat-markdown')
+          const filePath = String(args.file_path ?? '').trim()
+          if (!filePath) throw new Error('请提供 Markdown 文件路径')
+          if (!/\.md$/i.test(filePath)) throw new Error('仅支持 .md 文件')
+          const bytes = await readFile(filePath)
+          assertMarkdownSize(bytes.byteLength)
+          const parsed = parseMarkdownArticle(bytes.toString('utf8'), { title: basename(filePath), baseDir: markdownBaseDir(filePath) })
+          // 只返回结构，不写库：用户还需要确认方案与内容。
+          return { toolCallId: '', content: JSON.stringify({
+            title: parsed.title,
+            body: parsed.body,
+            images: parsed.images.map(image => ({ index: image.index, alt: image.alt, path: image.localPath })),
+            problems: parsed.problems,
+          }, null, 2) }
+        } catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '读取 Markdown 失败', isError: true } }
+      },
+    },
+    {
+      name: 'nm_director_import_html',
+      description: '读取本地 HTML 文章并解析为公众号文章结构：标题、正文（白名单标签）、内联 SVG 图片。脚本里以数据数组形式存在的内容会自动提取并附在正文末尾。不会发布。',
+      parameters: {
+        type: 'object',
+        properties: {
+          plan_id: { type: 'string', description: '已确认的公众号方案 ID' },
+          file_path: { type: 'string', description: '本地 .html 文件绝对路径' },
+        },
+        required: ['plan_id', 'file_path'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          assertDirectorToolActive(ctx)
+          const { readFile } = await import('node:fs/promises')
+          const { assertHtmlSize, extractScriptDataItems, parseHtmlArticle, renderDirectionItems } = await import('../new-media/wechat-html')
+          const filePath = String(args.file_path ?? '').trim()
+          if (!filePath) throw new Error('请提供 HTML 文件路径')
+          if (!/\.html?$/i.test(filePath)) throw new Error('仅支持 .html 文件')
+          const bytes = await readFile(filePath)
+          assertHtmlSize(bytes.byteLength)
+          const source = bytes.toString('utf8')
+          // 有些成品把内容放在 <script> 的数据数组里，DOM 中取不到，需要单独提取。
+          const scriptData = extractScriptDataItems(source)
+          const extraSections = scriptData ? [{ heading: scriptData.heading, html: renderDirectionItems(scriptData) }] : []
+          const parsed = parseHtmlArticle(source, { title: filePath, extraSections, svgDots: scriptData?.items })
+          return { toolCallId: '', content: JSON.stringify({
+            title: parsed.title,
+            body: parsed.body,
+            // 内联 SVG 交给 save_design 渲染成 PNG；这里只回报数量与摘要。
+            images: parsed.images.map(image => ({ index: image.index, alt: image.alt, kind: image.kind, svgLength: image.svg.length })),
+            scriptItems: scriptData?.items.length ?? 0,
+            bodyLength: parsed.body.length,
+            remainingChars: 20_000 - parsed.body.length,
+            problems: parsed.problems,
+          }, null, 2) }
+        } catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '读取 HTML 失败', isError: true } }
+      },
+    },
+    {
+      name: 'nm_director_save_wechat_copy',
+      description: '将已确认方案制作的公众号标题和正文保存为本地草稿，需在工作台选择账号并同步到微信草稿箱，不会发布。正文图片用 body_images 传入，序号需与正文 nm-img:N 一致。',
+      parameters: {
+        type: 'object',
+        properties: {
+          plan_id: { type: 'string' },
+          title: { type: 'string' },
+          body: { type: 'string' },
+          body_images: BODY_IMAGES_PARAMETER,
+        },
+        required: ['plan_id', 'title', 'body'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          const bodyImages = parseBodyImagesInput(args.body_images)
+          return { toolCallId: '', content: JSON.stringify(await createDirectorWechatDraft({ planId: String(args.plan_id ?? ''), title: String(args.title ?? ''), body: String(args.body ?? ''), bodyImages }, () => assertDirectorToolActive(ctx))) }
         } catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '保存公众号草稿失败', isError: true } }
       },
     },
@@ -387,10 +698,15 @@ function contentTools(): RuntimeToolDefinition[] {
     )
   }
   return tools.flatMap(tool => {
-    if (!tool.name.startsWith('nm_director_')) return [tool]
+    // 系列组稿与总监链路属于同一套内容能力，过滤条件必须一致——
+    // 否则能力关闭时它们仍会出现在工具列表里，模型看得到却用不了。
+    if (!tool.name.startsWith('nm_director_') && !tool.name.startsWith('nm_series_')) return [tool]
     if (!hasNewMediaContentCapability()) return []
     // 等待型入口保留函数身份，以便调度器只信任对应实现。
-    if (tool.execute === executeDirectorConfirm || tool.execute === executeDirectorDelegate || tool.execute === executeXiaohongshuDraftTakeover) return [tool]
+    // 等待型入口必须保留函数身份：包装器会把 onAskUser 的 promise 一起吞掉，
+    // 用户永远等不到确认框。
+    if (tool.execute === executeDirectorConfirm || tool.execute === executeDirectorDelegate ||
+      tool.execute === executeXiaohongshuDraftTakeover || tool.execute === executeSeriesConfirm) return [tool]
     return [{ ...tool, execute: async (input: unknown, ctx: import('../agent-runtime/types').ToolContext) => {
       try { assertDirectorToolActive(ctx); return await tool.execute(input, ctx) }
       catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '新媒体能力不可用', isError: true } }

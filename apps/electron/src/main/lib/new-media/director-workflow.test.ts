@@ -1,8 +1,8 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { closeNewMediaDb, clearNewMediaRecordsForTests } from './new-media-sqlite-store'
+import { closeNewMediaDb, clearNewMediaRecordsForTests, putNewMediaRecord } from './new-media-sqlite-store'
 import { createDirectorBrand, updateDirectorBrand, createDirectorPlan, confirmDirectorPlan, createDirectorXiaohongshuDraft, createDirectorWechatDraft, listDirectorBrands, listDirectorPlans } from './director-workflow'
 import { prepareXiaohongshuHandoff, buildXiaohongshuHandoffPackage } from './xiaohongshu-handoff'
 import AdmZip from 'adm-zip'
@@ -19,8 +19,30 @@ import { buildBuiltinAgents } from '../agent-prompt-builder'
 
 let testDir = ''
 beforeAll(() => { testDir = mkdtempSync(join(tmpdir(), 'gravitas-director-')); process.env.PROMA_TEST_CONFIG_DIR = testDir; writeFileSync(join(testDir, 'settings.json'), JSON.stringify({ newMediaCapabilities: ['content-operations'] })) })
-afterEach(async () => { await clearNewMediaRecordsForTests() })
+afterEach(async () => { await clearNewMediaRecordsForTests(); await seedXhsAccount() })
+beforeEach(async () => { await seedXhsAccount() })
 afterAll(() => { closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rmSync(testDir, { recursive: true, force: true }) })
+
+/**
+ * 交接要求账号真实存在且是小红书账号。每个用例开始前都要有，
+ * 否则 prepareXiaohongshuHandoff 会抛「发布账号不存在」。
+ * 用固定 id 而不是 createNewMediaAccount——后者生成随机 UUID。
+ */
+async function seedXhsAccount(): Promise<void> {
+  await putNewMediaRecord('connected-account', {
+    id: 'account-a',
+    platform: 'xiaohongshu',
+    displayName: '测试小红书号',
+    status: 'connected',
+    authorizationMethod: 'unavailable',
+    grantedScopes: [],
+    capabilities: { localDraft: true, publish: false },
+    credentialProtection: 'none',
+    createdAt: 1,
+    updatedAt: 1,
+  })
+}
+
 function boundContext(overrides: Partial<ToolContext> = {}): ToolContext {
   const cwd = overrides.cwd ?? testDir
   const sessionId = overrides.sessionId ?? 'session'
@@ -37,7 +59,7 @@ describe('新媒体总监', () => {
     await expect(createDirectorXiaohongshuDraft(copy)).rejects.toThrow('先确认方案')
     await confirmDirectorPlan(plan.id)
     const draft = await createDirectorXiaohongshuDraft(copy)
-    const handoff = await prepareXiaohongshuHandoff(draft.id)
+    const handoff = await prepareXiaohongshuHandoff(draft.id, 'account-a')
     const zip = new AdmZip(await buildXiaohongshuHandoffPackage(handoff.id))
     const content = zip.readAsText('content.txt')
     expect(content).toContain(copy.title)
@@ -227,8 +249,8 @@ describe('新媒体总监', () => {
     const asset = await saveDirectorDesign(draft.id, svg, async () => png)
     expect(await getDirectorDesignPreview(draft.id)).toEqual({ assetId: asset.id, dataUrl: `data:image/png;base64,${png.toString('base64')}` })
     const newer = await saveDirectorDesign(draft.id, svg, async () => png)
-    await expect(prepareXiaohongshuHandoff(draft.id, asset.id)).rejects.toThrow('封面已变化')
-    const handoff = await prepareXiaohongshuHandoff(draft.id, newer.id)
+    await expect(prepareXiaohongshuHandoff(draft.id, 'account-a', asset.id)).rejects.toThrow('封面已变化')
+    const handoff = await prepareXiaohongshuHandoff(draft.id, 'account-a', newer.id)
     expect(handoff.designAssetId).toBe(newer.id)
     const zip = new AdmZip(await buildXiaohongshuHandoffPackage(handoff.id))
     expect(zip.readFile('cover.png')?.equals(png)).toBe(true)
@@ -247,8 +269,8 @@ describe('新媒体总监', () => {
     expect(await getDirectorDesignPreview(draft.id)).toBeNull()
     const png = PNG.sync.write(new PNG({ width: 1, height: 1 }))
     const asset = await saveDirectorDesign(draft.id, '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', async () => png)
-    await expect(prepareXiaohongshuHandoff(draft.id, null)).rejects.toThrow('封面已变化')
-    expect((await prepareXiaohongshuHandoff(draft.id, asset.id)).designAssetId).toBe(asset.id)
+    await expect(prepareXiaohongshuHandoff(draft.id, 'account-a', null)).rejects.toThrow('封面已变化')
+    expect((await prepareXiaohongshuHandoff(draft.id, 'account-a', asset.id)).designAssetId).toBe(asset.id)
   })
 
   test('生成封面与准备交接同时发生时，交接等待封面并绑定实际文件', async () => {
@@ -261,7 +283,7 @@ describe('新媒体总监', () => {
     let finish: (() => void) | undefined
     const saving = saveDirectorDesign(draft.id, svg, async () => { await new Promise<void>(resolve => { finish = resolve }); return png })
     while (!finish) await Bun.sleep(1)
-    const preparing = prepareXiaohongshuHandoff(draft.id)
+    const preparing = prepareXiaohongshuHandoff(draft.id, 'account-a')
     finish()
     const [asset, handoff] = await Promise.all([saving, preparing])
     expect(handoff.designAssetId).toBe(asset.id)

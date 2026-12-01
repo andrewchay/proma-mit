@@ -8,6 +8,8 @@ import { withDirectorDraftLock } from './director-draft-lock'
 import { isWechatAccountRevoking, withWechatAccountLock } from './wechat-account-lock'
 import { ensureWechatMedia, precheckWechatMedia } from './adapters/wechat-direct-media-service'
 import { createWechatDraft, precheckWechatDraftArticles, WechatDraftPreflightError } from './adapters/wechat-direct-draft-service'
+import { describeBodyImageFailures, uploadBodyImages } from './wechat-content-images'
+import { renderWechatHtml, resolveImagePlaceholders } from './wechat-markdown'
 
 interface SyncAttempt {
   id: string
@@ -29,9 +31,15 @@ interface SyncDependencies {
   createDraft?: typeof createWechatDraft
 }
 
+/**
+ * 正文转公众号 HTML。
+ *
+ * 走 markdown-it 而不是手写段落切分：正文现在可能包含图片、标题、列表、引用，
+ * 手写切分只能处理纯文本段落，会把这些结构全部拍平。
+ * 图片占位必须先替换成真实 URL 再渲染，否则会渲染出 nm-img:N 这样的坏路径。
+ */
 function toWechatHtml(text: string): string {
-  const escaped = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
-  return escaped.split(/\n{2,}/).map(paragraph => `<p>${paragraph.replaceAll('\n', '<br/>')}</p>`).join('')
+  return renderWechatHtml(text)
 }
 
 /** 由用户确认预览后显式同步；网络结果不明时保留开始记录，不自动重试。 */
@@ -51,7 +59,28 @@ export async function syncDirectorWechatDraft(input: { draftId: string; accountI
     const design = await readDirectorDesign(asset.id)
     const mediaCheck = precheckWechatMedia({ fileName: 'cover.png', bytes: design.png, type: 'image', mode: 'permanent' })
     if (!mediaCheck.ok) throw new Error(`封面不符合素材要求：${mediaCheck.problems.join('；')}`)
-    const article: WechatDraftArticle = { title: copy.title, content: toWechatHtml(copy.body), thumbMediaId: 'pending' }
+
+    // 正文图片：出网前先做本地预检，全部合格才开始上传；任何一张失败都中止整个同步，
+    // 避免出现「部分图片已上传、草稿却建了一半」的半成品状态。
+    const bodyImages = draft.bodyImages ?? []
+    let bodyImageUrls = new Map<number, string>()
+    if (bodyImages.length > 0) {
+      const upload = await uploadBodyImages(bodyImages, {
+        credentialRef: account.credentialRef,
+        accountId: account.id,
+        beforeRequest: () => { if (isWechatAccountRevoking(account.id)) throw new SyncRevokedBeforeRequest() },
+      })
+      if (upload.failures.length > 0) {
+        throw new Error(`正文图片上传未完成，尚未提交公众号草稿：${describeBodyImageFailures(upload.failures)}`)
+      }
+      bodyImageUrls = upload.urls
+    }
+
+    const article: WechatDraftArticle = {
+      title: copy.title,
+      content: toWechatHtml(resolveImagePlaceholders(copy.body, bodyImageUrls)),
+      thumbMediaId: 'pending',
+    }
     const draftCheck = precheckWechatDraftArticles([article])
     if (!draftCheck.ok) throw new Error(`草稿预检未通过：${draftCheck.problems.join('；')}`)
     const previous = (await listNewMediaRecords<SyncAttempt>('wechat-director-sync')).find(item => item.draftId === draft.id && item.accountId === account.id)
@@ -67,7 +96,17 @@ export async function syncDirectorWechatDraft(input: { draftId: string; accountI
     await putNewMediaRecord('wechat-director-sync', attempt)
     let mediaId: string
     try {
-      const uploaded = await (dependencies.upload ?? ensureWechatMedia)({ credentialRef: account.credentialRef, accountId: account.id, fileName: 'cover.png', bytes: design.png, type: 'image', mode: 'permanent', dependencies: { beforeRequest: () => { if (isWechatAccountRevoking(account.id)) throw new SyncRevokedBeforeRequest() } } })
+      const uploaded = await (dependencies.upload ?? ensureWechatMedia)({
+        credentialRef: account.credentialRef,
+        accountId: account.id,
+        fileName: 'cover.png',
+        bytes: design.png,
+        type: 'image',
+        mode: 'permanent',
+        // 封面由设计角色生成，必须登记 AIGC 来源，否则发布时被 provenance 阻断。
+        provenance: { kind: 'generated', model: 'director-designer', promptRef: `director-design:${asset.id}`, labelApplied: true },
+        dependencies: { beforeRequest: () => { if (isWechatAccountRevoking(account.id)) throw new SyncRevokedBeforeRequest() } },
+      })
       if (!uploaded.asset.currentMediaId) throw new Error('封面上传未返回素材 ID，请到公众号后台核对')
       if (isWechatAccountRevoking(account.id)) throw new Error('账号正在断开，未提交草稿')
       mediaId = uploaded.asset.currentMediaId
@@ -97,6 +136,24 @@ export async function syncDirectorWechatDraft(input: { draftId: string; accountI
 export async function getWechatDirectorSyncStatus(draftId: string, accountId: string): Promise<SyncAttempt['status'] | null> {
   const attempt = (await listNewMediaRecords<SyncAttempt>('wechat-director-sync')).find(item => item.draftId === draftId && item.accountId === accountId)
   return attempt?.status ?? null
+}
+
+/**
+ * 同步详情的只读视图。
+ *
+ * 单独提供 remoteDraftId 的原因：发布审批的 targetId 必须指向 wechat-draft 记录，
+ * 而不是 content-draft。工作台刷新后拿不到同步时的返回值，需要从这里取回。
+ */
+export interface WechatDirectorSyncDetail {
+  status: SyncAttempt['status']
+  /** 平台草稿记录 ID；未同步成功时为 undefined，此时不能创建发布审批。 */
+  remoteDraftId?: string
+}
+
+export async function getWechatDirectorSyncDetail(draftId: string, accountId: string): Promise<WechatDirectorSyncDetail | null> {
+  const attempt = (await listNewMediaRecords<SyncAttempt>('wechat-director-sync')).find(item => item.draftId === draftId && item.accountId === accountId)
+  if (!attempt) return null
+  return { status: attempt.status, remoteDraftId: attempt.remoteDraftId }
 }
 
 /** 用户在微信后台独立核对后，明确记录未创建并允许再次提交。 */

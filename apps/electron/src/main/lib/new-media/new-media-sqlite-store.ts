@@ -44,6 +44,7 @@ export const NEW_MEDIA_KIND_REGISTRY: readonly NewMediaKindDefinition[] = [
   { kind: 'content-draft', domain: 'content', description: '内容草稿' },
   { kind: 'director-brand', domain: 'content', description: '新媒体品牌简报' },
   { kind: 'director-plan', domain: 'content', description: '新媒体总监方案' },
+  { kind: 'series-plan', domain: 'content', description: '小红书系列组稿方案' },
   { kind: 'director-role-result', domain: 'content', description: '新媒体角色交付' },
   { kind: 'director-design-asset', domain: 'media', description: '新媒体设计素材' },
   { kind: 'publication-job', domain: 'content', description: '发布排程任务' },

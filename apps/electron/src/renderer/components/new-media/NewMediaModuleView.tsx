@@ -1,11 +1,11 @@
 import * as React from 'react'
-import { Bot, FileText, FileSpreadsheet, ShieldCheck, RefreshCw, MessageCircle, Radar, BarChart3, Send, UserRound } from 'lucide-react'
+import { Bot, FileText, FileSpreadsheet, ShieldCheck, RefreshCw, MessageCircle, Radar, BarChart3, Send, UserRound, Layers } from 'lucide-react'
 import { ModuleBackButton } from '@/components/app-shell/ModuleBackButton'
 import { cn } from '@/lib/utils'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { agentChannelIdAtom, agentModelIdAtom, agentSessionsAtom, agentSessionChannelMapAtom, agentSessionModelMapAtom, agentSessionDraftsAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { useOpenSession } from '@/hooks/useOpenSession'
-import type { NewMediaContentDraft, NewMediaControlledAction, NewMediaEngagementItem, NewMediaListeningQuery, NewMediaMention, NewMediaMetricSnapshot, NewMediaPlatform, NewMediaPublicationJob, NewMediaSocialReport, NewMediaTrendItem, XiaohongshuHandoff } from '@gravitas/shared'
+import type { NewMediaConnectedAccount, NewMediaContentDraft, NewMediaControlledAction, NewMediaEngagementItem, NewMediaListeningQuery, NewMediaMention, NewMediaMetricSnapshot, NewMediaPlatform, NewMediaPublicationJob, NewMediaSocialReport, NewMediaTrendItem, SeriesPlan, XiaohongshuHandoff } from '@gravitas/shared'
 import { CommunityPanel } from './CommunityPanel'
 import { ListeningPanel } from './ListeningPanel'
 import { InsightsPanel } from './InsightsPanel'
@@ -15,17 +15,15 @@ import { ReportImportPanel } from './ReportImportPanel'
 import { WechatAnalyticsPanel } from './WechatAnalyticsPanel'
 import { AccountsPanel } from './AccountsPanel'
 import { XiaohongshuHandoffPanel } from './XiaohongshuHandoffPanel'
+import { SeriesPlanPanel } from './SeriesPlanPanel'
 import { DirectorDesignPreview } from './DirectorDesignPreview'
 import { WechatDirectorDraft } from './WechatDirectorDraft'
+import { PLATFORM_LABEL } from './labels'
 
-type SubView = 'accounts' | 'content' | 'community' | 'listening' | 'import' | 'insights' | 'outbound' | 'publish' | 'automation'
+type SubView = 'accounts' | 'content' | 'series' | 'community' | 'listening' | 'import' | 'insights' | 'outbound' | 'publish' | 'automation'
 
 const ALL_NEW_MEDIA_CAPABILITIES = ['content-operations', 'community-operations', 'social-listening', 'social-analytics', 'trend-radar', 'controlled-outbound']
 
-const PLATFORM_LABEL: Record<NewMediaPlatform, string> = {
-  xiaohongshu: '小红书',
-  'wechat-official-account': '公众号',
-}
 
 const ACTION_STATUS: Record<NewMediaControlledAction['status'], string> = {
   pending_approval: '待审批',
@@ -59,6 +57,10 @@ export function NewMediaModuleView(): React.ReactElement {
   const [trends, setTrends] = React.useState<NewMediaTrendItem[]>([])
   const [report, setReport] = React.useState<NewMediaSocialReport | null>(null)
   const [handoffs, setHandoffs] = React.useState<XiaohongshuHandoff[]>([])
+  const [seriesPlans, setSeriesPlans] = React.useState<SeriesPlan[]>([])
+  const [accounts, setAccounts] = React.useState<NewMediaConnectedAccount[]>([])
+  /** 当前选中的发布账号。所有小红书交接都用它，避免每张卡片各选一次。 */
+  const [selectedAccountId, setSelectedAccountId] = React.useState('')
   const [outboundNotice, setOutboundNotice] = React.useState('')
   const [executors, setExecutors] = React.useState<Array<{ kind: string; platform: string; description: string }>>([])
   const [sourceText, setSourceText] = React.useState('')
@@ -92,7 +94,7 @@ export function NewMediaModuleView(): React.ReactElement {
     setLoading(true)
     try {
       const now = Date.now()
-      const [nextDrafts, nextJobs, nextActions, nextEngagements, nextQueries, nextMentions, nextSnapshots, nextTrends, nextReport, nextHandoffs] = await Promise.all([
+      const [nextDrafts, nextJobs, nextActions, nextEngagements, nextQueries, nextMentions, nextSnapshots, nextTrends, nextReport, nextHandoffs, nextAccounts, nextSeriesPlans] = await Promise.all([
         window.electronAPI.paa.newMedia.content.listDrafts(),
         window.electronAPI.paa.newMedia.content.listPublicationJobs(),
         window.electronAPI.paa.newMedia.controlledOutbound.list(),
@@ -103,11 +105,15 @@ export function NewMediaModuleView(): React.ReactElement {
         window.electronAPI.paa.newMedia.analytics.listTrends(),
         window.electronAPI.paa.newMedia.analytics.getReport(now - 30 * 24 * 60 * 60 * 1000, now),
         window.electronAPI.paa.newMedia.xiaohongshuHandoff.list(),
+        window.electronAPI.paa.newMedia.accounts.list(),
+        window.electronAPI.paa.newMedia.seriesPlan.list(),
       ])
       setExecutors(await window.electronAPI.paa.newMedia.controlledOutbound.listExecutors())
       setDesignRevision(value => value + 1)
       setDrafts(nextDrafts); setJobs(nextJobs); setActions(nextActions); setEngagements(nextEngagements)
       setQueries(nextQueries); setMentions(nextMentions); setSnapshots(nextSnapshots); setTrends(nextTrends); setReport(nextReport); setHandoffs(nextHandoffs)
+      setAccounts(nextAccounts)
+      setSeriesPlans(nextSeriesPlans)
     } finally {
       setLoading(false)
     }
@@ -155,7 +161,18 @@ export function NewMediaModuleView(): React.ReactElement {
     await refresh()
   }
 
+  /**
+   * 为通用草稿创建排程与审批。
+   *
+   * 注意：公众号只有在草稿同步到平台后才有 wechat-draft 记录，
+   * 通用 content-draft 没有平台草稿，创建发布审批必然 draft_not_found。
+   * 公众号发布请走「总监草稿 → 同步 → 创建发布审批」这条链路。
+   */
   const requestPublish = async (draft: NewMediaContentDraft, platform: NewMediaPlatform): Promise<void> => {
+    if (platform === 'wechat-official-account') {
+      setOutboundNotice('公众号通用草稿未同步到平台，无法发布；请使用新媒体总监生成草稿并同步后再创建发布审批。')
+      return
+    }
     await window.electronAPI.paa.newMedia.content.schedulePublication({
       draftId: draft.id, platform, accountId: 'local-placeholder', scheduledAt: Date.now() + 60 * 60 * 1000,
     })
@@ -166,8 +183,19 @@ export function NewMediaModuleView(): React.ReactElement {
     await refresh()
   }
 
-  const prepareHandoff = async (draftId: string, expectedDesignAssetId?: string | null): Promise<void> => {
-    await window.electronAPI.paa.newMedia.xiaohongshuHandoff.prepare(draftId, expectedDesignAssetId)
+  /**
+   * 准备发布交接。
+   *
+   * accountId 必填：账号决定创作窗口用哪个 partition，传空会让所有交接
+   * 落到共享登录态上——那不是多账号，是互相顶号。
+   */
+  const prepareHandoff = async (draftId: string, accountId: string, expectedDesignAssetId?: string | null): Promise<void> => {
+    if (!accountId) {
+      setOutboundNotice('请先选择发布账号。小红书交接必须绑定到具体账号，否则多个号会共用登录态。')
+      setSubView('content')
+      return
+    }
+    await window.electronAPI.paa.newMedia.xiaohongshuHandoff.prepare(draftId, accountId, expectedDesignAssetId)
     await refresh()
   }
 
@@ -222,7 +250,7 @@ export function NewMediaModuleView(): React.ReactElement {
       </header>
 
       <div className="flex gap-1 border-b border-border/40 px-4 py-2">
-        {([['accounts', '账号', UserRound], ['content', '内容与排程', FileText], ['community', '互动', MessageCircle], ['listening', '聆听', Radar], ['import', '报表导入', FileSpreadsheet], ['insights', '洞察', BarChart3], ['outbound', '外发审批', ShieldCheck], ['publish', '发布回执', Send], ['automation', '自动化', Bot]] as const).map(([id, label, Icon]) => (
+        {([['accounts', '账号', UserRound], ['content', '内容与排程', FileText], ['series', '系列方案', Layers], ['community', '互动', MessageCircle], ['listening', '聆听', Radar], ['import', '报表导入', FileSpreadsheet], ['insights', '洞察', BarChart3], ['outbound', '外发审批', ShieldCheck], ['publish', '发布回执', Send], ['automation', '自动化', Bot]] as const).map(([id, label, Icon]) => (
           <button key={id} onClick={() => setSubView(id)} className={cn('inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm', subView === id ? 'bg-primary text-primary-foreground' : 'text-foreground/60 hover:bg-muted')}>
             <Icon size={14} />{label}
           </button>
@@ -230,7 +258,7 @@ export function NewMediaModuleView(): React.ReactElement {
       </div>
 
       <main className="flex-1 overflow-y-auto p-5">
-        {subView === 'accounts' ? <AccountsPanel /> : subView === 'community' ? <CommunityPanel items={engagements} onRefresh={refresh} /> : subView === 'listening' ? <ListeningPanel queries={queries} mentions={mentions} onRefresh={refresh} /> : subView === 'import' ? <ReportImportPanel onRefresh={refresh} /> : subView === 'insights' ? <InsightsPanel snapshots={snapshots} trends={trends} report={report} onRefresh={refresh} /> : subView === 'content' ? (
+        {subView === 'accounts' ? <AccountsPanel /> : subView === 'series' ? <SeriesPlanPanel plans={seriesPlans} onConfirm={async (planId) => { await window.electronAPI.paa.newMedia.seriesPlan.confirm(planId); await refresh() }} /> : subView === 'community' ? <CommunityPanel items={engagements} onRefresh={refresh} /> : subView === 'listening' ? <ListeningPanel queries={queries} mentions={mentions} onRefresh={refresh} /> : subView === 'import' ? <ReportImportPanel onRefresh={refresh} /> : subView === 'insights' ? <InsightsPanel snapshots={snapshots} trends={trends} report={report} onRefresh={refresh} /> : subView === 'content' ? (
           <div className="mx-auto max-w-5xl space-y-5">
             <section className="rounded-2xl bg-background p-4 shadow-sm">
               <h2 className="font-medium">与新媒体总监协作</h2>
@@ -238,6 +266,33 @@ export function NewMediaModuleView(): React.ReactElement {
               <p className="mt-1 text-xs text-foreground/50">小红书文案和封面可在这里预览，并准备人工发布交接。</p>
               {directorError && <p role="alert" className="mt-2 text-sm text-destructive">{directorError}</p>}
               <button disabled={openingDirector} onClick={() => void openDirector()} className="mt-3 rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">{openingDirector ? '正在打开…' : '与总监对话'}</button>
+            </section>
+            <section className="rounded-2xl bg-background p-4 shadow-sm">
+              <h2 className="mb-1 font-medium">发布账号</h2>
+              <p className="mb-3 text-xs text-foreground/50">
+                小红书交接会绑定到选中的账号，每个账号有独立的登录态。切换账号需要重新登录一次。
+              </p>
+              {accounts.filter((account) => account.platform === 'xiaohongshu').length === 0 ? (
+                <p className="text-sm text-foreground/60">
+                  还没有小红书账号。请先到「账号」页添加。
+                </p>
+              ) : (
+                <select
+                  value={selectedAccountId}
+                  onChange={(event) => setSelectedAccountId(event.target.value)}
+                  className="w-full rounded-lg bg-muted px-3 py-2 text-sm outline-none ring-primary/30 focus:ring-2 md:w-auto"
+                >
+                  <option value="">请选择发布账号</option>
+                  {accounts.filter((account) => account.platform === 'xiaohongshu').map((account) => (
+                    <option key={account.id} value={account.id}>{account.displayName}</option>
+                  ))}
+                </select>
+              )}
+              {!selectedAccountId && accounts.some((account) => account.platform === 'xiaohongshu') && (
+                <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                  未选择账号时无法准备发布交接——否则多个号会共用同一份登录态。
+                </p>
+              )}
             </section>
             <section className="rounded-2xl bg-background p-4 shadow-sm">
               <h2 className="mb-3 font-medium">创建双平台草稿</h2>
@@ -271,7 +326,7 @@ export function NewMediaModuleView(): React.ReactElement {
                           {platform === 'xiaohongshu' ? (
                             (!draft.directorPlanId || handoff) && <button className="text-xs text-primary hover:underline" onClick={() => {
                               if (handoff) document.getElementById('xiaohongshu-handoffs')?.focus()
-                              else void prepareHandoff(draft.id)
+                              else void prepareHandoff(draft.id, selectedAccountId)
                             }}>
                               {handoff ? '查看交接' : '准备官方发布交接'}
                             </button>
@@ -297,12 +352,12 @@ export function NewMediaModuleView(): React.ReactElement {
                     )
                   })}
                 </div>
-                {draft.directorPlanId && draft.platformCopies.xiaohongshu && <DirectorDesignPreview key={`${draft.id}:${designRevision}`} draftId={draft.id} revision={designRevision} onPrepare={(assetId) => prepareHandoff(draft.id, assetId)} />}
+                {draft.directorPlanId && draft.platformCopies.xiaohongshu && <DirectorDesignPreview key={`${draft.id}:${designRevision}`} draftId={draft.id} revision={designRevision} onPrepare={(assetId) => prepareHandoff(draft.id, selectedAccountId, assetId)} />}
                 {draft.directorPlanId && draft.platformCopies['wechat-official-account'] && <WechatDirectorDraft key={`${draft.id}:${designRevision}`} draftId={draft.id} />}
               </article>)}
             </section>
             <section id="xiaohongshu-handoffs" aria-label="小红书发布交接" tabIndex={-1}>
-              <XiaohongshuHandoffPanel drafts={drafts} handoffs={handoffs} onRefresh={refresh} />
+              <XiaohongshuHandoffPanel drafts={drafts} handoffs={handoffs} accounts={accounts} onRefresh={refresh} />
             </section>
             {jobs.length > 0 && <section className="rounded-2xl bg-background p-4 shadow-sm"><h2 className="mb-3 font-medium">发布排程</h2>{jobs.map((job) => <div key={job.id} className="flex justify-between border-t border-border/40 py-2 text-sm"><span>{PLATFORM_LABEL[job.platform]} · {new Date(job.scheduledAt).toLocaleString()}</span><span>{job.status}</span></div>)}</section>}
           </div>

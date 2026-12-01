@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { CheckCircle2, Clipboard, Download, ExternalLink, PackageOpen } from 'lucide-react'
 import { atom, useAtom } from 'jotai'
-import type { NewMediaContentDraft, XiaohongshuHandoff } from '@gravitas/shared'
+import type { NewMediaConnectedAccount, NewMediaContentDraft, XiaohongshuHandoff } from '@gravitas/shared'
 
 const STATUS_LABEL: Record<XiaohongshuHandoff['status'], string> = {
   draft_ready: '草稿已准备',
@@ -9,13 +9,25 @@ const STATUS_LABEL: Record<XiaohongshuHandoff['status'], string> = {
   user_confirmed_published: '用户确认已发布',
 }
 
+/** 历史记录的哨兵值；与主进程的 LEGACY_XHS_ACCOUNT_ID 保持一致。 */
+const LEGACY_ACCOUNT_ID = 'legacy-default'
+
 interface Props {
   drafts: NewMediaContentDraft[]
   handoffs: XiaohongshuHandoff[]
+  accounts: NewMediaConnectedAccount[]
   onRefresh: () => Promise<void>
 }
 
-export function XiaohongshuHandoffPanel({ drafts, handoffs, onRefresh }: Props): React.ReactElement {
+export function XiaohongshuHandoffPanel({ drafts, handoffs, accounts, onRefresh }: Props): React.ReactElement {
+  /**
+   * 账号显示名。历史记录没有真实账号，明确标出来——
+   * 否则用户会以为它绑定到了某个号，发布时才发现用的是共享登录态。
+   */
+  const accountLabel = (accountId: string): string => {
+    if (accountId === LEGACY_ACCOUNT_ID) return '默认账号（历史）'
+    return accounts.find((account) => account.id === accountId)?.displayName ?? accountId
+  }
   const [notice, setNotice] = React.useState('')
   const [browserBusy, setBrowserBusy] = useAtom(React.useMemo(() => atom(false), []))
   const draftById = React.useMemo(() => new Map(drafts.map((draft) => [draft.id, draft])), [drafts])
@@ -40,13 +52,13 @@ export function XiaohongshuHandoffPanel({ drafts, handoffs, onRefresh }: Props):
     await onRefresh()
   }
 
-  const useDraftBrowser = async (handoffId: string, action: 'open' | 'fill' | 'verify' | 'cover'): Promise<void> => {
+  const useDraftBrowser = async (handoffId: string, action: 'open' | 'fill' | 'verify' | 'cover' | 'upload'): Promise<void> => {
     setBrowserBusy(true)
     try {
       const browser = window.electronAPI.paa.newMedia.xiaohongshuHandoff
       if (action === 'open') {
         await browser.openDraftBrowser(handoffId)
-        setNotice('在创作窗口登录并上传封面，进入空白图文编辑器后，回到这里点击「填入文案」。')
+        setNotice('在创作窗口登录，确认停在图文发布页后，回到这里点「上传封面」和「填入文案」。')
       } else if (action === 'fill') {
         await browser.fillDraftBrowser(handoffId)
         setNotice('文案已填入编辑器。请检查封面和话题，点击「暂存离开」，重新打开草稿后回来核对。')
@@ -54,6 +66,9 @@ export function XiaohongshuHandoffPanel({ drafts, handoffs, onRefresh }: Props):
         await browser.verifyDraftBrowser(handoffId)
         await onRefresh()
         setNotice('小红书草稿页显示的标题和正文与交接文案一致。')
+      } else if (action === 'upload') {
+        await browser.uploadCover(handoffId)
+        setNotice('封面已上传。请在小红书确认图片显示正常，再点「填入文案」。')
       } else if (await browser.exportCover(handoffId)) {
         setNotice('已保存封面 PNG。请在小红书图文创作页选择这张图片。')
       }
@@ -74,10 +89,11 @@ export function XiaohongshuHandoffPanel({ drafts, handoffs, onRefresh }: Props):
         const copy = draft?.platformCopies.xiaohongshu
         const canUseBrowser = Boolean(draft?.directorPlanId && copy) && handoff.status !== 'user_confirmed_published'
         return <article key={handoff.id} className="rounded-xl bg-muted/45 p-3">
-          <div className="flex items-start justify-between gap-3"><div><div className="font-medium">{copy?.title ?? handoff.packageFileName}</div><div className="mt-1 text-xs text-foreground/55">{handoff.draftReadbackAt && handoff.status !== 'user_confirmed_published' ? '已核对小红书草稿文案' : STATUS_LABEL[handoff.status]}</div></div></div>
+          <div className="flex items-start justify-between gap-3"><div><div className="font-medium">{copy?.title ?? handoff.packageFileName}</div><div className="mt-1 text-xs text-foreground/55">{handoff.draftReadbackAt && handoff.status !== 'user_confirmed_published' ? '已核对小红书草稿文案' : STATUS_LABEL[handoff.status]}</div><div className="mt-1 text-xs text-foreground/45">发布账号：{accountLabel(handoff.accountId)}</div></div></div>
           {handoff.warnings.map((warning) => <div key={warning} className="mt-2 text-xs text-amber-700 dark:text-amber-300">{warning}</div>)}
           <div className="mt-3 flex flex-wrap justify-end gap-2">
             {canUseBrowser && <>
+              {handoff.designAssetId && <button disabled={browserBusy} onClick={() => void useDraftBrowser(handoff.id, 'upload')} className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary disabled:opacity-50">上传封面</button>}
               {handoff.designAssetId && <button disabled={browserBusy} onClick={() => void useDraftBrowser(handoff.id, 'cover')} className="rounded-lg px-3 py-1.5 text-xs hover:bg-background disabled:opacity-50">保存封面</button>}
               <button disabled={browserBusy} onClick={() => void useDraftBrowser(handoff.id, 'open')} className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs hover:bg-background disabled:opacity-50"><ExternalLink size={13} />打开创作页</button>
               <button disabled={browserBusy} onClick={() => void useDraftBrowser(handoff.id, 'fill')} className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary disabled:opacity-50">填入文案</button>

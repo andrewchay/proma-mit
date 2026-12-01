@@ -33,6 +33,7 @@ import {
   putNewMediaRecord,
 } from './new-media/new-media-sqlite-store'
 import { createContentDraft } from './new-media/content-operations'
+import { createNewMediaAccount } from './new-media/new-media-account-service'
 import { buildXiaohongshuHandoffPackage, confirmXiaohongshuPublished, exportXiaohongshuHandoff, prepareXiaohongshuHandoff } from './new-media/xiaohongshu-handoff'
 import { listNewMediaAudit } from './new-media/new-media-audit'
 import {
@@ -247,7 +248,8 @@ async function runNewMediaSmoke(): Promise<Record<string, unknown>> {
   assert(info.appliedMigrations.length > 0, '缺少迁移记录')
 
   const draft = await createContentDraft('烟测内容：新品体验分享', ['xiaohongshu'])
-  const handoff = await prepareXiaohongshuHandoff(draft.id)
+  const account = await createNewMediaAccount({ platform: 'xiaohongshu', displayName: '打包烟测账号' })
+  const handoff = await prepareXiaohongshuHandoff(draft.id, account.id)
   assert.equal(handoff.status, 'draft_ready', '交接不应直接标记为已发布')
   const pkg = await buildXiaohongshuHandoffPackage(handoff.id)
   assert(pkg.length > 0, '交付包为空')

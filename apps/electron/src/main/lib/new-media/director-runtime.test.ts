@@ -18,9 +18,22 @@ process.env.PROMA_TEST_CONFIG_DIR = directory
 writeFileSync(join(directory, 'settings.json'), JSON.stringify({ newMediaCapabilities: ['content-operations'] }))
 const { AISDKRuntimeCore } = await import('../agent-runtime/ai-sdk-runtime-core')
 const { newMediaPluginRuntime } = await import('../plugins/new-media-plugin')
-const { closeNewMediaDb } = await import('./new-media-sqlite-store')
+const { closeNewMediaDb, putNewMediaRecord } = await import('./new-media-sqlite-store')
 const { initProjectDb, closeProjectDb } = await import('../project-sqlite-store')
 initProjectDb()
+// 交接要求账号真实存在且是小红书账号。
+await putNewMediaRecord('connected-account', {
+  id: 'account-a',
+  platform: 'xiaohongshu',
+  displayName: '测试小红书号',
+  status: 'connected',
+  authorizationMethod: 'unavailable',
+  grantedScopes: [],
+  capabilities: { localDraft: true, publish: false },
+  credentialProtection: 'none',
+  createdAt: 1,
+  updatedAt: 1,
+})
 afterAll(() => { closeProjectDb(); closeNewMediaDb(); if (originalConfig === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = originalConfig; rmSync(directory, { recursive: true, force: true }) })
 
 interface Tool { execute(input: Record<string, unknown>, options: { toolCallId: string; messages: unknown[]; context: Record<string, never> }): Promise<ExecutedAISDKToolResult> }
@@ -117,7 +130,7 @@ test('总监在接管期间暂停，只有用户明确完成后才核对草稿',
     { draft_id: draft.id }, { toolCallId: 'takeover', messages: [], context: {} },
   )
   expect((await invoke()).content).toContain('预览并准备')
-  const handoff = await prepareXiaohongshuHandoff(draft.id)
+  const handoff = await prepareXiaohongshuHandoff(draft.id, 'account-a')
   const canceled = invoke()
   const cancel = await request.promise
   expect(xhsBrowserCalls).toEqual([`reveal:${handoff.id}`])

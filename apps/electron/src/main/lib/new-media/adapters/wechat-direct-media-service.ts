@@ -33,17 +33,24 @@ const TEMPORARY_REUSE_WINDOW_MS = Math.round(2.5 * 24 * 60 * 60 * 1000)
  *
  * source 记为官方文档；verifiedAt 记录核对时间。任何数值在真机验收前都只是本地预检，
  * 不是对平台行为的断言。
+ *
+ * 2026-11-29 通过微信官方文档 MCP 核对：
+ * - `api_uploadimage.md`（正文图）：仅支持 jpg/png，且必须小于 1MB。
+ *   早期实现放行了 gif/bmp，会被平台拒绝——本地拦下比上传后报错更容易定位。
+ * - `api_addmaterial.md`（永久素材）：图片 10M，支持 bmp/png/jpeg/jpg/gif；
+ *   缩略图 64KB，仅 JPG。
  */
 export const WECHAT_MEDIA_LIMITS_SOURCE = {
-  verifiedAt: '2026-09',
-  source: '微信公众平台素材接口文档（本地预检快照，需在真机验收时重新核对）',
+  verifiedAt: '2026-11-29',
+  source: '微信公众平台「上传发表内容中的图片」「新增永久素材」接口文档（已用官方文档 MCP 核对）',
 } as const
 
 export const WECHAT_MEDIA_LIMITS = {
   image: {
     temporary: { maxBytes: 10 * 1024 * 1024, formats: ['jpg', 'jpeg', 'png', 'gif', 'bmp'] },
     permanent: { maxBytes: 10 * 1024 * 1024, formats: ['jpg', 'jpeg', 'png', 'gif', 'bmp'] },
-    inline: { maxBytes: 1 * 1024 * 1024, formats: ['jpg', 'jpeg', 'png', 'gif', 'bmp'] },
+    // 正文内嵌图走 uploadimg：官方明确仅 jpg/png，大小必须 1MB 以下。
+    inline: { maxBytes: 1 * 1024 * 1024, formats: ['jpg', 'jpeg', 'png'] },
   },
   thumb: {
     // 缩略图只支持永久素材，且体积上限明显更小。
@@ -305,7 +312,20 @@ export interface EnsureWechatMediaInput {
   forceUpload?: boolean
   now?: number
   dependencies?: WechatMediaDependencies
+  /**
+   * 素材来源声明。
+   *
+   * 发布执行器会按 media_id 校验 provenance，缺记录直接 no_provenance 阻断。
+   * 因此上传成功（或复用）后必须登记，否则素材永远无法外发。
+   * 由调用方声明语义：设计角色产出的是 generated，用户提供的图片是 uploaded。
+   */
+  provenance?: WechatMediaProvenanceInput
 }
+
+/** 素材来源声明：只描述来源，不判定内容是否合法。 */
+export type WechatMediaProvenanceInput =
+  | { kind: 'generated'; model: string; promptRef?: string; labelApplied: boolean }
+  | { kind: 'uploaded'; uploadedBy: string; licenseRef?: string }
 
 export interface EnsureWechatMediaResult {
   asset: WechatMediaAsset
@@ -326,7 +346,11 @@ export async function ensureWechatMedia(input: EnsureWechatMediaInput): Promise<
 
   if (!input.forceUpload) {
     const reusable = await findReusableWechatMedia({ accountId: input.accountId, type: input.type, mode: input.mode, sha256: precheck.sha256, now })
-    if (reusable) return { asset: reusable, reused: true }
+    if (reusable) {
+      // 复用时也要补登记：历史素材可能在上传链路接入前就已存在，没有 provenance。
+      await registerMediaProvenance(input, reusable, now)
+      return { asset: reusable, reused: true }
+    }
   }
 
   const existing = (await listNewMediaRecords<WechatMediaAsset>(WECHAT_MEDIA_ASSET_KIND)).find((asset) =>
@@ -392,7 +416,27 @@ export async function ensureWechatMedia(input: EnsureWechatMediaInput): Promise<
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   }
-  return { asset: await putNewMediaRecord(WECHAT_MEDIA_ASSET_KIND, asset), reused: false }
+  const persisted = await putNewMediaRecord(WECHAT_MEDIA_ASSET_KIND, asset)
+  await registerMediaProvenance(input, persisted, now)
+  return { asset: persisted, reused: false }
+}
+
+/**
+ * 为已上传素材登记来源。
+ *
+ * assetKey 用 media_id：发布执行器按 draft.articles[].thumbMediaId 反查 provenance，
+ * 用同一口径才能命中。调用方未声明来源时不登记（留给人工在发布前补齐），
+ * 此时发布会在 provenance 检查处被阻断，而不是静默放行。
+ */
+async function registerMediaProvenance(input: EnsureWechatMediaInput, asset: WechatMediaAsset, now: number): Promise<void> {
+  const declaration = input.provenance
+  const assetKey = asset.currentMediaId ?? asset.currentUrl
+  if (!declaration || !assetKey) return
+  const { provenanceForGeneratedAsset, provenanceForUploadedAsset, upsertAssetProvenance } = await import('../new-media-asset-provenance')
+  const payload = declaration.kind === 'generated'
+    ? provenanceForGeneratedAsset({ assetKey, accountId: input.accountId, model: declaration.model, promptRef: declaration.promptRef, labelApplied: declaration.labelApplied })
+    : provenanceForUploadedAsset({ assetKey, accountId: input.accountId, uploadedBy: declaration.uploadedBy, licenseStatus: 'granted', licenseRef: declaration.licenseRef })
+  await upsertAssetProvenance(payload, now)
 }
 
 export async function listWechatMediaAssets(accountId?: string): Promise<WechatMediaAsset[]> {

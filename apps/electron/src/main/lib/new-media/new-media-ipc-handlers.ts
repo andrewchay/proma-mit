@@ -155,6 +155,8 @@ export function registerNewMediaIpcHandlers(): void {
       platform: v.requirePlatform(payload.platform) as import('@gravitas/shared').NewMediaPlatform,
       targetId: v.requireId(payload.targetId, 'targetId'),
       summary: v.requireString(payload.summary, 'summary', v.NEW_MEDIA_LIMITS.summary),
+      // 发布执行器必须靠 accountId 解析凭据；缺了会在执行阶段才失败，因此在这里透传。
+      accountId: v.optionalId(payload.accountId, 'accountId'),
     })
   })
   handle(NEW_MEDIA_IPC_CHANNELS.APPROVE_CONTROLLED_ACTION, async (_: unknown, actionId: unknown) => {
@@ -265,6 +267,13 @@ export function registerNewMediaIpcHandlers(): void {
     const v = await nmValidation()
     const payload = v.assertPlainObject(input, 'input')
     return (await import('./wechat-director-sync')).getWechatDirectorSyncStatus(v.requireId(payload.draftId, 'draftId'), v.requireId(payload.accountId, 'accountId'))
+  })
+
+  // 发布审批需要 wechat-draft 记录 ID；工作台刷新后从这里取回。
+  handle(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_WECHAT_SYNC_DETAIL, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const payload = v.assertPlainObject(input, 'input')
+    return (await import('./wechat-director-sync')).getWechatDirectorSyncDetail(v.requireId(payload.draftId, 'draftId'), v.requireId(payload.accountId, 'accountId'))
   })
 
   handle(NEW_MEDIA_IPC_CHANNELS.CONFIRM_DIRECTOR_WECHAT_NOT_CREATED, async (_: unknown, input: unknown) => {
@@ -435,14 +444,27 @@ export function registerNewMediaIpcHandlers(): void {
   })
 
   handle(NEW_MEDIA_IPC_CHANNELS.LIST_XHS_HANDOFFS, async () => (await import('./xiaohongshu-handoff')).listXiaohongshuHandoffs())
-  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, async (_: unknown, draftId: unknown, expectedDesignAssetId: unknown) => {
+  handle(NEW_MEDIA_IPC_CHANNELS.LIST_SERIES_PLANS, async () => (await import('./series-plan')).listSeriesPlans())
+  handle(NEW_MEDIA_IPC_CHANNELS.CONFIRM_SERIES_PLAN, async (_: unknown, planId: unknown) => {
+    const id = (await nmValidation()).requireId(planId, 'planId')
+    return (await import('./series-plan')).confirmSeriesPlan(id)
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, async (_: unknown, draftId: unknown, accountId: unknown, expectedDesignAssetId: unknown) => {
     const v = await nmValidation()
     const expected = expectedDesignAssetId === undefined || expectedDesignAssetId === null ? expectedDesignAssetId : v.requireId(expectedDesignAssetId, 'expectedDesignAssetId')
-    return (await import('./xiaohongshu-handoff')).prepareXiaohongshuHandoff(v.requireId(draftId, 'draftId'), expected)
+    return (await import('./xiaohongshu-handoff')).prepareXiaohongshuHandoff(
+      v.requireId(draftId, 'draftId'),
+      v.requireId(accountId, 'accountId'),
+      expected,
+    )
   })
   handle(NEW_MEDIA_IPC_CHANNELS.OPEN_XHS_DRAFT_BROWSER, async (_: unknown, handoffId: unknown) => {
     const id = (await nmValidation()).requireId(handoffId, 'handoffId')
     await (await import('./xiaohongshu-draft-browser')).openXiaohongshuDraftBrowser(id)
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.UPLOAD_XHS_COVER, async (_: unknown, handoffId: unknown) => {
+    const id = (await nmValidation()).requireId(handoffId, 'handoffId')
+    await (await import('./xiaohongshu-draft-browser')).uploadXiaohongshuCover(id)
   })
   handle(NEW_MEDIA_IPC_CHANNELS.FILL_XHS_DRAFT_BROWSER, async (_: unknown, handoffId: unknown) => {
     const id = (await nmValidation()).requireId(handoffId, 'handoffId')
@@ -452,6 +474,7 @@ export function registerNewMediaIpcHandlers(): void {
     const id = (await nmValidation()).requireId(handoffId, 'handoffId')
     await (await import('./xiaohongshu-draft-browser')).operateXiaohongshuDraftBrowser(id, 'verify')
   })
+
   handle(NEW_MEDIA_IPC_CHANNELS.EXPORT_XHS_COVER, async (event, handoffId: unknown) => {
     const id = (await nmValidation()).requireId(handoffId, 'handoffId')
     const png = await (await import('./xiaohongshu-handoff')).readXiaohongshuHandoffCover(id)

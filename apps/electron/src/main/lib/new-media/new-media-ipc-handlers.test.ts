@@ -4,7 +4,7 @@
  * 通过 electron mock 捕获 ipcMain.handle 注册的处理器，直接调用它们，
  * 验证渲染进程传入畸形参数时在进入服务层之前就被拒绝。
  */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -16,7 +16,7 @@ mock.module('electron', () => buildElectronMock())
 const { NEW_MEDIA_IPC_CHANNELS } = await import('@gravitas/shared')
 const { ipcMain } = await import('electron')
 const { registerNewMediaIpcHandlers } = await import('./new-media-ipc-handlers')
-const { closeNewMediaDb } = await import('./new-media-sqlite-store')
+const { closeNewMediaDb, putNewMediaRecord } = await import('./new-media-sqlite-store')
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>
 const handlers = new Map<string, Handler>()
@@ -34,6 +34,26 @@ beforeAll(() => {
   registerNewMediaIpcHandlers()
 })
 afterAll(() => { closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rmSync(testDir, { recursive: true, force: true }) })
+
+/**
+ * 交接要求账号真实存在且是小红书账号。每个用例开始前都要有，
+ * 否则 prepareXiaohongshuHandoff 会抛「发布账号不存在」。
+ */
+async function seedXhsAccount(): Promise<void> {
+  await putNewMediaRecord('connected-account', {
+    id: 'account-a',
+    platform: 'xiaohongshu',
+    displayName: '测试小红书号',
+    status: 'connected',
+    authorizationMethod: 'unavailable',
+    grantedScopes: [],
+    capabilities: { localDraft: true, publish: false },
+    credentialProtection: 'none',
+    createdAt: 1,
+    updatedAt: 1,
+  })
+}
+beforeEach(async () => { await seedXhsAccount() })
 
 const event = { sender: null }
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
@@ -79,7 +99,7 @@ describe('新媒体 IPC 处理器', () => {
     expect(schema.version).toBeGreaterThanOrEqual(2)
     expect(schema.unknownKinds).toEqual([])
 
-    const handoff = await invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id) as { status: string; id: string }
+    const handoff = await invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, 'account-a') as { status: string; id: string }
     expect(handoff.status).toBe('draft_ready')
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_XHS_PUBLISHED, handoff.id, 'Carol')).rejects.toThrow('必须先完成发布交接')
     const audit = await invoke(NEW_MEDIA_IPC_CHANNELS.GET_XHS_HANDOFF_AUDIT, handoff.id) as Array<{ event: string }>
@@ -98,8 +118,8 @@ describe('新媒体 IPC 处理器', () => {
     const asset = await saveDirectorDesign(draft.id, '<svg viewBox="0 0 10 10"></svg>', async () => png)
     const preview = await invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_DESIGN_PREVIEW, draft.id)
     expect(preview).toEqual({ assetId: asset.id, dataUrl: `data:image/png;base64,${png.toString('base64')}` })
-    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, 'stale-asset')).rejects.toThrow('封面已变化')
-    expect((await invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, asset.id) as { designAssetId: string }).designAssetId).toBe(asset.id)
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, 'account-a', 'stale-asset')).rejects.toThrow('封面已变化')
+    expect((await invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draft.id, 'account-a', asset.id) as { designAssetId: string }).designAssetId).toBe(asset.id)
     expect(String(preview)).not.toContain(testDir)
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_DESIGN_PREVIEW, '')).rejects.toThrow('new_media:invalid_text:draftId')
   })
@@ -131,5 +151,53 @@ describe('新媒体 IPC 处理器', () => {
     await invoke(NEW_MEDIA_IPC_CHANNELS.REJECT_CONTROLLED_ACTION, action.id, '内容表述需要复核')
     const audit = await invoke(NEW_MEDIA_IPC_CHANNELS.GET_CONTROLLED_ACTION_AUDIT, action.id) as Array<{ event: string }>
     expect(audit.map((entry) => entry.event)).toEqual(['requested', 'approved', 'rejected'])
+  })
+})
+
+describe('封面上传 IPC', () => {
+  test('交接不存在时报错', async () => {
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.UPLOAD_XHS_COVER, 'not-exist')).rejects.toThrow('不存在')
+  })
+
+  test('创作窗口没打开时提示先打开', async () => {
+    const { createDirectorBrand, createDirectorPlan, confirmDirectorPlan, createDirectorXiaohongshuDraft } = await import('./director-workflow')
+    const { saveDirectorDesign } = await import('./director-design')
+    const { prepareXiaohongshuHandoff } = await import('./xiaohongshu-handoff')
+    const { PNG } = await import('pngjs')
+    const brand = await createDirectorBrand('上传测试品牌', '简报')
+    const plan = await createDirectorPlan(brand.id, 'xiaohongshu', '方案')
+    await confirmDirectorPlan(plan.id)
+    const draft = await createDirectorXiaohongshuDraft({ planId: plan.id, title: '标题', body: '正文', hashtags: [] })
+    // 交接必须带封面，否则会先报「没有可保存的封面」，测不到窗口提示。
+    await saveDirectorDesign(draft.id, '<svg viewBox="0 0 10 10"></svg>', async () => PNG.sync.write(new PNG({ width: 1, height: 1 })))
+    const handoff = await prepareXiaohongshuHandoff(draft.id, 'account-a')
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.UPLOAD_XHS_COVER, handoff.id)).rejects.toThrow('创作页')
+  })
+})
+
+describe('系列方案 IPC', () => {
+  test('列出方案时返回空数组而不是报错', async () => {
+    // 清一次库，避免其他用例残留的 series-plan 记录污染断言。
+    const { clearNewMediaRecordsForTests } = await import('./new-media-sqlite-store')
+    await clearNewMediaRecordsForTests()
+    expect(await invoke(NEW_MEDIA_IPC_CHANNELS.LIST_SERIES_PLANS)).toEqual([])
+  })
+
+  test('确认不存在的方案报错', async () => {
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_SERIES_PLAN, 'not-exist')).rejects.toThrow('方案不存在')
+  })
+
+  test('确认后状态变为 confirmed', async () => {
+    const { createSeriesPlan } = await import('./series-plan')
+    const plan = await createSeriesPlan({
+      sourceFingerprint: 'fp-ipc',
+      units: [{
+        id: 'u1', headingPath: ['第一章'], text: '正文', charCount: 2,
+        thesis: [], terms: [], sourceAnchor: 'u1',
+      }],
+      notes: [{ order: 1, title: '标题', hook: '钩子', unitIds: ['u1'], angle: '切口' }],
+    })
+    const confirmed = await invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_SERIES_PLAN, plan.id) as { status: string }
+    expect(confirmed.status).toBe('confirmed')
   })
 })

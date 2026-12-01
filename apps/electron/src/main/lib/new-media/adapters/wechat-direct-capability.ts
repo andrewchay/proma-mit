@@ -248,8 +248,15 @@ export function negotiateWechatDirectCapabilities(input: WechatDirectNegotiation
   }
 }
 
+/**
+ * 账号类型的中文标签。
+ *
+ * 2026-11 微信把「公众号」拆成并列的两类文档：公众号（原订阅号）与服务号。
+ * 「公众号」因此从总称变成具体类型。内部枚举沿用 subscription/service/test 不变，
+ * 只调整展示文案——括注原文可避免老用户以为账号类型换了。
+ */
 export function accountTypeLabel(type: WechatAccountType): string {
-  return { subscription: '订阅号', service: '服务号', test: '测试号' }[type]
+  return { subscription: '公众号（原订阅号）', service: '服务号', test: '测试号' }[type]
 }
 
 /**

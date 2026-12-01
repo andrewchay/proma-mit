@@ -2286,6 +2286,7 @@ export interface ElectronAPI {
         getDirectorDesignPreview: (draftId: string) => Promise<{ assetId: string; dataUrl: string } | null>
         syncWechatDraft: (input: { draftId: string; accountId: string; assetId: string }) => Promise<import('@gravitas/shared').WechatDraftRecord>
         getWechatSyncStatus: (input: { draftId: string; accountId: string }) => Promise<'uploading' | 'creating' | 'upload_failed' | 'not_created' | 'synced' | null>
+        getWechatSyncDetail: (input: { draftId: string; accountId: string }) => Promise<{ status: 'uploading' | 'creating' | 'upload_failed' | 'not_created' | 'synced'; remoteDraftId?: string } | null>
         confirmWechatNotCreated: (input: { draftId: string; accountId: string; confirmed: true }) => Promise<void>
         listPublicationJobs: () => Promise<import('@gravitas/shared').NewMediaPublicationJob[]>
         schedulePublication: (input: { draftId: string; platform: import('@gravitas/shared').NewMediaPlatform; accountId: string; scheduledAt: number }) => Promise<import('@gravitas/shared').NewMediaPublicationJob>
@@ -2312,7 +2313,7 @@ export interface ElectronAPI {
       }
       controlledOutbound: {
         list: () => Promise<import('@gravitas/shared').NewMediaControlledAction[]>
-        request: (input: { kind: 'publish' | 'send-reply'; platform: import('@gravitas/shared').NewMediaPlatform; targetId: string; summary: string }) => Promise<import('@gravitas/shared').NewMediaControlledAction>
+        request: (input: { kind: 'publish' | 'send-reply'; platform: import('@gravitas/shared').NewMediaPlatform; targetId: string; summary: string; accountId?: string }) => Promise<import('@gravitas/shared').NewMediaControlledAction>
         approve: (actionId: string) => Promise<import('@gravitas/shared').NewMediaControlledAction>
         reject: (actionId: string, reason: string) => Promise<import('@gravitas/shared').NewMediaControlledAction>
         simulate: (actionId: string) => Promise<import('@gravitas/shared').NewMediaControlledAction>
@@ -2369,13 +2370,18 @@ export interface ElectronAPI {
         listRows: (batchId?: string) => Promise<import('@gravitas/shared').NewMediaImportedReportRow[]>
         getInsightReport: (periodStart: number, periodEnd: number) => Promise<import('@gravitas/shared').NewMediaInsightReport>
       }
+      seriesPlan: {
+        list: () => Promise<import('@gravitas/shared').SeriesPlan[]>
+        confirm: (planId: string) => Promise<import('@gravitas/shared').SeriesPlan>
+      }
       xiaohongshuHandoff: {
         list: () => Promise<import('@gravitas/shared').XiaohongshuHandoff[]>
-        prepare: (draftId: string, expectedDesignAssetId?: string | null) => Promise<import('@gravitas/shared').XiaohongshuHandoff>
+        prepare: (draftId: string, accountId: string, expectedDesignAssetId?: string | null) => Promise<import('@gravitas/shared').XiaohongshuHandoff>
         openDraftBrowser: (handoffId: string) => Promise<void>
         fillDraftBrowser: (handoffId: string) => Promise<void>
         verifyDraftBrowser: (handoffId: string) => Promise<void>
         exportCover: (handoffId: string) => Promise<boolean>
+        uploadCover: (handoffId: string) => Promise<void>
         exportPackage: (handoffId: string) => Promise<import('@gravitas/shared').XiaohongshuHandoffExportResult>
         confirmPublished: (handoffId: string, actor: string) => Promise<import('@gravitas/shared').XiaohongshuHandoff>
         audit: (handoffId: string) => Promise<import('@gravitas/shared').XiaohongshuHandoffAuditEntry[]>
@@ -5213,6 +5219,7 @@ const electronAPI: ElectronAPI = {
         getDirectorDesignPreview: (draftId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_DESIGN_PREVIEW, draftId),
         syncWechatDraft: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SYNC_DIRECTOR_WECHAT_DRAFT, input),
         getWechatSyncStatus: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_WECHAT_SYNC_STATUS, input),
+        getWechatSyncDetail: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_DIRECTOR_WECHAT_SYNC_DETAIL, input),
         confirmWechatNotCreated: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_DIRECTOR_WECHAT_NOT_CREATED, input),
         listPublicationJobs: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_PUBLICATION_JOBS),
         schedulePublication: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SCHEDULE_PUBLICATION, input),
@@ -5296,13 +5303,18 @@ const electronAPI: ElectronAPI = {
         listRows: (batchId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_IMPORTED_ROWS, batchId),
         getInsightReport: (periodStart, periodEnd) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_INSIGHT_REPORT, periodStart, periodEnd),
       },
+      seriesPlan: {
+        list: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_SERIES_PLANS) as Promise<import('@gravitas/shared').SeriesPlan[]>,
+        confirm: (planId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_SERIES_PLAN, planId) as Promise<import('@gravitas/shared').SeriesPlan>,
+      },
       xiaohongshuHandoff: {
         list: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_XHS_HANDOFFS),
-        prepare: (draftId, expectedDesignAssetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draftId, expectedDesignAssetId),
+        prepare: (draftId, accountId, expectedDesignAssetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_XHS_HANDOFF, draftId, accountId, expectedDesignAssetId),
         openDraftBrowser: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.OPEN_XHS_DRAFT_BROWSER, handoffId),
         fillDraftBrowser: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.FILL_XHS_DRAFT_BROWSER, handoffId),
         verifyDraftBrowser: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.VERIFY_XHS_DRAFT_BROWSER, handoffId),
         exportCover: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.EXPORT_XHS_COVER, handoffId),
+        uploadCover: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.UPLOAD_XHS_COVER, handoffId) as Promise<void>,
         exportPackage: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.EXPORT_XHS_HANDOFF, handoffId),
         confirmPublished: (handoffId, actor) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_XHS_PUBLISHED, handoffId, actor),
         audit: (handoffId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_XHS_HANDOFF_AUDIT, handoffId),

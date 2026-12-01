@@ -1130,8 +1130,12 @@ export const NEW_MEDIA_IPC_CHANNELS = {
   IMPORT_WECHAT_CREDENTIAL: 'new-media:import-wechat-credential',
   SYNC_DIRECTOR_WECHAT_DRAFT: 'new-media:sync-director-wechat-draft',
   GET_DIRECTOR_WECHAT_SYNC_STATUS: 'new-media:get-director-wechat-sync-status',
+  GET_DIRECTOR_WECHAT_SYNC_DETAIL: 'new-media:get-director-wechat-sync-detail',
   CONFIRM_DIRECTOR_WECHAT_NOT_CREATED: 'new-media:confirm-director-wechat-not-created',
   LIST_XHS_HANDOFFS: 'new-media:list-xhs-handoffs',
+  LIST_SERIES_PLANS: 'new-media:list-series-plans',
+  UPLOAD_XHS_COVER: 'new-media:upload-xhs-cover',
+  CONFIRM_SERIES_PLAN: 'new-media:confirm-series-plan',
   PREPARE_XHS_HANDOFF: 'new-media:prepare-xhs-handoff',
   OPEN_XHS_DRAFT_BROWSER: 'new-media:open-xhs-draft-browser',
   FILL_XHS_DRAFT_BROWSER: 'new-media:fill-xhs-draft-browser',
@@ -1624,18 +1628,72 @@ export interface NewMediaAccountAuditEntry {
   createdAt: number
 }
 
+/**
+ * 概念单元：从 HTML 确定性提取的语义块，是小红书系列组稿的最小单位。
+ *
+ * 关键约束：**单元之间不重叠**。只有 <h2> 章节是单元边界；
+ * thesis 与 terms 是章节内的标注，不单独成单元——否则同一段文字会被提取两次。
+ */
+export interface ConceptUnit {
+  /** 稳定标识：sourceAnchor + 文本 hash，重跑不变。 */
+  id: string
+  /** 所属章节路径，如 ['第五章', '三条成本曲线与一个四象限框架']。 */
+  headingPath: string[]
+  /** 原文纯文本，未改写，覆盖该章节全部正文。 */
+  text: string
+  charCount: number
+  /** 章节内的核心论断原文（来自 blockquote.core）。 */
+  thesis: string[]
+  /** 章节内被 <strong> 强调的术语。 */
+  terms: string[]
+  /** 原 HTML 的 id 或段落序号，便于回溯定位。 */
+  sourceAnchor: string
+}
+
 export interface NewMediaContentDraft {
   id: string
   directorPlanId?: string
   sourceText: string
   platformCopies: Partial<Record<NewMediaPlatform, { title: string; body: string; hashtags: string[] }>>
+  /** 公众号正文图片清单；正文里以 nm-img:N 占位，同步时替换为平台 URL。 */
+  bodyImages?: WechatBodyImage[]
   createdAt: number
+}
+
+/**
+ * 公众号正文图片。
+ *
+ * 三种来源共用同一结构：
+ * - imported：从 Markdown 引用的本地文件
+ * - generated：设计角色生成的图片（由 SVG 渲染）
+ * - uploaded：用户单独提供的图片
+ */
+export interface WechatBodyImage {
+  /** 与正文里 nm-img:N 的 N 对应。 */
+  index: number
+  source: 'imported' | 'generated' | 'uploaded'
+  alt: string
+  /** imported/uploaded 的本地绝对路径；generated 为渲染产物路径。 */
+  localPath?: string
+  /** 生成来源的模型标识（provenance 用）。 */
+  generatedByModel?: string
+  /** 图片尺寸，便于前端预览排版。 */
+  width?: number
+  height?: number
 }
 
 export type XiaohongshuHandoffStatus = 'draft_ready' | 'handed_off' | 'user_confirmed_published'
 export interface XiaohongshuHandoff {
   id: string
   draftId: string
+  /**
+   * 绑定的新媒体账号 id。
+   *
+   * 历史记录（多账号改造之前创建）没有这个字段，读取时统一回填
+   * `LEGACY_XHS_ACCOUNT_ID`，并在 UI 显示为「默认账号（历史）」。
+   * 不猜测归属——猜错会导致两个号互相顶号，比留空更危险。
+   */
+  accountId: string
   status: XiaohongshuHandoffStatus
   packageVersion: 1
   packageFileName: string
@@ -1651,6 +1709,45 @@ export interface XiaohongshuHandoff {
   createdAt: number
   updatedAt: number
 }
+/** 单篇笔记大纲：AI 组稿的产出单位。 */
+export interface NoteOutline {
+  /** 在系列中的序号，从 1 开始。 */
+  order: number
+  /** 标题，≤20 字（小红书上限）。 */
+  title: string
+  /** 前 3 行的钩子，用于抓注意力。 */
+  hook: string
+  /** 本篇引用哪些概念单元（ConceptUnit.id）。 */
+  unitIds: string[]
+  /** 本篇的切入角度，供人工审阅。 */
+  angle: string
+}
+
+/** 系列方案：从一份长文拆出的一组笔记。 */
+export interface SeriesPlan {
+  id: string
+  /** 源 HTML 内容指纹；源文件变化时方案失效。 */
+  sourceFingerprint: string
+  /** 新建方案记录源文件，用于确认和生成前复核；旧方案可能没有此字段。 */
+  sourcePath?: string
+  /** 提取时的单元快照，保证可复现。 */
+  units: ConceptUnit[]
+  notes: NoteOutline[]
+  status: 'proposed' | 'confirmed'
+  createdAt: number
+  confirmedAt?: number
+}
+
+/** 大纲校验结果：错误阻断，警告只提醒。 */
+export interface SeriesPlanValidation {
+  /** 阻断性问题：必须修掉才能继续。 */
+  errors: string[]
+  /** 提醒性问题：可以继续，但需要人工确认。 */
+  warnings: string[]
+  /** 没有被任何笔记引用的单元 id。 */
+  unusedUnitIds: string[]
+}
+
 export type XiaohongshuHandoffAuditEvent = 'prepared' | 'exported' | 'draft_readback_verified' | 'user_confirmed_published'
 export interface XiaohongshuHandoffAuditEntry {
   id: string

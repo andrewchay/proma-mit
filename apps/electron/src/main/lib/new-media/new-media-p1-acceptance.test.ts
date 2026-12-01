@@ -8,7 +8,7 @@
  * - 错误文件被拒绝且不产生任何入库数据。
  * - 导入数据只在对应口径内汇总。
  */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -31,12 +31,34 @@ import {
 } from './new-media-report-import'
 import { getNewMediaInsightReport } from './new-media-insight-report'
 import { listNewMediaAudit } from './new-media-audit'
-import { clearNewMediaRecordsForTests, closeNewMediaDb } from './new-media-sqlite-store'
+import { clearNewMediaRecordsForTests, putNewMediaRecord, closeNewMediaDb } from './new-media-sqlite-store'
 
 let testDir = ''
 beforeAll(() => { testDir = mkdtempSync(join(tmpdir(), 'gravitas-nm-e2e-')); process.env.PROMA_TEST_CONFIG_DIR = testDir })
-afterEach(async () => { await clearNewMediaRecordsForTests() })
+afterEach(async () => { await clearNewMediaRecordsForTests(); await seedXhsAccount() })
+beforeEach(async () => { await seedXhsAccount() })
 afterAll(() => { closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rmSync(testDir, { recursive: true, force: true }) })
+
+/**
+ * 交接要求账号真实存在且是小红书账号。每个用例开始前都要有，
+ * 否则 prepareXiaohongshuHandoff 会抛「发布账号不存在」。
+ * 用固定 id 而不是 createNewMediaAccount——后者生成随机 UUID。
+ */
+async function seedXhsAccount(): Promise<void> {
+  await putNewMediaRecord('connected-account', {
+    id: 'account-a',
+    platform: 'xiaohongshu',
+    displayName: '测试小红书号',
+    status: 'connected',
+    authorizationMethod: 'unavailable',
+    grantedScopes: [],
+    capabilities: { localDraft: true, publish: false },
+    credentialProtection: 'none',
+    createdAt: 1,
+    updatedAt: 1,
+  })
+}
+
 
 const encoder = new TextEncoder()
 const csv = (name: string, content: string) => parseImportFile({ fileName: name, bytes: encoder.encode(content) })
@@ -61,7 +83,7 @@ const JUGUANG = [
 describe('P1-10 小红书交接与报表导入端到端', () => {
   test('交接全链路不自动发布，未导出不得标记已发布', async () => {
     const draft = await createContentDraft('秋日穿搭分享 #穿搭', ['xiaohongshu'])
-    const handoff = await prepareXiaohongshuHandoff(draft.id)
+    const handoff = await prepareXiaohongshuHandoff(draft.id, 'account-a')
     expect(handoff.status).toBe('draft_ready')
     await expect(confirmXiaohongshuPublished(handoff.id, 'Carol')).rejects.toThrow('必须先完成发布交接')
 
