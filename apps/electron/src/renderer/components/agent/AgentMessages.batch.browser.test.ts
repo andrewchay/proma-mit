@@ -19,9 +19,11 @@ let callbacks = new Map(), next = 0;
 window.requestAnimationFrame = cb => { const id = ++next; callbacks.set(id, cb); return id };
 window.cancelAnimationFrame = id => callbacks.delete(id);
 window.tick = () => { const pending = [...callbacks.values()]; callbacks.clear(); pending.forEach(cb => cb(performance.now())) };
-const messages = Array.from({length: 60}, (_, i) => ({type:'user',uuid:'u'+i,message:{role:'user',content:[{type:'text',text:'历史消息 '+String(i).padStart(2,'0')}]}}));
+window.messageReads = 0;
+const messages = Array.from({length: 60}, (_, i) => new Proxy({type:'user',uuid:'u'+i,message:{role:'user',content:[{type:'text',text:'历史消息 '+String(i).padStart(2,'0')}]}} , {get(target, key) { if (key === 'message') window.messageReads++; return Reflect.get(target, key) }}));
 const root = createRoot(document.getElementById('root'));
-window.show = (id, records) => root.render(<Provider><AgentMessages sessionId={id} messagesLoaded={true} persistedSDKMessages={records} streaming={false}/></Provider>);
+function Fixture({id, records}) { const [draft, setDraft] = React.useState(''); return <><input aria-label="草稿" value={draft} onChange={e => setDraft(e.target.value)}/><AgentMessages sessionId={id} messagesLoaded={true} persistedSDKMessages={records} streaming={false}/></> }
+window.show = (id, records) => root.render(<Provider><Fixture id={id} records={records}/></Provider>);
 window.show('batch', messages);
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.png': 'dataurl', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' }, logLevel: 'silent' })
@@ -40,6 +42,10 @@ window.show('batch', messages);
     expect(await page.getByText('历史消息 00', { exact: true }).count()).toBe(0)
     await page.evaluate('window.tick()')
     await page.getByText('历史消息 00', { exact: true }).waitFor({ state: 'attached' })
+    await page.evaluate('window.messageReads = 0')
+    await page.getByLabel('草稿').fill('测试输入')
+    expect(await page.evaluate<number>('window.messageReads')).toBe(0)
+    expect(await page.getByText('历史消息 00', { exact: true }).count()).toBe(1)
     await page.evaluate(`window.show('next', [{type:'user',uuid:'next',message:{role:'user',content:[{type:'text',text:'新会话消息'}]}}])`)
     await page.getByText('新会话消息', { exact: true }).waitFor({ state: 'attached' })
     await page.evaluate('window.tick()')
