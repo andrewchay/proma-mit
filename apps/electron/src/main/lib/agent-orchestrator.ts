@@ -1130,7 +1130,7 @@ export class AgentOrchestrator {
               adapterProvider: protocol === 'openai-chat' ? 'openai' : undefined,
               apiKey,
               baseUrl,
-              model: modelId,
+              model: resolvedModelId,
               cwd: agentCwd,
               permissionMode: currentPiPermissionMode,
             }, toolInput)
