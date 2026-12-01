@@ -371,7 +371,40 @@ export function confirmProjectOwnerPlanDraft(projectId: string, expectedGoalRevi
   return confirmProjectOwnerPlanDraftAs(projectId, expectedGoalRevision, expectedRevision, taskId, 'local-user')
 }
 
+/** 已核验的研发路径缩减（只允许收窄修改路径、绑定当前委托）等同 Owner 已确认边界，不再要求重复确认。 */
+function isVerifiedOwnerDevelopmentNarrowing(plan: ProjectOwnerPlanDraft): boolean {
+  if (plan.proposal.deliveryFeedbackAssessment?.authorizationImpact !== 'additional_confirmation') return false
+  const { getOwnerManagementDelegation } = require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation')
+  const delegation = getOwnerManagementDelegation(plan.projectId, plan.taskId).delegation
+  if (!delegation || delegation.autonomousWorkspaceEditVersion !== 1) return false
+  const { getOwnerRuntimeBinding } = require('./project-owner-runtime-binding') as typeof import('./project-owner-runtime-binding')
+  const binding = getOwnerRuntimeBinding(plan.projectId)
+  if (!binding) return false
+  const { readOwnerDevelopmentRevisionLimit } = require('./project-owner-development-artifact') as typeof import('./project-owner-development-artifact')
+  try {
+    const limit = readOwnerDevelopmentRevisionLimit(plan, binding.workspaceId, true)
+    return limit?.onlyNarrowing === true && limit.delegationId === delegation.id
+  } catch { return false }
+}
+
 /** 已授权的项目Owner在原目标/资料范围内接纳自身生成的方案；不是伪造用户审批。 */
+export function ownerPlanNeedsDeliveryScopeConfirmation(plan: ProjectOwnerPlanDraft): boolean {
+  // 有反馈影响评估时以评估为准：within_confirmed_boundary 表示未超出已确认边界，Owner 可自主接纳。
+  const assessment = plan.proposal.deliveryFeedbackAssessment
+  if (assessment) {
+    if (assessment.authorizationImpact === 'within_confirmed_boundary') return false
+    return !isVerifiedOwnerDevelopmentNarrowing(plan)
+  }
+  // 无评估时仅对手动保存的草案做交付物对比：人工改成果对象须用户确认。
+  // Owner 自主规划生成的方案已有目标/绑定/委托范围门禁，措辞变化不构成范围变化，不阻断续接。
+  if (plan.origin !== 'manual') return false
+  const previous = listProjectOwnerPlanHistory(plan.projectId, plan.taskId).findLast(item => item.state === 'confirmed')
+  if (!previous) return false
+  const deliverables = (draft: ProjectOwnerPlanDraft) => draft.proposal.steps.map(step =>
+    JSON.stringify([step.outcome, [...step.acceptanceCriteria].sort()])).sort()
+  return JSON.stringify(deliverables(plan)) !== JSON.stringify(deliverables(previous))
+}
+
 export function confirmProjectOwnerPlanDraftForOwner(projectId: string, expectedGoalRevision: number, expectedRevision: number, taskId?: string): ProjectOwnerPlanDraft {
   return confirmProjectOwnerPlanDraftAs(projectId, expectedGoalRevision, expectedRevision, taskId, 'system:owner-manager')
 }
@@ -386,6 +419,7 @@ function confirmProjectOwnerPlanDraftAs(projectId: string, expectedGoalRevision:
     if (current.state === 'stale') throw new ProjectOwnerPlanConflictError()
     if (current.state === 'confirmed') { recordOwnerManagementPlanConfirmed(current); return current }
     if (actor === 'system:owner-manager' && !((current.origin === 'generated' && current.sourceRun) || (current.origin === 'manual' && current.actor === 'local-user'))) throw new Error('Owner只能接纳有可信来源的待审方案')
+    if (actor === 'system:owner-manager' && ownerPlanNeedsDeliveryScopeConfirmation(current)) throw new Error('交付范围变化需要你确认')
     if (actor === 'system:owner-manager' && !isOwnerRevisionCurrentForAutomation(current)) throw new ProjectOwnerPlanConflictError()
     const confirmed: ProjectOwnerPlanDraft = { ...current, revision: current.revision + 1, state: 'confirmed', actor, savedAt: Date.now() }
     append(confirmed)

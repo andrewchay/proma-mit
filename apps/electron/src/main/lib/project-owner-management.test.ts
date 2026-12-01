@@ -190,7 +190,7 @@ test('Given 管理状态IPC When 夹带权限/跨主体字段或旧版本 Then �
   const p = project()
   const get = handlers.get(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT)!
   const set = handlers.get(PROJECT_IPC_CHANNELS.SET_OWNER_MANAGEMENT_STATUS)!
-  expect(get({}, { projectId: p.id })).toEqual({ ok: true, value: { manager: null, messages: [], pendingEvents: 0, questions: [], changes: [], trace: [] } })
+  expect(get({}, { projectId: p.id })).toEqual({ ok: true, value: { manager: null, messages: [], pendingEvents: 0, questions: [], changes: [], trace: [], budgetCheckpointMessageIds: [], scopePromptMessageIds: [], sourcePromptMessageIds: [], toolPromptMessageIds: [] } })
   expect(get({}, { projectId: p.id, taskId: 'other' })).toMatchObject({ ok: false })
   expect(set({}, { projectId: p.id, expectedRevision: 1, status: 'active', grantId: 'fake' })).toMatchObject({ ok: false })
   expect(set({}, { projectId: p.id, expectedRevision: 1, status: 'active' })).toMatchObject({ ok: false })

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef } from 'react'
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import type { ProjectOwnerPlanDraft, ProjectOwnerPlanSources } from '@gravitas/shared'
 import { getOwnerDelegationEditor, ownerDelegationEditorsAtom } from '../../atoms/owner-management-delegation-atoms'
+import { getOwnerManagementEditor, ownerManagementEditorsAtom } from '../../atoms/project-owner-management-atoms'
 import { getOwnerGoalEditor, ownerGoalEditorsAtom } from '../../atoms/project-owner-goal-atoms'
 import { acknowledgeOwnerPlanComparisonAtom, canRemoveOwnerPlanStep, removeOwnerPlanStepAtom, canConfirmOwnerPlan, canSaveOwnerPlan, confirmOwnerPlanAtom, editOwnerPlanAtom, getOwnerPlanEditor, loadOwnerPlanAtom, loadOwnerPlanHistoryAtom, ownerPlanEditorsAtom, ownerPlanGoalReady, saveOwnerPlanAtom } from '../../atoms/project-owner-plan-atoms'
 
@@ -134,6 +135,9 @@ export function ProjectOwnerPlanPanel({ projectId, taskId, conversational = fals
   // biome-ignore lint/correctness/useExhaustiveDependencies: 已保存目标版本变化时刷新派生 stale 与来源；未保存目标仍由 atom 门禁阻止写入。
   useEffect(() => { void load(subject) }, [load, subject, goalRevision])
   const snapshot = editor.snapshot
+  const ownerView = getOwnerManagementEditor(useAtomValue(ownerManagementEditorsAtom), projectId).view
+  const scopeConfirmation = conversational && snapshot?.state === 'proposed' && ownerView?.messages.some(message =>
+    message.eventId === `owner-delivery-scope:${projectId}:${taskId ?? 'project'}:${snapshot.revision}`)
   const roles = editor.context?.sources.roles ?? snapshot?.sources.roles ?? []
   const editStep = (index: number, patch: Partial<(typeof editor.steps)[number]>) => edit({ subject, patch: { steps: editor.steps.map((step, i) => i === index ? { ...step, ...patch } : step) } })
   const autonomous = delegation?.delegation?.autonomousExecution === true
@@ -150,17 +154,18 @@ export function ProjectOwnerPlanPanel({ projectId, taskId, conversational = fals
       <OwnerModuleStatus tone={editor.loading ? 'muted' : snapshot?.state === 'confirmed' ? 'accent' : snapshot?.state === 'stale' ? 'danger' : snapshot ? 'warn' : 'muted'}>{conversational ? conversationalState : editor.loading ? '正在加载' : snapshot ? stateLabel(snapshot.state) : '尚无计划'}</OwnerModuleStatus></div>
     <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{conversational ? '你可以在对话里补充目标、约束或修改意见。确认项目范围和预算后，Owner 自行推进授权内的工作，遇到需要你决定的事项会在对话中提出。' : '这里只审阅和确认内容，不会调用模型，不会收费或派工。岗位建议不是员工实例，步骤不是已创建任务；旧版本确认不沿用到新版本。'}</p>
     {editor.error && (conversational ? <div className="mt-3 space-y-2"><p className="text-sm text-destructive" role="alert">暂时无法读取最新方案；你的对话和修改意见仍会保留。</p><button type="button" className={buttonClass} disabled={editor.loading || editor.saving} onClick={() => void load(subject)}>重新读取方案</button></div> : <p className="mt-3 text-sm text-destructive" role="alert">计划接口：{editor.error}。本地输入仍保留，目标保存不受影响。</p>)}
-    {!snapshot && <p className="mt-4 text-sm text-muted-foreground">{editor.loaded ? conversational ? 'Owner 正在根据目标和项目现状整理方案。' : '尚无可审阅计划。可在上方绑定既有载体并准备目标规划，不需要默认手工拆任务。' : conversational ? '方案仍在加载；你的目标和对话会保留。' : '计划尚未加载完成；不会创建或生成计划。'}</p>}
+    {!snapshot && <p className="mt-4 text-sm text-muted-foreground">{editor.loaded ? conversational ? '当前没有可审阅的方案。请查看对话中的最新进展。' : '尚无可审阅计划。可在上方绑定既有载体并准备目标规划，不需要默认手工拆任务。' : conversational ? '方案仍在加载；你的目标和对话会保留。' : '计划尚未加载完成；不会创建或生成计划。'}</p>}
     {snapshot && <>
       {!goalReady && <p className="mt-3 text-sm text-muted-foreground">请先保存目标并解决目标冲突，再加载最新计划来源。未保存的目标不视为已保存，计划写入与确认已禁用。</p>}
       {snapshot.state === 'stale' && <p className="mt-3 text-sm text-muted-foreground">{conversational ? '目标或项目现状有变化，旧方案不能继续确认。Owner 会按最新信息整理；你也可以直接在对话补充修改。' : '目标或规划来源已变化，不能确认这个旧版本。请比较最新来源，填写修订原因后重新保存为待审阅新版本。'}</p>}
       {editor.conflict && <p className="mt-3 text-sm text-destructive">版本冲突：请加载最新计划并显式比较。本地输入保留，不会自动重试。</p>}
       {editor.requiresReview && <div className="mt-4 rounded-lg bg-muted p-3" aria-label="计划版本比较">
-        {conversational ? <p className="text-sm leading-6">项目资料或方案依据已更新，Owner正在核对最新信息。当前方案暂不能确认；请在对话里告诉 Owner 你关心的结果变化。</p> : <><p className="mb-3 text-sm font-medium">服务器最新计划与来源（下方编辑区仍是你的输入）</p><PlanFacts plan={snapshot} />
+        {conversational ? <p className="text-sm leading-6">项目资料或方案依据已更新，需要重新核对。当前方案暂不能确认；请在对话里告诉 Owner 你关心的结果变化。</p> : <><p className="mb-3 text-sm font-medium">服务器最新计划与来源（下方编辑区仍是你的输入）</p><PlanFacts plan={snapshot} />
           {editor.context && <div className="mt-3 space-y-2"><p className="whitespace-pre-wrap text-xs text-muted-foreground">最新目标 v{editor.context.goal.goal.goalVersion}：{editor.context.goal.goal.objective}<br />约束：{editor.context.goal.goal.constraints.join('；') || '无'}<br />目标标准：{editor.context.goal.goal.acceptanceCriteria.join('；') || '无'}<br />最新来源指纹：{editor.context.fingerprint}</p><PlanSourceFacts sources={editor.context.sources} /></div>}
           <button type="button" className={`${buttonClass} mt-3`} disabled={editor.loading || editor.saving || editor.conflict || !editor.loaded} onClick={() => acknowledge(subject)}>已比较最新计划，保留我的输入继续编辑</button></>}
       </div>}
       {conversational && <ConversationPlanSummary plan={snapshot} dirty={editor.dirty} autonomousStatus={autonomousStatus} />}
+      {scopeConfirmation && <button type="button" className={buttonClass} disabled={!canConfirm} onClick={() => void confirm(subject)}>确认新交付范围</button>}
       {!conversational && <div className="mt-4">
       <form className="mt-4 space-y-3" onSubmit={event => { event.preventDefault(); void save(subject) }}>
         <PlanTextField id={`${id}-summary`} label="计划摘要" rows={3} required maxLength={2000} value={editor.summary} onChange={summary => edit({ subject, patch: { summary } })} />

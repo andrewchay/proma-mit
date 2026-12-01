@@ -60,7 +60,7 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Harn
   } finally { await browser.close(); server.stop(true) }
 }, 30000)
 
-browserTest('Given Owner在后台产生实质进展 When 全局监听收到新消息 Then 主动提醒并直达项目对话且重复推送去重', async () => {
+browserTest('Owner 日常进展保留在更新入口，待决事项才主动提醒并直达原对话', async () => {
   writeFileSync(join(directory, 'progress-entry.tsx'), `
 import React from 'react';import {createRoot} from 'react-dom/client';import {Provider,createStore} from 'jotai';import {Toaster} from 'sonner';
 import {useGlobalOwnerManagementListeners} from ${JSON.stringify(join(renderer, 'hooks/useGlobalOwnerManagementListeners.ts'))};
@@ -73,44 +73,40 @@ window.fixture={raceAttention:message=>{view.messages.push(message);listener?.({
 function Harness(){useGlobalOwnerManagementListeners();return <Toaster/>}createRoot(document.getElementById('root')).render(<Provider store={store}><Harness/></Provider>);
 `)
   await build({ entryPoints: [join(directory, 'progress-entry.tsx')], outfile: join(directory, 'progress-entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'progress-entry.js'))) } })
   const browser = await chromium.launch({ headless: true })
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  // 必须显式声明 UTF-8：页面按 quirks 模式缺省 windows-1252 解码，会把脚本里的中文正则和文案全部损坏。
+  await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
+    ? route.fulfill({ path: join(directory, 'progress-entry.js'), contentType: 'application/javascript; charset=utf-8' })
+    : route.fulfill({ body: '<div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html; charset=utf-8' }))
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
+    await page.goto('https://owner-test.invalid/')
     const routineProgress = { id: 'routine-1', projectId: 'p', conversationId: 'conversation', eventId: 'event-routine', role: 'assistant', kind: 'management_progress', content: '我正在按授权范围准备团队安排。', createdAt: 1 }
     await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), routineProgress)
     expect(await page.getByRole('button', { name: '打开对话', exact: true }).count()).toBe(0)
     expect(await page.evaluate<number>('window.fixture.facts().desktopNotifications')).toBe(0)
     const message = { id: 'progress-1', projectId: 'p', conversationId: 'conversation', eventId: 'event-1', role: 'assistant', kind: 'management_progress', content: '员工已完成第一步，我正在检查成果。', createdAt: 2 }
     await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), message)
-    await page.getByText('项目进度有更新', { exact: true }).waitFor()
-    await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), message)
-    expect(await page.getByText('项目进度有更新', { exact: true }).count()).toBe(1)
+    await page.waitForFunction(() => (window as unknown as { fixture: { facts: () => { notices: [string, { messageId: string }][] } } }).fixture.facts().notices[0]?.[1].messageId === 'progress-1')
+    expect(await page.getByRole('button', { name: '打开对话', exact: true }).count()).toBe(0)
+    expect(await page.evaluate<number>('window.fixture.facts().desktopNotifications')).toBe(0)
+    const decision = { ...message, id: 'decision-1', kind: 'attention', content: '需要你决定下一步。' }
+    await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), decision)
+    await page.getByText('项目 Owner 发现需要留意的事项', { exact: true }).waitFor()
+    await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), decision)
+    expect(await page.getByText('项目 Owner 发现需要留意的事项', { exact: true }).count()).toBe(1)
     await page.getByRole('button', { name: '打开对话', exact: true }).click()
     expect(await page.evaluate<string>('window.fixture.facts().navigation.projectId')).toBe('p')
     expect(await page.evaluate<string>('window.fixture.facts().activeView')).toBe('projects')
     const delivery = { ...message, id: 'delivery-1', eventId: 'event-2', kind: 'delivery', content: '交付内容不放进通知正文。' }
     await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), delivery)
-    await page.getByText('项目成果已交付', { exact: true }).waitFor()
-    await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), delivery)
-    expect(await page.getByText('项目成果已交付', { exact: true }).count()).toBe(1)
-    await page.evaluate(() => (window as unknown as { fixture: { resetNavigation: () => void } }).fixture.resetNavigation())
-    await page.getByRole('button', { name: '打开对话', exact: true }).last().click()
-    expect(await page.evaluate<string>('window.fixture.facts().navigation.projectId')).toBe('p')
-    expect(await page.evaluate<string>('window.fixture.facts().activeView')).toBe('projects')
-    // 消息尚未写入本地视图时，红点也必须能把用户带回项目对话，而不是静默丢弃。
-    await page.evaluate(() => (window as unknown as { fixture: { resetNavigation: () => void } }).fixture.resetNavigation())
-    await page.evaluate(() => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push({ id: 'not-persisted', projectId: 'p', conversationId: 'conversation', eventId: 'event-3', role: 'assistant', kind: 'reply', content: '这条还没写入本地视图', createdAt: 3 }))
-    await page.getByText('项目 Owner 有新的进展', { exact: true }).waitFor()
-    await page.getByRole('button', { name: '打开对话', exact: true }).last().click()
-    expect(await page.evaluate<string>('window.fixture.facts().navigation.projectId')).toBe('p')
-    expect(await page.evaluate<string>('window.fixture.facts().activeView')).toBe('projects')
+    await page.waitForFunction(() => (window as unknown as { fixture: { facts: () => { notices: [string, { messageId: string }][] } } }).fixture.facts().notices[0]?.[1].messageId === 'delivery-1')
+    expect(await page.getByText('项目成果已交付', { exact: true }).count()).toBe(0)
     const desktopCount = await page.evaluate<number>('window.fixture.facts().desktopNotifications')
     await page.evaluate('window.fixture.disableNotifications()')
-    const taskProgress = { ...message, id: 'task-progress', taskId: 'task-1', createdAt: 4 }
+    const taskProgress = { ...message, kind: 'attention', id: 'task-progress', taskId: 'task-1', createdAt: 4 }
     await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), taskProgress)
-    await page.getByText('项目进度有更新', { exact: true }).waitFor()
+    await page.getByText('项目 Owner 发现需要留意的事项', { exact: true }).last().waitFor()
     await page.getByRole('button', { name: '打开对话', exact: true }).last().click()
     expect(await page.evaluate<string>('window.fixture.facts().navigation.taskId')).toBe('task-1')
     expect(await page.evaluate<string>('window.fixture.facts().notices[0][1].taskId')).toBe('task-1')
@@ -125,9 +121,9 @@ function Harness(){useGlobalOwnerManagementListeners();return <Toaster/>}createR
     // 下一次刷新完成后内部观察仍不能替换可见更新入口。
     await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), taskProgress)
     expect(await page.evaluate<string>('window.fixture.facts().notices[0][1].messageId')).toBe('task-progress')
-    const attention = { id: 'race-attention', projectId: 'p', conversationId: 'conversation', eventId: 'event-attention', role: 'assistant', kind: 'attention', content: '需要检查风险。', createdAt: 1 }
+    const attention = { id: 'race-attention', projectId: 'p', conversationId: 'conversation', eventId: 'event-attention', role: 'assistant', kind: 'attention', content: '需要检查风险。', createdAt: 6 }
     await page.evaluate(message => (window as unknown as { fixture: { raceAttention: (value: unknown) => void } }).fixture.raceAttention(message), attention)
     await page.waitForFunction("window.fixture.facts().alerts.some(([, value]) => value.messageId === 'race-attention')")
     await page.evaluate('window.fixture.releaseRead()')
-  } finally { await browser.close(); server.stop(true) }
+  } finally { await browser.close() }
 }, 30000)

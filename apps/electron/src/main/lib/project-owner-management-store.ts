@@ -119,7 +119,7 @@ export function appendOwnerManagementMessage(input: Omit<OwnerManagementMessage,
   const existing = store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_management_messages WHERE id = ?').get(id) as PayloadRow | undefined
   if (existing) {
     const old = read<OwnerManagementMessage>(existing)
-    if (old.projectId !== input.projectId || old.conversationId !== manager.conversationId || old.content !== input.content || old.planningTaskId !== input.planningTaskId || old.questionId !== input.questionId || old.taskId !== input.taskId || JSON.stringify(old.employeeInteraction) !== JSON.stringify(input.employeeInteraction) || JSON.stringify(old.runEvidence) !== JSON.stringify(input.runEvidence) || old.goalRevision !== input.goalRevision || old.fileChangeObservationId !== input.fileChangeObservationId || old.webChangeObservationId !== input.webChangeObservationId || old.changeId !== input.changeId || JSON.stringify(old.changeDecision) !== JSON.stringify(input.changeDecision) || JSON.stringify(old.executionObservation) !== JSON.stringify(input.executionObservation) || JSON.stringify(old.delivery) !== JSON.stringify(input.delivery) || JSON.stringify(old.deliveryReference) !== JSON.stringify(input.deliveryReference) || old.deliveryReviewDecision !== input.deliveryReviewDecision || old.localTextAction !== input.localTextAction || JSON.stringify(old.chainReview) !== JSON.stringify(input.chainReview) || JSON.stringify(old.teamWorkspaceProposal) !== JSON.stringify(input.teamWorkspaceProposal) || JSON.stringify(old.teamWorkspaceApproval) !== JSON.stringify(input.teamWorkspaceApproval)) throw new Error('Owner管理消息与已有事件不一致')
+    if (old.projectId !== input.projectId || old.conversationId !== manager.conversationId || old.content !== input.content || old.planningTaskId !== input.planningTaskId || old.interventionTargetId !== input.interventionTargetId || old.sourcePromptId !== input.sourcePromptId || old.questionId !== input.questionId || old.taskId !== input.taskId || JSON.stringify(old.employeeInteraction) !== JSON.stringify(input.employeeInteraction) || JSON.stringify(old.runEvidence) !== JSON.stringify(input.runEvidence) || old.goalRevision !== input.goalRevision || old.fileChangeObservationId !== input.fileChangeObservationId || old.webChangeObservationId !== input.webChangeObservationId || old.changeId !== input.changeId || JSON.stringify(old.changeDecision) !== JSON.stringify(input.changeDecision) || JSON.stringify(old.executionObservation) !== JSON.stringify(input.executionObservation) || JSON.stringify(old.delivery) !== JSON.stringify(input.delivery) || JSON.stringify(old.deliveryReference) !== JSON.stringify(input.deliveryReference) || old.deliveryReviewDecision !== input.deliveryReviewDecision || old.localTextAction !== input.localTextAction || JSON.stringify(old.chainReview) !== JSON.stringify(input.chainReview) || JSON.stringify(old.teamWorkspaceProposal) !== JSON.stringify(input.teamWorkspaceProposal) || JSON.stringify(old.teamWorkspaceApproval) !== JSON.stringify(input.teamWorkspaceApproval)) throw new Error('Owner管理消息与已有事件不一致')
     return old
   }
   const message: OwnerManagementMessage = { ...input, id, conversationId: manager.conversationId, createdAt: Date.now() }
@@ -344,6 +344,14 @@ export function recordOwnerManagementObservation(projectId: string, goalRevision
       return true
     }
     const review = observation.review
+    if (observation.trigger === 'terminal' && review?.verdict === 'blocked') {
+      // 先提示Owner已暂停并保留记录；不阻断主流程，管理循环仍需收到 execution_observed 才能推进质量闭环。
+      // eventId 不能使用 conversation-stale: 前缀，那是"该来源不再参与规划"的保留标记，会永久吞掉这条观察。
+      appendOwnerManagementMessage({
+        projectId, eventId: `owner-review-blocked:${message.id}`, role: 'assistant', kind: 'attention', taskId, goalRevision,
+        content: `《${observation.taskTitle}》已暂停。独立检查无法继续。${review.summary.trim() ? `检查说明：${review.summary.trim()}。` : ''}已有记录已保留。请在这里回复你希望如何继续，例如补充资料或调整交付范围。`,
+      })
+    }
     if (observation.trigger === 'terminal' && observation.role === 'reviewer' && observation.executionStatus === 'completed' && review) {
       const progressEventId = `${eventId}:plan-update`
       const prior = getOwnerManagementMessage(projectId, digest({ eventId: progressEventId, role: 'assistant', kind: 'management_progress' }))

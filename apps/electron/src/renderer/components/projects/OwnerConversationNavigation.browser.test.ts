@@ -38,7 +38,7 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Harn
     page.setDefaultTimeout(5000)
     await page.goto(`http://127.0.0.1:${server.port}`)
     await page.waitForFunction(() => (window as unknown as { fixture: { isReady: () => boolean } }).fixture.isReady())
-    await page.evaluate(() => (window as unknown as { fixture: { push: (message: unknown) => void } }).fixture.push({ id: 'message-1', projectId: 'project-a', conversationId: 'conversation-a', eventId: 'event-1', role: 'assistant', kind: 'management_progress', content: '员工已完成第一步，我正在检查成果。', createdAt: 2 }))
+    await page.evaluate(() => (window as unknown as { fixture: { push: (message: unknown) => void } }).fixture.push({ id: 'message-1', projectId: 'project-a', conversationId: 'conversation-a', eventId: 'event-1', role: 'assistant', kind: 'attention', content: '需要你确认下一步安排。', createdAt: 2 }))
     await page.getByRole('button', { name: '打开对话', exact: true }).waitFor()
     const openButton = page.getByRole('button', { name: '打开对话', exact: true })
     expect(await openButton.getAttribute('class')).toContain('titlebar-no-drag')

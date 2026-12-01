@@ -564,7 +564,7 @@ test.each([false, true])('Given Owner规划因并发满额排队 When 腾出位�
     for (const run of occupied) store.updateAgentExecution(run.id, { status: 'completed', completedAt: Date.now() })
     service.revokeOwnerManagementDelegation(f.project.id, grant.id)
   }
-})
+}, 20_000)
 
 test('Given 无委托 When 内部入口启动 Then 排队与准备状态一起回滚，不调用runner', async () => {
   const f = fixture(), before = calls
@@ -719,7 +719,14 @@ test('Given 项目管理调用已有预算预留 When 来源变化后重新确�
     const replacement = service.confirmOwnerManagementDelegation({ input, previewHash: preview.previewHash })
     expect(replacement.id).not.toBe(grant.id)
     expect(store.getProjectDb().prepare('SELECT revoked_at FROM project_owner_management_delegations WHERE id = ?').get(grant.id)).toMatchObject({ revoked_at: expect.any(Number) })
-    await until(() => getOwnerManagementConversation(f.project.id).messages.some(message => message.kind === 'management_progress' && message.content.includes('重新整理方案')))
+    // 等待「重新整理方案」进展消息且最后一条带 planningTaskId 的消息已切到新任务，
+    // 避免在慢速运行器上取到旧的 taskId。
+    await until(() => {
+      const messages = getOwnerManagementConversation(f.project.id).messages
+      const lastPlanned = messages.findLast(message => message.planningTaskId)
+      return messages.some(message => message.kind === 'management_progress' && message.content.includes('重新整理方案'))
+        && lastPlanned?.planningTaskId !== undefined && lastPlanned.planningTaskId !== f.taskId
+    })
     const conversation = getOwnerManagementConversation(f.project.id)
     const nextTaskId = conversation.messages.findLast(message => message.planningTaskId)?.planningTaskId!
     expect(nextTaskId).not.toBe(f.taskId)

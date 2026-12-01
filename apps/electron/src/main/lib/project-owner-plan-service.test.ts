@@ -163,6 +163,19 @@ test('确认后实质修订必须有原因，新planVersion回到proposed，不�
   expect(goals.getProjectOwnerGoalDraft(p.id)?.revision).toBe(1)
 })
 
+test('已有交付范围时，Owner可调整执行方式，改变交付物则需用户确认', () => {
+  const { p } = fixture()
+  plans.confirmProjectOwnerPlanDraft(p.id, 1, 1)
+  const method = plans.saveProjectOwnerPlanDraft(p.id, 1, 2, { ...saveInput(p.id), summary: '调整执行方式', changeReason: '更换检索顺序' })
+  expect(plans.confirmProjectOwnerPlanDraftForOwner(p.id, 1, method.revision).state).toBe('confirmed')
+  const input = saveInput(p.id)
+  const scope = plans.saveProjectOwnerPlanDraft(p.id, 1, 4, {
+    ...input, steps: input.steps.map(step => ({ ...step, outcome: '新的交付成果' })), changeReason: '调整交付范围',
+  })
+  expect(() => plans.confirmProjectOwnerPlanDraftForOwner(p.id, 1, scope.revision)).toThrow('交付范围变化需要你确认')
+  expect(plans.confirmProjectOwnerPlanDraft(p.id, 1, scope.revision).state).toBe('confirmed')
+})
+
 test('目标改变使计划派生stale，历史确认仍保留但晚到输出和旧确认拒绝', () => {
   const { p, context } = fixture()
   plans.confirmProjectOwnerPlanDraft(p.id, 1, 1)

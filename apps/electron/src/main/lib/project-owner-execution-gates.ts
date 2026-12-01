@@ -156,6 +156,10 @@ export function resolveOwnerExecutionGateSession(sessionId: string): OwnerSessio
   return chain
 }
 
+export function ownerExecutionToolNamesForScope(textDelivery: boolean, development: boolean): ReadonlySet<string> {
+  return new Set([...OWNER_TOOL_ALLOWED, 'AskUserQuestion', ...(development ? ['Read'] : []), ...(textDelivery ? [] : ['Write', 'Edit'])])
+}
+
 /** 工具目录必须与当前用途契约一致；null表示普通会话，受限Owner绝不加载MCP或其他工具。 */
 export function getOwnerExecutionToolNames(sessionId: string): ReadonlySet<string> | null {
   const context = resolveOwnerExecutionGateSession(sessionId)

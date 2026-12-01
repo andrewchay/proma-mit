@@ -46,6 +46,8 @@ export interface OwnerManagementMessage {
   taskId?: string
   goalRevision?: number
   planningTaskId?: string
+  sourcePromptId?: string
+  interventionTargetId?: string
   questionId?: string
   changeId?: string
   changeDecision?: OwnerConversationChangeDecision
@@ -155,6 +157,11 @@ export interface OwnerManagementView {
   manager: ProjectOwnerManager | null
   messages: OwnerManagementMessage[]
   pendingEvents: number
+  budgetCheckpointMessageIds?: string[]
+  sourcePromptMessageIds?: string[]
+  toolPromptMessageIds?: string[]
+  scopePromptMessageIds?: string[]
+  interventionReview?: { deliveryNotices: boolean; reported: { total: number; missed: number; late: number; unnecessary: number } }
   /** 仅持久审批账本中仍绑定运行中Owner执行的请求身份；参数只从实时权限队列读取。 */
   actionRequests?: Array<{ requestId: string; sessionId: string; taskId: string }>
   employeeInteractions?: import('./project-owner-employee-interaction').OwnerEmployeeInteraction[]
