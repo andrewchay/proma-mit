@@ -8,6 +8,11 @@ import { createContentDraft, getPublicationJob, schedulePublication, type NewMed
 import { createListeningQuery, createReplyDraft, getListeningDigest, ingestEngagement, listEngagements } from '../new-media/community-listening'
 import { getSocialReport, getTrendOpportunities, ingestMetricSnapshot, ingestTrend } from '../new-media/analytics-trends'
 import { getControlledActionAudit, requestControlledAction, simulateControlledAction } from '../new-media/controlled-actions'
+import { NEW_MEDIA_STORY_GUIDE } from '../new-media/content-editorial-guidance'
+import { createDirectorBrand, updateDirectorBrand, listDirectorBrands, createDirectorPlan, listDirectorPlans, createDirectorXiaohongshuDraft, listDirectorRoleResults } from '../new-media/director-workflow'
+import { executeDirectorConfirm, executeDirectorDelegate } from '../new-media/director-interaction-tools'
+import { saveDirectorDesign } from '../new-media/director-design'
+import { assertDirectorToolActive } from '../new-media/director-tool-gate'
 
 const NEW_MEDIA_SKILLS = ['nm-content-operator', 'nm-community-manager', 'nm-social-listening', 'nm-social-reporting', 'nm-trend-radar', 'nm-controlled-outbound'] as const
 const DEFAULT_ENABLED_CAPABILITIES: readonly string[] = []
@@ -49,6 +54,10 @@ export function isNewMediaEnabled(capabilities = readCapabilities()): boolean {
   return capabilities.length > 0
 }
 
+export function hasNewMediaContentCapability(): boolean {
+  return readCapabilities().includes('content-operations')
+}
+
 function hasCapability(capability: string): boolean {
   return readCapabilities().includes(capability)
 }
@@ -74,8 +83,83 @@ function isPlatform(value: unknown): value is NewMediaPlatform {
   return value === 'xiaohongshu' || value === 'wechat-official-account'
 }
 
+const HASHTAGS_PARAMETER = { type: 'array', description: '话题标签字符串数组', items: { type: 'string' } }
+
 function contentTools(): RuntimeToolDefinition[] {
   const tools: RuntimeToolDefinition[] = [
+    {
+      name: 'nm_director_delegate',
+      description: '向文案或设计角色委派已确认方案的制作任务，并保存真实返回结果。未确认时不调用角色。设计会提供可用的 OpenDesign 品牌和工艺参考。',
+      parameters: { type: 'object', properties: { plan_id: { type: 'string' }, role: { type: 'string', enum: ['copywriter', 'designer'] }, task: { type: 'string' } }, required: ['plan_id', 'role', 'task'] },
+      execute: executeDirectorDelegate,
+    },
+    {
+      name: 'nm_director_list_role_results',
+      description: '读取方案下已保存的文案和设计角色结果，不会触发新任务。',
+      parameters: { type: 'object', properties: { plan_id: { type: 'string' } }, required: ['plan_id'] },
+      execute: async (input) => {
+        try { return { toolCallId: '', content: JSON.stringify(await listDirectorRoleResults(String((input as Record<string, unknown> | undefined)?.plan_id ?? ''))) } }
+        catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '读取结果失败', isError: true } }
+      },
+    },
+    {
+      name: 'nm_director_brand',
+      description: '创建、更新或列出本地品牌简报。简报应区分用户提供的事实、待确认假设和品牌视觉要求，不记录凭据。已创建的方案保留当时品牌快照。',
+      parameters: { type: 'object', properties: { operation: { type: 'string', enum: ['create', 'update', 'list'] }, brand_id: { type: 'string' }, name: { type: 'string' }, brief: { type: 'string' } }, required: ['operation'] },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          if (args.operation === 'list') return { toolCallId: '', content: JSON.stringify(await listDirectorBrands()) }
+          if (args.operation === 'update') return { toolCallId: '', content: JSON.stringify(await updateDirectorBrand(String(args.brand_id ?? ''), String(args.name ?? ''), String(args.brief ?? ''), () => assertDirectorToolActive(ctx))) }
+          if (args.operation !== 'create') throw new Error('操作无效')
+          return { toolCallId: '', content: JSON.stringify(await createDirectorBrand(String(args.name ?? ''), String(args.brief ?? ''), () => assertDirectorToolActive(ctx))) }
+        } catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '品牌操作失败', isError: true } }
+      },
+    },
+    {
+      name: 'nm_director_plan',
+      description: '创建或列出品牌运营方案。创建后必须先展示给用户并等待用户明确确认；方案渠道使用 xiaohongshu 或其他渠道标识。',
+      parameters: { type: 'object', properties: { operation: { type: 'string', enum: ['create', 'list'] }, brand_id: { type: 'string' }, channel: { type: 'string' }, proposal: { type: 'string' } }, required: ['operation', 'brand_id'] },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          const brandId = String(args.brand_id ?? '')
+          if (args.operation === 'list') return { toolCallId: '', content: JSON.stringify(await listDirectorPlans(brandId)) }
+          if (args.operation !== 'create') throw new Error('操作无效')
+          return { toolCallId: '', content: JSON.stringify(await createDirectorPlan(brandId, String(args.channel ?? ''), String(args.proposal ?? ''), () => assertDirectorToolActive(ctx))) }
+        } catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '方案操作失败', isError: true } }
+      },
+    },
+    {
+      name: 'nm_director_confirm_plan',
+      description: '展示保存的具体方案并向用户发起确认；仅用户明确选择确认后记录。用户要求修改时需新建方案并重新确认。',
+      parameters: { type: 'object', properties: { plan_id: { type: 'string' } }, required: ['plan_id'] },
+      execute: executeDirectorConfirm,
+    },
+    {
+      name: 'nm_director_save_design',
+      description: '为已确认方案的小红书草稿保存设计角色创作的 SVG，并渲染为可预览的 PNG。SVG 必须有 viewBox，不允许脚本、外部资源、内嵌图片、style 或 url()。仅保存本地文件，不会发布。',
+      parameters: { type: 'object', properties: { draft_id: { type: 'string' }, svg: { type: 'string' } }, required: ['draft_id', 'svg'] },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          const asset = await saveDirectorDesign(typeof args.draft_id === 'string' ? args.draft_id : '', typeof args.svg === 'string' ? args.svg : '', undefined, ctx)
+          return { toolCallId: '', content: JSON.stringify({ assetId: asset.id, draftId: asset.draftId, message: '已保存 SVG 和 PNG；请在新媒体工作台预览、审核后准备交接。' }) }
+        } catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '保存设计失败', isError: true } }
+      },
+    },
+    {
+      name: 'nm_director_save_xiaohongshu_copy',
+      description: '将已确认方案制作的实际小红书标题、正文和标签保存为本地草稿，可在新媒体工作台准备人工发布交接。不会生成图片或发布。',
+      parameters: { type: 'object', properties: { plan_id: { type: 'string' }, title: { type: 'string' }, body: { type: 'string' }, hashtags: HASHTAGS_PARAMETER }, required: ['plan_id', 'title', 'body', 'hashtags'] },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          if (!Array.isArray(args.hashtags) || args.hashtags.some(tag => typeof tag !== 'string')) throw new Error('话题标签无效')
+          return { toolCallId: '', content: JSON.stringify(await createDirectorXiaohongshuDraft({ planId: String(args.plan_id ?? ''), title: String(args.title ?? ''), body: String(args.body ?? ''), hashtags: args.hashtags as string[] }, () => assertDirectorToolActive(ctx))) }
+        } catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '保存草稿失败', isError: true } }
+      },
+    },
     {
       name: 'nm_create_content_draft',
       description: '把一份原始内容适配为小红书和公众号的待审核草稿。仅创建本地草稿，不会发布或发送到外部平台。',
@@ -285,7 +369,16 @@ function contentTools(): RuntimeToolDefinition[] {
       },
     )
   }
-  return tools
+  return tools.flatMap(tool => {
+    if (!tool.name.startsWith('nm_director_')) return [tool]
+    if (!hasNewMediaContentCapability()) return []
+    // 两个等待型入口需要保持函数身份，以便调度器只信任对应实现。
+    if (tool.execute === executeDirectorConfirm || tool.execute === executeDirectorDelegate) return [tool]
+    return [{ ...tool, execute: async (input: unknown, ctx: import('../agent-runtime/types').ToolContext) => {
+      try { assertDirectorToolActive(ctx); return await tool.execute(input, ctx) }
+      catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '新媒体能力不可用', isError: true } }
+    } }]
+  })
 }
 
 export function newMediaPluginRuntime(): BuiltinPluginRuntime {
@@ -308,7 +401,17 @@ export function newMediaPluginRuntime(): BuiltinPluginRuntime {
     setEnabled: async () => true,
     isSupported: () => true,
     contributeTools: contentTools,
-    contributePrompts: () => isNewMediaEnabled() ? ['新媒体运营工具只会创建本地草稿、账号占位、待审批发布排程和受控外发请求。当前 PlatformAdapter 不联网且不支持真实授权；不得声称账号已连接或内容已发布。任何未来外部授权、发布或回复必须经用户明确确认并由受控执行器处理。'] : [],
+    contributePrompts: () => isNewMediaEnabled() ? [
+      '新媒体工具的本地草稿、排程与模拟回执不代表已经发布。任何真实外发必须经用户明确确认并取得真实平台回执。',
+      ...(hasNewMediaContentCapability() ? [
+        '用户要求新媒体总监时，负责品牌、策略和统筹。使用 nm_director_brand 保存品牌简报，使用 nm_director_plan 保存具体方案并调用 nm_director_confirm_plan 等待用户确认；确认后调用 nm_director_delegate 分别委派 copywriter 和 designer，将文案结果传给设计角色。小红书文案用 nm_director_save_xiaohongshu_copy 保存，再用 nm_director_save_design 保存设计角色生成的 SVG 并渲染 PNG；向用户展示结果，提示在工作台预览和交接。若角色或设计素材不可用须如实说明，不得声称完成发布。',
+        [
+          '以下指导适用于新媒体文章、图文和短视频。选题时确定目标受众、具体场景、内容形式和希望观众带走的一句话。时效性内容先核对可靠来源和日期，将已核实事实、待核实主张和推测区分开，再交给文案角色。',
+          NEW_MEDIA_STORY_GUIDE,
+          '有发布数据时，用同渠道、相近选题与篇幅的内容作参考，按可用数据看封面点击、开头留存、中段掉点、收藏和转发，并提出下次可单独验证的一项改动。数据不足时提出待验证假设。',
+        ].join('\n\n'),
+      ] : []),
+    ] : [],
     contributeSkills,
   }
 }
