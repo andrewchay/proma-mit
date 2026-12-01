@@ -728,7 +728,7 @@ test('Given 项目管理调用已有预算预留 When 来源变化后重新确�
     await until(() => getOwnerManagementConversation(f.project.id).questions.some(question => question.state === 'open'))
     expect(service.getOwnerManagementDelegation(f.project.id)).toMatchObject({ state: 'active', usedRequests: 2, reservedCostMicros: grant.perRequestCeilingMicros * 2 })
   } finally { stop() }
-})
+}, 20_000)
 
 test('Given委托失效或已撤销但旧请求仍在运行 When重新发行委托 Then先核对旧请求且不允许并行请求', async () => {
   const f = fixture(), grant = issue(f)

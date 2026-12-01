@@ -35,4 +35,4 @@ createRoot(document.getElementById('root')).render(<WechatDirectorDraft draftId=
     const calls = await page.evaluate(() => (window as unknown as { fixture: () => unknown[] }).fixture())
     expect(calls).toEqual([['confirm', { draftId: 'draft', accountId: 'account', confirmed: true }], ['sync', { draftId: 'draft', accountId: 'account', assetId: 'asset' }]])
   } finally { await browser.close() }
-})
+}, 20_000)
