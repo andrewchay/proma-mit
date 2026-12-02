@@ -14,6 +14,26 @@
 
 源码启动属于 Dev；打包应用从自身 package.json 读取 gravitasChannel。环境变量不能修改安装包渠道。没有标记的旧安装包按 Stable 兼容处理，未知标记直接报错。
 
+## 功能差异
+
+两种安装包来自同一套源码，已发布的 Chat、Agent 和工作模块没有 Dev / Stable 两套实现。Dev 的区别是独立数据身份、默认不恢复后台自动任务/外部监听，以及不接收正式更新。
+
+以下未发布模块在 Stable 中默认隐藏：
+
+| 模块 | 包含的入口 | 普通 Dev 安装包 | Stable |
+|---|---|---|---|
+| Marketing | 达人、投放、能力中心 | 默认可见 | 默认隐藏 |
+| Outbound sourcing | 出海 sourcing | 默认可见 | 默认隐藏 |
+| Proactive | 定时、监听、Routine、审批 | 默认可见 | 默认隐藏 |
+| Knowledge | 知识库 | 可用 | 可用 |
+| Workflow | Workflow 工作台 | 默认可见 | 隐藏 |
+
+Stable 左侧顶栏仅显示 Agent 与 Chat 模式入口。领域能力包导航保留「新媒体运营」；达人、广告投放、出海 sourcing、研究及能力中心入口仅在 Dev 提供。新媒体运营视图不受本次渠道门禁影响。
+
+功能状态维护在 `apps/electron/src/main/lib/dev-feature-manifest.ts`。新增受门禁管理的模块时，在清单和 `renderer/atoms/dev-gate.ts` 登记模块 ID / 视图映射，并让主进程 IPC 注册经过门禁；清单默认 Dev 可见、Stable 隐藏。功能在 Dev 验收通过并准备发布时，将该模块的 `stableAvailability` 设为 `released`；如需暂时从生产下架、但保留 Dev 测试，则改回 `hidden`，Dev 状态不变。`bun run dist:stable` 和正式发布工作流会校验功能清单。
+
+未打包的源码开发环境可通过本机开发开关调试显式隐藏的 Dev 模块；`--dev-unlock` 调试包会打开已登记的开发模块和付费能力，但会保持 Dev 身份并禁用正式更新。普通 `dist:dev` 不注入该解锁标记。Dev 不提供 Stable 中独有的产品功能。
+
 ## 使用
 
 在 apps/electron 目录：
