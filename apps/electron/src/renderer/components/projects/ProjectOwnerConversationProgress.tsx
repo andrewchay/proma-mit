@@ -69,7 +69,9 @@ export function ProjectOwnerConversationProgress({ subject }: { subject: Project
   const conversation = useAtomValue(conversationView)
   const waitingMessage = getOwnerWaitingMessage(conversation?.messages ?? [], subject.taskId)
   const hasAttention = waitingMessage?.kind === 'attention'
-  const waitingForUser = Boolean(waitingMessage && !hasAttention)
+  const messages = conversation?.messages ?? []
+  const hasPendingPrompt = messages.some(message => message.taskId === subject.taskId && (conversation?.budgetCheckpointMessageIds?.includes(message.id) || conversation?.sourcePromptMessageIds?.includes(message.id) || conversation?.toolPromptMessageIds?.includes(message.id)))
+  const waitingForUser = hasPendingPrompt || Boolean(waitingMessage && !hasAttention)
   const refresh = useSetAtom(loadOwnerCommandProgressAtom)
   const refreshProgress = useCallback(() => { void refresh(subject) }, [refresh, subject])
   const grant = getOwnerGrantEditor(useAtomValue(ownerGrantEditorsAtom), subject).grant

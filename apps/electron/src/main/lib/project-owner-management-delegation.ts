@@ -19,7 +19,7 @@ import { getOwnerCarrierFacts, getOwnerRuntimeBinding, ownerCarrierBindingMatche
 import { matchesCurrentBoundRevisionRetry } from './project-owner-plan-service'
 import { assertLocalActorEnabled, confirmProjectOwnerPlanDraft, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext } from './project-owner-plan-service'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { getOwnerManager, recordOwnerManagementDelegationConfirmed } from './project-owner-management-store'
+import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManager, recordOwnerManagementDelegationConfirmed } from './project-owner-management-store'
 import { getPilotReviewedPriceEvidence, getPilotReviewedPriceEvidenceForModel } from './project-pilot-request-evidence'
 import { readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
 import { requestOwnerManagementWake } from './project-owner-management-events'
@@ -314,6 +314,56 @@ function historicalUsage(projectId: string): { usedRequests: number; reservedCos
   if (!Number.isSafeInteger(total) || total < 0) throw new Error('Owner项目预算占额无效，请保留账本核对')
   return { usedRequests: entryList.length, reservedCostMicros: total, managementReservedCostMicros: managementReserved, executionReservedCostMicros: execution.reserved }
 }
+function budgetCheckpoint(delegation: OwnerManagementDelegation) {
+  if (!delegation.autonomousExecution) return null
+  const { projectId, maxCostMicros } = delegation
+  const usage = getOwnerModelBudgetUsage(projectId, maxCostMicros)
+  const committed = usage.ownerModelMicros + usage.executionMicros
+  for (const percent of [50, 75]) {
+    const eventId = `owner-budget:${projectId}:${maxCostMicros}:${percent}`
+    const readMessage = (role: 'user' | 'assistant', kind: 'conversation' | 'attention', id: string) =>
+      getOwnerManagementMessage(projectId, hash({ eventId: id, role, kind }))
+    const prompt = readMessage('assistant', 'attention', eventId)
+    const approval = getOwnerManagementMessage(projectId, hash({ eventId: `${eventId}:continued`, role: 'assistant', kind: 'reply' }))
+    if (!approval && (prompt || committed >= Math.ceil(maxCostMicros * percent / 100))) {
+      return { eventId, percent, prompt, reply: `继续预算 ${percent}%` }
+    }
+  }
+  return null
+}
+
+export function readOwnerProjectBudgetCheckpoint(projectId: string, taskId?: string) {
+  const current = latest(projectId, taskId)
+  if (!current || current.row.revoked_at !== null || current.delegation.expiresAt <= Date.now()) return null
+  return budgetCheckpoint(current.delegation)
+}
+
+export function reportOwnerProjectBudgetCheckpoint(projectId: string, taskId?: string): boolean {
+  const checkpoint = readOwnerProjectBudgetCheckpoint(projectId, taskId)
+  if (!checkpoint) return false
+  if (!checkpoint.prompt) appendOwnerManagementMessage({
+    projectId, ...(taskId ? { taskId } : {}), eventId: checkpoint.eventId, role: 'assistant', kind: 'attention',
+    content: `项目已达到 ${checkpoint.percent}% 的预算检查点，按已结算费用和仍占用的预留核对。已暂停新增付费工作，已启动的请求仍可能产生费用。要在原预算内继续，请回复「${checkpoint.reply}」。`,
+  })
+  return true
+}
+
+function assertOwnerBudgetCheckpointClear(delegation: OwnerManagementDelegation): void {
+  if (budgetCheckpoint(delegation)) throw new Error('已到项目预算检查点，等待你在 Owner 对话中确认继续')
+}
+
+/** 用于执行命令排队时，与管理调用共享同一项目总预算；未知/未结算命令按完整预留额占用。 */
+export function assertOwnerManagementBudgetReservationAvailable(delegationId: string, additionalCostMicros: number): void {
+  if (!Number.isSafeInteger(additionalCostMicros) || additionalCostMicros <= 0) throw new Error('Owner项目预算新增占额无效')
+  const row = store.getProjectDb().prepare('SELECT payload, integrity_hash, revoked_at FROM project_owner_management_delegations WHERE id=?').get(delegationId) as GrantRow | undefined
+  if (!row || row.revoked_at !== null) throw new Error('项目总预算授权已撤销或缺失')
+  const delegation = read<OwnerManagementDelegation>(row)
+  const current = getOwnerManagementDelegation(delegation.projectId, delegation.taskId)
+  if (!['active', 'exhausted'].includes(current.state) || current.delegation?.id !== delegationId) throw new Error(current.detail || '项目总预算授权已失效')
+  if (current.reservedCostMicros + additionalCostMicros > delegation.maxCostMicros) throw new Error('项目总预算余额不足，须先确认增量预算')
+  assertOwnerBudgetCheckpointClear(delegation)
+}
+
 /** 用于执行命令排队时，与管理调用共享同一项目总预算；未知/未结算命令按完整预留额占用。 */
 export function getOwnerManagementBudgetReservationRemaining(delegationId: string): number {
   const row = store.getProjectDb().prepare('SELECT payload, integrity_hash, revoked_at FROM project_owner_management_delegations WHERE id=?').get(delegationId) as GrantRow | undefined
@@ -321,6 +371,7 @@ export function getOwnerManagementBudgetReservationRemaining(delegationId: strin
   const delegation = read<OwnerManagementDelegation>(row)
   const current = getOwnerManagementDelegation(delegation.projectId, delegation.taskId)
   if (!['active', 'exhausted'].includes(current.state) || current.delegation?.id !== delegationId) throw new Error(current.detail || '项目总预算授权已失效')
+  assertOwnerBudgetCheckpointClear(delegation)
   return Math.max(0, delegation.maxCostMicros - current.reservedCostMicros)
 }
 /** 新目标修订必须有原问题→答复→目标的精确证据；人工改目标不能继承旧委托。 */
@@ -711,6 +762,7 @@ export function claimOwnerManagementTask(taskId: string, executionId: string): v
   if (source.link.conversationMessageId && view.delegation.conversationEnabled !== true) throw new Error('旧管理委托不包含持续对话，请重新确认管理范围')
   if (hasActiveOwnerManagementRequest(view.delegation.id)) throw new Error('Owner已有管理请求运行，等待当前结果')
   assertOwnerModelBudgetAvailable({ projectBudgetMicros: view.delegation.maxCostMicros, ownerModelMicros: getOwnerModelBudgetUsage(view.delegation.projectId, view.delegation.maxCostMicros).ownerModelMicros, nextReservedMicros: view.delegation.perRequestCeilingMicros })
+  assertOwnerBudgetCheckpointClear(view.delegation)
   const usageTariff = ownerUsageTariff(source, view.delegation)
   const claim: Claim = { taskId, executionId, delegationId: view.delegation.id, reservedCostMicros: view.delegation.perRequestCeilingMicros, ...(usageTariff ? { usageTariff } : {}) }
   db.prepare('UPDATE controlled_task_preparations SET owner_management_delegation_id = ? WHERE task_id = ?').run(claim.delegationId, taskId)

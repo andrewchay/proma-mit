@@ -2,11 +2,11 @@ import { prepareOwnerLocalResourceSample, readOwnerLocalResourceWait, recheckOwn
 import { findOwnerFollowupFuse, hasUnstartedOwnerConversation, preparePendingOwnerConversation } from './project-owner-management-conversation'
 import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
 import { prepareOwnerManagementAssignment, projectOwnerManagementAssignmentResult, queueOwnerAssignmentProtocolRetry, isRecoverableOwnerAssignmentRejection } from './project-owner-management-assignment'
-import { getOwnerInitialPlanningRecoveryCutoff, getPendingOwnerInitialPlanningRecovery, getOwnerManagementClaim, getOwnerManagementDelegation, hasAccountedOwnerManagementRun, hasActiveOwnerManagementRequest, renewExpiredOwnerManagementDelegation } from './project-owner-management-delegation'
+import { getOwnerInitialPlanningRecoveryCutoff, getPendingOwnerInitialPlanningRecovery, getOwnerManagementClaim, getOwnerManagementDelegation, hasAccountedOwnerManagementRun, hasActiveOwnerManagementRequest, renewExpiredOwnerManagementDelegation, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import type { OwnerManagementEvent } from '@gravitas/shared'
 import { prepareOwnerUnchangedAnswer, projectOwnerManagementRunResult } from './project-owner-management-questions'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { confirmProjectOwnerPlanDraftForOwner, getCurrentBoundRevisionRetrySource, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, matchesCurrentBoundRevisionRetry } from './project-owner-plan-service'
+import { confirmProjectOwnerPlanDraftForOwner, getCurrentBoundRevisionRetrySource, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, matchesCurrentBoundRevisionRetry, ownerPlanNeedsDeliveryScopeConfirmation } from './project-owner-plan-service'
 import { getOwnerRuntimeBinding, prepareOwnerPlanning, resolveOwnerRuntimeBindingFromDefaults, OWNER_BOUND_REVISION_RETRY_PREFIX, OWNER_INITIAL_PLAN_RETRY_PREFIX, OWNER_QUALITY_RETRY_PREFIX, ownerInitialPlanRetryRequestId } from './project-owner-runtime-binding'
 import { onOwnerManagementChanged, onOwnerManagementWake, type OwnerManagementChanged } from './project-owner-management-events'
 import { appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManagementMessage, getOwnerManager, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentRecheck, recordOwnerManagementRenewalRecheck, recordStaleOwnerManagementTrace } from './project-owner-management-store'
@@ -88,6 +88,16 @@ function isVerifiedDevelopmentNarrowing(proposed: NonNullable<ReturnType<typeof 
   catch { return false }
 }
 
+function waitForDeliveryScopeConfirmation(plan: NonNullable<ReturnType<typeof getProjectOwnerPlanDraft>>): boolean {
+  if (!ownerPlanNeedsDeliveryScopeConfirmation(plan)) return false
+  const { projectId, taskId, revision } = plan
+  appendOwnerManagementMessage({
+    projectId, taskId, eventId: `owner-delivery-scope:${projectId}:${taskId ?? 'project'}:${revision}`, role: 'assistant', kind: 'attention',
+    content: '新方案涉及交付范围或验收标准变化。请检查方案，再确认是否按新范围继续。',
+  })
+  return true
+}
+
 function acceptPlanAndArrange(event: OwnerManagementEvent, proposed: NonNullable<ReturnType<typeof getProjectOwnerPlanDraft>>): void {
   if (!isOwnerRevisionCurrentForAutomation(proposed)) return
   const delegation = getOwnerManagementDelegation(event.projectId, event.taskId)
@@ -104,6 +114,7 @@ function acceptPlanAndArrange(event: OwnerManagementEvent, proposed: NonNullable
       role: 'assistant', kind: 'attention', content: `这次修订涉及需要你决定的范围：${feedback.authorizationRationale}` })
     return
   }
+  if (waitForDeliveryScopeConfirmation(proposed)) return
   const accepted = confirmProjectOwnerPlanDraftForOwner(event.projectId, proposed.goalRevision, proposed.revision, event.taskId)
   prepareOwnerManagementAssignment({ ...event, id: `owner-plan-accepted:${event.id}:${accepted.revision}`, kind: 'plan_confirmed', sourceRevision: accepted.revision })
 }
@@ -251,6 +262,7 @@ export function reconcileOwnerManagement(projectId: string): void {
   for (const { subject_key: key } of subjects) {
     const taskId = key === 'project' ? undefined : key.startsWith('task:') ? key.slice(5) : null
     if (taskId === null) continue
+    if (reportOwnerProjectBudgetCheckpoint(projectId, taskId)) continue
     if (hasUnstartedOwnerConversation(projectId, taskId)) {
       preparePendingOwnerConversation(projectId, taskId)
       continue

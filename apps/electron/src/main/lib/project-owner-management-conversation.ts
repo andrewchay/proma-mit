@@ -1,17 +1,23 @@
 import { deliveryContentMatchesArtifact } from './project-owner-delivery-content'
+import { findOwnerFeedbackTarget } from './project-owner-intervention-review'
+import { confirmsOwnerBudget, ownerSuppliedSourceText, parseOwnerDeliveryNoticePreference, parseOwnerInterventionFeedback } from './project-owner-intervention-policy'
+import { listPendingOwnerSourcePrompts, OWNER_SOURCE_REPLY_PREFIX } from './project-owner-source-recovery'
 import { readOwnerManagementDelivery } from './project-owner-management-delivery'
 import { findOwnerCounterSupplementValidation } from './project-owner-counter-supplement'
 /** 持续对话只产生管理资料与受控规划请求；不把自然语言当作授权或权威目标修改。 */
 import { createHash } from 'node:crypto'
 import { ownerDeliveryValidationBlocker, type OwnerManagementMessage, type ProjectOwnerPlanningContext, type SendOwnerManagementMessageRequest } from '@gravitas/shared'
-import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManager, recordOwnerConversationMessage, recordStaleOwnerManagementTrace } from './project-owner-management-store'
+import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManagementView, getOwnerManager, recordOwnerConversationMessage, recordStaleOwnerManagementTrace } from './project-owner-management-store'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { assertLocalActorEnabled, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext } from './project-owner-plan-service'
 import { getOwnerRuntimeBinding, prepareOwnerPlanning } from './project-owner-runtime-binding'
 import * as store from './project-sqlite-store'
 import { readOwnerExecutionObservation } from './project-owner-management-execution'
-import { getOwnerInitialPlanningRecoveryCutoff, getOwnerManagementDelegation } from './project-owner-management-delegation'
+import { getOwnerInitialPlanningRecoveryCutoff, getOwnerManagementDelegation, readOwnerProjectBudgetCheckpoint, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
+
+import { requestOwnerManagementWake } from './project-owner-management-events'
+import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
 
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 function parse(raw: unknown): SendOwnerManagementMessageRequest {
@@ -39,7 +45,11 @@ export function sendOwnerManagementMessage(raw: unknown): OwnerManagementMessage
     assertLocalActorEnabled()
     const manager = getOwnerManager(input.projectId)
     if (!manager || manager.conversationId !== input.conversationId) throw new Error('Owner会话已变化，请读取当前项目对话')
-    const old = getOwnerManagementMessage(input.projectId, hash({ eventId, role: 'user', kind: 'conversation' }))
+    const budgetReplyEventId = `budget-reply:${eventId}`
+    const sourceReplyEventId = `${OWNER_SOURCE_REPLY_PREFIX}${eventId}`
+    const feedbackEventId = `owner-feedback:${eventId}`
+    const preferenceEventId = `owner-notice-preference:${eventId}`
+    const old = [eventId, budgetReplyEventId, sourceReplyEventId, feedbackEventId, preferenceEventId].map(id => getOwnerManagementMessage(input.projectId, hash({ eventId: id, role: 'user', kind: 'conversation' }))).find(Boolean)
     if (old) {
       if (old.content !== input.content || old.taskId !== input.taskId || old.goalRevision !== input.expectedGoalRevision || JSON.stringify(old.deliveryReference) !== JSON.stringify(input.deliveryReference) || old.deliveryReviewDecision !== input.deliveryReviewDecision) throw new Error('消息请求ID已用于不同内容、交付或目标')
       saved = old; return
@@ -54,6 +64,53 @@ export function sendOwnerManagementMessage(raw: unknown): OwnerManagementMessage
         const blocker = ownerDeliveryValidationBlocker(records.find(record => record.messageId === source.id && record.artifactHash === feedback.artifactHash && (!feedback.stepKey || record.stepKey === feedback.stepKey)))
         if (blocker) throw new Error(blocker)
       }
+    }
+    const preference = !input.taskId && !input.deliveryReference ? parseOwnerDeliveryNoticePreference(input.content) : null
+    const feedback = !input.deliveryReference ? parseOwnerInterventionFeedback(input.content) : null
+    const target = feedback ? findOwnerFeedbackTarget(getOwnerManagementView(input.projectId).messages, input.taskId, feedback) : undefined
+    if (preference !== null || (feedback && target)) {
+      const localEventId = preference !== null ? preferenceEventId : feedbackEventId
+      saved = appendOwnerManagementMessage({
+        projectId: input.projectId, taskId: input.taskId, eventId: localEventId,
+        role: 'user', kind: 'conversation', goalRevision: goal.revision, content: input.content,
+        ...(target ? { interventionTargetId: target.id } : {}),
+      })
+      appendOwnerManagementMessage({
+        projectId: input.projectId, taskId: input.taskId, eventId: `${localEventId}:recorded`,
+        role: 'assistant', kind: 'reply',
+        content: preference === null ? '已把这次反馈关联到对应事项，供项目改进提醒时机。'
+          : preference ? '本项目交付完成时也会主动提醒你。' : '本项目的交付结果将保留在对话记录里。',
+      })
+      return
+    }
+    const checkpoint = !input.deliveryReference && /预算|检查点/u.test(input.content)
+      ? readOwnerProjectBudgetCheckpoint(input.projectId, input.taskId) : null
+    if (checkpoint?.prompt && checkpoint.prompt.taskId === input.taskId && manager.status === 'active' && confirmsOwnerBudget(input.content, checkpoint.percent)) {
+      saved = appendOwnerManagementMessage({ projectId: input.projectId, taskId: input.taskId, eventId: budgetReplyEventId, role: 'user', kind: 'conversation', goalRevision: goal.revision, content: input.content })
+      appendOwnerManagementMessage({
+        projectId: input.projectId, taskId: input.taskId, eventId: `${checkpoint.eventId}:continued`, role: 'assistant', kind: 'reply',
+        content: `已记录你在 ${checkpoint.percent}% 检查点的确认。后续工作仍按当前授权和剩余预算安排。`,
+      })
+      requestOwnerManagementWake(input.projectId)
+      requestOwnerAutonomousScheduleWake(input.projectId)
+      return
+    }
+    const source = !input.deliveryReference ? ownerSuppliedSourceText(input.content) : null
+    if (source !== null) {
+      const options = listPendingOwnerSourcePrompts(input.projectId).filter(item => item.taskId === input.taskId)
+      const waiting = options[0]
+      if (manager.status !== 'active' || options.length !== 1 || !waiting) throw new Error('未找到唯一有效的原文请求，请先读取 Owner 最新进展')
+      if (!source || /^https?:\/\/\S+$/u.test(source)) throw new Error('请粘贴可核对的正文或摘录，只有网址无法继续')
+      saved = appendOwnerManagementMessage({
+        projectId: input.projectId, taskId: input.taskId, eventId: sourceReplyEventId,
+        role: 'user', kind: 'conversation', goalRevision: goal.revision, content: input.content, sourcePromptId: waiting.id,
+      })
+      appendOwnerManagementMessage({
+        projectId: input.projectId, taskId: input.taskId, eventId: `${waiting.eventId}:supplied`,
+        role: 'assistant', kind: 'reply', content: '已收到原文，并记录到受阻步骤。Owner 会按当前授权和剩余预算判断何时可以继续。',
+      })
+      requestOwnerAutonomousScheduleWake(input.projectId)
+      return
     }
     const message = { projectId: input.projectId, eventId, role: 'user' as const, kind: 'conversation' as const, ...(input.taskId ? { taskId: input.taskId } : {}), ...(input.deliveryReference ? { deliveryReference: input.deliveryReference } : {}), ...(input.deliveryReviewDecision ? { deliveryReviewDecision: input.deliveryReviewDecision } : {}), goalRevision: goal.revision, content: input.content }
     // 稍后决定只保存事实，不触发管理请求或新派工。
@@ -105,14 +162,14 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
   })())
   if (!latest) throw new Error('Owner对话历史为空')
   // 反馈只绑定一项成果；同时保留同轮目录，避免把最后一份说明当成全部交付。
-  const deliveryRow = includeDeliveryCatalog && !observation && !employee && !fileObservation && !webObservation ? store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.taskId') IS ? AND json_extract(payload, '$.kind') = 'delivery' AND rowid <= (SELECT rowid FROM project_owner_management_messages WHERE id = ?) ORDER BY rowid DESC LIMIT 1").get(projectId, taskId ?? null, latest.id) as { id: string } | undefined : undefined
+  const deliveryRow = includeDeliveryCatalog && !observation && !employee && !fileObservation && !webObservation ? store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.taskId') IS ? AND json_extract(payload, '$.kind') = 'delivery' AND json_extract(payload, '$.sourcePromptId') IS NULL AND rowid <= (SELECT rowid FROM project_owner_management_messages WHERE id = ?) ORDER BY rowid DESC LIMIT 1").get(projectId, taskId ?? null, latest.id) as { id: string } | undefined : undefined
   const deliveryMessage = deliveryRow ? getOwnerManagementMessage(projectId, deliveryRow.id) : null
   const deliveredArtifacts = deliveryMessage?.delivery ? { version: deliveryCatalogVersion, messageId: deliveryMessage.id, planVersion: deliveryMessage.delivery.planVersion,
     items: deliveryMessage.delivery.items.map(({ stepKey, title, artifactHash, acceptanceCriteria }) => ({ stepKey, title, artifactHash, ...(deliveryCatalogVersion === 2 ? { acceptanceCriteria } : {}) })) } : undefined
   const deliveryFeedback = message.deliveryReference
     ? readOwnerManagementDeliveryFeedback(projectId, manager.conversationId, taskId, message.deliveryReference)
     : undefined
-  const rows = store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.taskId') IS ? AND COALESCE(json_extract(payload, '$.deliveryReviewDecision'), '') <> 'deferred' AND COALESCE(json_extract(payload, '$.chainReview.choice'), '') <> 'later' AND rowid <= (SELECT rowid FROM project_owner_management_messages WHERE id = ?) ORDER BY rowid DESC LIMIT 25").all(projectId, taskId ?? null, latest.id) as { id: string }[]
+  const rows = store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.taskId') IS ? AND COALESCE(json_extract(payload, '$.deliveryReviewDecision'), '') <> 'deferred' AND COALESCE(json_extract(payload, '$.chainReview.choice'), '') <> 'later' AND json_extract(payload, '$.sourcePromptId') IS NULL AND rowid <= (SELECT rowid FROM project_owner_management_messages WHERE id = ?) ORDER BY rowid DESC LIMIT 25").all(projectId, taskId ?? null, latest.id) as { id: string }[]
   const messages: NonNullable<ProjectOwnerPlanningContext['conversation']>['messages'] = []
   let characters = 0
   for (const row of rows.slice(0, 24)) {
@@ -193,11 +250,12 @@ function pendingOwnerObservation(projectId: string, taskId: string | undefined, 
 }
 
 function pendingOwnerUserMessage(projectId: string, taskId: string | undefined, cutoff: number): { id: string } | undefined {
-  return store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.kind') = 'conversation' AND json_extract(payload, '$.role') = 'user' AND COALESCE(json_extract(payload, '$.deliveryReviewDecision'), '') <> 'deferred' AND COALESCE(json_extract(payload, '$.chainReview.choice'), '') <> 'later' AND json_extract(payload, '$.teamWorkspaceApproval') IS NULL AND json_extract(payload, '$.taskId') IS ? AND json_extract(payload, '$.createdAt') > ? AND NOT EXISTS (SELECT 1 FROM project_owner_management_messages ignored WHERE ignored.project_id=project_owner_management_messages.project_id AND ignored.event_id IN ('conversation-stale:' || project_owner_management_messages.id, 'conversation-resumed:' || project_owner_management_messages.id)) AND json_extract(payload, '$.localTextAction') IS NULL ORDER BY rowid DESC LIMIT 1").get(projectId, taskId ?? null, cutoff) as { id: string } | undefined
+  return store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.kind') = 'conversation' AND json_extract(payload, '$.role') = 'user' AND COALESCE(json_extract(payload, '$.deliveryReviewDecision'), '') <> 'deferred' AND COALESCE(json_extract(payload, '$.chainReview.choice'), '') <> 'later' AND json_extract(payload, '$.teamWorkspaceApproval') IS NULL AND event_id NOT LIKE 'budget-reply:%' AND event_id NOT LIKE 'owner-feedback:%' AND event_id NOT LIKE 'owner-notice-preference:%' AND json_extract(payload, '$.sourcePromptId') IS NULL AND json_extract(payload, '$.taskId') IS ? AND json_extract(payload, '$.createdAt') > ? AND NOT EXISTS (SELECT 1 FROM project_owner_management_messages ignored WHERE ignored.project_id=project_owner_management_messages.project_id AND ignored.event_id IN ('conversation-stale:' || project_owner_management_messages.id, 'conversation-resumed:' || project_owner_management_messages.id)) AND json_extract(payload, '$.localTextAction') IS NULL ORDER BY rowid DESC LIMIT 1").get(projectId, taskId ?? null, cutoff) as { id: string } | undefined
 }
 
 /** 新消息串行交给同一管理主体；运行期间只落消息，结果回调后再准备后续批次。 */
 export function preparePendingOwnerConversation(projectId: string, taskId?: string): boolean {
+  if (reportOwnerProjectBudgetCheckpoint(projectId, taskId)) return false
   const database = store.getProjectDb()
   const cutoff = getOwnerInitialPlanningRecoveryCutoff(projectId, taskId) ?? 0
   const user = pendingOwnerUserMessage(projectId, taskId, cutoff)

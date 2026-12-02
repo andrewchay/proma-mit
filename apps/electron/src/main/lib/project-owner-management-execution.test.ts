@@ -78,7 +78,7 @@ afterEach(async () => {
   await new Promise(resolve => setTimeout(resolve, 25))
 })
 async function until(predicate: () => boolean) { for (let i = 0; i < 150; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)) } throw new Error('等待主动跟进超时') }
-async function fixture(running = false, failed = false, unknownUsage = false, textDelivery = false, body?: string, durableStartIntent = false, maxRequests = 6, tightBudget = false) {
+async function fixture(running = false, failed = false, unknownUsage = false, textDelivery = false, body?: string, durableStartIntent = false, maxRequests = 6, tightBudget = false, autonomousBudget = false) {
   workerBody = body ?? (textDelivery ? 'report '.repeat(4000) + '全文末端：受众依据尚待原始访谈验证。' : '资料整理完成，但缺受众来源与成果文件核验。')
   leaveWorkerRunning = running; failWorker = failed; unknownWorkerUsage = unknownUsage
   const project = store.createProject({ title: '主动管理样例', description: '' }), workspace = workspaces.createAgentWorkspace(`跟进-${randomUUID()}`)
@@ -89,7 +89,7 @@ async function fixture(running = false, failed = false, unknownUsage = false, te
   goals.saveProjectOwnerGoalDraft(project.id, 0, { objective: '形成定位建议' })
   binding.saveOwnerRuntimeBinding(project.id, 0, { ownerName: 'Owner', carrierId: owner.id, workspaceId: workspace.id, changeReason: '测试' })
   reconcileOwnerManagement(project.id)
-  const budgetInput = { projectId: project.id, requestId: randomUUID(), maxRequests, maxCostMicros: tightBudget ? 2_000_000 : 20_000_000, expiresAt: Date.now() + 6 * 3600000 }
+  const budgetInput = { projectId: project.id, requestId: randomUUID(), maxRequests, maxCostMicros: tightBudget ? 2_000_000 : 20_000_000, ...(autonomousBudget ? { autonomousExecution: true as const } : {}), expiresAt: Date.now() + 6 * 3600000 }
   const budgetPreview = delegation.previewOwnerManagementDelegation(budgetInput)
   const projectBudget = delegation.confirmOwnerManagementDelegation({ input: budgetInput, previewHash: budgetPreview.previewHash })
   const context = plans.getProjectOwnerPlanningContext(project.id), roleKey = context.sources.roles[0]!.key
@@ -206,6 +206,48 @@ test('Given 项目预算已被管理请求占用 When 自主安排最后一个�
     await until(() => store.getAgentExecution(queued.executionId)?.status === 'completed')
     expect(delegation.getOwnerManagementDelegation(f.project.id).reservedCostMicros).toBeLessThan(f.projectBudget.maxCostMicros)
   } finally { stop() }
+})
+
+test('Given项目费用跨过两个检查点 When用户在原对话逐一确认 Then暂停新增占额且回包重试不确认下一个档位', async () => {
+  const f = await fixture(false, false, false, false, undefined, true, 6, false, true)
+  const { sendOwnerManagementMessage } = await import('./project-owner-management-conversation')
+  const projectId = f.project.id
+  const conversationId = management.getOwnerManager(projectId)!.conversationId
+  const commandId = f.execution.ownerCommandId
+  if (!commandId) throw new Error('测试需要已结算的 Owner 命令')
+  // 模拟已结算费用单次跨过两个检查点。
+  store.getProjectDb().prepare("UPDATE project_owner_execution_commands SET state='settled', actual_cost_micros=? WHERE id=?")
+    .run(15_000_000, commandId)
+  const check = () => delegation.readOwnerProjectBudgetCheckpoint(projectId)?.percent
+  const reserve = () => delegation.assertOwnerManagementBudgetReservationAvailable(f.projectBudget.id, 1)
+  expect(check()).toBe(50)
+  expect(reserve).toThrow('预算检查点')
+  expect(delegation.reportOwnerProjectBudgetCheckpoint(projectId)).toBe(true)
+  const reply = { projectId, conversationId, expectedGoalRevision: 1, content: '可以在原预算内继续。', requestId: randomUUID() }
+  const saved = sendOwnerManagementMessage(reply)
+  expect(sendOwnerManagementMessage(reply)).toEqual(saved)
+  expect(check()).toBe(75)
+  expect(reserve).toThrow('预算检查点')
+  expect(delegation.reportOwnerProjectBudgetCheckpoint(projectId)).toBe(true)
+  expect(getOwnerManagementConversation(projectId).budgetCheckpointMessageIds).toHaveLength(1)
+  sendOwnerManagementMessage({ ...reply, content: '同意在 75% 检查点继续', requestId: randomUUID() })
+  expect(check()).toBeUndefined()
+  expect(reserve).not.toThrow()
+})
+
+test('Given独立检查确认缺资料而阻塞 When记录回报 Then先在原对话提示暂停并保留质量闭环跟进', async () => {
+  const f = await fixture()
+  const result = observation.readOwnerExecutionObservation(f.project.id, f.execution.id, 'terminal').observation
+  const pendingBefore = management.listPendingOwnerManagementEvents(f.project.id).filter(event => event.kind === 'execution_observed')
+  management.recordOwnerManagementObservation(f.project.id, 1, {
+    ...result, role: 'reviewer', review: { verdict: 'blocked', summary: '缺少可读取的公众号原文', findings: [] },
+  }, undefined, 'test-blocked-review')
+  const messages = getOwnerManagementConversation(f.project.id).messages
+  const pause = messages.find(message => message.kind === 'attention' && message.content.includes('缺少可读取的公众号原文'))
+  expect(pause?.content).toContain('请在这里回复')
+  // 闭环仍需收到 execution_observed 才能升级给 Owner 决定，blocked 不能吞掉观察事件。
+  const pendingAfter = management.listPendingOwnerManagementEvents(f.project.id).filter(event => event.kind === 'execution_observed')
+  expect(pendingAfter.length).toBe(pendingBefore.length + 1)
 })
 
 test('Given旧对话委托 When业务结果到达 Then仅准备不消耗旧额度、内部启动也拒绝', async () => {
