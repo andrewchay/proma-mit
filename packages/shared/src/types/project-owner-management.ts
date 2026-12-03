@@ -153,6 +153,30 @@ export interface OwnerReviewHistory {
   steps: Array<{ label: string; detail: string; at?: number }>
 }
 
+export interface OwnerReworkEvidence {
+  roundId: string
+  reviewerCommandId: string
+  reworkOrdinal: number
+  at: number
+  outcome: 'rework' | 'blocked' | 'accepted'
+}
+
+export interface OwnerReworkReport {
+  id: string
+  scopeTaskId?: string
+  businessTaskId: string
+  title: string
+  reworkRounds: number
+  failedRounds: number
+  patterns: Array<{
+    criterion: string
+    firstObservedStage: 'review' | 'owner'
+    failures: OwnerReworkEvidence[]
+    accepted?: OwnerReworkEvidence
+    requestedChange?: string
+  }>
+}
+
 export interface OwnerManagementView {
   manager: ProjectOwnerManager | null
   messages: OwnerManagementMessage[]
@@ -171,6 +195,7 @@ export interface OwnerManagementView {
   changes?: OwnerConversationChangeView[]
   trace?: OwnerManagementTraceEntry[]
   reviewHistory?: OwnerReviewHistory[]
+  reworkReports?: OwnerReworkReport[]
   deliveryValidations?: OwnerDeliveryValidationRecord[]
 }
 
@@ -233,7 +258,7 @@ export interface OwnerManagementApi {
     input: { maxCostMicros: number; maxRequests: number; expiresInHours: number }
   }) => Promise<ProjectOwnerGoalResult<OwnerManagerProfile>>
   deleteOwnerManagerProfile: (request: { projectId: string; expectedRevision: number }) => Promise<ProjectOwnerGoalResult<null>>
-  onOwnerManagementChanged: (callback: (change: { projectId: string; messageId?: string }) => void) => () => void
+  onOwnerManagementChanged: (callback: (change: { projectId: string; messageId?: string; reviewerCommandId?: string }) => void) => () => void
   answerOwnerManagementQuestion: (request: AnswerOwnerManagementQuestionRequest) => Promise<ProjectOwnerGoalResult<ProjectOwnerGoalDraft>>
   getOwnerManagement: (request: { projectId: string }) => Promise<ProjectOwnerGoalResult<OwnerManagementView>>
   /** 仅在已确认方案与有效授权下重排一次；请求ID保证幂等。 */

@@ -9,7 +9,7 @@ export function designDeliveryAnchor(messageId: string, stepKey: string, artifac
 export function revealOwnerHistoryTarget(id: string): void {
   const target = document.getElementById(id)
   if (!target) return
-  const history = target.closest<HTMLDetailsElement>('details[data-owner-earlier-messages]')
+  const history = target.closest<HTMLDetailsElement>('details[data-owner-earlier-messages], details[data-owner-review-history]')
   if (history) history.open = true
   if (target instanceof HTMLDetailsElement) target.open = true
   target.scrollIntoView({ behavior: 'smooth', block: 'center' })

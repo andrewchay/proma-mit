@@ -71,6 +71,7 @@ const store=createStore();store.set(notificationsEnabledAtom,true);let listener,
 window.electronAPI={sendSystemNotification:async()=>{desktopNotifications++},onSystemNotificationClicked:()=>()=>{},paa:{project:{listProjects:async()=>[],getOwnerManagement:async()=>{reads++;const snapshot=structuredClone(view);if(readGate){const gate=readGate;readGate=null;await gate}return {ok:true,value:snapshot}},onOwnerManagementChanged:cb=>{listener=cb;return()=>{listener=null}}}}};
 window.fixture={raceAttention:message=>{view.messages.push(message);listener?.({projectId:'p',messageId:message.id});readGate=new Promise(resolve=>{releaseRead=resolve});void store.set(loadOwnerManagementAtom,'p')},releaseRead:()=>releaseRead?.(),disableNotifications:()=>store.set(notificationsEnabledAtom,false),push:message=>{if(message.id!=='not-persisted')view.messages.push(message);listener?.({projectId:'p',messageId:message.id})},pushInternal:message=>{if(message)view.messages.push(message);listener?.({projectId:'p'})},resetNavigation:()=>{store.set(activeViewAtom,'settings');store.set(ownerConversationNavigationAtom,{projectId:'other',at:Date.now()})},facts:()=>({navigation:store.get(ownerConversationNavigationAtom),activeView:store.get(activeViewAtom),notices:[...store.get(ownerConversationNoticesAtom)],alerts:[...store.get(ownerAttentionAlertsAtom)],desktopNotifications,reads})};
 function Harness(){useGlobalOwnerManagementListeners();return <Toaster/>}createRoot(document.getElementById('root')).render(<Provider store={store}><Harness/></Provider>);
+window.fixture.publishRework=(reports,reviewerCommandId)=>{view.reworkReports=reports;listener?.({projectId:'p',reviewerCommandId})};
 `)
   await build({ entryPoints: [join(directory, 'progress-entry.tsx')], outfile: join(directory, 'progress-entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
   const browser = await chromium.launch({ headless: true })
@@ -125,5 +126,20 @@ function Harness(){useGlobalOwnerManagementListeners();return <Toaster/>}createR
     await page.evaluate(message => (window as unknown as { fixture: { raceAttention: (value: unknown) => void } }).fixture.raceAttention(message), attention)
     await page.waitForFunction("window.fixture.facts().alerts.some(([, value]) => value.messageId === 'race-attention')")
     await page.evaluate('window.fixture.releaseRead()')
+    const rework = [{ id: 'round-0', scopeTaskId: 'task-1', businessTaskId: 'delivery', title: '研究报告', failedRounds: 2, reworkRounds: 1,
+      patterns: [{ criterion: '附上验证结果', firstObservedStage: 'review', failures: [
+        { roundId: 'round-0', reviewerCommandId: 'q0', reworkOrdinal: 0, at: 7, outcome: 'rework' },
+        { roundId: 'round-1', reviewerCommandId: 'q1', reworkOrdinal: 1, at: 8, outcome: 'blocked' },
+      ] }] }]
+    const reads = await page.evaluate<number>('window.fixture.facts().reads')
+    await page.evaluate(reports => (window as unknown as { fixture: { publishRework: (value: unknown, id?: string) => void } }).fixture.publishRework(reports), rework)
+    await page.waitForFunction(count => (window as unknown as { fixture: { facts: () => { reads: number } } }).fixture.facts().reads > count, reads)
+    const reworkNotice = page.getByText('Owner 交付有一项标准再次未通过', { exact: true })
+    expect(await reworkNotice.count()).toBe(0)
+    await page.evaluate(reports => (window as unknown as { fixture: { publishRework: (value: unknown, id?: string) => void } }).fixture.publishRework(reports, 'q1'), rework)
+    await reworkNotice.waitFor()
+    await page.evaluate(reports => (window as unknown as { fixture: { publishRework: (value: unknown, id?: string) => void } }).fixture.publishRework(reports, 'q1'), rework)
+    expect(await reworkNotice.count()).toBe(1)
+    expect(await page.evaluate<number>('window.fixture.facts().desktopNotifications')).toBe(desktopCount)
   } finally { await browser.close() }
 }, 30000)

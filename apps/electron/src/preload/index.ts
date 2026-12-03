@@ -5031,7 +5031,7 @@ const electronAPI: ElectronAPI = {
       saveOwnerPlanDraft: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_PLAN_DRAFT, request),
       confirmOwnerPlanDraft: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_PLAN_DRAFT, request),
       onOwnerManagementChanged: (callback) => {
-        const listener = (_event: unknown, change: { projectId: string; messageId: string }) => callback(change)
+        const listener = (_event: unknown, change: Parameters<typeof callback>[0]) => callback(change)
         ipcRenderer.on(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, listener)
         return () => ipcRenderer.removeListener(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, listener)
       },

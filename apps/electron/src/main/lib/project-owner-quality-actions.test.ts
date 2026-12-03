@@ -38,7 +38,7 @@ const rendererGoal = await import('../../renderer/atoms/project-owner-goal-atoms
 const ipcHandlers = new Map<string, (event: unknown, request: unknown) => unknown>()
 registerProjectOwnerExecutionIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
 registerProjectOwnerGoalIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
-interface Scenario { externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: boolean; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
+interface Scenario { externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: boolean; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean | 'repeat'; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
 const sourceFactsCriterion = '只使用以上事实，不写名额或收费'
 const rosterCriterion = '候补示例与人数一致'
 const boundedTextCriterion = '控制在 120 字内'
@@ -168,7 +168,7 @@ beforeAll(async () => {
           expect(() => gates.assertToolAllowedForSessionPurpose(input.sessionId, 'Edit', { file_path: 'src/solution.cjs' })).toThrow('冻结的成果和验证回执')
         }
       }
-      let content = command.rework_ordinal || !scenario.rework ? '目标范围：面向已访谈的现有用户，建议有据可查。' : '目标范围：面向用户，尚未说明受众依据。'
+      let content = !scenario.rework || (command.rework_ordinal > 0 && scenario.rework !== 'repeat') ? '目标范围：面向已访谈的现有用户，建议有据可查。' : '目标范围：面向用户，尚未说明受众依据。'
       const publicSourceStep = scenario.externalSourceBlocked && store.getTask(execution.entityId)?.title.includes('公众号竞品分析')
       if (publicSourceStep) content = '原文样本甲：目标读者注重工具可靠性。'
       if (scenario.rosterScenario === 'deadline_rework') {
@@ -233,7 +233,7 @@ beforeAll(async () => {
           else content = JSON.stringify({ schemaVersion: 3, artifactHash: artifact.contentHash, verdict: scenario.evidenceGap ? 'blocked' : 'approved', summary: scenario.evidenceGap ? '缺少运行验证。' : '代码快照及成功验证符合范围。', criteria: [{ criterion: '代码输出固定42', status: scenario.evidenceGap ? 'not_verified' : 'met', evidence: scenario.evidenceGap ? '缺少运行验证' : '冻结快照包含实现，白名单验证成功', quote: scenario.evidenceGap ? '仅通过页面加载检查，未执行交互验证' : scenario.validationFails ? 'answer: 0' : scenario.citeValidationId ? `"validationId":${JSON.stringify(artifact.validationEvidence?.[0]?.validationId)}` : 'answer: 42' }], findings: [], blockerReason: scenario.evidenceGap ? '缺少运行验证' : null })
         } else {
           const artifact = (await import('./project-owner-text-delivery')).assertOwnerReviewerTextDelivery(execution.ownerCommandId)!
-          const change = scenario.rework && !scenario.ownerDefect && command.rework_ordinal === 0
+          const change = scenario.rework && !scenario.ownerDefect && (command.rework_ordinal === 0 || scenario.rework === 'repeat')
           content = JSON.stringify({ schemaVersion: 2, artifactHash: artifact.contentSha256, verdict: change ? 'changes_requested' : 'approved', summary: change ? '缺少受众依据' : '范围清楚', criteria: [{ criterion: scenario.boundedText ? boundedTextCriterion : scenario.sourceFactsOnly ? sourceFactsCriterion : scenario.rosterScenario && scenario.rosterScenario !== 'final_gate' ? rosterCriterion : publicSourceStep ? '核对公众号文章原文' : '明确目标范围与受众依据', status: change ? 'not_met' : 'met', evidence: change ? '未说明受众依据' : '有明确范围', quote: change ? null : scenario.boundedText ? borrowerNotice : artifact.content }], findings: change ? [{ severity: 'high', description: '未说明受众依据', requestedChange: '补充依据与适用范围' }] : [], blockerReason: null })
         }
       }
@@ -329,7 +329,7 @@ beforeAll(async () => {
       return
     }
     const responseBinding = { projectId: scenario.invalidQualityBinding ? 'incorrect-project-id' : execution.projectId, goalVersion: current.context.goal.goal.goalVersion, contextFingerprint: current.context.fingerprint }
-    const defect = Boolean(scenario.rework && artifactRound === 0)
+    const defect = Boolean(scenario.rework && (artifactRound === 0 || scenario.rework === 'repeat'))
     const qualityQuote = scenario.invalidQualityQuote ? "var bestKey = 'best-score-2048';"
       : scenario.indentedQualityQuote ? '    answer: 42' : delivery?.developmentArtifact ? 'answer: 42' : artifactContent
     const decision = { reviewerCommandId: observed.commandId, artifactHash, verdict: scenario.escalate && !log.some(item => item.role === 'owner_feedback') ? 'escalate' : defect ? 'rework' : 'accept', reason: defect ? '受众依据仍缺，不能只看格式通过' : '已按准确范围标准核对完整成果与独立检查', criteria: [{ criterion: delivery?.developmentArtifact ? '代码输出固定42' : delivery?.review?.criteria[0]?.criterion ?? '明确目标范围与受众依据', status: defect ? 'not_met' : 'met', evidence: defect ? '正文未说明受众依据' : '范围与依据对应', quote: qualityQuote as string | null | undefined }], findings: defect ? [{ severity: 'high', description: '受众依据未交代', requestedChange: '补充受众依据并保留明确范围' }] : [] }
@@ -2347,6 +2347,28 @@ test('GivenReviewer漏检真实文本缺陷 WhenOwner独立判断返工 Then传�
     expect(business[2]!.prompt).toContain('补充受众依据并保留明确范围')
     expect(actionRows(f.project.id)[0]!.artifactHash).not.toBe(actionRows(f.project.id)[1]!.artifactHash)
   } finally { f.stop() }
+}, 15000)
+
+test('Given第二轮仍缺少相同依据 When返工额度用完 Then显示重复缺陷和两笔真实评审记录', async () => {
+  const f = await fixture({ rework: 'repeat', maxRework: 1 })
+  const changes: string[] = []
+  const { onOwnerManagementChanged } = await import('./project-owner-management-events')
+  const off = onOwnerManagementChanged(change => {
+    if (change.projectId === f.project.id && change.reviewerCommandId) changes.push(change.reviewerCommandId)
+  })
+  try {
+    await until(() => actionRows(f.project.id).length === 2, f.project.id)
+    const actions = actionRows(f.project.id)
+    expect(actions.map(item => item.state)).toEqual(['rework_authorized', 'blocked'])
+    await until(() => changes.includes(actions[1]!.reviewerCommandId), f.project.id)
+    const view = managementConversation.getOwnerManagementConversation(f.project.id)
+    const report = view.reworkReports?.[0]
+    expect(report).toMatchObject({ failedRounds: 2, reworkRounds: 1, patterns: [{ criterion: '明确目标范围与受众依据', firstObservedStage: 'review', requestedChange: '补充受众依据并保留明确范围' }] })
+    const failures = report?.patterns[0]?.failures ?? []
+    expect(failures.map(item => item.reviewerCommandId)).toEqual(actions.map(item => item.reviewerCommandId))
+    expect(failures.every(item => view.reviewHistory?.some(row => row.id === item.roundId))).toBe(true)
+    expect(f.tasks()[0]!.status).toBe('paused')
+  } finally { off(); f.stop() }
 }, 15000)
 
 test('Given返工额度为零 WhenOwner发现缺陷 Then保留决定并明确阻断，不新增员工请求或验收', async () => {

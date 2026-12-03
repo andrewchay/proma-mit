@@ -12,6 +12,7 @@ import { resolveOwnerPlanningTask, readOwnerPlanningSnapshot } from './project-o
 import { getPilotPolicy } from './project-pilot-policy'
 import { readOwnerGrantUsage } from './project-owner-execution-settlement'
 import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
+import { requestOwnerManagementChanged } from './project-owner-management-events'
 import { matchesOwnerExactTextInsertion } from './project-owner-delivery-content'
 import { findOwnerCounterSupplementValidation, isOwnerCounterSupplementCurrent, readOwnerCounterSupplement } from './project-owner-counter-supplement'
 import { isCompletedStatus } from './task-status-logic'
@@ -216,6 +217,7 @@ function execute(value: OwnerQualityAction, planningTaskId: string): Pick<OwnerQ
 export function applyOwnerQualityDecision(projectId: string, ownerExecutionId: string): OwnerQualityAction {
   const database = store.getProjectDb()
   let result: OwnerQualityAction | undefined
+  let publishedReviewerId: string | undefined
   database.transaction(() => {
     const outcome = runs().getOwnerPlanningRunOutcome(ownerExecutionId), receipt = outcome ? runs().getOwnerPlanningRunReceipt(outcome.receiptId) : null
     const frozen = receipt ? readOwnerPlanningSnapshot(receipt.planningTaskId) : null
@@ -251,8 +253,11 @@ export function applyOwnerQualityDecision(projectId: string, ownerExecutionId: s
     database.prepare('INSERT INTO project_owner_quality_actions (reviewer_command_id,owner_execution_id,project_id,grant_id,task_id,payload,integrity_hash,created_at) VALUES (?,?,?,?,?,?,?,?)').run(action.reviewerCommandId,ownerExecutionId,projectId,action.grantId,action.taskId,JSON.stringify(action),ownerExecutionHash(action),action.createdAt)
     store.recordProjectActivity({ projectId, entityType: 'task', entityId: action.taskId, action: 'owner_quality_decision', actor: action.actor, summary: action.detail, payload: { ownerExecutionId, ownerReceiptId: receipt.id, reviewerCommandId: action.reviewerCommandId, artifactHash: action.artifactHash, verdict: action.decision.verdict, state: action.state } })
     requestOwnerAutonomousScheduleWake(projectId)
+    if (action.state === 'rework_authorized' || action.state === 'accepted' || (action.state === 'blocked' && action.decision.verdict === 'rework')) publishedReviewerId = action.reviewerCommandId
     result = action
   })()
   if (!result) throw new Error('Owner质量动作未能提交')
+  if (publishedReviewerId) requestOwnerManagementChanged({ projectId, reviewerCommandId: publishedReviewerId }, () =>
+    !database.isTransactionActive() && Boolean(readOwnerQualityActionByExecution(ownerExecutionId)))
   return result
 }
