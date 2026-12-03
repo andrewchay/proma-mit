@@ -1,4 +1,4 @@
-import type { ProjectOwnerGoalDraft, ProjectOwnerGoalResult } from './project-owner'
+import type { OwnerQualityDecision, ProjectOwnerGoalDraft, ProjectOwnerGoalResult } from './project-owner'
 
 /** 项目管理身份与业务执行/付费许可分开；创建身份不赋予任何执行权限。 */
 export interface ProjectOwnerManager {
@@ -158,7 +158,26 @@ export interface OwnerReworkEvidence {
   reviewerCommandId: string
   reworkOrdinal: number
   at: number
-  outcome: 'rework' | 'blocked' | 'accepted'
+  outcome: 'rework' | 'blocked' | 'accepted' | 'escalated'
+}
+
+type OwnerReworkCriterionCheck = Pick<OwnerQualityDecision['criteria'][number], 'status' | 'evidence'>
+
+export interface OwnerReworkRetest {
+  status: 'passed' | 'failed' | 'inconclusive'
+  round: OwnerReworkEvidence
+  reviewer?: OwnerReworkCriterionCheck
+  owner?: OwnerReworkCriterionCheck
+}
+
+export interface OwnerReworkTrial {
+  queuedAt: number
+  sameTask: boolean
+  taskTitle: string
+  ordinal: number
+  executionEndedWithoutResult?: boolean
+  result?: OwnerReworkRetest
+  delivery?: { firstPass: boolean; reworkRounds?: number }
 }
 
 export interface OwnerReworkReport {
@@ -173,6 +192,8 @@ export interface OwnerReworkReport {
     firstObservedStage: 'review' | 'owner'
     failures: OwnerReworkEvidence[]
     accepted?: OwnerReworkEvidence
+    retest?: OwnerReworkRetest
+    trials?: OwnerReworkTrial[]
     requestedChange?: string
   }>
 }

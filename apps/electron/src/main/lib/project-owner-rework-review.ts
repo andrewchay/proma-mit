@@ -1,8 +1,8 @@
-import type { OwnerReworkEvidence, OwnerReworkReport } from '@gravitas/shared'
+import type { OwnerReworkEvidence, OwnerReworkReport, OwnerReworkRetest } from '@gravitas/shared'
 import type { OwnerQualityAction } from './project-owner-quality-actions'
 import type { OwnerTechnicalReviewEvidence } from './project-owner-technical-review'
 
-interface OwnerReworkRound {
+export interface OwnerReworkRound {
   id: string
   scopeTaskId?: string
   title: string
@@ -15,18 +15,52 @@ const constraints = {
   full_text_character_limit: '完整正文满足约定的字数限制',
 } as const
 
-function criterionKey(value: string): string { return value.trim().replace(/\s+/gu, ' ') }
+export function ownerReworkCriterionKey(value: string): string { return value.trim().replace(/\s+/gu, ' ') }
+
+export function ownerReworkRoundEvidence({ id, action }: OwnerReworkRound): OwnerReworkEvidence {
+  return { roundId: id, reviewerCommandId: action.reviewerCommandId, reworkOrdinal: action.reworkOrdinal, at: action.createdAt,
+    outcome: action.state === 'rework_authorized' ? 'rework' : action.state }
+}
+
+function retestCriterion(key: string, { action, review }: OwnerReworkRound, round: OwnerReworkEvidence): OwnerReworkRetest {
+  if (key.startsWith('constraint:')) {
+    const status = key === `constraint:${action.enforcedConstraint}` ? 'failed' : action.state === 'accepted' ? 'passed' : 'inconclusive'
+    return { status, round }
+  }
+
+  const criterion = key.slice('criterion:'.length)
+  const checks = (criteria: OwnerQualityAction['decision']['criteria'] | OwnerTechnicalReviewEvidence['criteria']) => {
+    const matches = criteria.filter(item => ownerReworkCriterionKey(item.criterion) === criterion)
+    if (matches.length !== 1) return undefined
+    const { status, evidence } = matches[0]!
+    return { status, evidence }
+  }
+  const reviewer = checks(review.criteria)
+  const owner = checks(action.decision.criteria)
+  // 单项复测与整轮验收分开。只有双方对同一项给出一致结论才判定通过或未通过。
+  const status = reviewer?.status === 'met' && owner?.status === 'met' ? 'passed'
+    : reviewer?.status === 'not_met' && owner?.status === 'not_met' ? 'failed' : 'inconclusive'
+  return { status, round, reviewer, owner }
+}
+
+export function ownerReworkTrialResult(criterion: string, round: OwnerReworkRound): OwnerReworkRetest {
+  return retestCriterion(`criterion:${criterion}`, round, ownerReworkRoundEvidence(round))
+}
+
+export function isVerifiedOwnerReworkRound({ id, action, review }: OwnerReworkRound): boolean {
+  return review.artifactVerified === true && review.artifactHash === action.artifactHash && action.decision.artifactHash === action.artifactHash
+    && review.reviewerCommandId === action.reviewerCommandId && action.decision.reviewerCommandId === action.reviewerCommandId
+    && review.projectId === action.projectId && review.grantId === action.grantId && review.taskId === action.taskId
+    && review.reworkOrdinal === action.reworkOrdinal && id === review.executorCommandId
+}
 
 /** 只把同一授权、任务和方案步骤下已核验的不同轮次放在一起比较。 */
 export function summarizeOwnerRework(rounds: OwnerReworkRound[]): OwnerReworkReport[] {
   const groups = new Map<string, Map<number, OwnerReworkRound | null>>()
   for (const round of rounds) {
-    const { action, review } = round
-    if (!review.artifactVerified || review.artifactHash !== action.artifactHash || action.decision.artifactHash !== action.artifactHash
-      || review.reviewerCommandId !== action.reviewerCommandId || action.decision.reviewerCommandId !== action.reviewerCommandId
-      || review.projectId !== action.projectId || review.grantId !== action.grantId || review.taskId !== action.taskId
-      || review.reworkOrdinal !== action.reworkOrdinal || round.id !== review.executorCommandId) continue
-    const key = JSON.stringify([review.projectId, review.grantId, review.taskId, review.stepLinkId])
+    if (!isVerifiedOwnerReworkRound(round)) continue
+    const { review } = round
+    const key = JSON.stringify([review.projectId, review.grantId, review.taskId, review.stepLinkId, review.sourceHash])
     let group = groups.get(key)
     if (!group) groups.set(key, group = new Map())
     const previous = group.get(review.reworkOrdinal)
@@ -42,15 +76,13 @@ export function summarizeOwnerRework(rounds: OwnerReworkRound[]): OwnerReworkRep
     const counts = new Map<string, OwnerReworkReport['patterns'][number]>()
     let reworkRounds = 0
     let failedRounds = 0
-    for (const { id, action, review } of ordered) {
-      const evidence: OwnerReworkEvidence = { roundId: id, reviewerCommandId: action.reviewerCommandId, reworkOrdinal: action.reworkOrdinal, at: action.createdAt,
-        outcome: action.state === 'rework_authorized' ? 'rework' : action.state === 'accepted' ? 'accepted' : 'blocked' }
-      if (action.state === 'accepted') {
-        const met = new Set(action.decision.criteria.filter(item => item.status === 'met').map(item => criterionKey(item.criterion)))
-        for (const [key, pattern] of counts) {
-          // 约束来自同一份冻结授权，后续已提交的验收意味着规则已重新通过。
-          if (key.startsWith('constraint:') || met.has(key.slice('criterion:'.length))) pattern.accepted ??= evidence
-        }
+    for (const round of ordered) {
+      const { action, review } = round
+      const evidence = ownerReworkRoundEvidence(round)
+      for (const [key, pattern] of counts) {
+        const retest = retestCriterion(key, round, evidence)
+        pattern.retest = retest
+        if (retest.status === 'passed' && action.state === 'accepted') pattern.accepted ??= evidence
       }
       const authorized = action.state === 'rework_authorized'
       // 缺少返工额度时，已经确认的缺陷仍能用于复盘。缺乏验证证据和待协商决定不算未通过。
@@ -58,10 +90,10 @@ export function summarizeOwnerRework(rounds: OwnerReworkRound[]): OwnerReworkRep
         && review.criteria.some(item => item.status === 'not_met') && action.decision.criteria.some(item => item.status === 'not_met'))) continue
       failedRounds++
       if (authorized) reworkRounds++
-      const independentMisses = new Set(review.criteria.filter(item => item.status === 'not_met').map(item => criterionKey(item.criterion)))
+      const independentMisses = new Set(review.criteria.filter(item => item.status === 'not_met').map(item => ownerReworkCriterionKey(item.criterion)))
       const issues = new Map<string, { criterion: string; stage: 'review' | 'owner' }>()
       for (const item of action.decision.criteria) {
-        const criterion = criterionKey(item.criterion)
+        const criterion = ownerReworkCriterionKey(item.criterion)
         if (criterion && item.status === 'not_met') issues.set(`criterion:${criterion}`, { criterion, stage: independentMisses.has(criterion) ? 'review' : 'owner' })
       }
       if (action.enforcedConstraint) issues.set(`constraint:${action.enforcedConstraint}`, { criterion: constraints[action.enforcedConstraint], stage: 'owner' })
@@ -81,7 +113,7 @@ export function summarizeOwnerRework(rounds: OwnerReworkRound[]): OwnerReworkRep
     }
     if (failedRounds) reports.push({
       id: first.id, scopeTaskId: first.scopeTaskId, businessTaskId: first.action.taskId, title: first.title, reworkRounds, failedRounds,
-      patterns: [...counts.values()].filter(pattern => pattern.failures.length >= 2).sort((left, right) => right.failures.length - left.failures.length),
+      patterns: [...counts.values()].sort((left, right) => right.failures.length - left.failures.length),
     })
   }
   return reports

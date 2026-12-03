@@ -6,6 +6,7 @@ import { canSupplementOwnerCounterReview, readOwnerCounterSupplement } from './p
 import { isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
 import * as store from './project-sqlite-store'
 import { summarizeOwnerRework } from './project-owner-rework-review'
+import { attachOwnerReworkTrials } from './project-owner-rework-trial'
 
 interface ReviewRound {
   id: string
@@ -24,7 +25,13 @@ interface ReviewRound {
 
 /** 从同一任务、授权和返工轮次的权威记录构造解释。 */
 export function readOwnerReviewHistory(projectId: string): { history: OwnerReviewHistory[]; reworkReports: OwnerReworkReport[] } {
-  const rounds = store.getProjectDb().prepare(`SELECT x.id, r.id AS reviewer_id, x.source_task_id AS task_id, g.task_id AS scope_id,
+  const rounds = store.getProjectDb().prepare(`WITH recent_trials AS (
+    SELECT executor_command_id, source_round_id, prior_round_id FROM project_owner_rework_trials WHERE project_id=?
+    ORDER BY queued_at DESC, executor_command_id LIMIT 20
+  ), trial_rounds(id) AS (
+    SELECT executor_command_id FROM recent_trials UNION SELECT source_round_id FROM recent_trials UNION SELECT prior_round_id FROM recent_trials
+  )
+  SELECT x.id, r.id AS reviewer_id, x.source_task_id AS task_id, g.task_id AS scope_id,
     x.rework_ordinal AS ordinal, r.state, re.status AS execution_status, ee.status AS executor_status,
     x.state AS executor_state, x.text_delivery_hash AS executor_delivery_hash,
     ee.completed_at AS executor_completed_at, re.completed_at AS review_completed_at
@@ -37,13 +44,14 @@ export function readOwnerReviewHistory(projectId: string): { history: OwnerRevie
     LEFT JOIN agent_executions re ON re.id=r.execution_id AND re.project_id=r.project_id AND re.owner_command_id=r.id
     LEFT JOIN agent_executions ee ON ee.id=x.execution_id AND ee.project_id=x.project_id AND ee.owner_command_id=x.id
     WHERE x.project_id=? AND x.role='executor' AND (
-      x.id IN (SELECT recent.id FROM project_owner_execution_commands recent
+      x.id IN (SELECT id FROM trial_rounds)
+      OR x.id IN (SELECT recent.id FROM project_owner_execution_commands recent
         WHERE recent.project_id=x.project_id AND recent.role='executor' ORDER BY recent.created_at DESC, recent.id LIMIT 12)
       OR x.id=(SELECT latest.id FROM project_owner_execution_commands latest
         WHERE latest.project_id=x.project_id AND latest.source_task_id=x.source_task_id AND latest.role='executor'
         ORDER BY latest.created_at DESC, latest.id LIMIT 1)
     )
-    ORDER BY x.created_at DESC, x.id`).all(projectId) as ReviewRound[]
+    ORDER BY x.created_at DESC, x.id`).all(projectId, projectId) as ReviewRound[]
   if (!rounds.length) return { history: [], reworkReports: [] }
   let reviews: ReturnType<typeof listOwnerTechnicalReviewEvidence>
   try { reviews = listOwnerTechnicalReviewEvidence(projectId, undefined, rounds.flatMap(round => round.reviewer_id ? [round.reviewer_id] : []), false) } catch { reviews = [] }
@@ -93,7 +101,9 @@ export function readOwnerReviewHistory(projectId: string): { history: OwnerRevie
     steps.push({ label: 'Owner 决定', detail: decision, ...(decidedAt === undefined ? {} : { at: decidedAt }) })
     return { id: round.id, ...(round.scope_id ? { taskId: round.scope_id } : {}), businessTaskId: round.task_id, ...(qualityState ? { qualityState } : {}), ...(counterSupplementReviewerId ? { counterSupplementReviewerId } : {}), ...(markdownRetry || interruptedMarkdownReview ? { markdownRetryReviewerId: markdownRetry ?? round.reviewer_id! } : {}), ...(interruptedMarkdownReview ? { interruptedMarkdownReview: true as const } : {}), title, reworkOrdinal: round.ordinal, steps }
   })
-  return { history, reworkReports: summarizeOwnerRework(reworkEvidence) }
+  const reworkReports = summarizeOwnerRework(reworkEvidence)
+  attachOwnerReworkTrials(projectId, reworkReports, reworkEvidence)
+  return { history, reworkReports }
 }
 
 export function listOwnerReviewHistory(projectId: string): OwnerReviewHistory[] {

@@ -1200,6 +1200,12 @@ function migrate(database: SqliteCompat): void {
     project_id TEXT NOT NULL, grant_id TEXT NOT NULL, task_id TEXT NOT NULL,
     payload TEXT NOT NULL, integrity_hash TEXT NOT NULL, created_at INTEGER NOT NULL
   )`)
+  database.exec(`CREATE TABLE IF NOT EXISTS project_owner_rework_trials (
+    executor_command_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, grant_id TEXT NOT NULL,
+    source_round_id TEXT NOT NULL, prior_round_id TEXT NOT NULL, criterion TEXT NOT NULL, queued_at INTEGER NOT NULL,
+    first_delivery INTEGER NOT NULL CHECK (first_delivery IN (0, 1)), UNIQUE (grant_id, criterion, first_delivery)
+  )`)
+  database.exec('CREATE INDEX IF NOT EXISTS owner_rework_trials_project ON project_owner_rework_trials(project_id)')
   database.exec(`CREATE TABLE IF NOT EXISTS project_owner_dispatch_controls (
     project_id TEXT NOT NULL, subject_key TEXT NOT NULL, paused INTEGER NOT NULL CHECK (paused IN (0,1)),
     revision INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (project_id, subject_key)
