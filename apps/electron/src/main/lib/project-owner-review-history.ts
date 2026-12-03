@@ -1,10 +1,14 @@
-import type { OwnerReviewHistory } from '@gravitas/shared'
+import type { OwnerReviewHistory, OwnerReworkReport } from '@gravitas/shared'
 import { readOwnerQualityAction } from './project-owner-quality-actions'
 import { listOwnerTechnicalReviewEvidence } from './project-owner-technical-review'
 import { canRetryOwnerMarkdownReview, readInterruptedOwnerMarkdownReview } from './project-owner-document-review-retry'
 import { canSupplementOwnerCounterReview, readOwnerCounterSupplement } from './project-owner-counter-supplement'
 import { isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
 import * as store from './project-sqlite-store'
+import { summarizeOwnerRework } from './project-owner-rework-review'
+import { readOwnerDevelopmentValidationAudit, readOwnerEndpointApprovalAudit } from './development-validation-service'
+import { OWNER_ACTION_APPROVAL_TTL_MS } from './project-owner-action-approval'
+import { OWNER_ENDPOINT_CHECK_PREFIX, readOwnerEndpointReceiptSummary } from './owner-runtime-endpoint-check'
 
 interface ReviewRound {
   id: string
@@ -19,13 +23,28 @@ interface ReviewRound {
   executor_delivery_hash: string | null
   executor_completed_at: number | null
   review_completed_at: number | null
+  grant_id: string
+  grant_issued_at: number
+  grant_expires_at: number
+  workspace_id: string
+  source_hash: string
+  executor_employee: string
+  reviewer_employee: string | null
+  executor_execution_id: string | null
+  review_execution_id: string | null
+  executor_started_at: number | null
+  review_started_at: number | null
 }
 
 /** 从同一任务、授权和返工轮次的权威记录构造解释。 */
-export function listOwnerReviewHistory(projectId: string): OwnerReviewHistory[] {
-  const rounds = store.getProjectDb().prepare(`SELECT x.id, r.id AS reviewer_id, x.source_task_id AS task_id, g.task_id AS scope_id,
+export function readOwnerReviewHistory(projectId: string): { history: OwnerReviewHistory[]; reworkReports: OwnerReworkReport[] } {
+  const db = store.getProjectDb()
+  const rounds = db.prepare(`SELECT x.id, r.id AS reviewer_id, x.source_task_id AS task_id, g.task_id AS scope_id,
     x.rework_ordinal AS ordinal, r.state, re.status AS execution_status, ee.status AS executor_status,
     x.state AS executor_state, x.text_delivery_hash AS executor_delivery_hash,
+    g.id AS grant_id, g.issued_at AS grant_issued_at, g.expires_at AS grant_expires_at, g.workspace_id, x.source_hash,
+    x.employee_id AS executor_employee, r.employee_id AS reviewer_employee, ee.id AS executor_execution_id, re.id AS review_execution_id,
+    ee.started_at AS executor_started_at, re.started_at AS review_started_at,
     ee.completed_at AS executor_completed_at, re.completed_at AS review_completed_at
     FROM project_owner_execution_commands x
     JOIN project_owner_execution_grants g ON g.id=x.grant_id AND g.project_id=x.project_id
@@ -43,13 +62,15 @@ export function listOwnerReviewHistory(projectId: string): OwnerReviewHistory[] 
         ORDER BY latest.created_at DESC, latest.id LIMIT 1)
     )
     ORDER BY x.created_at DESC, x.id`).all(projectId) as ReviewRound[]
-  if (!rounds.length) return []
+  if (!rounds.length) return { history: [], reworkReports: [] }
   let reviews: ReturnType<typeof listOwnerTechnicalReviewEvidence>
   try { reviews = listOwnerTechnicalReviewEvidence(projectId, undefined, rounds.flatMap(round => round.reviewer_id ? [round.reviewer_id] : []), false) } catch { reviews = [] }
   const reviewByCommand = new Map(reviews.map(review => [review.reviewerCommandId, review]))
-  return rounds.map(round => {
+  const reworkEvidence: Parameters<typeof summarizeOwnerRework>[0] = []
+  const history: OwnerReviewHistory[] = rounds.map((round, index) => {
     const review = round.reviewer_id ? reviewByCommand.get(round.reviewer_id) : undefined
     const verified = review?.artifactVerified === true
+    const title = store.getTask(round.task_id)?.title ?? '项目任务'
     const steps: OwnerReviewHistory['steps'] = [
       { label: '员工交付', ...(round.executor_completed_at === null ? {} : { at: round.executor_completed_at }), detail: round.executor_status === 'completed' && round.executor_state === 'settled'
         ? verified || round.executor_delivery_hash ? '成果版本已保存。' : '员工执行已结束，完整成果版本待核对。'
@@ -66,6 +87,10 @@ export function listOwnerReviewHistory(projectId: string): OwnerReviewHistory[] 
     try {
       const action = round.reviewer_id ? readOwnerQualityAction(round.reviewer_id) : null
       if (action) { decision = `${action.detail}\n${action.decision.reason}`; decidedAt = action.createdAt; qualityState = action.state }
+      if (action && review && round.state === 'settled' && round.execution_status === 'completed'
+        && round.executor_state === 'settled' && round.executor_status === 'completed') {
+        reworkEvidence.push({ id: round.id, scopeTaskId: round.scope_id ?? undefined, title, action, review })
+      }
     } catch { decision = 'Owner 决定记录待核对。' }
     let counterSupplementReviewerId: string | undefined
     if (review && ['blocked', 'escalated'].includes(qualityState ?? '') && canSupplementOwnerCounterReview(review)) {
@@ -84,6 +109,58 @@ export function listOwnerReviewHistory(projectId: string): OwnerReviewHistory[] 
       try { interruptedMarkdownReview = Boolean(readInterruptedOwnerMarkdownReview(projectId, round.reviewer_id)) } catch { /* 证据无法核验时保留原暂停状态。 */ }
     }
     steps.push({ label: 'Owner 决定', detail: decision, ...(decidedAt === undefined ? {} : { at: decidedAt }) })
-    return { id: round.id, ...(round.scope_id ? { taskId: round.scope_id } : {}), businessTaskId: round.task_id, ...(qualityState ? { qualityState } : {}), ...(counterSupplementReviewerId ? { counterSupplementReviewerId } : {}), ...(markdownRetry || interruptedMarkdownReview ? { markdownRetryReviewerId: markdownRetry ?? round.reviewer_id! } : {}), ...(interruptedMarkdownReview ? { interruptedMarkdownReview: true as const } : {}), title: store.getTask(round.task_id)?.title ?? '项目任务', reworkOrdinal: round.ordinal, steps }
+    const audit = index < 12 ? readRoundAudit(projectId, round, review) : undefined
+    return { id: round.id, ...(round.scope_id ? { taskId: round.scope_id } : {}), businessTaskId: round.task_id, ...(qualityState ? { qualityState } : {}), ...(counterSupplementReviewerId ? { counterSupplementReviewerId } : {}), ...(markdownRetry || interruptedMarkdownReview ? { markdownRetryReviewerId: markdownRetry ?? round.reviewer_id! } : {}), ...(interruptedMarkdownReview ? { interruptedMarkdownReview: true as const } : {}), title, reworkOrdinal: round.ordinal, steps, ...(audit ? { audit } : {}) }
   })
+  return { history, reworkReports: summarizeOwnerRework(reworkEvidence) }
+}
+
+function readRoundAudit(projectId: string, round: ReviewRound, review: ReturnType<typeof listOwnerTechnicalReviewEvidence>[number] | undefined): NonNullable<OwnerReviewHistory['audit']> {
+  const db = store.getProjectDb()
+  const workers: NonNullable<OwnerReviewHistory['audit']>['workers'] = [{
+    role: 'executor', employeeId: round.executor_employee, commandId: round.id,
+    executionId: round.executor_execution_id ?? undefined, state: round.executor_status ?? round.executor_state ?? 'unknown',
+    startedAt: round.executor_status === 'queued' ? undefined : round.executor_started_at ?? undefined,
+  }]
+  if (round.reviewer_id && round.reviewer_employee) workers.push({
+    role: 'reviewer', employeeId: round.reviewer_employee, commandId: round.reviewer_id,
+    executionId: round.review_execution_id ?? undefined, state: round.execution_status ?? round.state ?? 'unknown',
+    startedAt: round.execution_status === 'queued' ? undefined : round.review_started_at ?? undefined,
+  })
+  const approvals = db.prepare(`SELECT tool_name AS toolName, action_fingerprint AS fingerprint,
+    CASE WHEN status='pending' AND requested_at<=? THEN 'expired' ELSE status END AS status, requested_at AS requestedAt,
+    decided_at AS decidedAt, consumed_at AS consumedAt, decision_reason AS reason
+    FROM project_owner_action_approvals WHERE project_id=?
+    AND ((command_id=? AND execution_id=?) OR (command_id=? AND execution_id=?))
+    ORDER BY requested_at DESC LIMIT 16`)
+    .all(Date.now() - OWNER_ACTION_APPROVAL_TTL_MS, projectId, round.id, round.executor_execution_id,
+      round.reviewer_id, round.review_execution_id) as NonNullable<OwnerReviewHistory['audit']>['approvals']
+  const controls = db.prepare(`SELECT paused, created_at AS at FROM project_owner_dispatch_control_events
+    WHERE project_id=? AND grant_id=? AND actor='local-user' ORDER BY revision DESC LIMIT 12`)
+    .all(projectId, round.grant_id) as Array<{ paused: number; at: number }>
+  const savedChecks = review?.executorCommandId === round.id && review.executorExecutionId === round.executor_execution_id
+    && review.artifactVerified && review.validationEvidenceVerified ? review.validationEvidence : undefined
+  const validation = !savedChecks && round.executor_status === 'completed' && round.executor_execution_id
+    ? readOwnerDevelopmentValidationAudit(round.task_id, round.executor_execution_id, round.id) : undefined
+  const artifactHash = (review?.artifactVerified ? review.artifactHash : undefined) ?? validation?.artifactHash ?? round.executor_delivery_hash ?? undefined
+  const validations: NonNullable<OwnerReviewHistory['audit']>['validations'] = savedChecks?.map(item => {
+    const kind = item.command.startsWith(OWNER_ENDPOINT_CHECK_PREFIX) ? 'endpoint' : item.command.startsWith('browser:') ? 'browser' : 'other'
+    const approval = kind === 'endpoint' && artifactHash && round.executor_execution_id ? readOwnerEndpointApprovalAudit({
+      taskId: round.task_id, executionId: round.executor_execution_id, commandId: round.id, snapshotHash: artifactHash,
+      command: item.command, validationId: item.validationId,
+    }) : {}
+    return { id: item.validationId, kind, state: item.status ?? item.attemptState, at: item.finishedAt, digest: item.rawOutputSha256, ...approval,
+      ...(kind === 'endpoint' ? { endpoint: readOwnerEndpointReceiptSummary(item.outputTail) } : {}) }
+  }) ?? validation?.checks ?? []
+  return {
+    grantId: round.grant_id, grantIssuedAt: round.grant_issued_at, grantExpiresAt: round.grant_expires_at,
+    workspaceId: round.workspace_id, sourceHash: round.source_hash,
+    artifactHash,
+    workers, controls: controls.map(item => ({ ...item, paused: item.paused === 1 })), approvals,
+    validations,
+  }
+}
+
+export function listOwnerReviewHistory(projectId: string): OwnerReviewHistory[] {
+  return readOwnerReviewHistory(projectId).history
 }

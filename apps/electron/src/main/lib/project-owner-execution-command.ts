@@ -5,6 +5,8 @@ import { OWNER_DEVELOPMENT_EVIDENCE_HINT_MARKER, OWNER_EVIDENCE_REFERENCE_INSTRU
 import { readOwnerSuppliedSource } from './project-owner-source-recovery'
 import { readOwnerQualityAction, readOwnerQualityActionByExecution, readOwnerQualityArtifact } from './project-owner-quality-actions'
 import { MILES_CONVERSION_CHECK, STAGED_FILES_VERIFICATION_COMMAND } from './owner-runtime-verification-command'
+import { BROWSER_CASE_PREFIX, parseOwnerBrowserCase } from './owner-runtime-browser-case'
+import { OWNER_ENDPOINT_CHECK_PREFIX, parseOwnerEndpointCheck } from './owner-runtime-endpoint-check'
 import { readLatestAcceptedArtifact } from './project-owner-accepted-artifact'
 import { ownerEmployeeRuntimeFromSource, ownerTaskDeliveryKind, ownerTaskHasTextDelivery, readOwnerCommandFrozenSource } from './project-owner-employee-runtime'
 import { readUnclaimedOwnerDevelopmentWorkspaceBlock } from './project-owner-execution-stop'
@@ -410,6 +412,19 @@ function buildOwnerCommandPrompt(task: Task, projectGoal: ProjectOwnerGoalBrief,
   }
   if (role === 'executor' && task.developmentScope?.verificationCommands?.some(command => command.startsWith('browser:') && command.slice(8).split('+').includes(MILES_CONVERSION_CHECK))) {
     roleInstruction += '\n冻结浏览器验证操作可见的 input#miles、button#convert-btn、#result、#error。点击按钮换算，结果显示两位小数和公里单位。空输入或负数要清空结果并在 #error 显示相应提示。'
+  }
+  const browserCases = task.developmentScope?.verificationCommands?.filter(command => command.startsWith(BROWSER_CASE_PREFIX))
+  const endpointCommand = task.developmentScope?.verificationCommands?.find(command => command.startsWith(OWNER_ENDPOINT_CHECK_PREFIX))
+  if (endpointCommand) {
+    roleInstruction += '\n本地程序在用户确认后核对真实数据源。凭据不得写入源码、命令或对话。真实请求回执验证服务响应和字段，浏览器跨域访问和部署环境须有对应证据才能声称验证。冻结接口约定：' + JSON.stringify(parseOwnerEndpointCheck(endpointCommand))
+  }
+  if (browserCases?.length) {
+    if (role === 'executor') {
+      roleInstruction += '\n以下是开工前冻结的浏览器交互用例。按控件 ID 和真实业务行为实现；模拟响应仅为验证输入，不得写入产品或将结果硬编码。若接口契约、凭据或联网条件有缺口，明确留下待核实项。\n'
+        + JSON.stringify(browserCases.map(parseOwnerBrowserCase))
+    } else {
+      roleInstruction += '\n交互验证回执包含冻结用例的实测结论。若本地验证已完成且实际观察不符合预期，应报告对应标准 not_met 和具体修复内容。离线模拟仅证明应用对输入和故障的响应；需要真实服务可用性的标准还须核对接口契约与真实请求证据。'
+    }
   }
   if (textDeliveryVersion === 1) {
     const characterLimit = ownerTextDeliveryCharacterLimit(criteria)

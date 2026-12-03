@@ -13,7 +13,7 @@ export function requestOwnerManagementWake(projectId: string): void {
   })
 }
 
-export interface OwnerManagementChanged { projectId: string; messageId?: string }
+export interface OwnerManagementChanged { projectId: string; messageId?: string; reviewerCommandId?: string }
 const changeListeners = new Set<(change: OwnerManagementChanged) => void>()
 export function onOwnerManagementChanged(listener: (change: OwnerManagementChanged) => void): () => void {
   changeListeners.add(listener)

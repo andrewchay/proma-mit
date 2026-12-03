@@ -160,6 +160,16 @@ test('Given真实Owner命令进入运行态 When审批精确工具动作 Then仅
   expect(actionApproval.hasApprovedOwnerAction(sessionId, allowedRequest)).toBe(false)
   expect(actionApproval.consumeApprovedOwnerAction(sessionId, allowedRequest)).toBe(false)
 
+  const expiredRequest = { ...request, requestId: randomUUID() }
+  actionApproval.recordOwnerActionApprovalRequest({ commandId, executionId, sessionId }, expiredRequest)
+  store.getProjectDb().prepare('UPDATE project_owner_action_approvals SET requested_at=? WHERE request_id=?')
+    .run(Date.now() - actionApproval.OWNER_ACTION_APPROVAL_TTL_MS - 1, expiredRequest.requestId)
+  expect(actionApproval.listOwnerPendingActionRequests(f.project.id)).not.toContainEqual(expect.objectContaining({ requestId: expiredRequest.requestId }))
+  expect(() => actionApproval.decideOwnerActionApproval(expiredRequest, 'allow', { commandId, executionId, sessionId })).toThrow('来源已失效')
+  expect(store.getProjectDb().prepare('SELECT status,decision_reason FROM project_owner_action_approvals WHERE request_id=?').get(expiredRequest.requestId))
+    .toEqual({ status: 'invalidated', decision_reason: 'approval_expired' })
+  expect(store.getTask(f.task.id)?.id).toBe(f.task.id)
+
   executionGates.admitOwnerExecutionGateSession(executionId, sessionId)
   const writeRequest = { ...request, requestId: randomUUID(), toolInput: { content: 'exact approved proposal', file_path: 'result.md' } }
   actionApproval.recordOwnerActionApprovalRequest({ commandId, executionId, sessionId }, writeRequest)

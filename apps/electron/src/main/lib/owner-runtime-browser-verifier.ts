@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { constants as osConstants, setPriority } from 'node:os'
 import { extname, isAbsolute, relative, resolve } from 'node:path'
 import { OWNER_RUNTIME_ASSERTION_TEMPLATES, type OwnerRuntimeAssertionTemplate, selectOwnerRuntimeAssertionTemplates } from './owner-runtime-assertion-templates'
+import { browserCaseFixtureScript, browserCaseStepsScript, OWNER_BROWSER_CASE_REQUEST_COUNT } from './owner-runtime-browser-case'
 
 export interface OwnerRuntimeBrowserCheckResult {
   id: string
@@ -326,6 +327,19 @@ const defaultBrowserRunner: OwnerRuntimeBrowserRunner = async ({ filePath, resou
     await withinDeadline(() => partitionSession.clearStorageData({
       storages: ['localstorage', 'indexdb', 'websql', 'cookies', 'serviceworkers', 'cachestorage'],
     }), '清理历史存储')
+    const scenario = templates[0]?.browserCase
+    const debuggerClient = window.webContents.debugger
+    let fixtureId: string | undefined
+    const installFixture = async (failure: boolean) => {
+      if (!scenario?.fixture) return
+      if (!debuggerClient.isAttached()) debuggerClient.attach('1.3')
+      if (fixtureId) await debuggerClient.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier: fixtureId })
+      const response = await debuggerClient.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+        source: browserCaseFixtureScript(scenario.fixture, failure),
+      }) as { identifier: string }
+      fixtureId = response.identifier
+    }
+    if (scenario?.fixture) await withinDeadline(() => installFixture(scenario.fixture?.body === null), '模拟响应初始化')
     await withinDeadline(() => window.loadFile(filePath), '页面加载')
     // 注入错误收集器，供 html.loads 断言读取；注入失败不致命。
     await withinDeadline(
@@ -347,10 +361,36 @@ const defaultBrowserRunner: OwnerRuntimeBrowserRunner = async ({ filePath, resou
           await withinDeadline(() => window.loadFile(filePath), '日记断言初始化')
           if (window.webContents.getURL() !== allowedTarget) throw new Error('初始化后已离开目标页面')
         }
-        let raw = await withinDeadline(
-          () => window.webContents.executeJavaScript(template.script, true),
-          `断言 ${template.id}`,
-        ) as { passed?: boolean; skipped?: boolean; detail?: string; bestScore?: string } | null
+        type AssertionResult = { passed?: boolean; skipped?: boolean; detail?: string; bestScore?: string } | null
+        let raw: AssertionResult
+        if (template.browserCase) {
+          const { steps } = template.browserCase
+          const perform = async (phase: typeof steps) => {
+            if (window.webContents.getURL() !== allowedTarget) throw new Error('交互检查期间已离开目标页面')
+            const result = await withinDeadline(() => window.webContents.executeJavaScriptInIsolatedWorld(1001, [{
+              code: browserCaseStepsScript(phase.filter(step => step[0] !== 'reload')),
+            }], true), `断言 ${template.id}`) as AssertionResult
+            if (result?.passed && template.browserCase?.fixture) {
+              const requested = await withinDeadline(() => window.webContents.executeJavaScript(
+                `window[${JSON.stringify(OWNER_BROWSER_CASE_REQUEST_COUNT)}] > 0`,
+              ), '核对离线模拟请求')
+              if (!requested) return { passed: false, detail: '页面未发出冻结用例指定的模拟请求' }
+            }
+            return result
+          }
+          const reload = steps.findIndex(step => step[0] === 'reload')
+          raw = await perform(reload < 0 ? steps : steps.slice(0, reload))
+          if (raw?.passed && reload >= 0) {
+            await withinDeadline(() => installFixture(true), '模拟网络故障')
+            await withinDeadline(() => window.loadFile(filePath), '重新打开页面检查缓存')
+            const after = await perform(steps.slice(reload + 1))
+            raw = { passed: after?.passed === true, detail: `${raw.detail}；重新加载后：${after?.detail ?? '没有结果'}` }
+          }
+          if (pageErrors.length) raw = { passed: false, detail: '交互期间存在页面脚本或资源错误' }
+          else if (template.browserCase.fixture) raw = { ...raw, detail: `离线模拟：${raw?.detail ?? '没有结果'}` }
+        } else {
+          raw = await withinDeadline(() => window.webContents.executeJavaScript(template.script, true), `断言 ${template.id}`) as AssertionResult
+        }
         if (template.id === 'counter.mouse-keyboard' && raw?.passed === true) {
           raw = await withinDeadline(() => checkCounterInput(window.webContents, allowedTarget), '计数器鼠标与键盘检查')
         }

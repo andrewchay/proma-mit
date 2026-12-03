@@ -212,6 +212,7 @@ export const PROJECT_IPC_CHANNELS = {
   PREPARE_OWNER_EXECUTION_ASSIGNMENT: 'project:prepare-owner-execution-assignment',
   LIST_OWNER_EXECUTION_ASSIGNMENT_RUNS: 'project:list-owner-execution-assignment-runs',
   GET_OWNER_AUTONOMOUS_SCHEDULE_STATUS: 'project:get-owner-autonomous-schedule-status',
+  APPROVE_OWNER_ENDPOINT_CHECK: 'project:approve-owner-endpoint-check',
   GET_OWNER_DISPATCH_CONTROL: 'project:get-owner-dispatch-control',
   SET_OWNER_DISPATCH_CONTROL: 'project:set-owner-dispatch-control',
   LIST_OWNER_DISPATCH_CONTROL_EVENTS: 'project:list-owner-dispatch-control-events',

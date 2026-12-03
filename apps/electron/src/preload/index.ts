@@ -2039,6 +2039,7 @@ export interface ElectronAPI {
       prepareOwnerExecutionAssignment: import('@gravitas/shared').ProjectOwnerExecutionAssignmentApi['prepareOwnerExecutionAssignment']
       listOwnerExecutionAssignmentRuns: import('@gravitas/shared').ProjectOwnerExecutionAssignmentApi['listOwnerExecutionAssignmentRuns']
       getOwnerAutonomousScheduleStatus: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['getOwnerAutonomousScheduleStatus']
+      approveOwnerEndpointCheck: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['approveOwnerEndpointCheck']
       getOwnerDispatchControl: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['getOwnerDispatchControl']
       setOwnerDispatchControl: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['setOwnerDispatchControl']
       listOwnerDispatchControlEvents: import('@gravitas/shared').ProjectOwnerExecutionCommandApi['listOwnerDispatchControlEvents']
@@ -4976,6 +4977,7 @@ const electronAPI: ElectronAPI = {
       prepareOwnerExecutionAssignment: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.PREPARE_OWNER_EXECUTION_ASSIGNMENT, request),
       listOwnerExecutionAssignmentRuns: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_ASSIGNMENT_RUNS, request),
       getOwnerAutonomousScheduleStatus: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_AUTONOMOUS_SCHEDULE_STATUS, request),
+      approveOwnerEndpointCheck: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.APPROVE_OWNER_ENDPOINT_CHECK, request),
       getOwnerDispatchControl: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_DISPATCH_CONTROL, request),
       setOwnerDispatchControl: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SET_OWNER_DISPATCH_CONTROL, request),
       listOwnerDispatchControlEvents: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_DISPATCH_CONTROL_EVENTS, request),
@@ -5010,7 +5012,7 @@ const electronAPI: ElectronAPI = {
       saveOwnerPlanDraft: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_PLAN_DRAFT, request),
       confirmOwnerPlanDraft: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_PLAN_DRAFT, request),
       onOwnerManagementChanged: (callback) => {
-        const listener = (_event: unknown, change: { projectId: string; messageId: string }) => callback(change)
+        const listener = (_event: unknown, change: Parameters<typeof callback>[0]) => callback(change)
         ipcRenderer.on(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, listener)
         return () => ipcRenderer.removeListener(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, listener)
       },

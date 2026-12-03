@@ -8,7 +8,7 @@ import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwne
 import { parseProjectOwnerPlanningResponse, usesOwnerRosterGrounding, usesOwnerFixedBudgetGrounding, usesOwnerBrowserVerificationRouting, usesOwnerSourceInspectionRouting, usesSingleTextReviewFolding, usesOwnerSharedReviewCriteria } from './project-owner-planning-protocol'
 import { isOwnerEvidenceGapRework } from './project-owner-quality-protocol'
 import { appendGeneratedOwnerPlan } from './project-owner-plan-service'
-import { OWNER_BROWSER_CHECK_COMPLETION_INSTRUCTION, OWNER_CONTROLLED_DEVELOPMENT_SCOPE_REJECTION, parseOwnerExecutionAssignmentProposal } from './project-owner-execution-assignment-protocol'
+import { OWNER_BROWSER_CASE_INSTRUCTION, OWNER_BROWSER_CHECK_COMPLETION_INSTRUCTION, OWNER_CONTROLLED_DEVELOPMENT_SCOPE_REJECTION, OWNER_ENDPOINT_CHECK_INSTRUCTION, parseOwnerExecutionAssignmentProposal } from './project-owner-execution-assignment-protocol'
 import * as store from './project-sqlite-store'
 import { isOwnerPlanningConfigurationError } from './owner-planning-configuration'
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -443,6 +443,8 @@ export function recordOwnerPlanningRun(executionId: string, runtimeSource: strin
           try {
             assignmentProposal = parseOwnerExecutionAssignmentProposal(responseText, source, true, true, {
               enforceVerificationTargets: true, enforceMilesConversion, completeRequiredBrowserChecks,
+              enforceBrowserCases: frozen.request?.systemPrompt.includes(OWNER_BROWSER_CASE_INSTRUCTION),
+              enforceEndpointChecks: frozen.request?.systemPrompt.includes(OWNER_ENDPOINT_CHECK_INSTRUCTION),
             })
           }
           catch (cause) { responseRejected = true; throw cause }

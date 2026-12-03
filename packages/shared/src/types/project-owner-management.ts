@@ -1,4 +1,4 @@
-import type { ProjectOwnerGoalDraft, ProjectOwnerGoalResult } from './project-owner'
+import type { OwnerQualityDecision, ProjectOwnerGoalDraft, ProjectOwnerGoalResult } from './project-owner'
 
 /** 项目管理身份与业务执行/付费许可分开；创建身份不赋予任何执行权限。 */
 export interface ProjectOwnerManager {
@@ -140,6 +140,12 @@ export interface OwnerManagementTraceEntry {
   detailCode?: OwnerManagementTraceDetailCode
 }
 
+export interface OwnerEndpointReceiptSummary {
+  httpStatus: number | null
+  outcome: 'passed' | 'contract_mismatch' | 'request_failed' | 'file_origin_denied'
+  failedFields: string[]
+}
+
 export interface OwnerReviewHistory {
   id: string
   taskId?: string
@@ -151,6 +157,52 @@ export interface OwnerReviewHistory {
   markdownRetryReviewerId?: string
   interruptedMarkdownReview?: true
   steps: Array<{ label: string; detail: string; at?: number }>
+  audit?: {
+    grantId: string
+    grantIssuedAt: number
+    grantExpiresAt: number
+    workspaceId: string
+    sourceHash: string
+    artifactHash?: string
+    workers: Array<{ role: 'executor' | 'reviewer'; employeeId: string; commandId: string; executionId?: string; state: string; startedAt?: number }>
+    controls: Array<{ paused: boolean; at: number }>
+    approvals: Array<{ toolName: string; fingerprint: string; status: string; requestedAt: number; decidedAt: number | null; consumedAt: number | null; reason: string | null }>
+    validations: Array<{ id: string; kind: 'browser' | 'endpoint' | 'other'; state: string; at?: number; digest?: string; approvedAt?: number; interruptedBeforeStart?: number[]; endpoint?: OwnerEndpointReceiptSummary }>
+  }
+}
+
+export interface OwnerReworkEvidence {
+  roundId: string
+  reviewerCommandId: string
+  reworkOrdinal: number
+  at: number
+  outcome: 'rework' | 'blocked' | 'accepted' | 'escalated'
+}
+
+type OwnerReworkCriterionCheck = Pick<OwnerQualityDecision['criteria'][number], 'status' | 'evidence'>
+
+export interface OwnerReworkRetest {
+  status: 'passed' | 'failed' | 'inconclusive'
+  round: OwnerReworkEvidence
+  reviewer?: OwnerReworkCriterionCheck
+  owner?: OwnerReworkCriterionCheck
+}
+
+export interface OwnerReworkReport {
+  id: string
+  scopeTaskId?: string
+  businessTaskId: string
+  title: string
+  reworkRounds: number
+  failedRounds: number
+  patterns: Array<{
+    criterion: string
+    firstObservedStage: 'review' | 'owner'
+    failures: OwnerReworkEvidence[]
+    accepted?: OwnerReworkEvidence
+    retest?: OwnerReworkRetest
+    requestedChange?: string
+  }>
 }
 
 export interface OwnerManagementView {
@@ -171,6 +223,7 @@ export interface OwnerManagementView {
   changes?: OwnerConversationChangeView[]
   trace?: OwnerManagementTraceEntry[]
   reviewHistory?: OwnerReviewHistory[]
+  reworkReports?: OwnerReworkReport[]
   deliveryValidations?: OwnerDeliveryValidationRecord[]
 }
 
@@ -233,7 +286,7 @@ export interface OwnerManagementApi {
     input: { maxCostMicros: number; maxRequests: number; expiresInHours: number }
   }) => Promise<ProjectOwnerGoalResult<OwnerManagerProfile>>
   deleteOwnerManagerProfile: (request: { projectId: string; expectedRevision: number }) => Promise<ProjectOwnerGoalResult<null>>
-  onOwnerManagementChanged: (callback: (change: { projectId: string; messageId?: string }) => void) => () => void
+  onOwnerManagementChanged: (callback: (change: { projectId: string; messageId?: string; reviewerCommandId?: string }) => void) => () => void
   answerOwnerManagementQuestion: (request: AnswerOwnerManagementQuestionRequest) => Promise<ProjectOwnerGoalResult<ProjectOwnerGoalDraft>>
   getOwnerManagement: (request: { projectId: string }) => Promise<ProjectOwnerGoalResult<OwnerManagementView>>
   /** 仅在已确认方案与有效授权下重排一次；请求ID保证幂等。 */
