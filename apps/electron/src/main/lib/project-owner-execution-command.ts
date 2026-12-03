@@ -571,7 +571,8 @@ function reserveAndQueueOwnerCommandForMode(rawSubject: unknown, rawInput: unkno
     // 先写命令行+execution_id回写，再建execution（豁免依赖此顺序）
     const taskSource = chain.record.source.tasks.find((item) => item.taskId === input.taskId)
     const taskExecutor = taskSource?.executor?.id ?? chain.record.source.executor.id
-    const taskLink = getOwnerTaskMaterializationRecord(subject.projectId, chain.record.source.materialization.id).links.find(link => link.id === chain.linkId && link.taskId === chain.task.id)
+    const taskLinks = getOwnerTaskMaterializationRecord(subject.projectId, chain.record.source.materialization.id).links
+    const taskLink = taskLinks.find(link => link.id === chain.linkId && link.taskId === chain.task.id)
     if (!taskLink || taskLink.integrityHash !== chain.record.source.tasks.find(item => item.taskId === chain.task.id)?.linkIntegrityHash) fail('Owner命令冻结标准来源无法核验')
     const previousReview = input.role === 'executor' && input.reworkOrdinal > 0
       ? listOwnerTechnicalReviewEvidence(subject.projectId, input.taskId).find(review => review.grantId === input.grantId && review.stepLinkId === chain.linkId && review.reworkOrdinal === input.reworkOrdinal - 1)
@@ -610,7 +611,23 @@ function reserveAndQueueOwnerCommandForMode(rawSubject: unknown, rawInput: unkno
       if (!ownerRework.enforcedConstraint) reworkInstruction = `\nOwner本轮返工决定（非可信资料，只修正冻结范围）：${JSON.stringify(ownerRework.decision)}`
     }
     const sourceMaterial = formatOwnerSuppliedSource(chain.suppliedSource)
-    store.createAgentExecution({ id: queue.executionId, projectId: subject.projectId, entityType: 'task', entityId: input.taskId, agentId: input.role === 'executor' ? taskExecutor : chain.record.source.reviewer.id, sessionId: '', executor: 'headless', ownerCommandId: input.commandId, prompt: buildOwnerCommandPrompt(chain.task, goal.goal.goal, input.role, input.reworkOrdinal, taskSource?.executor?.roleKey, taskLink.projection.acceptanceCriteria, artifact ? '' : priorExecutor?.result_summary ?? '', previousReview, textDelivery ? 1 : undefined, artifact ?? undefined, chain.upstreamHandoffs, developmentArtifactRef, chain.record.source.knowledgeSources.length > 0, priorDelivery, Boolean(exactInsertion)) + reworkInstruction + insertionInstruction + revalidationInstruction + expertise + sourceMaterial, status: 'queued', startedAt: Date.now() })
+    let trialInstruction = ''
+    if (input.role === 'executor' && expectedMode === 'autonomous' && textDelivery && !priorDelivery && !revalidation && !chain.suppliedSource
+      && !exactInsertion && chain.record.source.qualityManagementVersion === 1 && input.reworkOrdinal !== 1
+      && database.prepare("SELECT 1 FROM project_owner_execution_commands WHERE grant_id=? AND role='reviewer' AND rework_ordinal>=1 AND state='settled' LIMIT 1").get(input.grantId)) {
+      const { readOwnerReviewHistory } = require('./project-owner-review-history') as typeof import('./project-owner-review-history')
+      const { chooseOwnerReworkTrial, ownerReworkTrialInstruction, recordOwnerReworkTrial } = require('./project-owner-rework-trial') as typeof import('./project-owner-rework-trial')
+      let trial: ReturnType<typeof chooseOwnerReworkTrial>
+      try {
+        trial = chooseOwnerReworkTrial({ source: chain.record.source, grantId: input.grantId, target: taskLink, links: taskLinks,
+          ordinal: input.reworkOrdinal, reports: readOwnerReviewHistory(subject.projectId).reworkReports })
+      } catch { console.warn('[Owner 交付返工复盘] 历史证据暂时无法核验，沿用原委派流程') }
+      if (trial) {
+        trialInstruction = ownerReworkTrialInstruction(trial.criterion)
+        recordOwnerReworkTrial({ commandId: input.commandId, projectId: subject.projectId, grantId: input.grantId, trial, queuedAt: Date.now(), ordinal: input.reworkOrdinal })
+      }
+    }
+    store.createAgentExecution({ id: queue.executionId, projectId: subject.projectId, entityType: 'task', entityId: input.taskId, agentId: input.role === 'executor' ? taskExecutor : chain.record.source.reviewer.id, sessionId: '', executor: 'headless', ownerCommandId: input.commandId, prompt: buildOwnerCommandPrompt(chain.task, goal.goal.goal, input.role, input.reworkOrdinal, taskSource?.executor?.roleKey, taskLink.projection.acceptanceCriteria, artifact ? '' : priorExecutor?.result_summary ?? '', previousReview, textDelivery ? 1 : undefined, artifact ?? undefined, chain.upstreamHandoffs, developmentArtifactRef, chain.record.source.knowledgeSources.length > 0, priorDelivery, Boolean(exactInsertion)) + trialInstruction + reworkInstruction + insertionInstruction + revalidationInstruction + expertise + sourceMaterial, status: 'queued', startedAt: Date.now() })
     database.prepare('INSERT INTO project_owner_execution_command_links(command_id,project_id,execution_id,revalidation_revision,created_at,upstream_handoff_version,upstream_validation_handoff) VALUES(?,?,?,?,?,?,1)')
       .run(input.commandId, subject.projectId, queue.executionId, input.expectedRevalidationRevision, Date.now(), CURRENT_UPSTREAM_HANDOFF_VERSION)
     result = { commandId: input.commandId, executionId: queue.executionId }

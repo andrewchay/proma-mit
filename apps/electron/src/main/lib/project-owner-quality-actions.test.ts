@@ -38,7 +38,7 @@ const rendererGoal = await import('../../renderer/atoms/project-owner-goal-atoms
 const ipcHandlers = new Map<string, (event: unknown, request: unknown) => unknown>()
 registerProjectOwnerExecutionIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
 registerProjectOwnerGoalIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
-interface Scenario { externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: boolean; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
+interface Scenario { externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: boolean; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean | 'repeat' | 'trial'; trialDifferentOutcome?: boolean; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
 const sourceFactsCriterion = '只使用以上事实，不写名额或收费'
 const rosterCriterion = '候补示例与人数一致'
 const boundedTextCriterion = '控制在 120 字内'
@@ -168,7 +168,8 @@ beforeAll(async () => {
           expect(() => gates.assertToolAllowedForSessionPurpose(input.sessionId, 'Edit', { file_path: 'src/solution.cjs' })).toThrow('冻结的成果和验证回执')
         }
       }
-      let content = command.rework_ordinal || !scenario.rework ? '目标范围：面向已访谈的现有用户，建议有据可查。' : '目标范围：面向用户，尚未说明受众依据。'
+      const simulatedTrialPass = scenario.rework === 'trial' && execution.prompt.includes('<owner-preflight-trial>')
+      let content = simulatedTrialPass || !scenario.rework || (command.rework_ordinal > 0 && scenario.rework === true) ? '目标范围：面向已访谈的现有用户，建议有据可查。' : '目标范围：面向用户，尚未说明受众依据。'
       const publicSourceStep = scenario.externalSourceBlocked && store.getTask(execution.entityId)?.title.includes('公众号竞品分析')
       if (publicSourceStep) content = '原文样本甲：目标读者注重工具可靠性。'
       if (scenario.rosterScenario === 'deadline_rework') {
@@ -233,7 +234,8 @@ beforeAll(async () => {
           else content = JSON.stringify({ schemaVersion: 3, artifactHash: artifact.contentHash, verdict: scenario.evidenceGap ? 'blocked' : 'approved', summary: scenario.evidenceGap ? '缺少运行验证。' : '代码快照及成功验证符合范围。', criteria: [{ criterion: '代码输出固定42', status: scenario.evidenceGap ? 'not_verified' : 'met', evidence: scenario.evidenceGap ? '缺少运行验证' : '冻结快照包含实现，白名单验证成功', quote: scenario.evidenceGap ? '仅通过页面加载检查，未执行交互验证' : scenario.validationFails ? 'answer: 0' : scenario.citeValidationId ? `"validationId":${JSON.stringify(artifact.validationEvidence?.[0]?.validationId)}` : 'answer: 42' }], findings: [], blockerReason: scenario.evidenceGap ? '缺少运行验证' : null })
         } else {
           const artifact = (await import('./project-owner-text-delivery')).assertOwnerReviewerTextDelivery(execution.ownerCommandId)!
-          const change = scenario.rework && !scenario.ownerDefect && command.rework_ordinal === 0
+          const change = scenario.rework === 'trial' ? artifact.content.includes('尚未说明受众依据')
+            : scenario.rework && !scenario.ownerDefect && (command.rework_ordinal === 0 || scenario.rework === 'repeat')
           content = JSON.stringify({ schemaVersion: 2, artifactHash: artifact.contentSha256, verdict: change ? 'changes_requested' : 'approved', summary: change ? '缺少受众依据' : '范围清楚', criteria: [{ criterion: scenario.boundedText ? boundedTextCriterion : scenario.sourceFactsOnly ? sourceFactsCriterion : scenario.rosterScenario && scenario.rosterScenario !== 'final_gate' ? rosterCriterion : publicSourceStep ? '核对公众号文章原文' : '明确目标范围与受众依据', status: change ? 'not_met' : 'met', evidence: change ? '未说明受众依据' : '有明确范围', quote: change ? null : scenario.boundedText ? borrowerNotice : artifact.content }], findings: change ? [{ severity: 'high', description: '未说明受众依据', requestedChange: '补充依据与适用范围' }] : [], blockerReason: null })
         }
       }
@@ -329,7 +331,8 @@ beforeAll(async () => {
       return
     }
     const responseBinding = { projectId: scenario.invalidQualityBinding ? 'incorrect-project-id' : execution.projectId, goalVersion: current.context.goal.goal.goalVersion, contextFingerprint: current.context.fingerprint }
-    const defect = Boolean(scenario.rework && artifactRound === 0)
+    const defect = scenario.rework === 'trial' ? Boolean(artifactContent?.includes('尚未说明受众依据'))
+      : Boolean(scenario.rework && (artifactRound === 0 || scenario.rework === 'repeat'))
     const qualityQuote = scenario.invalidQualityQuote ? "var bestKey = 'best-score-2048';"
       : scenario.indentedQualityQuote ? '    answer: 42' : delivery?.developmentArtifact ? 'answer: 42' : artifactContent
     const decision = { reviewerCommandId: observed.commandId, artifactHash, verdict: scenario.escalate && !log.some(item => item.role === 'owner_feedback') ? 'escalate' : defect ? 'rework' : 'accept', reason: defect ? '受众依据仍缺，不能只看格式通过' : '已按准确范围标准核对完整成果与独立检查', criteria: [{ criterion: delivery?.developmentArtifact ? '代码输出固定42' : delivery?.review?.criteria[0]?.criterion ?? '明确目标范围与受众依据', status: defect ? 'not_met' : 'met', evidence: defect ? '正文未说明受众依据' : '范围与依据对应', quote: qualityQuote as string | null | undefined }], findings: defect ? [{ severity: 'high', description: '受众依据未交代', requestedChange: '补充受众依据并保留明确范围' }] : [] }
@@ -425,6 +428,7 @@ async function fixture(scenario: Scenario = {}) {
     : scenario.mixedDelivery
     ? [{ key: 'brief', title: '形成建议', outcome: '定位材料', acceptanceCriteria: ['明确目标范围与受众依据'], dependencies: [] as string[], roleKey: textRoleKey, deliveryKind: 'text' as const }, { key: 'delivery', title: '修复代码', outcome: '代码实现', acceptanceCriteria: ['代码输出固定42'], dependencies: ['brief'], roleKey, deliveryKind: 'development' as const }, ...(scenario.verificationHandoff ? [{ key: 'report', title: '编写交付验证说明', outcome: '按可信回执整理结果', acceptanceCriteria: ['明确目标范围与受众依据'], dependencies: ['delivery'], roleKey: textRoleKey, deliveryKind: 'text' as const }] : [])]
     : [{ key: 'brief', title: scenario.development ? '修复代码' : '形成建议', outcome: scenario.development ? '代码实现' : '定位材料', acceptanceCriteria: scenario.counterSupplement === 'keyboard' ? counterKeyboardCriteria : scenario.counterSupplement ? counterCriteria : [criterion, ...(scenario.incompleteQualityCriteria ? ['结论可以追溯'] : [])], dependencies: [] as string[], roleKey }, ...(scenario.dependent ? [{ key: 'delivery', title: '整理最终建议', outcome: '最终版本', acceptanceCriteria: [criterion], dependencies: ['brief'], roleKey }] : []), ...(scenario.transitiveText ? [{ key: 'final', title: '核对最终手册', outcome: '与原始资料一致的手册', acceptanceCriteria: [criterion], dependencies: ['delivery'], roleKey }] : [])]
+  if (scenario.rework === 'trial') steps.push({ key: 'comparable', title: '形成另一份建议', outcome: scenario.trialDifferentOutcome ? '事实核对清单' : '定位材料', acceptanceCriteria: [criterion], dependencies: [], roleKey, deliveryKind: 'text' })
   if (scenario.externalSourceBlocked) steps.unshift({
     key: 'web', title: '公众号竞品分析', outcome: '整理可核验的竞品依据',
     acceptanceCriteria: ['核对公众号文章原文'], dependencies: [], roleKey, deliveryKind: 'text' as const,
@@ -2346,6 +2350,76 @@ test('GivenReviewer漏检真实文本缺陷 WhenOwner独立判断返工 Then传�
     expect(business.map(item => [item.role,item.round])).toEqual([['executor',0],['reviewer',0],['executor',1],['reviewer',1]])
     expect(business[2]!.prompt).toContain('补充受众依据并保留明确范围')
     expect(actionRows(f.project.id)[0]!.artifactHash).not.toBe(actionRows(f.project.id)[1]!.artifactHash)
+    const view = managementConversation.getOwnerManagementConversation(f.project.id)
+    const pattern = view.reworkReports?.[0]?.patterns[0]
+    expect(pattern).toMatchObject({ firstObservedStage: 'owner', retest: {
+      status: 'passed', round: { reworkOrdinal: 1, outcome: 'accepted' }, reviewer: { status: 'met' }, owner: { status: 'met' },
+    } })
+    expect(view.reviewHistory?.some(round => round.id === pattern?.retest?.round.roundId)).toBe(true)
+  } finally { f.stop() }
+}, 15000)
+
+test('Given第二轮仍缺少相同依据 When返工额度用完 Then显示重复缺陷和两笔真实评审记录', async () => {
+  const f = await fixture({ rework: 'repeat', maxRework: 1 })
+  const changes: string[] = []
+  const { onOwnerManagementChanged } = await import('./project-owner-management-events')
+  const off = onOwnerManagementChanged(change => {
+    if (change.projectId === f.project.id && change.reviewerCommandId) changes.push(change.reviewerCommandId)
+  })
+  try {
+    await until(() => actionRows(f.project.id).length === 2, f.project.id)
+    const actions = actionRows(f.project.id)
+    expect(actions.map(item => item.state)).toEqual(['rework_authorized', 'blocked'])
+    await until(() => changes.includes(actions[1]!.reviewerCommandId), f.project.id)
+    const view = managementConversation.getOwnerManagementConversation(f.project.id)
+    const report = view.reworkReports?.[0]
+    expect(report).toMatchObject({ failedRounds: 2, reworkRounds: 1, patterns: [{ criterion: '明确目标范围与受众依据', firstObservedStage: 'review', requestedChange: '补充受众依据并保留明确范围' }] })
+    const failures = report?.patterns[0]?.failures ?? []
+    expect(failures.map(item => item.reviewerCommandId)).toEqual(actions.map(item => item.reviewerCommandId))
+    expect(failures.every(item => view.reviewHistory?.some(row => row.id === item.roundId))).toBe(true)
+    expect(report?.patterns[0]?.retest).toMatchObject({ status: 'failed', round: { reviewerCommandId: actions[1]!.reviewerCommandId, outcome: 'blocked' } })
+    expect(report?.patterns[0]?.trials).toBeUndefined()
+    expect(f.tasks()[0]!.status).toBe('paused')
+  } finally { off(); f.stop() }
+}, 15000)
+
+test('Given同一标准两次未通过 When授权内返工及相似任务首派 Then记录试用和对应的独立评审', async () => {
+  const f = await fixture({ rework: 'trial', maxRework: 2 })
+  try {
+    await until(() => f.tasks().length === 2 && f.tasks().every(task => task.status === 'completed'), f.project.id)
+    const commands = traces.get(f.project.id)!.filter(item => ['executor', 'reviewer'].includes(item.role))
+    expect(commands).toHaveLength(8)
+    expect(commands.filter(item => item.prompt.includes('<owner-preflight-trial>')).map(item => [item.role, item.round])).toEqual([['executor', 2], ['executor', 0]])
+    const view = managementConversation.getOwnerManagementConversation(f.project.id)
+    const pattern = view.reworkReports?.find(report => report.failedRounds === 2)?.patterns[0]
+    expect(pattern).toMatchObject({ criterion: '明确目标范围与受众依据', trials: [
+      { sameTask: true, ordinal: 2, result: { status: 'passed' } },
+      { sameTask: false, ordinal: 0, result: { status: 'passed' }, delivery: { firstPass: true, reworkRounds: 0 } },
+    ] })
+    expect(pattern?.trials?.every(trial => view.reviewHistory?.some(round => round.id === trial.result?.round.roundId))).toBe(true)
+    const saved = store.getProjectDb().prepare('SELECT first_delivery FROM project_owner_rework_trials WHERE project_id=? ORDER BY first_delivery').all(f.project.id)
+    expect(saved).toEqual([{ first_delivery: 0 }, { first_delivery: 1 }])
+    const db = store.getProjectDb()
+    const ready = db.prepare("SELECT executor_command_id FROM project_owner_rework_trials WHERE grant_id=? AND first_delivery=0").get(f.grant.grantId) as { executor_command_id: string }
+    const addRecent = `INSERT INTO project_owner_execution_commands
+      (id,project_id,grant_id,idempotency_key,source_task_id,source_step_link_id,source_version,source_hash,employee_id,role,rework_ordinal,reserved_cost_micros,state,ack_fingerprint,created_at,updated_at)
+      SELECT ?,project_id,grant_id,?,source_task_id,source_step_link_id,source_version,source_hash,employee_id,role,99,reserved_cost_micros,'released',ack_fingerprint,?,?
+      FROM project_owner_execution_commands WHERE id=?`
+    for (let i = 0; i < 13; i++) db.prepare(addRecent).run(`trial-history-${i}`, `trial-key-${i}`, Date.now() + i + 1000, Date.now() + i + 1000, ready.executor_command_id)
+    const retained = managementConversation.getOwnerManagementConversation(f.project.id).reworkReports?.find(report => report.failedRounds === 2)
+    expect(retained?.patterns[0]?.trials).toEqual(pattern?.trials)
+  } finally { f.stop() }
+}, 15000)
+
+test('Given另一任务使用相同标准但交付目标不同 When新任务首派 Then沿用原委派，不计入对照', async () => {
+  const f = await fixture({ rework: 'trial', maxRework: 2, trialDifferentOutcome: true })
+  try {
+    await until(() => actionRows(f.project.id).length === 4, f.project.id)
+    expect(actionRows(f.project.id).map(action => action.state)).toEqual(['rework_authorized', 'rework_authorized', 'accepted', 'blocked'])
+    const trials = traces.get(f.project.id)!.filter(item => item.role === 'executor' && item.prompt.includes('<owner-preflight-trial>'))
+    expect(trials.map(item => item.round)).toEqual([2])
+    expect(managementConversation.getOwnerManagementConversation(f.project.id).reworkReports?.find(report => report.failedRounds === 2)?.patterns[0]?.trials)
+      .toMatchObject([{ sameTask: true, ordinal: 2 }])
   } finally { f.stop() }
 }, 15000)
 

@@ -66,6 +66,8 @@ import { createAgentStreamEventBatcher } from '@/lib/agent-stream-event-batcher'
 import { deriveFollowUpSuggestions } from '@/components/agent/follow-up-suggestions'
 import { mergePendingAgentRequestSnapshot } from './pending-agent-request-recovery'
 import { openSessionInStore } from '@/lib/open-session'
+import { receiveAgentRetryReviewAtom } from '@/atoms/agent-retry-review'
+import { agentRetryBlockers } from '../../types/agent-retry-review'
 import { cleanupRetiredAgentSession } from '@/lib/retired-agent-session'
 
 /** 触发右侧文件浏览器自动定位的写入类工具集合 */
@@ -1157,6 +1159,15 @@ export function useGlobalAgentListeners(): void {
       if (!payload.sessionId) return
       makeNavigateToSession(payload.sessionId)()
     })
+    const cleanupRetryReview = window.electronAPI.onAgentRetryReview?.(report => {
+      store.set(receiveAgentRetryReviewAtom, report)
+      if (!document.hasFocus() || !store.get(notificationsEnabledAtom)) return
+      toast.warning(`${report.toolName} 连续失败 ${report.attempts.length} 次`, {
+        description: agentRetryBlockers[report.blocker].suggestion,
+        action: { label: '打开会话', onClick: makeNavigateToSession(report.sessionId) },
+        duration: 8000,
+      })
+    })
 
     // Agent 发送队列状态订阅：主进程按 FIFO 驱动排队消息执行时同步队列长度，
     // 前端用它校正乐观渲染的排队贴片（主进程出队/入队会广播 queuedCount）。
@@ -1207,6 +1218,7 @@ export function useGlobalAgentListeners(): void {
       cleanupMcpAuthResolved?.()
       cleanupPlaySound()
       cleanupSystemClicked()
+      cleanupRetryReview?.()
       cleanupQueueState()
       clearInterval(pruneTimer)
       window.removeEventListener('focus', onWindowFocus)

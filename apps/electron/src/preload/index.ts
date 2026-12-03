@@ -8,6 +8,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { PROJECT_CHAIN_IPC, TERMINAL_IPC_CHANNELS, TYPESAFE_JUDGMENT_IPC_CHANNELS, COMPANION_IPC_CHANNELS, VERIFIER_IPC_CHANNELS } from '@gravitas/shared'
 import { HARNESS_POLICY_IPC_CHANNELS, type HarnessPolicyState } from '@gravitas/shared'
+import { AGENT_RETRY_REVIEW_IPC, type AgentRetryReview } from '../types/agent-retry-review'
 import { PERFORMANCE_LATEST_REVIEW_CHANNEL, PERFORMANCE_REVIEW_CHANNEL, PERFORMANCE_REVIEW_UPDATED_CHANNEL } from '../types/performance-monitor'
 import type { AutomaticPerformanceReviewStatus, PerformanceReviewReport } from '../types/performance-monitor'
 import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, MEMORY_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, DYNAMIC_ISLAND_IPC_CHANNELS, SYSTEM_NOTIFICATION_IPC_CHANNELS, PLUGIN_IPC_CHANNELS, RUN_RECORD_IPC_CHANNELS, TOKEN_USAGE_IPC_CHANNELS, GOAL_IPC_CHANNELS, SCHEDULE_IPC_CHANNELS, CALENDAR_SYNC_IPC_CHANNELS, PROJECT_IPC_CHANNELS, AGENT_EMPLOYEE_IPC_CHANNELS, INFLUENCER_IPC_CHANNELS, PAID_MEDIA_IPC_CHANNELS, CREATIVE_IPC_CHANNELS, NEW_MEDIA_IPC_CHANNELS, CONFIG_VERSION_IPC_CHANNELS, VIDEO_ASSET_IPC_CHANNELS, CAMPAIGN_IPC_CHANNELS, CONTENT_AUDIT_IPC_CHANNELS, CONTENT_TRACKING_IPC_CHANNELS, PHASE_REPORT_IPC_CHANNELS, AB_TEST_IPC_CHANNELS, KOL_DATA_IPC_CHANNELS, OUTREACH_IPC_CHANNELS } from '@gravitas/shared'
@@ -330,6 +331,8 @@ export interface PortSkillResult {
  * 暴露给渲染进程的 API 接口定义
  */
 export interface ElectronAPI {
+  getAgentRetryReview: (sessionId: string) => Promise<AgentRetryReview | null>
+  onAgentRetryReview: (callback: (review: AgentRetryReview) => void) => () => void
   openPerformanceDiagnostics: () => Promise<void>
   reviewPerformanceHistory: () => Promise<PerformanceReviewReport>
   getAutomaticPerformanceReview: () => Promise<AutomaticPerformanceReviewStatus>
@@ -2503,6 +2506,12 @@ interface MigrationExportResult {
  * 实现 ElectronAPI 接口
  */
 const electronAPI: ElectronAPI = {
+  getAgentRetryReview: sessionId => ipcRenderer.invoke(AGENT_RETRY_REVIEW_IPC.GET, sessionId),
+  onAgentRetryReview: callback => {
+    const listener = (_event: Electron.IpcRendererEvent, review: AgentRetryReview): void => callback(review)
+    ipcRenderer.on(AGENT_RETRY_REVIEW_IPC.UPDATED, listener)
+    return () => ipcRenderer.removeListener(AGENT_RETRY_REVIEW_IPC.UPDATED, listener)
+  },
   openPerformanceDiagnostics: () => ipcRenderer.invoke('performance-monitor:open-folder'),
   reviewPerformanceHistory: () => ipcRenderer.invoke(PERFORMANCE_REVIEW_CHANNEL),
   getAutomaticPerformanceReview: () => ipcRenderer.invoke(PERFORMANCE_LATEST_REVIEW_CHANNEL),
@@ -5022,7 +5031,7 @@ const electronAPI: ElectronAPI = {
       saveOwnerPlanDraft: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_PLAN_DRAFT, request),
       confirmOwnerPlanDraft: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_PLAN_DRAFT, request),
       onOwnerManagementChanged: (callback) => {
-        const listener = (_event: unknown, change: { projectId: string; messageId: string }) => callback(change)
+        const listener = (_event: unknown, change: Parameters<typeof callback>[0]) => callback(change)
         ipcRenderer.on(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, listener)
         return () => ipcRenderer.removeListener(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, listener)
       },

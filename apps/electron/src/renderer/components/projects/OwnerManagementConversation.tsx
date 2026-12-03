@@ -14,6 +14,7 @@ import { cn, formatMessageTime } from '../../lib/utils'
 import { OwnerConversationChanges } from './OwnerConversationChanges'
 import { OwnerDeliveredArtifact } from './OwnerDeliveredArtifact'
 import { OwnerDeliveryCatalog } from './OwnerDeliveryCatalog'
+import { OwnerReworkReviewPanel, ownerReviewRoundAnchor } from './OwnerReworkReviewPanel'
 import { OwnerDesignHistory, designDeliveryAnchor, revealOwnerHistoryTarget } from './OwnerDesignHistory'
 import { OwnerDesignBrief } from './OwnerDesignBrief'
 import { findLatestDeliveryReview, findReferencedDelivery } from './owner-delivery-reference'
@@ -139,6 +140,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const loadedMessage = useRef('')
   const [clock, setClock] = useState(Date.now())
   const reviewHistory = editor.view?.reviewHistory?.filter(round => taskId === undefined || round.taskId === taskId) ?? []
+  const reworkReports = editor.view?.reworkReports?.filter(report => taskId === undefined || report.scopeTaskId === taskId) ?? []
   const escalatedReviews = reviewHistory.filter((round, index) => round.businessTaskId && round.qualityState === 'escalated' && reviewHistory.findIndex(item => item.businessTaskId === round.businessTaskId) === index)
   const blockedReviews = reviewHistory.filter((round, index) => round.businessTaskId && round.qualityState === 'blocked' && reviewHistory.findIndex(item => item.businessTaskId === round.businessTaskId) === index)
   const interruptedReviews = reviewHistory.filter(round => round.interruptedMarkdownReview)
@@ -582,9 +584,10 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
             <summary className="cursor-pointer text-sm font-medium">员工进展与运行记录</summary>
             {progress}
           </details>}
-          {reviewHistory.length > 0 && <details className="mt-3 rounded-xl bg-muted/40 p-4">
+          <OwnerReworkReviewPanel reports={reworkReports} />
+          {reviewHistory.length > 0 && <details data-owner-review-history className="mt-3 rounded-xl bg-muted/40 p-4">
             <summary className="cursor-pointer text-sm font-medium">查看进展与决策依据</summary>
-            {reviewHistory.map(round => <section key={round.id} className="mt-3 rounded-lg bg-background/70 p-3">
+            {reviewHistory.map(round => <section key={round.id} id={ownerReviewRoundAnchor(round.id)} tabIndex={-1} className="mt-3 rounded-lg bg-background/70 p-3">
               <h4 className="text-sm font-medium">{round.title}{round.reworkOrdinal > 0 ? ` · 返工第 ${round.reworkOrdinal} 轮` : ''}</h4>
               <ol className="mt-2 space-y-2 text-sm">
                 {round.steps.map(step => <li key={step.label}><div className="flex flex-wrap items-center gap-x-2"><span className="font-medium">{step.label}</span>{step.at !== undefined && <time className="text-xs text-muted-foreground" dateTime={new Date(step.at).toISOString()}>{new Date(step.at).toLocaleString('zh-CN')}</time>}</div><p className="whitespace-pre-wrap break-words text-muted-foreground">{step.detail}</p></li>)}

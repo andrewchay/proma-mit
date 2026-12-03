@@ -1,4 +1,4 @@
-import { listOwnerReviewHistory } from './project-owner-review-history'
+import { readOwnerReviewHistory } from './project-owner-review-history'
 import { readOwnerInterventionReview } from './project-owner-intervention-review'
 import { listPendingOwnerSourcePrompts } from './project-owner-source-recovery'
 import { applyOwnerQualityDecision, readOwnerQualityAction } from './project-owner-quality-actions'
@@ -75,7 +75,7 @@ export function getOpenOwnerManagementQuestion(projectId: string, taskId?: strin
 }
 export function getOwnerManagementConversation(projectId: string): OwnerManagementView {
   const changes = require('./project-owner-management-changes') as typeof import('./project-owner-management-changes')
-  const reviewHistory = listOwnerReviewHistory(projectId)
+  const { history: reviewHistory, reworkReports } = readOwnerReviewHistory(projectId)
   const view = getOwnerManagementView(projectId)
   const deliveryValidations = (require('./project-owner-management-delivery') as typeof import('./project-owner-management-delivery')).listOwnerDeliveryValidations(projectId, view.messages)
   const subjects = view.manager ? store.getProjectDb().prepare(
@@ -94,7 +94,7 @@ export function getOwnerManagementConversation(projectId: string): OwnerManageme
   }) : []
   const messageIds = new Set(view.messages.map(message => message.id))
   const messages = [...[...checkpoints, ...sourcePrompts, ...toolPrompts].filter(message => !messageIds.has(message.id)), ...view.messages]
-  return { ...view, messages, budgetCheckpointMessageIds: checkpoints.map(message => message.id), sourcePromptMessageIds: sourcePrompts.map(message => message.id), toolPromptMessageIds: toolPrompts.map(message => message.id), scopePromptMessageIds: scopePrompts.map(message => message.id), ...(view.manager ? { interventionReview: readOwnerInterventionReview(projectId) } : {}), ...(reviewHistory.length ? { reviewHistory } : {}), ...(deliveryValidations.length ? { deliveryValidations } : {}), questions: listOwnerManagementQuestions(projectId), changes: changes.listOwnerConversationChanges(projectId) }
+  return { ...view, messages, budgetCheckpointMessageIds: checkpoints.map(message => message.id), sourcePromptMessageIds: sourcePrompts.map(message => message.id), toolPromptMessageIds: toolPrompts.map(message => message.id), scopePromptMessageIds: scopePrompts.map(message => message.id), ...(view.manager ? { interventionReview: readOwnerInterventionReview(projectId) } : {}), ...(reviewHistory.length ? { reviewHistory } : {}), ...(reworkReports.length ? { reworkReports } : {}), ...(deliveryValidations.length ? { deliveryValidations } : {}), questions: listOwnerManagementQuestions(projectId), changes: changes.listOwnerConversationChanges(projectId) }
 }
 
 /** 仅从真实处理结论重建问题，不接受Renderer提供问题文本或模型自述的授权。 */

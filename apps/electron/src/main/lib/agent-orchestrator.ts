@@ -3900,6 +3900,10 @@ export class AgentOrchestrator {
     return this.activeSessions.has(sessionId)
   }
 
+  getActiveRunToken(sessionId: string): symbol | undefined {
+    return this.activeRunTokens.get(sessionId)
+  }
+
   /**
    * 运行中动态切换会话的权限模式
    *

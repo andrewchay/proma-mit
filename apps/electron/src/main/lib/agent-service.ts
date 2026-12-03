@@ -63,6 +63,8 @@ import { getFetchFn } from './proxy-fetch'
 import { getEffectiveProxyUrl } from './proxy-settings-service'
 import type { ProviderType } from '@gravitas/shared'
 import { APP_AUTOMATIC_SIDE_EFFECTS } from './app-identity'
+import { AgentRetryReviewMonitor } from './agent-retry-review'
+import { publishAgentRetryReview } from './agent-retry-review-service'
 
 // ===== 实例创建 =====
 
@@ -83,6 +85,13 @@ const orchestrator = new AgentOrchestrator(
   runtimeServices,
   (sessionId) => goalCoordinator.captureRun(sessionId),
 )
+const retryReview = new AgentRetryReviewMonitor()
+eventBus.on((sessionId, payload) => {
+  const runToken = orchestrator.getActiveRunToken(sessionId)
+  if (runToken === undefined) return
+  const finding = retryReview.observe(sessionId, runToken, payload, Date.now())
+  if (finding) publishAgentRetryReview(finding)
+})
 
 goalCoordinator.setContinuationRunner(async ({ goal, prompt }) => {
   if (!goal.channelId) throw new Error('Goal 缺少渠道信息，无法自动续跑')
@@ -389,6 +398,7 @@ export async function runAgent(
     // 仅在 orchestrator 已完成此会话时清理映射
     // 避免被拒绝的请求误删仍在运行的会话映射
     if (!orchestrator.isActive(effectiveInput.sessionId)) {
+      retryReview.finishRun(effectiveInput.sessionId)
       sessionWebContents.delete(effectiveInput.sessionId)
     }
   }
@@ -509,6 +519,7 @@ export async function runAgentHeadless(
     }
   } finally {
     if (!orchestrator.isActive(input.sessionId)) {
+      retryReview.finishRun(input.sessionId)
       sessionWebContents.delete(input.sessionId)
     }
   }

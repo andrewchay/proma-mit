@@ -53,10 +53,20 @@ export function useGlobalOwnerManagementListeners(): void {
       toast(title, { description, action: { label: '打开对话', onClick: navigate }, duration: 10000 })
       if (store.get(notificationsEnabledAtom)) sendDesktopNotification(title, description, true, { onNavigate: navigate })
     }
-    const receive = async (projectId: string, messageId?: string, taskId?: string): Promise<void> => {
+    const receive = async (projectId: string, messageId?: string, reviewerCommandId?: string): Promise<void> => {
       const loaded = await store.set(loadOwnerManagementAtom, projectId)
       if (stopped) return
       const view = loaded ?? getOwnerManagementEditor(store.get(ownerManagementEditorsAtom), projectId).view
+      if (reviewerCommandId) {
+        for (const report of view?.reworkReports ?? []) {
+          const evidence = report.patterns.find(item => !item.accepted && item.failures.length === 2
+            && item.failures[1]?.reviewerCommandId === reviewerCommandId)?.failures[1]
+          if (!evidence) continue
+          notify(projectId, `owner-rework:${reviewerCommandId}`, 'Owner 交付有一项标准再次未通过', '打开项目进展中的交付返工复盘，查看原评审和下一轮检查建议。', report.scopeTaskId, reviewerCommandId, evidence.at)
+          break
+        }
+        return
+      }
       // 恢复最近可见更新的入口，但不把历史进展重新发成系统通知。
       const activePrompts = new Set([...(view?.budgetCheckpointMessageIds ?? []), ...(view?.sourcePromptMessageIds ?? []), ...(view?.toolPromptMessageIds ?? []), ...(view?.scopePromptMessageIds ?? [])])
       const isCurrentNotice = (item: OwnerManagementMessage) => item.role === 'assistant' && ownerNotice(item)
@@ -95,7 +105,7 @@ export function useGlobalOwnerManagementListeners(): void {
     }
     const report = (cause: unknown) => console.warn('[Owner对话] 读取主动消息失败', cause)
     const off = api.onOwnerManagementChanged(change => {
-      if (change?.projectId) void receive(change.projectId, change.messageId).catch(report)
+      if (change?.projectId) void receive(change.projectId, change.messageId, change.reviewerCommandId).catch(report)
     })
     // 恢复启动前已落库的问题，弥补窗口尚未创建时错过的主进程推送。
     if (api.listProjects) void api.listProjects().then(async projects => {
