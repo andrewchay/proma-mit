@@ -84,6 +84,11 @@ describe('旧库 fixture 迁移', () => {
     expect(getProjectDb().prepare('SELECT status, consumed_at, consumption_kind FROM project_owner_action_approvals WHERE request_id=?').get('old-request')).toEqual({ status: 'allowed', consumed_at: 2, consumption_kind: 'legacy_unknown' })
   })
 
+  test('Given 旧格式库 When 查找会话对应的执行记录 Then 使用会话索引', () => {
+    const plan = getProjectDb().prepare('EXPLAIN QUERY PLAN SELECT * FROM agent_executions WHERE session_id = ? LIMIT 1').all('session')
+    expect(JSON.stringify(plan)).toContain('USING INDEX idx_agent_exec_session')
+  })
+
   test('Given 迁移前任务 When 读取 Then 数据零丢失且 sort_order 回填为 -created_at', () => {
     const task = getTask('task-old')
     expect(task).not.toBeNull()

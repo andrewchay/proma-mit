@@ -12,10 +12,11 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFile, mkdir, readFile } from 'node:fs/promises'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
+import { constants } from 'node:fs'
+import { appendFile, lstat, mkdir, open, readFile, type FileHandle } from 'node:fs/promises'
 import { dirname, join, parse, resolve } from 'node:path'
 import { getConfigDir } from '../config-paths'
+import { startPerformanceDiagnostic } from '../performance-diagnostics'
 
 export type FileMutationStatus = 'ok' | 'error'
 
@@ -67,50 +68,57 @@ const MAX_HASH_BYTES = 8 * 1024 * 1024
 const filePath = (): string => join(getConfigDir(), FILE_NAME)
 
 /** 普通路径校验；不能替代 openat 级的目录原子隔离。 */
-function hasSafeParents(path: string): boolean {
+async function hasSafeParents(path: string): Promise<boolean> {
   let current = dirname(resolve(path))
   const root = parse(current).root
   while (current !== root) {
-    const stat = lstatSync(current)
+    const stat = await lstat(current)
     if (!stat.isDirectory() || stat.isSymbolicLink()) return false
     current = dirname(current)
   }
   return true
 }
 
-function hashFile(path: string): string {
-  let fd: number | undefined
-  let before: ReturnType<typeof lstatSync>
+async function hashFile(path: string): Promise<string> {
+  let descriptor: FileHandle | undefined
+  let before: Awaited<ReturnType<typeof lstat>>
   try {
-    if (!hasSafeParents(path)) return 'unreadable'
-    before = lstatSync(path)
+    if (!await hasSafeParents(path)) return 'unreadable'
+    before = await lstat(path)
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? ABSENT : 'unreadable'
   }
   try {
     if (!before.isFile() || before.isSymbolicLink() || before.size > MAX_HASH_BYTES) return 'unreadable'
     if (typeof constants.O_NOFOLLOW !== 'number' || typeof constants.O_NONBLOCK !== 'number') return 'unreadable'
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    const opened = fstatSync(fd)
+    descriptor = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const opened = await descriptor.stat()
     if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size > MAX_HASH_BYTES) return 'unreadable'
     const hash = createHash('sha256'), buffer = Buffer.alloc(64 * 1024)
     let total = 0
     for (;;) {
-      const bytes = readSync(fd, buffer, 0, Math.min(buffer.length, MAX_HASH_BYTES + 1 - total), null)
-      if (!bytes) break
-      total += bytes
+      const { bytesRead } = await descriptor.read(buffer, 0, Math.min(buffer.length, MAX_HASH_BYTES + 1 - total), null)
+      if (!bytesRead) break
+      total += bytesRead
       if (total > MAX_HASH_BYTES) return 'unreadable'
-      hash.update(buffer.subarray(0, bytes))
+      hash.update(buffer.subarray(0, bytesRead))
     }
-    const after = fstatSync(fd)
-    if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs || !hasSafeParents(path)) return 'unreadable'
+    const after = await descriptor.stat()
+    if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs || !await hasSafeParents(path)) return 'unreadable'
+    const current = await lstat(path)
+    if (current.dev !== after.dev || current.ino !== after.ino || current.ctimeMs !== after.ctimeMs) return 'unreadable'
     return hash.digest('hex')
-  } catch { return 'unreadable' } finally { if (fd !== undefined) closeSync(fd) }
+  } catch {
+    return 'unreadable'
+  } finally {
+    await descriptor?.close()
+  }
 }
 
 async function append(event: FileMutationEvent): Promise<void> {
-  await mkdir(getConfigDir(), { recursive: true })
-  await appendFile(filePath(), `${JSON.stringify(event)}\n`, 'utf8')
+  const path = filePath()
+  await mkdir(dirname(path), { recursive: true })
+  await appendFile(path, `${JSON.stringify(event)}\n`, 'utf8')
 }
 
 /** 读取全部事件；文件缺失返回空，损坏抛错（不能拿坏账本做对账依据）。 */
@@ -139,12 +147,15 @@ async function readEvents(): Promise<FileMutationEvent[]> {
  * 返回 undefined 表示账本不可用：业务写入可以继续，但这次变更事后无法对账。
  */
 export async function beginFileMutation(input: { sessionId: string; tool: string; path: string }): Promise<FileMutationHandle | undefined> {
-  const preHash = hashFile(input.path)
-  const handle: FileMutationHandle = { id: `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`, ...input, preHash }
+  const finish = startPerformanceDiagnostic('file-mutation-preflight')
   try {
+    const preHash = await hashFile(input.path)
+    const handle: FileMutationHandle = { id: `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`, ...input, preHash }
     await append({ type: 'intent', ...handle, createdAt: new Date().toISOString(), bootId })
+    finish?.('ok')
     return handle
   } catch (error) {
+    finish?.('error')
     console.warn('[文件账本] 写入意图记录失败，本次写入无法事后对账:', error)
     return undefined
   }
@@ -153,6 +164,7 @@ export async function beginFileMutation(input: { sessionId: string; tool: string
 /** 记录结算：写入成功或失败都落一条，失败保留实际原因。 */
 export async function settleFileMutation(handle: FileMutationHandle | undefined, status: FileMutationStatus, message?: string): Promise<void> {
   if (!handle) return
+  const finish = startPerformanceDiagnostic('file-mutation-settle')
   try {
     await append({
       type: 'settled',
@@ -163,11 +175,13 @@ export async function settleFileMutation(handle: FileMutationHandle | undefined,
       createdAt: new Date().toISOString(),
       bootId,
       preHash: handle.preHash,
-      postHash: hashFile(handle.path),
+      postHash: await hashFile(handle.path),
       status,
       ...(message ? { message } : {}),
     })
+    finish?.('ok')
   } catch (error) {
+    finish?.('error')
     console.warn('[文件账本] 结算记录失败，本次变更将留在待对账列表:', error)
   }
 }
@@ -207,7 +221,7 @@ export async function listUnsettledFileMutations(): Promise<UnsettledFileMutatio
 export async function reconcileFileMutation(input: { id: string; note?: string }): Promise<{ verdict: FileMutationVerdict; observedHash: string } | undefined> {
   const unsettled = (await listUnsettledFileMutations()).find(item => item.id === input.id)
   if (!unsettled) return undefined
-  const observedHash = hashFile(unsettled.path)
+  const observedHash = await hashFile(unsettled.path)
   const verdict: FileMutationVerdict = observedHash === 'unreadable' || unsettled.preHash === 'unreadable'
     ? 'unreadable'
     : observedHash === unsettled.preHash ? 'unchanged'

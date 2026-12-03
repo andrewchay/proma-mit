@@ -103,6 +103,12 @@ export async function executeEditTool(input: unknown, ctx: ToolContext): Promise
       const journal = require('../file-mutation-journal') as typeof import('../file-mutation-journal')
       settle = journal.settleFileMutation
       mutation = await journal.beginFileMutation({ sessionId: ctx.sessionId, tool: 'Edit', path })
+      // 账本等待期间文件可能被另一项工作修改；旧内容算出的替换结果不能继续写入。
+      const current = statSync(expected)
+      if (current.dev !== stat.dev || current.ino !== stat.ino || current.size !== stat.size
+        || current.mtimeMs !== stat.mtimeMs || current.ctimeMs !== stat.ctimeMs) {
+        throw new Error('编辑期间文件已改变，请重新读取后重试')
+      }
       ftruncateSync(descriptor, 0)
       for (let offset = 0; offset < bytes.length;) {
         const written = writeSync(descriptor, bytes, offset, bytes.length - offset, offset)

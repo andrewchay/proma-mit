@@ -1030,6 +1030,7 @@ function migrate(database: SqliteCompat): void {
     );
     CREATE INDEX IF NOT EXISTS idx_agent_exec_entity ON agent_executions(entity_type, entity_id);
     CREATE INDEX IF NOT EXISTS idx_agent_exec_status ON agent_executions(status);
+    CREATE INDEX IF NOT EXISTS idx_agent_exec_session ON agent_executions(session_id);
 
     CREATE TABLE IF NOT EXISTS agent_employee_capability_versions (
       id TEXT PRIMARY KEY,
