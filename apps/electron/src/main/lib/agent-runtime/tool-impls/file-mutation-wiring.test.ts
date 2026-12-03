@@ -59,4 +59,17 @@ describe('文件写入记账', () => {
     expect(events[0].preHash).toMatch(/^[a-f0-9]{64}$/)
     expect(events.at(-1)).toMatchObject({ type: 'settled', status: 'ok' })
   })
+
+  test('Given 两次编辑读取同一旧内容 When 并行记账 Then 后写的编辑必须重新读取', async () => {
+    workDir = realpathSync(mkdtempSync(join(tmpdir(), 'w-')))
+    const path = join(workDir, 'concurrent.txt')
+    writeFileSync(path, 'old value')
+    const edits = await Promise.all([
+      executeEditTool({ file_path: 'concurrent.txt', old_string: 'old', new_string: 'first edit' }, ctx()),
+      executeEditTool({ file_path: 'concurrent.txt', old_string: 'old', new_string: 'second edit' }, ctx()),
+    ])
+    expect(edits.filter(result => !result.isError)).toHaveLength(1)
+    expect(edits.find(result => result.isError)?.content).toContain('编辑期间文件已改变')
+    expect(readFileSync(path, 'utf8')).toMatch(/^(first|second) edit value$/)
+  })
 })

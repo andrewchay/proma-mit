@@ -108,6 +108,13 @@ describe('文件变更账本', () => {
     expect((await beginFileMutation({ sessionId: 's1', tool: 'Write', path: target() }))?.preHash).toBe('unreadable')
   })
 
+  test('Given 文件跨多个读取块 When 记录意图 Then 摘要覆盖完整文件', async () => {
+    const content = Buffer.concat([Buffer.alloc(64 * 1024, 1), Buffer.alloc(32 * 1024, 2)])
+    writeFileSync(target(), content)
+    const handle = await beginFileMutation({ sessionId: 's1', tool: 'Write', path: target() })
+    expect(handle?.preHash).toBe(createHash('sha256').update(content).digest('hex'))
+  })
+
   test.skipIf(process.platform === 'win32')('Given FIFO When 记录意图 Then 不打开阻塞管道', async () => {
     expect(spawnSync('mkfifo', [target()]).status).toBe(0)
     expect((await beginFileMutation({ sessionId: 's1', tool: 'Write', path: target() }))?.preHash).toBe('unreadable')

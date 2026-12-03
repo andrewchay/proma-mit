@@ -1,7 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, mock, test } from 'bun:test'
 import type { AgentStreamPayload, SDKAssistantMessage, SDKResultMessage, SDKSystemMessage, PromaEvent } from '@gravitas/shared'
 
-import { toAppEvent } from './app-event-bus'
+const lookupExecution = mock((sessionId: string) => sessionId === 'employee-session' ? { agentId: 'employee' } : null)
+mock.module('./project-sqlite-store', () => ({ getAgentExecutionBySessionId: lookupExecution }))
+const { toAppEvent } = await import('./app-event-bus')
 
 describe('toAppEvent 归一化', () => {
   test('permission_request → waiting_action(permission)', () => {
@@ -62,9 +64,16 @@ describe('toAppEvent 归一化', () => {
     if (out?.type === 'waiting_action') expect(out.actionKind).toBe('permission')
   })
 
-  test('不可归一的普通事件返回 null', () => {
+  test('Given 不上总线的事件 When 归一化 Then 不查询员工执行表', () => {
+    lookupExecution.mockClear()
     const event: PromaEvent = { type: 'model_resolved', model: 'claude' }
     const out = toAppEvent('s1', { kind: 'proma_event', event })
     expect(out).toBeNull()
+    expect(lookupExecution).not.toHaveBeenCalled()
+  })
+
+  test('Given 上总线的员工事件 When 归一化 Then 保留成员归属', () => {
+    const out = toAppEvent('employee-session', { kind: 'agent_event', event: { type: 'complete' } })
+    expect(out?.memberId).toBe('agent-employee')
   })
 })

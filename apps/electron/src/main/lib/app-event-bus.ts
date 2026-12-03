@@ -30,13 +30,19 @@ export function resolveMemberForSession(sessionId: string): string | undefined {
 
 /** 从 sessionId + AgentStreamPayload 归一化为 AppEventEnvelope；无法归一化返回 null */
 export function toAppEvent(sessionId: string, payload: AgentStreamPayload): AppEventEnvelope | null {
+  const event = toRunEvent(sessionId, payload)
+  if (!event) return null
+  // 只有总线实际消费的事件才需要同步读取成员归属。
   const memberId = resolveMemberForSession(sessionId)
+  return memberId ? { ...event, memberId } : event
+}
+
+function toRunEvent(sessionId: string, payload: AgentStreamPayload): AppEventEnvelope | null {
   const base = {
     source: 'agent' as const,
     taskId: sessionId,
     title: sessionId.slice(0, 8),
     sessionId,
-    ...(memberId ? { memberId } : {}),
     timestamp: Date.now(),
     id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   }
