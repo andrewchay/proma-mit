@@ -23,5 +23,5 @@ test('普通启动在注册 IPC 前对账遗留动作，显式多实例模式跳
   expect(smokeReturn).toBeGreaterThanOrEqual(0)
   expect(reconcile).toBeGreaterThan(smokeReturn)
   expect(bootstrap.slice(smokeReturn, reconcile)).toContain('if (!allowMultipleInstancesForTest)')
-  expect(reconcile).toBeLessThan(bootstrap.indexOf('await registerIpcHandlers()'))
+  expect(reconcile).toBeLessThan(bootstrap.indexOf('await registerIpcHandlers('))
 })

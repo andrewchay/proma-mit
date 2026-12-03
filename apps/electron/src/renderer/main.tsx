@@ -66,6 +66,8 @@ import { scratchPadContentAtom, scratchPadLoadedAtom } from './atoms/scratch-pad
 import type { PersistedSessionState } from '@/types/settings'
 import { migrateLegacyTabState, persistSessionOnUnload, sessionRestoreFailedAtom, sessionRestoreReadyAtom } from '@/lib/session-state'
 import { activeViewAtom } from '@/atoms/active-view'
+import { channelFormDirtyAtom, settingsTabAtom } from '@/atoms/settings-tab'
+import { PERFORMANCE_REVIEW_NOTIFICATION } from '../types/performance-monitor'
 import { scratchPadOpenAtom } from '@/atoms/scratch-pad'
 import { chatToolsAtom } from './atoms/chat-tool-atoms'
 import { feishuBotStatesAtom } from './atoms/feishu-atoms'
@@ -87,8 +89,18 @@ import 'katex/dist/katex.min.css'
 function PerformanceMonitorInitializer(): null {
   const agent = useAtomValue(agentStreamingAtom)
   const chat = useAtomValue(streamingAtom)
+  const store = useStore()
   useEffect(() => { startPerformanceMonitor() }, [])
   useEffect(() => { setPerformanceStreaming(agent || chat) }, [agent, chat])
+  useEffect(() => window.electronAPI.onSystemNotificationClicked(({ callbackId }) => {
+    if (callbackId !== PERFORMANCE_REVIEW_NOTIFICATION) return
+    if (store.get(channelFormDirtyAtom)) {
+      toast.info('自动卡顿复盘已生成，可在设置的「数据与用量」查看。')
+      return
+    }
+    store.set(settingsTabAtom, 'data')
+    store.set(activeViewAtom, 'settings')
+  }), [store])
   return null
 }
 

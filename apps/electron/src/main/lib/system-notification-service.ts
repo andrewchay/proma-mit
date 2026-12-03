@@ -11,8 +11,8 @@ import { ipcMain } from 'electron'
 import { SYSTEM_NOTIFICATION_IPC_CHANNELS } from '@gravitas/shared'
 import type { SystemNotificationInput, SystemNotificationClickedPayload } from '@gravitas/shared'
 
-/** 发送系统通知；返回是否真正弹出 */
-export function sendSystemNotification(input: SystemNotificationInput): boolean {
+/** 返回是否已向系统提交通知。 */
+export function sendSystemNotification(input: SystemNotificationInput, onClick?: () => void): boolean {
   if (!Notification.isSupported()) return false
   if (!input.force && BrowserWindow.getFocusedWindow()) {
     // 窗口聚焦时无需系统通知（renderer 侧可自行处理；此处由调用方决定 force）
@@ -26,6 +26,10 @@ export function sendSystemNotification(input: SystemNotificationInput): boolean 
   })
 
   notification.on('click', () => {
+    if (onClick) {
+      onClick()
+      return
+    }
     // macOS 点击通知默认会唤起应用；主动聚焦主窗口
     if (process.platform === 'darwin') app.show()
     const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible())

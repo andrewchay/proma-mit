@@ -3,7 +3,8 @@ import { getMainWindow, setMainWindow } from './main-window'
 import { app, BrowserWindow, dialog, Menu, nativeTheme, powerMonitor, protocol, screen, shell } from 'electron'
 import { dirname, join } from 'path'
 import { existsSync, readFileSync } from 'fs'
-import { AGENT_IPC_CHANNELS, PROJECT_IPC_CHANNELS } from '@gravitas/shared'
+import { AGENT_IPC_CHANNELS, PROJECT_IPC_CHANNELS, SYSTEM_NOTIFICATION_IPC_CHANNELS } from '@gravitas/shared'
+import { PERFORMANCE_REVIEW_NOTIFICATION } from '../types/performance-monitor'
 import {
   APP_DEEP_LINK_PROTOCOL,
   APP_DISPLAY_NAME,
@@ -459,6 +460,10 @@ function sendToMainWindow(channel: string, data?: unknown): void {
   }
 }
 
+function openPerformanceReview(): void {
+  sendToMainWindow(SYSTEM_NOTIFICATION_IPC_CHANNELS.CLICKED, { callbackId: PERFORMANCE_REVIEW_NOTIFICATION })
+}
+
 app.whenReady().then(bootstrap).catch(handleBootstrapFailure)
 
 /**
@@ -541,7 +546,7 @@ async function bootstrap(): Promise<void> {
   Menu.setApplicationMenu(menu)
 
   // Register IPC handlers
-  await registerIpcHandlers()
+  await registerIpcHandlers(openPerformanceReview)
 
   // 初始化项目管理 SQLite 数据库（本地唯一数据源）
   await safeAwait('initProjectDb', async () => {
@@ -790,7 +795,7 @@ async function handleBootstrapFailure(err: unknown): Promise<void> {
   }
 
   try {
-    await registerIpcHandlers()
+    await registerIpcHandlers(openPerformanceReview)
     createWindow()
   } catch (fallbackErr) {
     console.error('[启动] 降级窗口创建也失败:', fallbackErr)

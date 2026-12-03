@@ -13,6 +13,7 @@ mock.module('electron', () => ({
   ipcMain: { handle: (name: string, handler: (...args: never[]) => unknown) => handlers.set(name, handler) },
 }))
 mock.module('../main-window', () => ({ getMainWindow: () => ({ webContents: { id: 1, send: (channel: string) => sent.push(channel) } }) }))
+mock.module('./config-paths', () => ({ getConfigDir: () => directory }))
 const { registerPerformanceMonitor } = await import('./performance-monitor')
 afterAll(() => rmSync(directory, { recursive: true, force: true }))
 
@@ -31,4 +32,10 @@ test('Given 主进程阻塞 When 收到主窗口请求 Then 保存有界且不�
   expect(content).not.toContain('秘密输入')
   expect(JSON.parse(content).main.some((sample: { delayMs: number }) => sample.delayMs >= 200)).toBe(true)
   await expect(handler({ sender: { id: 2 } } as never, input as never, 'main' as never)).rejects.toThrow()
+  const review = handlers.get('performance-monitor:review')!
+  await expect(review({ sender: { id: 1 } } as never)).resolves.toMatchObject({ review: { incidents: [{ stalls: [{ kind: 'main' }] }] }, automatic: false })
+  await expect(review({ sender: { id: 2 } } as never)).rejects.toThrow()
+  const latest = handlers.get('performance-monitor:latest-review')!
+  await expect(latest({ sender: { id: 1 } } as never)).resolves.toEqual({ enabled: false, report: undefined, lastNotice: undefined })
+  await expect(latest({ sender: { id: 2 } } as never)).rejects.toThrow()
 })
