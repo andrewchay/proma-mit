@@ -32,6 +32,8 @@ store.set(ownerGoalEditorsAtom,new Map([[JSON.stringify(['p',null]),{...getOwner
   try {
     await page.goto(`http://127.0.0.1:${server.port}`)
     await page.getByText('选择一个选项或填写你的想法，确认后 Owner 才会继续。', { exact: true }).waitFor()
+    // 讨论面板默认收起（1280px 窄容器下也要显式展开），先打开再断言输入框可见。
+    await page.getByRole('button', { name: '与 Owner 讨论', exact: true }).click()
     expect(await page.locator('[contenteditable="true"][aria-label="给项目 Owner 的消息"]:visible').count()).toBe(1)
     expect(await page.getByRole('button', { name: '答复，让 Owner 继续', exact: true }).isVisible()).toBe(true)
     await page.getByRole('radio', { name: '现有用户', exact: true }).check()
@@ -41,6 +43,8 @@ store.set(ownerGoalEditorsAtom,new Map([[JSON.stringify(['p',null]),{...getOwner
     await page.getByLabel('Owner理解待确认').getByText('我理解受众是现有用户，请确认。', { exact: true }).waitFor()
     expect(await page.evaluate<number>('window.understandingFixture.facts().goal.revision')).toBe(1)
     await page.getByRole('button', { name: '确认答复，继续规划', exact: true }).click()
+    // 确认后待决项清空，「此前内容确认」归档进默认收起的「项目详情」。
+    await page.getByText('项目详情', { exact: true }).click()
     await page.getByText('此前内容确认', { exact: true }).waitFor()
     expect(await page.evaluate<number>('window.understandingFixture.facts().goal.revision')).toBe(2)
     expect(await page.evaluate<number>('window.understandingFixture.facts().calls.length')).toBe(1)
