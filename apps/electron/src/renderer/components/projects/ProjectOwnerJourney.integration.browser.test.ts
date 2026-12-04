@@ -48,6 +48,7 @@ const browserTest = existsSync(chromium.executablePath()) ? test : test.skip
 const ipcHandlers = new Map<string, (event: unknown, request: unknown) => unknown>()
 const calls: string[] = []
 const employeeCalls: string[] = []
+const reviewerGate = Promise.withResolvers<void>()
 let initialFailureProject: string | undefined
 const bridgeCalls: string[] = []
 const register = { handle: (channel: string, handler: (event: unknown, request: unknown) => unknown) => { ipcHandlers.set(channel, handler) } }
@@ -78,6 +79,7 @@ beforeAll(async () => {
         ? '已补充替代方案，并说明当前建议的依据与取舍。'
         : '已整理目标范围、证据和取舍，并标明仍需业务核验的不确定项。'
       if (command.role === 'reviewer') {
+        await reviewerGate.promise
         const { assertOwnerReviewerTextDelivery } = await import('../../../main/lib/project-owner-text-delivery')
         const artifact = assertOwnerReviewerTextDelivery(execution.ownerCommandId)
         const step = database.getProjectDb().prepare('SELECT payload FROM project_owner_task_step_links WHERE task_id=?').get(execution.entityId) as { payload: string }
@@ -280,11 +282,12 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     if (!handler) return Response.json({ ok: false, error: { code: 'failed', message: `未注册生产IPC：${body.name}` } })
     const value = await handler(undefined, body.payload)
     return Response.json(value)
-  }, routes: { '/entry.js': () => new Response(Bun.file(bundlePath)) } })
+  }, routes: { '/entry.js': async () => new Response(await Bun.file(bundlePath).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
   await build({ entryPoints: [entry], outfile: bundlePath, bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
   const page = await browser.newPage()
   page.setDefaultTimeout(10000)
+  const openDiscussion = page.getByRole('button', { name: /^(与 Owner 讨论|展开讨论)$/ }).filter({ visible: true }).first()
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
@@ -317,13 +320,23 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     expect(await teamScope.innerText()).toContain('owner-team-journey')
     await teamScope.getByRole('button', { name: '允许本项目使用这个团队工作区', exact: true }).click()
     await page.getByText('工作区范围已确认。', { exact: true }).waitFor()
-    await page.getByLabel('Owner方案摘要').getByText('为新项目整理一页可评审的定位建议', { exact: true }).waitFor().catch(async cause => { throw new Error(`${String(cause)}\n${await debug()}`) })
+    const planSummary = page.getByLabel('Owner方案摘要').getByText('为新项目整理一页可评审的定位建议', { exact: true })
+    await planSummary.waitFor({ state: 'attached' }).catch(async cause => { throw new Error(`${String(cause)}\n${await debug()}`) })
+    expect(await planSummary.isVisible()).toBe(false)
     expect(calls).toContain('owner_planning')
     expect(calls).toContain('owner_execution_assignment')
     expect(getProjectOwnerPlanDraft(project.id)?.state).toBe('confirmed')
     expect(await page.getByRole('button', { name: '确认方案并开始执行', exact: true }).count()).toBe(0)
-    for (let attempt = 0; attempt < 200 && !getOwnerManagementConversation(project.id).messages.some(message => message.kind === 'delivery'); attempt++) await new Promise(resolve => setTimeout(resolve, 50))
-    await page.getByLabel('已交付成果').waitFor().catch(async cause => { throw new Error(`${String(cause)}\n${await debug()}`) })
+    const recent = page.getByLabel('近期交付物')
+    const provisional = recent.getByText('执行产物 · 待核对', { exact: true })
+    await provisional.waitFor().catch(async cause => { throw new Error(`${String(cause)}\n${await debug()}`) })
+    await provisional.click()
+    await recent.getByText('已整理目标范围、证据和取舍，并标明仍需业务核验的不确定项。', { exact: true }).waitFor()
+    expect(await recent.getByRole('button', { name: '下载原文', exact: true }).isVisible()).toBe(true)
+    expect(await recent.getByText('Owner 已交付', { exact: true }).count()).toBe(0)
+    reviewerGate.resolve()
+    await recent.getByText('Owner 已交付', { exact: true }).waitFor().catch(async cause => { throw new Error(`${String(cause)}\n${await debug()}`) })
+    await provisional.waitFor({ state: 'detached' })
     expect(await page.getByLabel('Owner项目进度与成果').count()).toBe(1)
     expect(calls).toContain('owner_execution_assignment')
     expect(calls).toContain('owner_quality')
@@ -331,6 +344,8 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     expect(calls.filter(call => call === 'owner_planning')).toHaveLength(1)
     const dispatchButton = page.getByRole('button', { name: '暂停后续派工', exact: true })
     expect(await dispatchButton.isVisible()).toBe(false)
+    await page.getByText('项目详情', { exact: true }).click()
+    await page.getByText('项目进展', { exact: true }).click()
     await page.getByText('员工进展与运行记录', { exact: true }).click()
     await dispatchButton.click()
     await page.getByText('后续派工已暂停', { exact: true }).waitFor()
@@ -347,6 +362,7 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     await page.getByLabel('派工控制记录').getByText('你恢复了后续自主派工', { exact: true }).waitFor({ state: 'attached' })
     // 经界面预览并确认撤权，再重建页面验证历史来自持久账本。
     const grant = executionGrant.getOwnerExecutionGrant({ projectId: project.id })!
+    await page.getByText('方案与执行授权', { exact: true }).click()
     await page.getByRole('button', { name: '预览撤权影响面', exact: true }).click()
     await page.getByRole('button', { name: '确认撤权', exact: true }).click()
     await page.getByLabel('执行撤权记录').waitFor({ state: 'attached' })
@@ -359,6 +375,7 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     const beforeTask = database.getTask(duplicate.observation.businessTaskId)
     const beforeCost = database.getProjectDb().prepare('SELECT actual_cost_micros FROM project_owner_execution_commands WHERE id=?').get(duplicate.observation.commandId)
     recordOwnerManagementObservation(project.id, getProjectOwnerGoalDraft(project.id)!.revision, duplicate.observation, duplicate.taskId, ownerExecutionHash(duplicate.observation))
+    await openDiscussion.click()
     await page.getByText('此前已对该成果和独立评审作出质量决定；重复结果未应用，原记录保留。', { exact: true }).waitFor()
     expect(database.getProjectDb().prepare('SELECT payload FROM project_owner_quality_actions WHERE reviewer_command_id=?').get(duplicate.observation.commandId)).toEqual(beforeAction)
     expect(database.getTask(duplicate.observation.businessTaskId)?.status).toBe(beforeTask?.status)
@@ -373,6 +390,7 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     expect(review.deliveryReference).toEqual({ messageId: deliveryMessage.id, stepKey: item.stepKey, artifactHash: item.artifactHash })
     await page.getByText('已记录你对这个成果版本的认可。', { exact: true }).waitFor()
     await page.reload()
+    await openDiscussion.click()
     const revokeRecord = page.getByLabel('执行撤权记录')
     await revokeRecord.waitFor({ state: 'attached' })
     if (!await revokeRecord.isVisible()) await page.getByText(/展开更早的对话/).click()
@@ -382,6 +400,7 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     await page.getByLabel('审阅这个成果版本').getByText('你已认可这个成果版本', { exact: false }).waitFor()
     expect(errors).toEqual([])
   } finally {
+    reviewerGate.resolve()
     await browser.close()
     server.stop(true)
     stopWake()

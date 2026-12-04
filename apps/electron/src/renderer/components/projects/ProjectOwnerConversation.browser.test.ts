@@ -38,8 +38,8 @@ paa:{project:api,projectWorkspace:{listByProject:async()=>[{projectId:'project-a
 const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Provider store={createStore()}><ProjectOwnerConversation projectId="project-a"/></Provider>);window.ownerSetupFixture={effects};
 `)
   await build({ entryPoints: [entry], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<html><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'entry.js'))) } })
-  const browser = await chromium.launch({ headless: true }), page = await browser.newPage()
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<html><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, 'entry.js')).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
+  const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] }), page = await browser.newPage()
   page.setDefaultTimeout(5000)
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   try {
@@ -48,12 +48,17 @@ const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Prov
     expect(await page.getByText('费用与持续管理设置（需要时再确认）', { exact: true }).count()).toBe(0)
     expect(await page.getByRole('checkbox', { name: /持续推进本项目/ }).count()).toBe(0)
     await page.getByRole('button', { name: '提交目标', exact: true }).click()
+    const overview = page.getByLabel('Owner当前状态')
+    await overview.getByText('已交付版本', { exact: true }).waitFor()
+    expect(await page.getByLabel('资源消耗').isVisible()).toBe(false)
+    const details = page.getByText('项目详情', { exact: true })
+    await details.click()
     await page.getByText('目标与方案', { exact: true }).click()
     await page.getByRole('button', { name: '调整目标' }).waitFor()
     expect(await page.getByLabel('希望达成的目标').count()).toBe(0)
     expect(await page.getByLabel('Owner当前工作台').innerText()).toContain('项目目标')
     expect(await page.getByLabel('Owner当前工作台').count()).toBe(1)
-    await page.getByText('Owner尚未开始规划：当前没有已确认的项目总模型费用额度。请在授权设置中确认预算与有效期；确认后，Owner会在额度内自动整理方案并回到这里回应。', { exact: true }).waitFor()
+    await page.getByText('确认项目模型预算与有效期后，Owner 会开始整理方案。', { exact: true }).waitFor()
     // 授权确认属于用户要做的决定：授权提示内联出现在顶部「需要你决定」区块，不在页面底部单独占位。
     await page.getByLabel('需要你决定').getByText('确认项目预算与管理范围', { exact: true }).waitFor()
     await page.getByLabel('需要你决定').getByText(/Owner提示需要恢复项目管理授权/).waitFor()
@@ -67,6 +72,7 @@ const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Prov
     await page.goto(`http://127.0.0.1:${server.port}/?expired`)
     await page.getByLabel('希望达成的目标').fill('续接已有项目与委托')
     await page.getByRole('button', { name: '提交目标', exact: true }).click()
+    await details.click()
     await page.getByText('目标与方案', { exact: true }).click()
     await page.getByRole('button', { name: '调整目标' }).waitFor()
     expect(await page.getByLabel('Owner管理委托').count()).toBe(1)
@@ -86,5 +92,7 @@ const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Prov
     expect(await page.getByLabel('Owner规划模型').count()).toBe(0)
     expect(await page.evaluate(() => window.ownerSetupFixture.effects.paidStarts)).toBe(0)
     expect(errors).toEqual([])
+  } catch (error) {
+    throw new Error(`Owner 配置页面未达到预期：${errors.join('\n')}\n${await page.locator('body').innerText()}`, { cause: error })
   } finally { await browser.close(); server.stop(true) }
 }, 30000)

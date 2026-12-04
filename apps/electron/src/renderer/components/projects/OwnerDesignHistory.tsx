@@ -5,13 +5,13 @@ export function designDeliveryAnchor(messageId: string, stepKey: string, artifac
   return `owner-design-${encodeURIComponent(JSON.stringify([messageId, stepKey, artifactHash]))}`
 }
 
-/** 交付或授权入口可能位于折叠的对话历史里。 */
+/** 打开目标所在的折叠区，再导航到对应记录。 */
 export function revealOwnerHistoryTarget(id: string): void {
   const target = document.getElementById(id)
   if (!target) return
-  const history = target.closest<HTMLDetailsElement>('details[data-owner-earlier-messages], details[data-owner-review-history]')
-  if (history) history.open = true
-  if (target instanceof HTMLDetailsElement) target.open = true
+  for (let node: HTMLElement | null = target; node; node = node.parentElement) {
+    if (node instanceof HTMLDetailsElement) node.open = true
+  }
   target.scrollIntoView({ behavior: 'smooth', block: 'center' })
   target.focus({ preventScroll: true })
 }

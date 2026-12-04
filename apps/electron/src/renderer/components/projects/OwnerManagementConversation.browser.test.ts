@@ -35,13 +35,14 @@ getOwnerPlanDraft:async()=>{const captured=structuredClone(plan);if(readGate){co
 confirmOwnerPlanDraft:async()=>{confirmed++;plan={...plan,state:'confirmed',revision:plan.revision+1};return ok(plan)}
 }}};
 function GlobalListeners(){useGlobalOwnerManagementListeners();return null}
+window.addTaskDelivery=()=>{const source=messages.find(item=>item.kind==='delivery');messages.push({...source,id:'task-delivery',taskId:'task-1',eventId:'task-delivery',createdAt:Date.now(),delivery:{...source.delivery,items:[{...source.delivery.items[0],title:'任务交付版本'}]}});render('p','chain')};
 const render=(projectId,section='owner')=>{const subject={projectId};const entries=new Map(store.get(ownerGoalEditorsAtom));entries.set(JSON.stringify([projectId,null]),{...getOwnerGoalEditor(new Map(),subject),loaded:true,snapshot:goal(projectId)});store.set(ownerGoalEditorsAtom,entries);app.render(<Provider store={store}><GlobalListeners/><OwnerManagementConversation key={projectId} projectId={projectId} showProjectDetails={section==='chain'} projectDetailsKind={section==='chain'?'chain':undefined} onShowOwner={()=>render(projectId)}>{projectId==='p'&&<ProjectOwnerPlanPanel projectId="p" conversational/>}</OwnerManagementConversation></Provider>)};
 let retakes=0;window.electronAPI.paa.project.retakeOwnerAssignment=async()=>{retakes++;return ok({enqueued:true})};window.testStaleAssignment=()=>{store.set(ownerExecutionAssignmentEditorsAtom,new Map([[JSON.stringify(['p',null]),{runs:[{sourceStatus:'stale',executions:[]}],generation:0,loaded:true,loading:false,preparing:false,error:''}]]))};window.clearStaleAssignment=()=>store.set(ownerExecutionAssignmentEditorsAtom,new Map());window.testRetakes=()=>retakes;
 window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',projectId:'p',taskId:'t1',phase:'owner_response',state:'started',createdAt:10,detailCode:'provider_pending'}];messages.push({id:'task-failure',projectId:'p',taskId:'t1',conversationId:'conversation-p',eventId:'task-failure',role:'assistant',kind:'attention',content:'质量判断失败，请核对。',createdAt:11});app.render(<Provider store={store}><OwnerManagementConversation key="task-t1" projectId="p" taskId="t1">{null}</OwnerManagementConversation></Provider>)},setBlockedReview:async value=>{blockedReview=value;await store.set(loadOwnerManagementAtom,'p')},refreshHistory:()=>{historicalPlans=[...historicalPlans,{...historicalPlans[0],revision:10,planVersion:4,savedAt:3,proposal:{...plan.proposal,summary:'外部确认的新方案'}}];historicalGrants=[...historicalGrants,{...historicalGrants[0],grantId:'new-grant',issuedAt:4}];listeners.forEach(cb=>cb({projectId:'p'}))},render,approvals:()=>approvals,setActionRequests:async()=>{actionRequests=[{requestId:'r1',sessionId:'s1',taskId:'t1'},{requestId:'r2',sessionId:'s1',taskId:'t1'}];store.set(allPendingPermissionRequestsAtom,new Map([['s1',actionRequests.map(item=>({...item,toolName:'Write',toolInput:{file_path:'package.json',content:'exact-content-'+item.requestId},description:'write',dangerLevel:'dangerous',requiresPerActionApproval:true}))],['unrelated',[{requestId:'other',sessionId:'unrelated',toolName:'Write',toolInput:{content:'other-project-secret'},dangerLevel:'dangerous',requiresPerActionApproval:true}]]]));await store.set(loadOwnerManagementAtom,'p')},setStaleGrant:(state='stale')=>{const subject={projectId:'p'},entries=new Map(store.get(ownerDelegationEditorsAtom));entries.set(JSON.stringify(['p',null]),{...getOwnerDelegationEditor(entries,subject),view:{delegation:{id:'grant',projectId:'p',maxCostMicros:5000000,expiresAt:Date.now()+3600000},state,usedRequests:1,reservedCostMicros:930000,detail:'项目配置已变化'}});store.set(ownerDelegationEditorsAtom,entries)},activateGrant:()=>{const subject={projectId:'p'},entries=new Map(store.get(ownerDelegationEditorsAtom)),old=getOwnerDelegationEditor(entries,subject);entries.set(JSON.stringify(['p',null]),{...old,view:{...old.view,state:'active'}});store.set(ownerDelegationEditorsAtom,entries)},beginDelayedRead:()=>{readGate=new Promise(resolve=>{releaseRead=resolve});void store.set(loadOwnerPlanAtom,{projectId:'p'})},newPlan:()=>{plan={...plan,revision:2,proposal:{...plan.proposal,summary:'按讨论更新为精简方案'}};const item={id:'new-plan',projectId:'p',conversationId:'conversation-p',eventId:'new-plan-event',role:'assistant',kind:'plan_proposal',content:'新方案可审阅。',createdAt:4};messages.push(item);listeners.forEach(cb=>cb({projectId:'p',messageId:item.id}));releaseRead()},facts:()=>({calls,messages,confirmed,workspaceApprovals,markdownRetries}),clearTrace:()=>{trace=[];listeners.forEach(cb=>cb({projectId:'p',messageId:'trace-refresh'}))},setAuthorizationChangedTrace:async()=>{trace=[{eventId:'c'.repeat(64),projectId:'p',phase:'owner_response',state:'blocked',createdAt:1700000002000,detailCode:'authorization_changed'}];await store.set(loadOwnerManagementAtom,'p')},repeatAttention:()=>listeners.forEach(cb=>cb({projectId:'p',messageId:'attention'})),setAttention:()=>{const item={id:'attention',projectId:'p',conversationId:'conversation-p',eventId:'attention-event',role:'assistant',kind:'attention',content:'没有可用员工，等待你决定。',createdAt:5};messages.push(item);listeners.forEach(cb=>cb({projectId:'p',messageId:item.id}))},setTeamWorkspaceProposal:()=>{const item={id:'team-proposal',projectId:'p',conversationId:'conversation-p',eventId:'team-proposal-event',role:'assistant',kind:'attention',content:'团队不足，建议授权工作区。',teamWorkspaceProposal:{workspaceId:'team-ws',workspaceName:'产品团队',eligibleEmployeeCount:3,scopeFingerprint:'c'.repeat(64)},createdAt:8};messages.push(item);listeners.forEach(cb=>cb({projectId:'p',messageId:item.id}))},resume:()=>{const item={id:'resume',projectId:'p',conversationId:'conversation-p',eventId:'resume-event',role:'assistant',kind:'management_progress',content:'已经恢复安排。',createdAt:6};messages.push(item);listeners.forEach(cb=>cb({projectId:'p',messageId:item.id}))},setOverflowTrace:()=>{trace=Array.from({length:35},(_,index)=>({eventId:(index+1).toString(16).padStart(64,'0'),projectId:'p',phase:'assignment_run',state:'completed',createdAt:1700000000000+index,detailCode:'result_ready'}));listeners.forEach(cb=>cb({projectId:'p',messageId:'trace-overflow'}))},setReplyStartedTrace:async()=>{trace=[{eventId:'started-response',projectId:'p',phase:'owner_response',state:'started',createdAt:2,detailCode:'provider_pending'}];await store.set(loadOwnerManagementAtom,'p')},reply:()=>{const item={id:'reply',projectId:'p',conversationId:'conversation-p',eventId:'reply-event',role:'assistant',kind:'reply',content:'建议保留现有用户作为首要受众。',createdAt:3};messages.push(item);listeners.forEach(cb=>cb({projectId:'p',messageId:item.id}))},deliverAfterStaleAssignment:()=>{trace=[{eventId:'stale-assignment',projectId:'p',phase:'assignment_run',state:'started',createdAt:1700000001000,detailCode:'provider_pending'}];const item={id:'delivery',projectId:'p',conversationId:'conversation-p',eventId:'delivery-event',role:'assistant',kind:'delivery',content:'本轮工作已完成并交付。',createdAt:1700000002000,delivery:{schemaVersion:1,planVersion:1,items:[{stepKey:'design',title:'设计稿',content:'设计成果\\n\\n'+String.fromCharCode(96).repeat(3)+'html\\n<!DOCTYPE html><html><body>页面</body></html>\\n'+String.fromCharCode(96).repeat(3),artifactHash:'d'.repeat(64),acceptanceCriteria:['清晰'],ownerDecision:'可交付',reviewerSummary:'已核对'}]}};messages.push(item);listeners.forEach(cb=>cb({projectId:'p',messageId:item.id}))}};render('p');
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent', plugins: [{ name: 'business-boundary', setup(builder) { builder.onLoad({ filter: /ProjectOwnerExecutionConversation\.tsx$/ }, () => ({ contents: 'export function ProjectOwnerExecutionConversation(){return null}', loader: 'tsx' })) } }] })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'entry.js'))) } })
-  const browser = await chromium.launch({ headless: true }), page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, 'entry.js')).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
+  const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] }), page = await browser.newPage({ viewport: { width: 390, height: 844 } })
   page.setDefaultTimeout(5000)
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   try {
@@ -73,6 +74,11 @@ window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',project
     await page.evaluate('window.dialogueFixture.refreshHistory()')
     await page.getByLabel('Owner历史对话').getByText('外部确认的新方案', { exact: true }).waitFor()
     expect(await page.getByLabel('Owner历史对话').getByLabel('执行授权记录').count()).toBe(2)
+    const projectDetails = page.getByText('项目详情', { exact: true })
+    const progressDetails = page.getByLabel('项目进展')
+    expect(await progressDetails.isVisible()).toBe(false)
+    await projectDetails.click()
+    await progressDetails.locator('summary').first().click()
     const historyDisclosure = page.getByText('查看进展与决策依据', { exact: true })
     await historyDisclosure.click()
     const history = historyDisclosure.locator('..')
@@ -81,8 +87,8 @@ window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',project
       '独立评审评审运行或费用待核对。',
       'Owner 决定等待独立评审及成果证据通过核对。',
     ])
-    await page.getByLabel('需要你决定').getByRole('heading', { name: '需要你决定', exact: true }).waitFor()
     const risks = page.getByLabel('项目风险')
+    await risks.locator('summary').first().click()
     const risk = risks.getByText('资料不足时再协商')
     expect(await risk.isVisible()).toBe(false)
     await risks.getByText('方案风险', { exact: true }).click()
@@ -202,7 +208,13 @@ window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',project
     expect(await page.getByLabel('内部处理记录').count()).toBe(0)
     await page.evaluate('window.dialogueFixture.beginDelayedRead()')
     await page.evaluate('window.dialogueFixture.newPlan()')
-    await page.getByLabel('Owner方案摘要').getByText('按讨论更新为精简方案', { exact: true }).waitFor()
+    const updatedPlan = page.getByLabel('Owner方案摘要').getByText('按讨论更新为精简方案', { exact: true })
+    await updatedPlan.waitFor({ state: 'attached' })
+    if (!await updatedPlan.isVisible()) {
+      await projectDetails.click()
+      await page.getByText('Owner 配置', { exact: true }).click()
+    }
+    await updatedPlan.waitFor()
     expect(await page.getByRole('button', { name: '确认这个方案', exact: true }).count()).toBe(0)
     expect(await page.evaluate<number>('window.dialogueFixture.facts().confirmed')).toBe(0)
     await page.getByRole('button', { name: '收起讨论' }).click()
@@ -226,9 +238,11 @@ window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',project
     await page.getByLabel('Owner历史对话').getByText('本轮工作已完成并交付。', { exact: true }).waitFor()
     expect(await page.getByLabel('Owner组织进度').count()).toBe(0)
     await page.evaluate('window.dialogueFixture.render("p","chain")')
-    await page.getByLabel('Owner 已交付成果').getByRole('button', { name: /设计稿/ }).click()
+    await page.getByLabel('项目交付物').getByRole('button', { name: /设计稿/ }).click()
     await page.getByLabel('成果工作区').getByLabel('已交付：设计稿').waitFor()
+    await page.getByLabel('项目交付物').waitFor()
     await page.getByRole('button', { name: '关闭成果' }).click()
+    await page.evaluate('window.dialogueFixture.render("p")')
     await page.getByRole('button', { name: '与 Owner 讨论', exact: true }).click()
     const versionIndex = page.getByLabel('设计成果版本')
     await versionIndex.locator('summary').click()
@@ -344,9 +358,19 @@ window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',project
     await brief.getByText('对话草稿空间不足，请精简后再添加。').waitFor()
     expect((await designReply.innerText()).length).toBe(3990)
     await page.evaluate('window.dialogueFixture.renderFailedTask()')
+    await projectDetails.click()
+    await risks.locator('summary').first().click()
     await page.getByLabel('Owner最新处理结果').getByText('质量判断失败，请核对。').waitFor()
     expect(await page.getByLabel('Owner正在处理').count()).toBe(0)
     expect(await page.getByText('Owner正在处理你的消息。', { exact: true }).count()).toBe(0)
+    await page.evaluate('window.addTaskDelivery()')
+    await page.getByLabel('项目交付物').getByRole('button', { name: /任务交付版本/ }).click()
+    const taskArtifact = page.getByLabel('成果工作区')
+    await taskArtifact.getByLabel('已交付：任务交付版本').waitFor()
+    await taskArtifact.getByRole('button', { name: '在任务 Owner 中审阅' }).waitFor()
+    expect(await taskArtifact.getByRole('button', { name: '认可这个版本' }).count()).toBe(0)
     expect(errors).toEqual([])
+  } catch (error) {
+    throw new Error(`Owner 工作台未达到预期：${errors.join('\n')}\n${(await page.locator('body').innerText()).slice(0, 1200)}`, { cause: error })
   } finally { await browser.close(); server.stop(true) }
 }, 30000)

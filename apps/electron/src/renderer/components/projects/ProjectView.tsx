@@ -1056,13 +1056,14 @@ function ProjectDetail({
   const [detailTab, setDetailTab] = useState<'pilot' | 'tasks' | 'notes' | 'board' | 'gantt' | 'dependencies' | 'activity' | 'risk' | 'brief' | 'chain' | 'knowledge' | 'workspaces' | 'aicost' | 'web-watch'>('pilot')
   const visitedDetailTabs = React.useRef(new Set<string>())
   visitedDetailTabs.current.add(detailTab)
-  const primaryTabAtom = useMemo(() => atom<'owner' | 'tasks' | 'chain' | 'knowledge' | 'pilot'>('owner'), [project.id])
+  const primaryTabAtom = useMemo(() => atom<'owner' | 'chain' | 'pilot'>('owner'), [project.id])
   const [primaryTab, setPrimaryTab] = useAtom(primaryTabAtom)
   // 详情区随一级页签直接展示；首次打开后保持挂载，避免看板与表单状态丢失。
-  const detailsActive = primaryTab !== 'owner'
+  const detailsActive = primaryTab === 'pilot'
   const [detailsHost, setDetailsHost] = useState<HTMLDivElement | null>(null)
   const [detailsWasOpened, setDetailsWasOpened] = useState(false)
   const showOwner = useCallback(() => { setPrimaryTab('owner') }, [setPrimaryTab])
+  const showDeliveries = useCallback(() => { setPrimaryTab('chain') }, [setPrimaryTab])
   const [ownerNavigation, navigateToOwner] = useAtom(ownerConversationNavigationAtom)
   const ownerTaskId = ownerNavigation?.projectId === project.id ? ownerNavigation.taskId : undefined
   useEffect(() => {
@@ -1373,15 +1374,14 @@ function ProjectDetail({
       </header>
       <main className="flex-1 overflow-auto p-6">
         <div className="mx-auto w-full max-w-7xl">
-          <div className="mb-6 space-y-4">
-            <div><h2 className="text-xl font-semibold">{project.title}</h2>{project.description && <p className="mt-1 text-sm text-muted-foreground">{project.description}</p>}</div>
+          <div className="mb-3">
             <nav role="tablist" aria-label="项目导航" className="flex gap-6 border-b border-border/50 text-sm">
               <button role="tab" aria-selected={primaryTab === 'owner'} type="button" className={primaryTab === 'owner' ? 'border-b-2 border-primary pb-3 font-medium' : 'border-b-2 border-transparent pb-3 text-muted-foreground hover:text-foreground'} onClick={showOwner}>Owner</button>
-              {([{ key: 'tasks', label: '任务' }, { key: 'chain', label: '成果' }, { key: 'knowledge', label: '资料' }, { key: 'pilot', label: blockers.length > 0 ? `更多 · ${blockers.length} 项阻塞` : '更多' }] as const).map(item => <button role="tab" aria-selected={primaryTab === item.key} key={item.key} type="button" className={primaryTab === item.key ? 'border-b-2 border-primary pb-3 font-medium' : 'border-b-2 border-transparent pb-3 text-muted-foreground hover:text-foreground'} onClick={() => { setDetailTab(item.key); setDetailsWasOpened(true); setPrimaryTab(item.key) }}>{item.label}</button>)}
+              {([{ key: 'chain', label: '成果', open: showDeliveries }, { key: 'pilot', label: '更多', open: () => { setDetailsWasOpened(true); setPrimaryTab('pilot') } }] as const).map(item => <button role="tab" aria-selected={primaryTab === item.key} key={item.key} type="button" className={primaryTab === item.key ? 'border-b-2 border-primary pb-3 font-medium' : 'border-b-2 border-transparent pb-3 text-muted-foreground hover:text-foreground'} onClick={item.open}>{item.label}</button>)}
             </nav>
           </div>
-          {primaryTab === 'owner' && ownerTaskId && <button type="button" className="px-4 py-2 text-sm text-primary underline" onClick={() => navigateToOwner(null)}>返回项目 Owner</button>}
-          <ProjectOwnerHome projectId={project.id} taskId={ownerTaskId} showProjectDetails={primaryTab !== 'owner'} projectDetailsKind={primaryTab === 'owner' ? undefined : primaryTab} onProjectDetailsHost={setDetailsHost} onShowOwner={showOwner} />
+          {primaryTab !== 'pilot' && ownerTaskId && <button type="button" className="px-4 py-2 text-sm text-primary underline" onClick={() => { navigateToOwner(null); showOwner() }}>返回项目 Owner</button>}
+          <ProjectOwnerHome projectId={project.id} taskId={ownerTaskId} showProjectDetails={primaryTab !== 'owner'} projectDetailsKind={primaryTab === 'owner' ? undefined : primaryTab} onProjectDetailsHost={setDetailsHost} onShowOwner={showOwner} onShowDeliveries={showDeliveries} />
           <ProjectDetailsPlacement key={project.id} target={detailsHost} visible={detailsActive}>{detailsWasOpened && <div hidden={!detailsActive} className="mt-6 rounded-xl bg-card p-4 shadow-sm">
       {/* 项目操作栏 */}
       <div className="flex flex-wrap items-start justify-between gap-3 px-3 py-3">
@@ -1498,10 +1498,13 @@ function ProjectDetail({
         </details>
       </div>
 
-      {/* 更多视图的二级页签：只在「更多」下展示；任务/成果/资料已由一级导航承载 */}
+      {/* 任务、资料和交付治理集中在更多视图。 */}
       {primaryTab === 'pilot' && <div className="flex flex-wrap gap-1 px-3 pt-2 border-b" aria-label="项目详情分类">
         {([
           { key: 'pilot', label: '概览' },
+          { key: 'tasks', label: '任务' },
+          { key: 'knowledge', label: '资料' },
+          { key: 'chain', label: '交付治理' },
           { key: 'web-watch', label: '外网扫描' },
           { key: 'workspaces', label: '工作空间' },
           { key: 'notes', label: '会议纪要' },
@@ -1582,10 +1585,8 @@ function ProjectDetail({
               subTaskId: task?.parentTaskId === task?.rootTaskId ? intent.sourceId : undefined,
             })
             setDetailTab('tasks')
-            setPrimaryTab('tasks')
           } else {
             setDetailTab('chain')
-            setPrimaryTab('chain')
           }
         }} />}
         {detailTab === 'web-watch' && <ProjectWebWatchPanel projectId={project.id} projectTitle={project.title} projectDescription={project.description} />}
