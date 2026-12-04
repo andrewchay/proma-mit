@@ -62,7 +62,7 @@ function DeliveryResultCard({ command, deliveryReference, onContinue }: {
   </article>
 }
 
-export function ProjectOwnerConversationProgress({ subject }: { subject: ProjectOwnerGoalSubject }): React.ReactElement {
+export function ProjectOwnerConversationProgress({ subject, onReply }: { subject: ProjectOwnerGoalSubject; onReply?: () => void }): React.ReactElement {
   const progressView = useMemo(() => atom(get => getOwnerCommandProgress(get(ownerCommandProgressAtom), subject)), [subject])
   const conversationView = useMemo(() => atom(get => getOwnerManagementEditor(get(ownerManagementEditorsAtom), subject.projectId).view), [subject.projectId])
   const progress = useAtomValue(progressView)
@@ -108,11 +108,7 @@ export function ProjectOwnerConversationProgress({ subject }: { subject: Project
     const text = `${current.text.trim() ? `${current.text}\n\n` : ''}${context}`
     if (text.length > 4000) return 'too_long'
     editMessage({ subject, text, deliveryReference })
-    requestAnimationFrame(() => {
-      const composer = document.querySelector<HTMLElement>('form[aria-label="向Owner发送消息"] [contenteditable="true"][aria-label="给项目 Owner 的消息"]')
-      composer?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      composer?.focus()
-    })
+    focusReplyComposer()
     return 'ready'
   }
   const completed = taskCommands.map(commands => commands.find(command => command.state === 'settled' && command.executionStatus === 'completed')).filter((command): command is OwnerExecutionCommandView => Boolean(command))
@@ -132,6 +128,7 @@ export function ProjectOwnerConversationProgress({ subject }: { subject: Project
     focusReplyComposer()
   }
   const focusReplyComposer = (): void => {
+    if (onReply) { onReply(); return }
     requestAnimationFrame(() => {
       const composer = document.querySelector<HTMLElement>('form[aria-label="向Owner发送消息"] [contenteditable="true"][aria-label="给项目 Owner 的消息"]')
       composer?.scrollIntoView({ behavior: 'smooth', block: 'center' })

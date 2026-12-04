@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PROJECT_IPC_CHANNELS } from '@gravitas/shared'
 import { build } from 'esbuild'
-import { chromium } from '@playwright/test'
+import { chromium, type Browser, type Page } from '@playwright/test'
 import { buildElectronMock } from '../../../main/lib/testing/electron-mock'
 
 // 两个定稿真实案例（见会话工作台 owner-test-cases.md）的隔离连续旅程：
@@ -47,7 +47,10 @@ const { registerProjectOwnerTaskIpcHandlers } = await import('../../../main/lib/
 const root = resolve(import.meta.dir, '../../../../../..')
 const renderer = join(root, 'apps/electron/src/renderer')
 const browserTest = existsSync(chromium.executablePath()) ? test : test.skip
-let journeyBrowser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+const singleProcess = process.env.PROMA_OWNER_BROWSER_SINGLE_PROCESS === '1'
+const launchBrowser = () => chromium.launch({ headless: true, args: singleProcess ? ['--single-process', '--no-zygote'] : [] })
+let journeyBrowser: Browser | undefined
+let singleProcessPage: Page | undefined
 const ipcHandlers = new Map<string, (event: unknown, request: unknown) => unknown>()
 const register = { handle: (channel: string, handler: (event: unknown, request: unknown) => unknown) => { ipcHandlers.set(channel, handler) } }
 registerProjectOwnerGoalIpcHandlers(register)
@@ -219,7 +222,7 @@ beforeAll(async () => {
   const verifier = await import('../../../main/lib/owner-runtime-browser-verifier')
   verifier.setOwnerRuntimeBrowserRunner(async input => {
     const startedAt = performance.now()
-    const verifierBrowser = await chromium.launch({ headless: true })
+    const verifierBrowser = await launchBrowser()
     const context = await verifierBrowser.newContext()
     const page = await context.newPage()
     const errors: string[] = []
@@ -511,13 +514,12 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     if (!handler) return Response.json({ ok: false, error: { code: 'failed', message: `未注册生产IPC：${body.name}` } })
     const value = await handler(undefined, body.payload)
     return Response.json(value)
-  }, routes: { '/entry.js': () => new Response(Bun.file(join(directory, `entry-${project.id}.js`))) } })
+  }, routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, `entry-${project.id}.js`)).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
   const bundle = await build({ entryPoints: [entry], outfile: join(directory, `entry-${project.id}.js`), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
   void bundle
-  // 两个案例共用浏览器进程，各自新建Context隔离页面状态；避免在同一Bun用例内反复关闭/启动进程。
-  journeyBrowser ??= await chromium.launch({ headless: true })
-  const context = await journeyBrowser.newContext()
-  const page = await context.newPage()
+  const browser = journeyBrowser ??= await launchBrowser()
+  const context = singleProcess ? undefined : await browser.newContext()
+  const page = context ? await context.newPage() : (singleProcessPage ??= await browser.newPage())
   page.setDefaultTimeout(10000)
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -564,7 +566,7 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     expect(getOwnerManagementConversation(project.id).messages.filter(message => message.teamWorkspaceProposal)).toHaveLength(1)
     await teamScope.getByRole('button', { name: '允许本项目使用这个团队工作区', exact: true }).click()
     await page.getByText('工作区范围已确认。', { exact: true }).waitFor()
-    await page.getByLabel('Owner方案摘要').getByText(options.proposalSummary, { exact: true }).waitFor().catch(async cause => { throw new Error(`${String(cause)}\n${await debug()}`) })
+    await page.getByLabel('Owner方案摘要').getByText(options.proposalSummary, { exact: true }).waitFor({ state: 'attached' }).catch(async cause => { throw new Error(`${String(cause)}\n${await debug()}`) })
     // 自主管理委托包含方案决策与派工；方案摘要是进度信息，不再要求用户批准普通方案或再次开工。
     expect(calls.slice(callStart)).toContain('owner_planning')
     for (let attempt = 0; attempt < 400 && (!calls.slice(callStart).includes('owner_execution_assignment') || getProjectOwnerPlanDraft(project.id)?.state !== 'confirmed'); attempt++) await new Promise(resolve => setTimeout(resolve, 50))
@@ -600,7 +602,11 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     const deliveryContent = JSON.stringify(deliveryMessage)
     await options.assertDelivered({ deliveryContent, projectId: project.id, runHtml })
   } finally {
-    await context.close()
+    if (context) await context.close()
+    else {
+      page.removeAllListeners()
+      await page.goto('about:blank', { timeout: 5000 })
+    }
     server.stop(true)
     stopManagement()
     stopWake()
@@ -736,8 +742,8 @@ store.set(ownerDelegationEditorsAtom,new Map([[key,{...getOwnerDelegationEditor(
 createRoot(document.getElementById('root')).render(<Provider store={store}><ProjectOwnerConversation projectId=${JSON.stringify(projectId)}/></Provider>);
 `)
   await build({ entryPoints: [entry], outfile: bundleFile, bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<html><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(bundleFile)) } })
-  const browser = await chromium.launch({ headless: true })
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<html><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': async () => new Response(await Bun.file(bundleFile).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
+  const browser = await launchBrowser()
   const page = await browser.newPage({ viewport: { width: 1200, height: 1600 } })
   page.setDefaultTimeout(10_000)
   try {

@@ -11,20 +11,24 @@ const directory = mkdtempSync(join(tmpdir(), 'project-owner-entry-'))
 afterAll(() => rmSync(directory, { recursive: true, force: true }))
 const browserTest = existsSync(chromium.executablePath()) ? test : test.skip
 
-browserTest('Given 项目管理模式 When 用户浏览项目并打开项目 Then 界面只呈现项目Owner对话', async () => {
+browserTest('Given 项目管理模式 When 用户打开项目 Then 导航优先展示 Owner 和交付物', async () => {
   const entry = join(directory, 'entry.tsx')
   writeFileSync(entry, `
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {Provider,createStore} from 'jotai';
 import {ProjectView} from ${JSON.stringify(join(renderer, 'components/projects/ProjectView.tsx'))};
-window.electronAPI={paa:{project:{listProjects:async()=>[{id:'p',title:'产品定位',description:'形成建议',status:'planning',createdAt:1,updatedAt:1}],getOwnerGoalDraft:async()=>({ok:true,value:null}),getOwnerManagement:async()=>({ok:true,value:{messages:[]}}),getOwnerManagementDelegation:async()=>({ok:true,value:null})}},getSettings:async()=>({})};
+const empty=async()=>[];
+window.electronAPI={listChannels:empty,listAgentWorkspaces:empty,paa:{agentEmployees:{list:empty},projectWorkspace:{listByProject:empty},project:{listProjects:async()=>[{id:'p',title:'产品定位',description:'形成建议',status:'planning',createdAt:1,updatedAt:1}],getOwnerGoalDraft:async()=>({ok:true,value:null}),getOwnerManagement:async()=>({ok:true,value:{messages:[]}}),getOwnerManagementDelegation:async()=>({ok:true,value:null}),onProjectActivityChanged:()=>()=>{},listTasks:empty,listMeetingNotes:empty,getKanbanBoard:async()=>null,listDingTalkTodoRetries:empty,listTaskDependencies:empty,listTaskBlockers:empty,listProjectAlerts:empty,listProjectActivities:empty,listTaskStatuses:empty,listPilotInbox:empty}},getSettings:async()=>({})};
 createRoot(document.getElementById('root')).render(<Provider store={createStore()}><ProjectView/></Provider>);
 `)
   await build({ entryPoints: [entry], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl', '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'entry.js'))) } })
-  const browser = await chromium.launch({ headless: true })
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, 'entry.js')).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
+  const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const browserErrors: string[] = []
+  page.on('pageerror', error => browserErrors.push(error.message))
   try {
-    const page = await browser.newPage()
     await page.goto(`http://127.0.0.1:${server.port}`)
     const entryButton = page.getByRole('button', { name: '与 产品定位 的 Owner 对话', exact: true })
     await entryButton.waitFor()
@@ -34,5 +38,19 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     await page.getByLabel('希望达成的目标').waitFor()
     expect(await page.getByText('项目管理详情（高级）', { exact: true }).count()).toBe(0)
     expect(await page.getByRole('button', { name: '我的工作', exact: true }).count()).toBe(0)
+    const nav = page.getByRole('tablist', { name: '项目导航' })
+    expect(await nav.getByRole('tab').allTextContents()).toEqual(['Owner', '成果', '更多'])
+    await nav.getByRole('tab', { name: '成果' }).click()
+    await page.getByText('项目尚无可查看的交付物。', { exact: true }).waitFor()
+    expect(await page.getByLabel('希望达成的目标').isVisible()).toBe(false)
+    expect(await page.getByRole('button', { name: '交付治理' }).isVisible()).toBe(false)
+    await nav.getByRole('tab', { name: '更多' }).click()
+    const categories = page.getByLabel('项目详情分类')
+    for (const name of ['任务', '资料', '交付治理']) await categories.getByRole('button', { name, exact: true }).waitFor()
+    await nav.getByRole('tab', { name: 'Owner' }).click()
+    await page.getByLabel('希望达成的目标').waitFor()
+    expect(browserErrors).toEqual([])
+  } catch (error) {
+    throw new Error(`项目页面未达到预期：${browserErrors.join('\n')}\n${await page.locator('body').innerText()}`, { cause: error })
   } finally { await browser.close(); server.stop(true) }
 }, 30000)

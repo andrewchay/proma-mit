@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ownerDeliveryValidationBlocker, type OwnerManagementDeliveryReference } from '@gravitas/shared'
-import { confirmOwnerTeamWorkspaceAccessAtom, editOwnerMessageAtom, getOwnerManagementEditor, getOwnerMessageComposer, loadOwnerManagementAtom, ownerAttentionAlertKey, ownerAttentionAlertsAtom, ownerManagementEditorsAtom, ownerMessageComposersAtom, ownerTeamWorkspaceApprovalStatesAtom, sendOwnerMessageAtom } from '../../atoms/project-owner-management-atoms'
+import { confirmOwnerTeamWorkspaceAccessAtom, editOwnerMessageAtom, getOwnerManagementEditor, getOwnerMessageComposer, loadOwnerManagementAtom, ownerAttentionAlertKey, ownerAttentionAlertsAtom, ownerConversationNavigationAtom, ownerManagementEditorsAtom, ownerMessageComposersAtom, ownerTeamWorkspaceApprovalStatesAtom, sendOwnerMessageAtom } from '../../atoms/project-owner-management-atoms'
 import { getOwnerDelegationEditor, ownerDelegationEditorsAtom } from '../../atoms/owner-management-delegation-atoms'
 import { getOwnerPlanEditor, loadOwnerPlanAtom, loadOwnerPlanHistoryAtom, ownerPlanEditorsAtom } from '../../atoms/project-owner-plan-atoms'
 import { getOwnerExecutionAssignmentEditor, ownerExecutionAssignmentEditorsAtom } from '../../atoms/project-owner-execution-assignment-atoms'
@@ -12,14 +12,16 @@ import { Button } from '../ui/button'
 import { RichTextInput } from '../ai-elements/rich-text-input'
 import { cn, formatMessageTime } from '../../lib/utils'
 import { OwnerConversationChanges } from './OwnerConversationChanges'
+import { getOwnerConversationChangeEditor, ownerConversationChangeEditorsAtom } from '@/atoms/owner-conversation-change-atoms'
 import { OwnerDeliveredArtifact } from './OwnerDeliveredArtifact'
-import { OwnerDeliveryCatalog } from './OwnerDeliveryCatalog'
+import { OwnerDeliveryCatalog, ownerDeliveryItems, ownerExecutionArtifacts } from './OwnerDeliveryCatalog'
 import { OwnerReworkReviewPanel, ownerReviewRoundAnchor } from './OwnerReworkReviewPanel'
 import { OwnerDesignHistory, designDeliveryAnchor, revealOwnerHistoryTarget } from './OwnerDesignHistory'
 import { OwnerDesignBrief } from './OwnerDesignBrief'
 import { findLatestDeliveryReview, findReferencedDelivery } from './owner-delivery-reference'
 import { OwnerManagementQuestions } from './OwnerManagementQuestions'
 import { OwnerAcceptanceCard } from './OwnerAcceptanceCard'
+import { findOwnerAcceptanceTarget } from './owner-acceptance-target'
 import { OwnerDeliveryBrowserRefresh } from './OwnerDeliveryBrowserRefresh'
 import { OwnerDeliveredDecisionCard } from './OwnerDeliveredDecisionCard'
 import { ownerAcceptanceChainsAtom, ownerAcceptancePendingAtom, rememberOwnerAcceptanceChainAtom } from '@/atoms/owner-acceptance-chain-atoms'
@@ -68,10 +70,10 @@ function elapsedLabel(milliseconds: number): string {
   return seconds < 60 ? `已等待 ${seconds} 秒` : `已等待 ${Math.floor(seconds / 60)} 分钟`
 }
 /** 一个项目入口承载历史、必要卡片与同一输入框；草稿按主体保留，不随切页丢失。 */
-export function OwnerManagementConversation({ projectId, taskId, children, currentFocus, progress, planDetails, planDetailsId, workspaceName, showProjectDetails, projectDetailsKind, onProjectDetailsHost, onShowOwner }: { projectId: string; taskId?: string; children: ReactNode; currentFocus?: ReactNode; progress?: ReactNode; planDetails?: ReactNode; planDetailsId?: string; workspaceName?: string; showProjectDetails?: boolean; projectDetailsKind?: 'tasks' | 'chain' | 'knowledge' | 'pilot'; onProjectDetailsHost?: React.RefCallback<HTMLDivElement>; onShowOwner?: () => void }): React.ReactElement {
+export function OwnerManagementConversation({ projectId, taskId, children, currentFocus, progress, planDetails, planDetailsId, workspaceName, showProjectDetails, projectDetailsKind, onProjectDetailsHost, onShowOwner, onShowDeliveries, setupNeedsAttention, canReviewDeliveries = true }: { projectId: string; taskId?: string; children: ReactNode; currentFocus?: ReactNode; progress?: (onReply: () => void) => ReactNode; planDetails?: ReactNode; planDetailsId?: string; workspaceName?: string; showProjectDetails?: boolean; projectDetailsKind?: 'tasks' | 'chain' | 'knowledge' | 'pilot'; onProjectDetailsHost?: React.RefCallback<HTMLDivElement>; onShowOwner?: () => void; onShowDeliveries?: () => void; setupNeedsAttention?: boolean; canReviewDeliveries?: boolean }): React.ReactElement {
   const settingsId = useId()
   // 讨论栏展开状态随项目或任务隔离，消息草稿仍由既有 composer 管理。
-  const discussionOpenAtom = useMemo(() => atom(window.matchMedia('(min-width: 1280px)').matches), [projectId, taskId])
+  const discussionOpenAtom = useMemo(() => atom(false), [projectId, taskId])
   const wideScreenAtom = useMemo(() => atom(window.matchMedia('(min-width: 1280px)').matches), [])
   const [wideScreen, setWideScreen] = useAtom(wideScreenAtom)
   useEffect(() => { const query = window.matchMedia('(min-width: 1280px)'); const update = () => setWideScreen(query.matches); query.addEventListener('change', update); return () => query.removeEventListener('change', update) }, [setWideScreen])
@@ -115,6 +117,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     && pendingPermissions.get(item.sessionId)?.[0]?.requiresPerActionApproval,
   )
   const workspaceApprovalStates = useAtomValue(ownerTeamWorkspaceApprovalStatesAtom)
+  const navigateToOwner = useSetAtom(ownerConversationNavigationAtom)
   const approveWorkspace = useSetAtom(confirmOwnerTeamWorkspaceAccessAtom)
   const retakeAssignment = useSetAtom(retakeOwnerAssignmentAtom)
   const artifactWorkspaceRef = useRef<HTMLElement>(null)
@@ -301,12 +304,15 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     && !assignmentRuns.some(run => run.link?.planRevision === plan.snapshot?.revision && run.outcomes?.some(outcome => outcome.state === 'proposed'))
   const needsArrangementRetry = staleAssignment || Boolean(latestAttention?.content.includes('人员安排')) || arrangementMissing
   const hasOpenQuestions = editor.view?.questions.some(question => question.state === 'open' && question.taskId === taskId)
-  const hasPendingChange = editor.view?.changes?.some(change => change.state === 'pending' && change.taskId === taskId)
+  const changeEditors = useAtomValue(ownerConversationChangeEditorsAtom)
+  const hasPendingChange = editor.view?.changes?.some(change => change.taskId === taskId
+    && (change.state === 'pending' || getOwnerConversationChangeEditor(changeEditors, projectId, change.id).pending))
   const planRisks = plan.snapshot?.proposal.risks ?? []
   const ownerBudget = delegation.view?.ownerModelBudget
   const teamUsage = usage.loaded && usage.schedule?.grantId ? usage.schedule : undefined
   const awaitingBusinessAcceptance = Boolean(grant.grant && teamUsage?.grantId === grant.grant.grantId && teamUsage.state === 'waiting' && teamUsage.nextAction === 'await_business_acceptance')
   const acceptanceSchedule = pendingAcceptance ? { projectId, state: 'waiting' as const, nextAction: 'await_business_acceptance' as const, grantId: pendingAcceptance.grantId, taskId: pendingAcceptance.taskId, reworkOrdinal: pendingAcceptance.reworkOrdinal, reservedCostMicros: 0, committedCostMicros: 0, runReservations: 0, reason: '' } : awaitingBusinessAcceptance ? teamUsage : undefined
+  const acceptanceTarget = acceptanceChain && acceptanceSchedule ? findOwnerAcceptanceTarget(acceptanceChain, acceptanceSchedule, usage.commands) : undefined
   const deliveredRound = completedDelivery
     ? messages.findLast(message => message.kind === 'delivery' && message.delivery?.planVersion === plan.snapshot?.planVersion && message.eventId?.startsWith(`owner-delivery:${grant.grant!.grantId}:`)) : undefined
   const pendingDeliveredItems = deliveredRound?.delivery?.items.filter(item => !findLatestDeliveryReview(editor.view?.messages ?? [], taskId, { messageId: deliveredRound.id, stepKey: item.stepKey, artifactHash: item.artifactHash }))
@@ -336,6 +342,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     && (composer.sending || ownerReplyRunning
       || (lastTimelineMessage?.role === 'user' && lastTimelineMessage.deliveryReviewDecision !== 'deferred' && !lastTimelineMessage.teamWorkspaceApproval)))
   const revealDiscussionTarget = (target: string): void => {
+    if (showProjectDetails) onShowOwner?.()
     setDiscussionOpen(true)
     requestAnimationFrame(() => revealOwnerHistoryTarget(target))
   }
@@ -351,12 +358,24 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const queued = currentCommands.some(command => !command.reviewReplaced && command.state === 'queued')
   const waitingOnSchedule = currentSchedule?.nextAction === 'human_decision' && !waitingForDecision && !executionAttention
     && !originalGoalBlock && !hasOpenQuestions && !hasPendingChange && escalatedReviews.length === 0
+  const needsDecision = Boolean(pendingAction || latestWorkspaceProposal || needsArrangementRetry || authorizationDecision
+    || waitingForDecision || hasOpenQuestions || hasPendingChange || acceptanceSchedule || pendingDeliveredItem
+    || executionAttention || originalGoalBlock || waitingOnSchedule || budgetCheckpoint
+    || sourcePrompt || toolPrompt || escalatedReviews.length || interruptedReviews.length)
+  const deliveryMessages = taskId ? messages : editor.view?.messages ?? []
+  const deliveryItems = ownerDeliveryItems(deliveryMessages)
+  const executionArtifacts = ownerExecutionArtifacts(currentCommands, deliveryItems.filter(({ message }) => message.taskId === taskId))
+  const budget = delegation.view?.delegation
+  const budgetLabel = budget && delegation.view ? dollars.format(delegation.view.reservedCostMicros / 1_000_000) : '—'
+  const catalogProps = { messages: deliveryMessages, deliveries: deliveryItems, artifacts: executionArtifacts, acceptanceTarget, loading: editor.loading || usage.loading, error: editor.error }
   const authorizationTarget = authorizationDecision ? 'owner-project-decisions' : settingsId
   const lastRequest = delegation.view?.state === 'attention' ? delegation.view.attentionCheck : undefined
   const truncatedFinalReview = lastRequest?.phase === 'quality_decision' && lastRequest.finishReason === 'length'
   const qualityFailure = currentSchedule?.nextAction === 'await_owner_quality' && latestAttention?.runEvidence
     && latestAttention.content.startsWith('成果验收没有得到可使用的结论')
     && latestAttention.createdAt >= (latestTraceByPhase.get('owner_response')?.createdAt ?? 0)
+  const needsAttention = Boolean(needsDecision || blockedReviews.length || evidenceBlocker
+    || !completedDelivery && (truncatedFinalReview || qualityFailure))
   const currentStatus: { title?: string; detail?: string; action?: string; target?: string } = [
     { active: editor.loading && !editor.view, title: '正在读取项目状态' },
     { active: editor.error, title: '项目状态读取失败，需要重新读取' },
@@ -375,7 +394,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     { active: dispatchPaused, title: '后续自主派工已暂停',
       detail: runningCommand ? '正在运行的工作会继续。' : '恢复派工后，Owner 会按原授权核对待办。',
       action: '查看派工控制', target: 'owner-project-progress' },
-    { active: awaitingBusinessAcceptance || pendingDeliveredItem, title: awaitingBusinessAcceptance ? '成果等待人工业务验收' : '成果待你审阅', action: '查看成果和验收' },
+    { active: acceptanceSchedule || pendingDeliveredItem, title: acceptanceSchedule ? '成果等待人工业务验收' : '成果待你审阅', action: '查看成果和验收' },
     { active: Boolean(budgetCheckpoint || sourcePrompt || toolPrompt), title: 'Owner正在等你处理一项待确认内容。', action: '查看待决定事项', target: 'owner-project-decisions' },
     { active: waitingForDecision || escalatedReviews.length > 0 || hasOpenQuestions || hasPendingChange || waitingOnSchedule,
       title: 'Owner 正在等待你的决定', action: '查看待决定事项' },
@@ -390,10 +409,12 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     { active: completedDelivery, title: '本轮成果已交付' },
     { active: currentSchedule?.state === 'ready' || currentSchedule?.state === 'running', title: queued ? '工作已进入队列，等待启动' : '等待 Owner 安排下一步',
       action: '查看工作记录', target: 'owner-project-progress' },
-    { active: latestAttention || delegation.view?.state === 'attention', title: 'Owner 提出需要关注的事项', action: '查看最新说明', target: 'owner-project-risks' },
+    { active: latestAttention || delegation.view?.state === 'attention', title: 'Owner 提出需要关注的事项', detail: latestAttention ? ownerFacingMessage(latestAttention.content) : undefined, action: '查看最新说明', target: 'owner-project-risks' },
     { active: assignmentTrace, title: assignmentTrace ? ownerTraceStatus(assignmentTrace) : undefined },
   ].find(status => status.active) ?? { title: editor.view?.manager ? '等待下一步项目进展' : 'Owner 尚未完成准备' }
+  const updatedAt = Math.max(lastTimelineEntry?.at ?? 0, runningCommand?.updatedAt ?? 0)
   const focusReplyComposer = (): void => {
+    if (showProjectDetails) onShowOwner?.()
     setDiscussionOpen(true)
     requestAnimationFrame(() => {
       const reply = document.querySelector<HTMLElement>('form[aria-label="向Owner发送消息"] [contenteditable="true"][aria-label="给项目 Owner 的消息"]')
@@ -415,10 +436,12 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const composerBlocker = composer.deliveryReviewDecision === 'accepted' ? ownerDeliveryValidationBlocker(validationFor(composer.deliveryReference)) : null
   const canSendMessage = !composer.sending && Boolean(composer.pending || composer.text.trim() || composer.deliveryReviewDecision === 'accepted') && composer.text.trim().length + (composer.deliveryReviewDecision ? 18 : 0) <= 4000 && (!composerBlocker || Boolean(composer.pending))
     && !(composer.deliveryReference && !referencedDelivery)
-  const selectDelivery = (reference: { messageId: string; stepKey: string; artifactHash: string }): void => { onShowOwner?.(); setSelectedDelivery(reference); if (!wideScreen) setDiscussionOpen(false) }
-  const selectedArtifact = selectedDelivery ? findReferencedDelivery(editor.view?.messages ?? [], taskId, selectedDelivery) : undefined
+  const selectDelivery = (reference: { messageId: string; stepKey: string; artifactHash: string }): void => { setSelectedDelivery(reference); if (!wideScreen) setDiscussionOpen(false) }
+  const selectedTaskId = selectedDelivery ? deliveryMessages.find(message => message.id === selectedDelivery.messageId)?.taskId : undefined
+  const canReviewSelected = canReviewDeliveries && selectedTaskId === taskId
+  const selectedArtifact = selectedDelivery ? findReferencedDelivery(deliveryMessages, selectedTaskId, selectedDelivery) : undefined
   const selectedBlocker = ownerDeliveryValidationBlocker(validationFor(selectedDelivery))
-  const selectedReview = selectedDelivery ? findLatestDeliveryReview(editor.view?.messages ?? [], taskId, selectedDelivery) : undefined
+  const selectedReview = selectedDelivery ? findLatestDeliveryReview(deliveryMessages, selectedTaskId, selectedDelivery) : undefined
   const renderMessage = (message: (typeof messages)[number]) => (
     <article key={message.id} id={`owner-message-${message.id}`} tabIndex={-1} className={`max-w-3xl rounded-2xl px-4 py-3 text-sm leading-6 shadow-sm ${message.role === 'user' ? 'ml-6 rounded-tr-sm bg-primary/10' : 'mr-6 rounded-tl-sm bg-muted/60'}`}>
         <header className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-muted-foreground">
@@ -477,36 +500,47 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     if (entry.kind === 'grant_revoked') return <article key={`grant-revoked-${entry.grant.grantId}`} className="rounded-xl bg-primary/5 p-3 text-sm" aria-label="执行撤权记录"><p className="font-medium">你撤销了执行授权</p><p className="mt-1 text-xs text-muted-foreground">{new Date(entry.at).toLocaleString('zh-CN')} · 对应 {new Date(entry.grant.issuedAt).toLocaleString('zh-CN')} 确认的授权；当前状态请查看授权设置。</p></article>
     return <article key={`grant-${entry.grant.grantId}`} className="rounded-xl bg-primary/5 p-3 text-sm" aria-label="执行授权记录"><p className="font-medium">执行授权记录</p><p className="mt-1 text-xs text-muted-foreground">{new Date(entry.at).toLocaleString('zh-CN')} · {entry.grant.dispatchMode === 'autonomous' ? '自主调度' : '逐次启动'} · 上限 {dollars.format(entry.grant.budget.maxCostMicros / 1_000_000)}。授权不代表完成或验收；当前状态请查看授权设置。</p></article>
   }
-  return <div className="space-y-5" aria-label="项目Owner持续对话">
-    {editor.loading && <p role="status" className="text-sm text-muted-foreground">正在读取 Owner 对话…</p>}
-    {editor.error && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">Owner对话读取失败：{editor.error}</p><button type="button" className="text-xs text-primary underline" disabled={editor.loading} onClick={() => void load(projectId)}>重新读取 Owner 对话</button></div>}
-    {!editor.view?.manager && delegation.view?.state === 'none' && !plan.snapshot && <p role="status" className="rounded-xl bg-primary/5 px-4 py-3 text-sm leading-6">Owner尚未开始规划：当前没有已确认的项目总模型费用额度。请在授权设置中确认预算与有效期；确认后，Owner会在额度内自动整理方案并回到这里回应。</p>}
-    <div className={cn('grid min-w-0 items-start gap-0', discussionOpen ? 'xl:grid-cols-[minmax(0,1fr)_minmax(20rem,24rem)]' : 'xl:grid-cols-[minmax(0,1fr)_auto]')}><section className="min-w-0 xl:pr-7" aria-label="Owner当前工作台"><div hidden={showProjectDetails} className="space-y-6">
-      <section className="rounded-xl bg-primary/10 px-5 py-4" aria-label="Owner当前状态"><div role="status"><h3 className="text-base font-semibold">{currentStatus.title}</h3>
-        {currentStatus.detail && <p className="mt-1 text-sm leading-5 text-muted-foreground">{currentStatus.detail}</p>}</div>
-        {currentStatus.action && <button type="button" className="mt-2 text-sm text-primary underline" onClick={() => revealOwnerHistoryTarget(currentStatus.target ?? 'owner-project-decisions')}>{currentStatus.action}</button>}
-      </section>
+  const artifactWorkspace = <>
       {selectedDelivery && selectedArtifact && <section ref={artifactWorkspaceRef} tabIndex={-1} className="rounded-xl bg-muted/40 p-4" aria-label="成果工作区">
         <div className="mb-3 flex items-center justify-between gap-3"><h3 className="font-semibold">成果工作区</h3><button type="button" className="text-sm text-primary underline" onClick={() => setSelectedDelivery(null)}>关闭成果</button></div>
-        <div className="mb-4 rounded-lg bg-background/70 p-3" aria-label="审阅这个成果版本">
+        {selectedTaskId && selectedTaskId !== taskId && <button type="button" className="mb-3 text-sm text-primary underline" onClick={() => navigateToOwner({ projectId, taskId: selectedTaskId, at: Date.now() })}>在任务 Owner 中审阅</button>}
+        {canReviewSelected && <div className="mb-4 rounded-lg bg-background/70 p-3" aria-label="审阅这个成果版本">
           <p className="text-sm font-medium">记录你的审阅决定</p><p className="mt-1 text-xs text-muted-foreground">决定只关联当前成果版本，发送后进入 Owner 对话；不会自动完成任务或批准发布。</p>
           {selectedDelivery.messageId === deliveredRound?.id && <OwnerDeliveryBrowserRefresh key={`${selectedDelivery.messageId}:${selectedDelivery.stepKey}`}
             subject={subject} record={validationFor(selectedDelivery)} onChanged={() => load(projectId)} />}
           {selectedBlocker && <p role="alert" className="mt-2 text-sm text-amber-700">{selectedBlocker}</p>}
           {selectedReview && <p role="status" className="mt-2 text-sm">{selectedReview.deliveryReviewDecision === 'accepted' ? '你已认可这个成果版本' : '你已提出这个成果版本需要修改'} · {new Date(selectedReview.createdAt).toLocaleString('zh-CN')}</p>}
           <div className="mt-3 flex flex-wrap gap-2">{([{ value: 'accepted', label: '认可这个版本' }, { value: 'changes_requested', label: '需要修改' }] as const).map(choice => <button type="button" key={choice.value} disabled={composer.sending || Boolean(composer.pending) || !editor.view?.manager || (choice.value === 'accepted' && Boolean(selectedBlocker))} aria-pressed={composer.deliveryReviewDecision === choice.value && composer.deliveryReference?.messageId === selectedDelivery.messageId && composer.deliveryReference?.artifactHash === selectedDelivery.artifactHash && composer.deliveryReference?.stepKey === selectedDelivery.stepKey} className="rounded-lg bg-primary/10 px-3 py-2 text-sm text-primary disabled:opacity-50 aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={() => { edit({ subject, text: composer.text, deliveryReference: selectedDelivery, deliveryReviewDecision: choice.value }); focusReplyComposer() }}>{choice.label}</button>)}</div>
-        </div>
-        <OwnerDeliveredArtifact item={selectedArtifact} validation={editor.view?.deliveryValidations?.find(record => record.messageId === selectedDelivery.messageId && record.stepKey === selectedDelivery.stepKey && record.artifactHash === selectedDelivery.artifactHash)} feedbackCapacity={4000 - composer.text.length} feedbackDisabled={composer.sending || Boolean(composer.pending) || !editor.view?.manager} onRequestChanges={(excerpt, intent) => { const text = excerpt ? `${composer.text}${composer.text.trim() ? '\n\n' : ''}${intent === 'question' ? '针对这段内容提问' : '针对这段内容提出修改'}：\n“${excerpt}”\n` : composer.text; if (text.length > 4000) return; edit({ subject, text, deliveryReference: selectedDelivery, deliveryReviewDecision: null }); focusReplyComposer() }} />
+        </div>}
+        <OwnerDeliveredArtifact item={selectedArtifact} validation={validationFor(selectedDelivery)} feedbackCapacity={4000 - composer.text.length} feedbackDisabled={composer.sending || Boolean(composer.pending) || !editor.view?.manager} onRequestChanges={canReviewSelected ? (excerpt, intent) => { const text = excerpt ? `${composer.text}${composer.text.trim() ? '\n\n' : ''}${intent === 'question' ? '针对这段内容提问' : '针对这段内容提出修改'}：\n“${excerpt}”\n` : composer.text; if (text.length > 4000) return; edit({ subject, text, deliveryReference: selectedDelivery, deliveryReviewDecision: null }); focusReplyComposer() } : undefined} />
       </section>}
       {selectedDelivery && !selectedArtifact && <p role="alert" className="text-sm text-destructive">所选成果版本已无法核对，请重新选择。</p>}
-      <div className="space-y-6">
-        <section className="min-w-0 space-y-4 rounded-xl bg-card p-5 shadow-sm ring-1 ring-border/40 sm:p-6" id="owner-project-decisions" tabIndex={-1} aria-label="需要你决定">
+  </>
+  return <div className="space-y-5" aria-label="项目Owner持续对话">
+    {editor.loading && <p role="status" className="text-sm text-muted-foreground">正在读取 Owner 对话…</p>}
+    {editor.error && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">Owner对话读取失败：{editor.error}</p><button type="button" className="text-xs text-primary underline" disabled={editor.loading} onClick={() => void load(projectId)}>重新读取 Owner 对话</button></div>}
+    {!showProjectDetails && !editor.view?.manager && delegation.view?.state === 'none' && !plan.snapshot && <p role="status" className="rounded-xl bg-primary/5 px-4 py-3 text-sm leading-6">确认项目模型预算与有效期后，Owner 会开始整理方案。</p>}
+    <div className={cn('grid min-w-0 items-start', !showProjectDetails && (discussionOpen ? 'xl:grid-cols-[minmax(0,1fr)_minmax(20rem,24rem)]' : 'xl:grid-cols-[minmax(0,1fr)_auto]'))}><section className={cn('min-w-0', !showProjectDetails && 'xl:pr-5')} aria-label="Owner当前工作台"><div hidden={showProjectDetails} className="space-y-4">
+      <section className="overflow-hidden rounded-2xl bg-primary/5 ring-1 ring-border/60" aria-label="Owner当前状态">
+        <div className="px-4 py-4 sm:px-6 sm:py-5">
+          <div role="status" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><h3 className="text-xl font-semibold tracking-tight sm:text-2xl">{currentStatus.title}</h3>
+            {updatedAt > 0 && <time className="text-xs text-muted-foreground" dateTime={new Date(updatedAt).toISOString()}>更新于 {formatMessageTime(updatedAt)}</time>}
+            {currentStatus.detail && <p className="line-clamp-2 basis-full break-words text-sm leading-5 text-muted-foreground">{currentStatus.detail}</p>}</div>
+          {currentStatus.action && <button type="button" className="mt-2 text-sm font-medium text-primary underline underline-offset-4" onClick={() => revealOwnerHistoryTarget(currentStatus.target ?? 'owner-project-decisions')}>{currentStatus.action}</button>}
+        </div>
+        <dl className="grid grid-cols-2 gap-px border-t border-border/60 bg-border/50 sm:grid-cols-3">
+          <div className="bg-card px-4 py-3 sm:px-6"><dt className="text-xs text-muted-foreground">已交付版本</dt><dd className="mt-1 text-2xl font-semibold tabular-nums">{editor.error || !editor.view ? '—' : deliveryItems.length}</dd></div>
+          <div className="bg-card px-4 py-3 sm:px-6"><dt className="text-xs text-muted-foreground">需要你处理</dt><dd className={cn('mt-1 text-2xl font-semibold', needsAttention && 'text-primary')}>{editor.error || !editor.view ? '—' : needsAttention ? '待处理' : '暂无'}</dd></div>
+          <div className="col-span-2 bg-card px-4 py-3 sm:col-span-1 sm:px-6"><dt className="text-xs text-muted-foreground">预算占用</dt><dd className="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-2xl font-semibold tabular-nums">{budgetLabel}{budget && <span className="text-xs font-normal text-muted-foreground">/ {dollars.format(budget.maxCostMicros / 1_000_000)}</span>}</dd></div>
+        </dl>
+      </section>
+      {!showProjectDetails && <OwnerDeliveryCatalog {...catalogProps} compact onSelect={selectDelivery} onShowAll={onShowDeliveries} />}
+      {!showProjectDetails && artifactWorkspace}
+      {needsDecision && <section className="min-w-0 space-y-4 rounded-xl bg-card p-4 shadow-sm ring-1 ring-border/40 sm:p-5" id="owner-project-decisions" tabIndex={-1} aria-label="需要你决定">
           <h4 className="text-base font-semibold">需要你决定</h4>
           {pendingDeliveredItem && pendingDeliveredReference && <OwnerDeliveredDecisionCard subject={subject} item={pendingDeliveredItem} reference={pendingDeliveredReference} acceptanceBlocker={acceptanceBlocker}
             browserRefresh={<OwnerDeliveryBrowserRefresh key={`${pendingDeliveredReference.messageId}:${pendingDeliveredReference.stepKey}`} subject={subject}
               record={validationFor(pendingDeliveredReference)} onChanged={() => load(projectId)} />} onOpen={() => selectDelivery(pendingDeliveredReference)} />}
-          {!editor.loading && editor.view && !pendingAction && !latestWorkspaceProposal && !needsArrangementRetry && !authorizationDecision && !waitingForDecision && !hasOpenQuestions && !hasPendingChange && !acceptanceSchedule && !pendingDeliveredItem && !executionAttention && !originalGoalBlock && !waitingOnSchedule && !budgetCheckpoint && !sourcePrompt && !toolPrompt && escalatedReviews.length === 0 && blockedReviews.length === 0 && interruptedReviews.length === 0
-            && <p className="text-sm text-muted-foreground">暂无待你决定的事项。</p>}
           {Boolean(budgetCheckpoint || sourcePrompt || toolPrompt) && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-500/10 p-3 text-sm">
             <p>查看 Owner 的最新说明后，可以直接在对话里回复。</p>
             <button type="button" className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground" onClick={prepareDecisionReply}>{budgetCheckpoint ? '回复预算决定' : sourcePrompt ? '补充原文' : '回复 Owner'}</button>
@@ -523,8 +557,8 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
             <p>{decisionLabel}</p>
             {waitingMessage?.kind === 'clarification' && !hasOpenQuestions && <button type="button" className="text-primary underline underline-offset-4" onClick={focusReplyComposer}>回复 Owner</button>}
             {planDetails && planDetailsId && waitingMessage && ['plan_proposal', 'planning_confirmation', 'execution_arranged'].includes(waitingMessage.kind)
-              && <a href={`#${planDetailsId}`} className="text-primary underline underline-offset-4">查看方案与确认项</a>}
-            {waitingMessage?.kind === 'configuration_required' && children && <a href={`#${settingsId}`} className="text-primary underline underline-offset-4">查看项目配置</a>}
+              && <button type="button" onClick={() => revealOwnerHistoryTarget(planDetailsId)} className="text-primary underline underline-offset-4">查看方案与确认项</button>}
+            {waitingMessage?.kind === 'configuration_required' && children && <button type="button" onClick={() => revealOwnerHistoryTarget(settingsId)} className="text-primary underline underline-offset-4">查看项目配置</button>}
           </div>}
           {interruptedReviews.map(round => <div key={round.id} className="space-y-2 rounded-lg bg-amber-500/10 p-3 text-sm" aria-label="恢复独立评审"><p className="font-medium">{round.title} · 可以重新评审原文件</p>{reviewRecoveryControl(round)}</div>)}
           {executionAttention && <OwnerExecutionBlockerNotice
@@ -537,7 +571,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
               void refreshCommandProgress(subject)
             }}
           />}
-          {authorizationDecision && children && <div className="space-y-2"><p className="text-sm font-medium">{delegation.view?.state === 'none' ? '确认项目预算与管理范围' : '项目管理授权需要核对'}</p>{children}</div>}
+          {authorizationDecision && children && <div id={settingsId} tabIndex={-1} className="space-y-2"><p className="text-sm font-medium">{delegation.view?.state === 'none' ? '确认项目预算与管理范围' : '项目管理授权需要核对'}</p>{children}</div>}
           {pendingAction && <section aria-label="员工动作需要你逐次审批" className="space-y-3 rounded-xl bg-amber-500/10 p-3">
             <p className="text-sm leading-6">员工执行已暂停，等待你核对下面的准确操作。Owner不能代签；在对话中讨论不等于批准。一次确认仅适用于本次参数，不扩大预算或范围。</p>
             <PermissionBanner key={pendingAction.requestId} sessionId={pendingAction.sessionId} keyboardShortcuts={false} />
@@ -554,14 +588,17 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           </section>}
           <OwnerConversationChanges projectId={projectId} taskId={taskId} />
           <OwnerManagementQuestions projectId={projectId} taskId={taskId} embedded />
-        </section>
-        <section className="min-w-0 border-b border-border/50 pb-5" id="owner-project-risks" tabIndex={-1} aria-label="项目风险">
-          <h4 className="text-sm font-semibold">风险与关注事项</h4>
+        </section>}
+      <details key={`${projectId}:${taskId ?? ''}`} className="min-w-0 rounded-xl bg-muted/30 p-4">
+        <summary className="cursor-pointer text-sm font-semibold">项目详情</summary>
+        <div className="mt-3 space-y-3">
+        <details className="min-w-0 rounded-xl bg-background/70 p-3" id="owner-project-risks" tabIndex={-1} aria-label="项目风险">
+          <summary className="cursor-pointer text-sm font-semibold">风险与关注事项</summary>
           {evidenceBlocker && evidenceRisk && <div className="mt-3 rounded-xl bg-amber-500/10 p-3 text-sm" role="alert"><p className="font-medium">成果验证证据需要核对</p><p className="mt-1">{evidenceBlocker}</p><button type="button" className="mt-2 text-primary underline" onClick={() => selectDelivery(evidenceRisk.reference)}>查看成果和证据</button></div>}
           {planRisks.length > 0 && <details className="mt-2 text-sm"><summary className="cursor-pointer">方案风险</summary><ul className="mt-2 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">{planRisks.map((risk, index) => <li key={index}>{risk}</li>)}</ul></details>}
           {counterSupplementNotice && <p role="status" className="mt-2 text-sm">{counterSupplementNotice}</p>}
           {blockedReviews.map(round => <div key={round.id} className="mt-3 rounded-xl bg-amber-500/10 p-3 text-sm" aria-label="质量阻断"><p className="font-medium">{round.title} · 质量决定被阻断</p><p className="mt-1 whitespace-pre-wrap break-words">{round.steps.find(step => step.label === 'Owner 决定')?.detail ?? '请核对当前质量决定和恢复条件。'}</p>{reviewRecoveryControl(round)}</div>)}
-          {delegation.view?.state === 'attention' && !authorizationDecision && children && <a href={`#${settingsId}`} className="mt-2 block text-sm text-primary underline underline-offset-4">上次请求待核对，查看请求记录</a>}
+          {delegation.view?.state === 'attention' && !authorizationDecision && children && <button type="button" onClick={() => revealOwnerHistoryTarget(settingsId)} className="mt-2 block text-sm text-primary underline underline-offset-4">上次请求待核对，查看请求记录</button>}
           {priorAttention && <p className="mt-2 text-xs text-muted-foreground">此前 Owner 曾提出关注事项；后续进展是否解决该事项，请查看 <button type="button" className="text-primary underline" onClick={() => revealDiscussionTarget(`owner-message-${priorAttention.id}`)}>历史记录</button>核对。</p>}
           {latestAttention && <section className="mt-3 space-y-2 rounded-lg bg-amber-500/10 px-3 py-2" role="alert" aria-label="Owner最新处理结果">
             <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">Owner 最新处理结果</h4><time className="text-xs text-muted-foreground">{new Date(latestAttention.createdAt).toLocaleString('zh-CN')}</time></div>
@@ -570,9 +607,9 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
               <button type="button" className="text-xs text-primary underline underline-offset-4" onClick={() => revealDiscussionTarget(`owner-message-${latestAttention.id}`)}>查看 Owner 历史记录</button>
             </div>
           </section>}
-        </section>
-        <section className="min-w-0" aria-label="项目进展">
-          <h4 className="text-sm font-semibold">项目进展</h4>
+        </details>
+        <details className="min-w-0 rounded-xl bg-background/70 p-3" aria-label="项目进展" id={progress ? undefined : 'owner-project-progress'} tabIndex={-1}>
+          <summary className="cursor-pointer text-sm font-semibold">项目进展</summary>
           {(assignmentTrace || ownerProcessing) && <div className="mt-3 rounded-xl bg-primary/5 px-4 py-3 text-sm" role="status" aria-label="Owner组织进度">
           <div className="flex items-center gap-2">
             {ownerProcessing && <span className="sidebar-breathe-dot sidebar-breathe-running size-2 flex-shrink-0 bg-current text-blue-500" aria-label="Owner正在处理" />}
@@ -582,7 +619,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           </div>}
           {progress && <details id="owner-project-progress" key={projectId} tabIndex={-1} className="mt-3 rounded-xl bg-muted/40 p-4">
             <summary className="cursor-pointer text-sm font-medium">员工进展与运行记录</summary>
-            {progress}
+            {progress(focusReplyComposer)}
           </details>}
           <OwnerReworkReviewPanel reports={reworkReports} />
           {reviewHistory.length > 0 && <details data-owner-review-history className="mt-3 rounded-xl bg-muted/40 p-4">
@@ -594,7 +631,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
               </ol>
             </section>)}
           </details>}
-        </section>
+        </details>
         {currentFocus && <details className="min-w-0 rounded-xl bg-muted/30 p-3"><summary className="cursor-pointer text-sm font-semibold">目标与方案</summary><div className="mt-3 space-y-3">{currentFocus}</div></details>}
         <details className="min-w-0 rounded-xl bg-muted/30 p-3" aria-label="资源消耗">
           <summary className="cursor-pointer text-sm font-semibold">资源消耗</summary>
@@ -607,9 +644,23 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           </dl> : <p className="mt-2 text-sm text-muted-foreground">{delegation.view ? '尚未确认项目模型预算。' : '暂无预算数据。'}</p>}
           <p className="mt-2 text-xs text-muted-foreground">预算占用含预留，实际费用以服务商账单为准。{workspaceName && `资料工作区：${workspaceName}。`}</p>
         </details>
-      </div></div>{showProjectDetails && projectDetailsKind === 'chain' && <OwnerDeliveryCatalog messages={messages} loading={editor.loading} error={editor.error} onSelect={selectDelivery} />}<div ref={onProjectDetailsHost} hidden={!showProjectDetails} />
+        {planDetails && plan.snapshot?.state !== 'proposed' && <details className="min-w-0 rounded-xl bg-muted/30 p-3"><summary className="cursor-pointer text-sm font-semibold">方案与执行授权</summary>{planDetails}</details>}
+        {children && !authorizationDecision && !setupNeedsAttention && <details id={settingsId} tabIndex={-1} className="min-w-0 rounded-xl bg-muted/30 p-3"><summary className="cursor-pointer text-sm font-semibold">Owner 配置</summary><div className="mt-3 space-y-3">{children}</div></details>}
+        {!needsDecision && <>
+          <OwnerConversationChanges projectId={projectId} taskId={taskId} />
+          <OwnerManagementQuestions projectId={projectId} taskId={taskId} embedded />
+        </>}
+        </div>
+      </details>
+      {plan.snapshot?.state === 'proposed' && planDetails}
+      {children && !authorizationDecision && setupNeedsAttention && <div id={settingsId} tabIndex={-1} className="space-y-3">{children}</div>}
+      </div>{showProjectDetails && projectDetailsKind === 'chain' && <>
+        <OwnerDeliveryCatalog {...catalogProps} onSelect={selectDelivery} />
+        <div className="mt-4">{artifactWorkspace}</div>
+        {(acceptanceSchedule || pendingDeliveredItem) && canReviewDeliveries && <button type="button" className="mt-3 text-sm font-medium text-primary underline" onClick={() => { onShowOwner?.(); requestAnimationFrame(() => revealOwnerHistoryTarget('owner-project-decisions')) }}>{acceptanceTarget ? `待验收 · ${acceptanceTarget.title}` : '查看待验收成果'}</button>}
+      </>}<div ref={onProjectDetailsHost} hidden={!showProjectDetails} />
     </section>
-    <aside hidden={!wideScreen && !discussionOpen} onKeyDown={event => { if (!wideScreen && event.key === 'Escape') closeDiscussion() }} className={cn('fixed inset-x-0 bottom-0 top-[12vh] z-40 flex min-w-0 flex-col overflow-hidden rounded-t-2xl bg-background shadow-2xl sm:left-auto sm:w-[min(26rem,100vw)] xl:sticky xl:top-4 xl:z-auto xl:h-[max(22rem,calc(100vh-15rem))] xl:w-auto xl:rounded-none xl:border-l xl:border-border/40 xl:bg-muted/20 xl:shadow-none', !wideScreen && !discussionOpen && '!hidden')} aria-label="与项目Owner讨论"><div className="flex items-center justify-between gap-2 px-4 py-3"><h3 className="text-sm font-semibold">与项目 Owner 讨论</h3><button ref={discussionCloseRef} type="button" className="rounded-lg px-2 py-1 text-xs text-primary hover:bg-muted" aria-expanded={discussionOpen} onClick={() => discussionOpen ? closeDiscussion() : openDiscussion()}>{discussionOpen ? '收起讨论' : '展开讨论'}</button></div><div hidden={!discussionOpen} className={discussionOpen ? 'flex min-h-0 flex-1 flex-col' : undefined}><section className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5" aria-label="项目历史与事实">
+    <aside hidden={showProjectDetails || !wideScreen && !discussionOpen} onKeyDown={event => { if (!wideScreen && event.key === 'Escape') closeDiscussion() }} className={cn('fixed inset-x-0 bottom-0 top-[12vh] z-40 flex min-w-0 flex-col overflow-hidden rounded-t-2xl bg-background shadow-2xl sm:left-auto sm:w-[min(26rem,100vw)] xl:sticky xl:top-4 xl:z-auto xl:w-auto xl:rounded-none xl:border-l xl:border-border/40 xl:bg-muted/20 xl:shadow-none', discussionOpen && 'xl:h-[max(22rem,calc(100vh-15rem))]', (showProjectDetails || !wideScreen && !discussionOpen) && '!hidden')} aria-label="与项目Owner讨论"><div className="flex items-center justify-between gap-2 px-4 py-3"><h3 className="text-sm font-semibold">与项目 Owner 讨论</h3><button ref={discussionCloseRef} type="button" className="rounded-lg px-2 py-1 text-xs text-primary hover:bg-muted" aria-expanded={discussionOpen} onClick={() => discussionOpen ? closeDiscussion() : openDiscussion()}>{discussionOpen ? '收起讨论' : '展开讨论'}</button></div><div hidden={!discussionOpen} className={discussionOpen ? 'flex min-h-0 flex-1 flex-col' : undefined}><section className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5" aria-label="项目历史与事实">
       {(plan.historyError || grant.historyError || dispatchEvents.error) && <div role="alert" className="rounded-lg bg-destructive/10 p-3 text-xs">方案、授权或派工历史读取失败，讨论中可能缺少记录。<button type="button" className="ml-2 text-primary underline" onClick={() => { if (plan.historyError) void loadPlanHistory(subject); if (grant.historyError) void loadGrantHistory(subject); if (dispatchEvents.error) void loadDispatchEvents(subject) }}>重新读取</button></div>}
       <OwnerDesignHistory messages={messages} onSelect={(messageId, stepKey, artifactHash) => selectDelivery({ messageId, stepKey, artifactHash })} />
       {acceptanceHistoryError && <p role="alert" className="text-xs text-destructive">业务验收记录读取失败，当前对话可能不完整。</p>}
@@ -645,7 +696,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
       </div>
     </form>}
     </div></aside></div>
-    {!discussionOpen && <button ref={discussionLauncherRef} type="button" className="fixed bottom-4 right-4 z-30 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg xl:hidden" onClick={openDiscussion}>与 Owner 讨论</button>}
+    {!showProjectDetails && !discussionOpen && <button ref={discussionLauncherRef} type="button" className="fixed bottom-4 right-4 z-30 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg xl:hidden" onClick={openDiscussion}>与 Owner 讨论</button>}
     {evidenceBlocker && evidenceAlertKey && evidenceRisk && !alertMessage && !dismissedEvidenceAlerts.has(evidenceAlertKey) && <aside role="alert" aria-label="成果验证风险提醒" className="fixed bottom-20 right-4 z-40 w-[min(24rem,calc(100vw-2rem))] rounded-2xl bg-background p-4 shadow-xl ring-1 ring-border"><div className="flex justify-between gap-3"><h3 className="font-semibold">成果验证证据需要核对</h3><button type="button" className="text-xs underline" onClick={() => setDismissedEvidenceAlerts(previous => new Set(previous).add(evidenceAlertKey))}>收起提醒</button></div><p className="mt-2 text-sm">{evidenceBlocker}</p><p className="mt-2 text-xs text-muted-foreground">收起提醒不会解决问题，也不会批准当前版本。</p><button type="button" className="mt-3 text-sm text-primary underline" onClick={() => { setDismissedEvidenceAlerts(previous => new Set(previous).add(evidenceAlertKey)); selectDelivery(evidenceRisk.reference) }}>查看成果和证据</button></aside>}
     {alertMessage && <aside role="alert" aria-label="Owner 新的关注事项" className="fixed bottom-20 right-4 z-40 w-[min(24rem,calc(100vw-2rem))] rounded-2xl bg-background p-4 shadow-xl ring-1 ring-border">
       <div className="flex items-start justify-between gap-3"><h3 className="font-semibold">Owner 发现需要关注的事项</h3><button type="button" className="text-xs text-muted-foreground underline" onClick={dismissAttention}>收起提醒</button></div>
@@ -653,7 +704,5 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
       <p className="mt-2 text-xs text-muted-foreground">{new Date(alertMessage.createdAt).toLocaleString('zh-CN')} · 收起仅隐藏提醒，不表示问题已解决。</p>
       <button type="button" className="mt-3 text-sm text-primary underline" onClick={() => { dismissAttention(); revealDiscussionTarget(`owner-message-${alertMessage.id}`) }}>查看记录与上下文</button>
     </aside>}
-    <div hidden={showProjectDetails}>{planDetails}
-    {children && !authorizationDecision && <div id={settingsId} tabIndex={-1} className="space-y-3">{children}</div>}</div>
   </div>
 }
