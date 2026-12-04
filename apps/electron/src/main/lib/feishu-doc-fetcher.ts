@@ -49,6 +49,7 @@ export class FeishuDocFetcher {
       return this.tokenCache.token
     }
     const resp = await fetch(`${FEISHU_API_BASE}/auth/v3/tenant_access_token/internal`, {
+      signal: AbortSignal.timeout(15_000),
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
       body: JSON.stringify({ app_id: this.appId, app_secret: this.appSecret }),
@@ -86,30 +87,31 @@ export class FeishuDocFetcher {
    *
    * @param docUrl 飞书文档链接（docx / sheets / wiki）
    */
-  async fetchDoc(docUrl: string): Promise<FeishuDocFetchResult> {
+  async fetchDoc(docUrl: string, onlyKind?: 'docx'): Promise<FeishuDocFetchResult> {
     const parsed = FeishuDocFetcher.parseFeishuUrl(docUrl)
     if (!parsed) {
       throw new Error('无法从文档链接解析飞书文档，请确认是飞书链接（docx / sheets / wiki 域名 feishu.cn）')
     }
     const { kind, id } = parsed
+    if (onlyKind && kind === 'sheets') throw new Error('只支持新版文档')
     const token = await this.getTenantAccessToken()
 
     if (kind === 'wiki') {
-      return this.fetchWikiNode(token, id, docUrl)
+      return this.fetchWikiNode(token, id, docUrl, onlyKind)
     }
     if (kind === 'sheets') {
       return this.fetchSpreadsheet(token, id, docUrl)
     }
-    return this.fetchDocx(token, id, docUrl)
+    return this.fetchDocx(token, id, docUrl, onlyKind === 'docx')
   }
 
   /** 读取新版文档纯文本内容 */
-  private async fetchDocx(token: string, documentId: string, sourceUrl: string): Promise<FeishuDocFetchResult> {
+  private async fetchDocx(token: string, documentId: string, sourceUrl: string, allowEmpty = false): Promise<FeishuDocFetchResult> {
     const url = `${FEISHU_API_BASE}/docx/v1/documents/${encodeURIComponent(documentId)}/raw_content`
     const data = await this.getWithError(token, url, '新版文档')
     // raw_content 接口返回结构为 { code, data: { content } }，content 在 data 内层
-    const content = typeof asRecord(data.data).content === 'string' ? String(asRecord(data.data).content) : ''
-    if (!content) throw new Error('飞书文档返回内容为空')
+    const content = asRecord(data.data).content
+    if (typeof content !== 'string' || (!content && !allowEmpty)) throw new Error('飞书文档返回内容为空')
     return { title: documentId, content, sourceUrl }
   }
 
@@ -143,7 +145,7 @@ export class FeishuDocFetcher {
   }
 
   /** 读取知识库节点内容：先取 obj_type/obj_token，再按类型路由 */
-  private async fetchWikiNode(token: string, nodeToken: string, sourceUrl: string): Promise<FeishuDocFetchResult> {
+  private async fetchWikiNode(token: string, nodeToken: string, sourceUrl: string, onlyKind?: 'docx'): Promise<FeishuDocFetchResult> {
     const url = `${FEISHU_API_BASE}/wiki/v2/spaces/get_node?token=${encodeURIComponent(nodeToken)}`
     const data = await this.getWithError(token, url, '知识库')
     const node = asRecord(asRecord(data.data).node) as {
@@ -161,8 +163,9 @@ export class FeishuDocFetcher {
       (typeof node.node_token === 'string' ? node.node_token : undefined) ??
       nodeToken
 
+    if (onlyKind && objType !== onlyKind) throw new Error('知识库节点必须指向新版飞书文档')
     if (objType === 'doc' || objType === 'docx') {
-      const result = await this.fetchDocx(token, objToken, sourceUrl)
+      const result = await this.fetchDocx(token, objToken, sourceUrl, onlyKind === 'docx')
       return { ...result, title: sourceTitle }
     }
     if (objType === 'sheet') {
@@ -209,7 +212,7 @@ export class FeishuDocFetcher {
 
   /** 通用 GET 请求 + 错误归一化 */
   private async getWithError(token: string, url: string, label: string): Promise<Record<string, unknown>> {
-    const resp = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    const resp = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { Authorization: `Bearer ${token}` } })
     const data = (await resp.json()) as Record<string, unknown>
     const code = typeof data.code === 'number' ? data.code : resp.status
     if (code !== 0) {

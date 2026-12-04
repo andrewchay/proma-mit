@@ -8,7 +8,7 @@ import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwne
 import { parseProjectOwnerPlanningResponse, usesOwnerRosterGrounding, usesOwnerFixedBudgetGrounding, usesOwnerBrowserVerificationRouting, usesOwnerSourceInspectionRouting, usesSingleTextReviewFolding, usesOwnerSharedReviewCriteria } from './project-owner-planning-protocol'
 import { isOwnerEvidenceGapRework } from './project-owner-quality-protocol'
 import { appendGeneratedOwnerPlan } from './project-owner-plan-service'
-import { OWNER_BROWSER_CHECK_COMPLETION_INSTRUCTION, OWNER_CONTROLLED_DEVELOPMENT_SCOPE_REJECTION, parseOwnerExecutionAssignmentProposal } from './project-owner-execution-assignment-protocol'
+import { OWNER_BROWSER_CASE_INSTRUCTION, OWNER_BROWSER_CHECK_COMPLETION_INSTRUCTION, OWNER_CONTROLLED_DEVELOPMENT_SCOPE_REJECTION, OWNER_ENDPOINT_CHECK_INSTRUCTION, parseOwnerExecutionAssignmentProposal } from './project-owner-execution-assignment-protocol'
 import * as store from './project-sqlite-store'
 import { isOwnerPlanningConfigurationError } from './owner-planning-configuration'
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -45,6 +45,7 @@ export interface OwnerPlanningRunOutcome {
   state: 'proposed' | 'needs_clarification' | 'replied' | 'stale' | 'failed' | 'unknown' | 'stopped'
   detail: string
   reply?: string
+  followUp?: import('@gravitas/shared').OwnerFollowUpProposal
   changeProposal?: import('@gravitas/shared').OwnerConversationChange
   employeeDecision?: import('./project-owner-planning-protocol').OwnerEmployeeDecision
   qualityDecision?: import('@gravitas/shared').OwnerQualityDecision
@@ -172,9 +173,10 @@ function readStoredOwnerPlanningRunOutcome(executionId: string): OwnerPlanningRu
   try {
     const parsed = JSON.parse(row.payload) as OwnerPlanningRunOutcome & { integrityHash: string }
     const { integrityHash, ...value } = parsed
-    const allowed = ['executionId', 'receiptId', 'state', 'detail', 'planRevision', 'clarification', 'assignmentProposal', 'reply', 'changeProposal', 'qualityDecision', 'employeeDecision', 'protocolRejected']
+    const allowed = ['executionId', 'receiptId', 'state', 'detail', 'planRevision', 'clarification', 'assignmentProposal', 'reply', 'changeProposal', 'qualityDecision', 'employeeDecision', 'protocolRejected', 'followUp']
     const receipt = getOwnerPlanningRunReceipt(value.receiptId)
     if (Object.keys(value).some(key => !allowed.includes(key)) || hash(value) !== integrityHash || value.executionId !== executionId || value.receiptId !== row.receipt_id || !receipt || receipt.executionId !== executionId || !['proposed', 'needs_clarification', 'replied', 'stale', 'failed', 'unknown', 'stopped'].includes(value.state) || typeof value.detail !== 'string') throw new Error('结论完整性无效')
+    if (value.followUp !== undefined && value.state !== 'replied') throw new Error('跟进安排必须来自已校验的对话回应')
     if (value.state === 'proposed' || value.state === 'needs_clarification' || value.state === 'replied') {
       if (!receipt.validTerminal || receipt.stopped || receipt.error) throw new Error('结论没有可信终态')
       const frozen = readOwnerPlanningSnapshot(receipt.planningTaskId, { allowUnknownPromptForHistory: true })
@@ -189,7 +191,7 @@ function readStoredOwnerPlanningRunOutcome(executionId: string): OwnerPlanningRu
         // 历史结论按原回执时间重验；新鲜度属于当时证据，不能在恢复读取时反向使已接受成果失效。
         const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, !frozen.request || frozen.request.systemPrompt.includes('每个步骤必须包含deliveryKind'), usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
         if (value.state === 'replied') {
-          if (!['conversation_reply', 'conversation_change', 'quality_decision', 'employee_decision'].includes(response.kind) || !('message' in response) || value.reply !== response.message || value.planRevision !== undefined || value.clarification !== undefined || JSON.stringify(value.changeProposal) !== JSON.stringify(response.kind === 'conversation_change' ? response.change : undefined) || JSON.stringify(value.qualityDecision) !== JSON.stringify(response.kind === 'quality_decision' ? response.decision : undefined) || JSON.stringify(value.employeeDecision) !== JSON.stringify(response.kind === 'employee_decision' ? response.decision : undefined)) throw new Error('对话回应与原始响应不一致')
+          if (!['conversation_reply', 'conversation_change', 'quality_decision', 'employee_decision'].includes(response.kind) || !('message' in response) || value.reply !== response.message || value.planRevision !== undefined || value.clarification !== undefined || JSON.stringify(value.changeProposal) !== JSON.stringify(response.kind === 'conversation_change' ? response.change : undefined) || JSON.stringify(value.qualityDecision) !== JSON.stringify(response.kind === 'quality_decision' ? response.decision : undefined) || JSON.stringify(value.employeeDecision) !== JSON.stringify(response.kind === 'employee_decision' ? response.decision : undefined) || JSON.stringify(value.followUp) !== JSON.stringify(response.kind === 'conversation_reply' ? response.followUp : undefined)) throw new Error('对话回应与原始响应不一致')
         } else if (value.employeeDecision !== undefined || value.qualityDecision !== undefined || value.reply !== undefined || value.changeProposal !== undefined || (value.state === 'proposed' ? response.kind !== 'plan_proposal' || !Number.isSafeInteger(value.planRevision) || value.planRevision !== frozen.link.planRevision + 1 || value.clarification !== undefined : response.kind !== 'needs_clarification' || JSON.stringify(response) !== JSON.stringify(value.clarification) || value.planRevision !== undefined)) throw new Error('结论与原始响应不一致')
       }
     } else if (value.employeeDecision !== undefined || value.qualityDecision !== undefined || value.planRevision !== undefined || value.clarification !== undefined || value.assignmentProposal !== undefined || value.reply !== undefined || value.changeProposal !== undefined) throw new Error('失败结论夹带提案')
@@ -443,6 +445,8 @@ export function recordOwnerPlanningRun(executionId: string, runtimeSource: strin
           try {
             assignmentProposal = parseOwnerExecutionAssignmentProposal(responseText, source, true, true, {
               enforceVerificationTargets: true, enforceMilesConversion, completeRequiredBrowserChecks,
+              enforceBrowserCases: frozen.request?.systemPrompt.includes(OWNER_BROWSER_CASE_INSTRUCTION),
+              enforceEndpointChecks: frozen.request?.systemPrompt.includes(OWNER_ENDPOINT_CHECK_INSTRUCTION),
             })
           }
           catch (cause) { responseRejected = true; throw cause }
@@ -453,7 +457,7 @@ export function recordOwnerPlanningRun(executionId: string, runtimeSource: strin
           catch (cause) { responseRejected = true; throw cause }
           if (response.kind === 'employee_decision') outcome = { executionId, receiptId: receipt!.id, state: 'replied', detail: 'Owner已形成员工问题决定，待权威回流核验', reply: response.message, employeeDecision: response.decision }
           else if (response.kind === 'quality_decision') outcome = { executionId, receiptId: receipt!.id, state: 'replied', detail: 'Owner已提出质量决定，等待权威服务核验执行', reply: response.message, qualityDecision: response.decision }
-          else if (response.kind === 'conversation_reply' || response.kind === 'conversation_change') outcome = { executionId, receiptId: receipt!.id, state: 'replied', detail: response.kind === 'conversation_change' ? 'Owner已整理理解，等待用户确认后更新内容' : 'Owner已回应当前消息，未修改计划或执行许可', reply: response.message, ...(response.kind === 'conversation_change' ? { changeProposal: response.change } : {}) }
+          else if (response.kind === 'conversation_reply' || response.kind === 'conversation_change') outcome = { executionId, receiptId: receipt!.id, state: 'replied', detail: response.kind === 'conversation_change' ? 'Owner已整理理解，等待用户确认后更新内容' : 'Owner已回应当前消息，未修改计划或执行许可', reply: response.message, ...(response.kind === 'conversation_change' ? { changeProposal: response.change } : response.followUp ? { followUp: response.followUp } : {}) }
           else if (response.kind === 'needs_clarification') outcome = { executionId, receiptId: receipt!.id, state: 'needs_clarification', detail: response.reason, clarification: response }
           else {
             const plan = appendGeneratedOwnerPlan(receipt!.id)

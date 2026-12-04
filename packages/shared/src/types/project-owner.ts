@@ -256,6 +256,9 @@ export interface OwnerPlanningConversationContext {
     createdAt: number
     contentHash: string
   }
+  externalSourceObservation?: import('./work-module').OwnerExternalObservation
+  followUpVersion?: 1
+  scheduledFollowUp?: { id: string; dueAt: number; check: string; remaining: number }
   executionObservation?: import('./project-owner-management').OwnerExecutionObservation
   /** v1员工待决事项快照；缺省保持旧冻结提示不变。 */
   employeeInteractionVersion?: 1
@@ -1202,6 +1205,15 @@ export interface DispatchOwnerExecutionCommandRequest {
 export type OwnerExecutionAutonomousScheduleState = 'no_grant' | 'manual' | 'paused' | 'needs_reconcile' | 'expired' | 'archived' | 'stale' | 'ready' | 'running' | 'waiting'
 export type OwnerTechnicalReviewVerdict = 'approved' | 'changes_requested' | 'blocked'
 export type OwnerExecutionNextAction = 'await_local_resources' | 'execute' | 'review' | 'rework' | 'await_owner_quality' | 'await_business_acceptance' | 'human_decision' | 'none'
+export interface OwnerEndpointApproval {
+  taskId: string
+  commandId: string
+  validationId: string
+  snapshotHash: string
+  url: string
+  auth: 'none' | 'bearer'
+  checks: Array<{ path: string; type: 'positive_number' | 'number' | 'string' | 'true' }>
+}
 export interface OwnerExecutionAutonomousScheduleStatus {
   projectId: string
   state: OwnerExecutionAutonomousScheduleState
@@ -1218,6 +1230,7 @@ export interface OwnerExecutionAutonomousScheduleStatus {
   reviewVerdict?: OwnerTechnicalReviewVerdict
   reviewSummary?: string
   reviewFindings?: string[]
+  endpointApproval?: OwnerEndpointApproval
   nextAction?: OwnerExecutionNextAction
 }
 export interface OwnerDispatchControl { projectId: string; grantId: string; paused: boolean; revision: number; updatedAt: number | null }
@@ -1229,6 +1242,7 @@ export type OwnerDevelopmentWorkspaceRecheck =
   | { state: 'blocked'; blocker: { kind: string; detail: string; trackedFiles: string[]; untrackedFiles: string[]; remedy: string } }
 export interface ProjectOwnerExecutionCommandApi {
   getOwnerAutonomousScheduleStatus: (subject: ProjectOwnerGoalSubject) => Promise<ProjectOwnerGoalResult<OwnerExecutionAutonomousScheduleStatus>>
+  approveOwnerEndpointCheck: (request: ProjectOwnerGoalSubject & { validationId: string; credential?: string }) => Promise<ProjectOwnerGoalResult<boolean>>
   getOwnerDispatchControl: (request: { projectId: string; grantId: string }) => Promise<ProjectOwnerGoalResult<OwnerDispatchControl>>
   setOwnerDispatchControl: (request: SetOwnerDispatchControlRequest) => Promise<ProjectOwnerGoalResult<OwnerDispatchControl>>
   listOwnerDispatchControlEvents: (subject: ProjectOwnerGoalSubject) => Promise<ProjectOwnerGoalResult<OwnerDispatchControlEvent[]>>

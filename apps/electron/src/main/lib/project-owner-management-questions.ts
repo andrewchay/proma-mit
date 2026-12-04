@@ -1,13 +1,14 @@
+import { completeOwnerScheduledFollowUp, listOwnerScheduledFollowUps, recordOwnerScheduledFollowUp } from './project-owner-followups'
 import { readOwnerReviewHistory } from './project-owner-review-history'
 import { readOwnerInterventionReview } from './project-owner-intervention-review'
 import { listPendingOwnerSourcePrompts } from './project-owner-source-recovery'
 import { applyOwnerQualityDecision, readOwnerQualityAction } from './project-owner-quality-actions'
 import { readOwnerClaimFacts, stripUnsupportedClaims } from './project-owner-claim-audit'
 import { createHash } from 'node:crypto'
-import { applyOwnerClarificationAnswers, type AnswerOwnerManagementQuestionRequest, type OwnerManagementQuestion, type ProjectOwnerGoalDraft, type OwnerManagementView } from '@gravitas/shared'
+import { applyOwnerClarificationAnswers, type AnswerOwnerManagementQuestionRequest, type OwnerManagementDeliveryReference, type OwnerManagementQuestion, type ProjectOwnerGoalDraft, type OwnerManagementView } from '@gravitas/shared'
 import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt } from './project-owner-planning-run-service'
 import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
-import { appendOwnerManagementMessage, appendOwnerManagementTrace, recordOwnerManagementAnswer, getOwnerManager, getOwnerManagementView } from './project-owner-management-store'
+import { appendOwnerManagementMessage, appendOwnerManagementTrace, recordOwnerManagementAnswer, getOwnerManager, getOwnerManagementMessage, getOwnerManagementView } from './project-owner-management-store'
 import { getProjectOwnerGoalDraft, saveProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { assertLocalActorEnabled, getProjectOwnerPlanDraft, ownerPlanNeedsDeliveryScopeConfirmation } from './project-owner-plan-service'
 import { getOwnerManagementDelegation, readOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
@@ -73,11 +74,33 @@ export function getOpenOwnerManagementQuestion(projectId: string, taskId?: strin
     catch (error) { if (!(error instanceof OwnerPlanningSourceChangedError)) throw error }
   }
 }
-export function getOwnerManagementConversation(projectId: string): OwnerManagementView {
+export function getOwnerManagementDeliveryDetails(projectId: string, reference: OwnerManagementDeliveryReference): OwnerManagementView {
+  const message = getOwnerManagementMessage(projectId, reference.messageId)
+  if (message?.kind !== 'delivery' || !message.delivery?.items.some(item => item.artifactHash === reference.artifactHash
+    && (reference.stepKey === undefined || item.stepKey === reference.stepKey))) throw new Error('Owner交付版本已不可用')
+  const { listOwnerDeliveryValidations } = require('./project-owner-management-delivery') as typeof import('./project-owner-management-delivery')
+  const deliveryValidations = listOwnerDeliveryValidations(projectId, [message]).filter(record => record.artifactHash === reference.artifactHash
+    && (reference.stepKey === undefined || record.stepKey === reference.stepKey))
+  return { manager: getOwnerManager(projectId), messages: [], pendingEvents: 0, questions: [], deliveryValidations }
+}
+
+export function getOwnerManagementConversation(projectId: string, detail?: 'summary' | 'history' | 'rework' | 'notification', messageId?: string, taskId?: string): OwnerManagementView {
+  if (detail && !getOwnerManager(projectId)) return { manager: null, messages: [], pendingEvents: 0, questions: [] }
+  if (detail === 'history' || detail === 'rework') {
+    const { history, reworkReports } = readOwnerReviewHistory(projectId, detail === 'rework' ? 'rework' : 'full')
+    return { ...(detail === 'history' ? getOwnerManagementView(projectId, 'full', undefined, taskId) : { manager: getOwnerManager(projectId), messages: [], pendingEvents: 0, questions: [] }),
+      reworkReports, ...(detail === 'history' ? { reviewHistory: history } : {}) }
+  }
   const changes = require('./project-owner-management-changes') as typeof import('./project-owner-management-changes')
-  const { history: reviewHistory, reworkReports } = readOwnerReviewHistory(projectId)
-  const view = getOwnerManagementView(projectId)
-  const deliveryValidations = (require('./project-owner-management-delivery') as typeof import('./project-owner-management-delivery')).listOwnerDeliveryValidations(projectId, view.messages)
+  const { history: reviewHistory, reworkReports } = detail === 'notification' ? { history: [], reworkReports: [] }
+    : readOwnerReviewHistory(projectId, detail === 'summary' ? 'summary' : 'full')
+  const view = getOwnerManagementView(projectId, detail === 'summary' || detail === 'notification' ? detail : 'full', messageId, taskId)
+  const deliveryMessages = detail === 'notification' ? [] : detail === 'summary'
+    ? [...new Map(view.messages.filter(message => message.kind === 'delivery').map(message => [message.taskId, message])).values()]
+    : view.messages
+  const deliveryValidations = deliveryMessages.length
+    ? (require('./project-owner-management-delivery') as typeof import('./project-owner-management-delivery')).listOwnerDeliveryValidations(projectId, deliveryMessages)
+    : []
   const subjects = view.manager ? store.getProjectDb().prepare(
     "SELECT DISTINCT json_extract(payload, '$.taskId') AS taskId FROM project_owner_management_delegations WHERE project_id = ?",
   ).all(projectId) as { taskId: string | null }[] : []
@@ -92,9 +115,10 @@ export function getOwnerManagementConversation(projectId: string): OwnerManageme
     const plan = getProjectOwnerPlanDraft(projectId, message.taskId)
     return plan?.state === 'proposed' && message.eventId === `owner-delivery-scope:${projectId}:${message.taskId ?? 'project'}:${plan.revision}`
   }) : []
+  const followUps = detail !== 'notification' && view.manager ? listOwnerScheduledFollowUps(projectId, taskId) : undefined
   const messageIds = new Set(view.messages.map(message => message.id))
   const messages = [...[...checkpoints, ...sourcePrompts, ...toolPrompts].filter(message => !messageIds.has(message.id)), ...view.messages]
-  return { ...view, messages, budgetCheckpointMessageIds: checkpoints.map(message => message.id), sourcePromptMessageIds: sourcePrompts.map(message => message.id), toolPromptMessageIds: toolPrompts.map(message => message.id), scopePromptMessageIds: scopePrompts.map(message => message.id), ...(view.manager ? { interventionReview: readOwnerInterventionReview(projectId) } : {}), ...(reviewHistory.length ? { reviewHistory } : {}), ...(reworkReports.length ? { reworkReports } : {}), ...(deliveryValidations.length ? { deliveryValidations } : {}), questions: listOwnerManagementQuestions(projectId), changes: changes.listOwnerConversationChanges(projectId) }
+  return { ...view, messages, ...(followUps?.length ? { followUps } : {}), budgetCheckpointMessageIds: checkpoints.map(message => message.id), sourcePromptMessageIds: sourcePrompts.map(message => message.id), toolPromptMessageIds: toolPrompts.map(message => message.id), scopePromptMessageIds: scopePrompts.map(message => message.id), ...(view.manager ? { interventionReview: readOwnerInterventionReview(projectId) } : {}), ...(reviewHistory.length ? { reviewHistory } : {}), ...(reworkReports.length ? { reworkReports } : {}), ...(deliveryValidations.length ? { deliveryValidations } : {}), questions: listOwnerManagementQuestions(projectId), changes: changes.listOwnerConversationChanges(projectId) }
 }
 
 /** 仅从真实处理结论重建问题，不接受Renderer提供问题文本或模型自述的授权。 */
@@ -106,6 +130,15 @@ export function projectOwnerManagementRunResult(projectId: string, executionId: 
   // 这里只按冻结关联/资料回落消息，不授予新发送；新请求仍由严格来源解析把关。
   const snapshot = readOwnerPlanningSnapshot(receipt.planningTaskId, { allowUnknownPromptForHistory: true })
   if (!snapshot || snapshot.link.projectId !== projectId) throw new Error('Owner问题缺少冻结来源')
+  const timer = snapshot.context.conversation?.scheduledFollowUp
+  const goalCurrent = getProjectOwnerGoalDraft(projectId, snapshot.link.targetTaskId)?.revision === snapshot.link.goalRevision
+  if (timer) {
+    const planCurrent = (getProjectOwnerPlanDraft(projectId, snapshot.link.targetTaskId)?.revision ?? 0) === snapshot.link.planRevision
+    const accepted = outcome.state === 'replied' && goalCurrent && planCurrent
+    const failure = outcome.state === 'stopped' || outcome.state === 'failed' || outcome.state === 'unknown'
+      ? 'Owner 到期跟进未完成。本次不会自动重试，请在项目中查看运行与费用记录。' : undefined
+    if (!completeOwnerScheduledFollowUp(projectId, timer.id, accepted ? 'completed' : 'skipped', failure) || !accepted) return
+  }
   if (outcome.employeeDecision) {
     if (!snapshot.link.conversationMessageId || getProjectOwnerGoalDraft(projectId, snapshot.link.targetTaskId)?.revision !== snapshot.link.goalRevision) return
     const interactions = require('./project-owner-employee-interactions') as typeof import('./project-owner-employee-interactions')
@@ -137,7 +170,7 @@ export function projectOwnerManagementRunResult(projectId: string, executionId: 
   }
   if (outcome.state === 'replied' && outcome.reply) {
     if (!snapshot.link.conversationMessageId || getProjectOwnerGoalDraft(projectId, snapshot.link.targetTaskId)?.revision !== snapshot.link.goalRevision) return
-    if (!outcome.changeProposal && snapshot.context.conversation?.employeeInteractions?.length) {
+    if (!timer && !outcome.changeProposal && snapshot.context.conversation?.employeeInteractions?.length) {
       const interactions = require('./project-owner-employee-interactions') as typeof import('./project-owner-employee-interactions')
       interactions.markOwnerEmployeeDiscussion(projectId, snapshot.context.conversation.employeeInteractions)
     }
@@ -146,7 +179,19 @@ export function projectOwnerManagementRunResult(projectId: string, executionId: 
     if (claims.removed.length > 0) {
       appendOwnerManagementTrace({ eventId: `${eventId}:claim-trace`, projectId, ...(snapshot.link.targetTaskId ? { taskId: snapshot.link.targetTaskId } : {}), phase: 'owner_response', state: 'completed', createdAt: Date.now(), detailCode: 'claim_without_fact' })
     }
-    appendOwnerManagementMessage({ projectId, eventId, ...(snapshot.link.targetTaskId ? { taskId: snapshot.link.targetTaskId } : {}), role: 'assistant', kind: outcome.changeProposal ? 'change_proposal' : 'reply', ...(outcome.changeProposal ? { changeId: receipt.id } : {}), planningTaskId: receipt.planningTaskId, content: claims.content })
+    const documentObservation = snapshot.context.conversation?.externalSourceObservation
+    const messageEventId = timer ? `owner-followup-reviewed:${timer.id}` : documentObservation?.kind === 'document' ? `owner-document-reviewed:${documentObservation.id}` : eventId
+    let followUpUnavailable = false
+    if (outcome.followUp) {
+      const { getOwnerManagementClaim } = require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation')
+      const claim = getOwnerManagementClaim(receipt.planningTaskId)
+      const scheduled = claim?.executionId === executionId && recordOwnerScheduledFollowUp({
+        receiptId: receipt.id, projectId, taskId: snapshot.link.targetTaskId, goalRevision: snapshot.link.goalRevision,
+        planRevision: snapshot.link.planRevision, delegationId: claim.delegationId, capturedAt: receipt.capturedAt, parentId: timer?.id, proposal: outcome.followUp,
+      })
+      followUpUnavailable = !scheduled
+    }
+    appendOwnerManagementMessage({ projectId, eventId: messageEventId, ...(snapshot.link.targetTaskId ? { taskId: snapshot.link.targetTaskId } : {}), role: 'assistant', kind: outcome.changeProposal ? 'change_proposal' : 'reply', ...(outcome.changeProposal ? { changeId: receipt.id } : {}), planningTaskId: receipt.planningTaskId, content: followUpUnavailable ? `${claims.content}\n\n未安排下一次跟进。请在项目中核对当前授权和跟进状态。` : claims.content })
     appendOwnerManagementTrace({ eventId: `${eventId}:reply-completed`, projectId, ...(snapshot.link.targetTaskId ? { taskId: snapshot.link.targetTaskId } : {}), phase: 'owner_response', state: 'completed', createdAt: Date.now(), detailCode: 'result_ready' })
     return
   }

@@ -11,6 +11,7 @@
 
 import { createHash } from 'node:crypto'
 import type { DevelopmentValidationEvidence, OwnerDevelopmentDeliveryArtifact } from '@gravitas/shared'
+import { BROWSER_CASE_PREFIX, parseOwnerBrowserCase } from './owner-runtime-browser-case'
 
 /** 运行证据有效期：超期须重跑，避免拿旧结果充当新鲜成功。 */
 export const DEVELOPMENT_VALIDATION_EVIDENCE_VALIDITY_MS = 30 * 60 * 1000
@@ -102,7 +103,11 @@ export function containsOwnerValidationEvidenceQuote(validation: OwnerDevelopmen
 function matchesPassedBrowserCheckTitle(command: string, output: string, quote: string): boolean {
   const prefix = 'browser:'
   if (!command.startsWith(prefix)) return false
-  const checkIds = command.slice(prefix.length).split('+')
+  let checkIds: string[]
+  try {
+    checkIds = command.startsWith(BROWSER_CASE_PREFIX)
+      ? [`case.${parseOwnerBrowserCase(command).id}`] : command.slice(prefix.length).split('+')
+  } catch { return false }
   let checks: unknown
   try { checks = JSON.parse(output) } catch { return false }
   return Array.isArray(checks) && checks.some((check: unknown) => {

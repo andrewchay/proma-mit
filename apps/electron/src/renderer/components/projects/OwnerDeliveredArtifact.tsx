@@ -59,7 +59,10 @@ function downloadArtifact(title: string, content: string, extension: 'md' | 'htm
 function ValidationRecords({ validation }: { validation: OwnerDeliveryValidationRecord }): React.ReactElement {
   const freshnessLabels = { fresh: '来源当前一致', stale: '来源已变化', legacy: '旧记录缺少来源绑定', unknown: '来源无法核对' }
   return <div aria-label="版本验证记录"><p className="font-medium">版本验证记录</p><ul className="mt-1 space-y-2">{validation.validations.map(record => <li key={`${record.command}-${record.outputSha256}`} className="break-words text-xs">
-    <p>{record.method === 'browser_assertions' ? '浏览器断言' : record.method === 'command' ? '命令验证' : '验证方式未核对'}：{record.command}</p>
+    {record.command.startsWith('browser:case:') || record.command.startsWith('endpoint:json:') ? <details>
+      <summary className="cursor-pointer">{record.command.startsWith('endpoint:json:') ? '真实接口检查' : (record.checks?.[0]?.title ?? '浏览器交互用例')}</summary>
+      <pre className="mt-1 whitespace-pre-wrap break-all font-mono">{record.command}</pre>
+    </details> : <p>{record.method === 'browser_assertions' ? '浏览器断言' : record.method === 'command' ? '命令验证' : '验证方式未核对'}：{record.command}</p>}
     <p>记录结果：{record.status === 'passed' ? '通过' : record.status} · {record.expired ? '核对时证据已过期' : record.finishedAt === undefined ? '证据时效未知' : '核对时证据未过期'} · {freshnessLabels[record.freshness]}{record.finishedAt === undefined ? '' : ` · ${new Date(record.finishedAt).toLocaleString('zh-CN')}`}</p>
     {record.checks && <ul className="mt-1 list-disc pl-5">{record.checks.map(check => <li key={check.id}>{check.title}：{check.status === 'passed' ? '通过' : check.status === 'failed' ? '失败' : '未执行'} · {check.detail}</li>)}</ul>}
     <p className="break-all font-mono text-muted-foreground">输出摘要：{record.outputSha256}</p>

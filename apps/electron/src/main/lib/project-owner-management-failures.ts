@@ -56,7 +56,7 @@ export function recordOwnerManagementFailure(projectId: string, failureKey: stri
   return result
 }
 
-/** 只在第 3 次及以后提示一次；重启后不会重复刷同一条提示。 */
+/** 同一连续错误只提示一次；重启后不会重复刷同一条提示。 */
 export function markOwnerManagementFailureNotified(projectId: string, failureKey: string, now = Date.now()): boolean {
   const changed = getProjectDb().prepare(`UPDATE project_owner_management_failures SET notified = 1, updated_at = ?
     WHERE project_id = ? AND failure_key = ? AND notified = 0`).run(now, projectId, failureKey)

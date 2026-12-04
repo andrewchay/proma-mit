@@ -11,6 +11,7 @@ import { assertOwnerExecutionBoundaryIdle } from './project-owner-execution-prep
 import { getOwnerExecutionRevalidation } from './project-owner-execution-revalidation'
 import { OwnerExecutionPreparationConflictError, ownerExecutionHash, ownerExecutionObject, parseOwnerExecutionSubject } from './project-owner-execution-source'
 import { withPolicyLock } from './project-pilot-policy'
+import { readOwnerEndpointCheck } from './owner-runtime-endpoint-check'
 
 /** policy模块按需：无发行场景不把policy JSON图拉进窄mock测试。 */
 type PolicyModule = typeof import('./project-pilot-policy')
@@ -123,6 +124,10 @@ function resolveCurrentChain(subject: ProjectOwnerGoalSubject, input: { expected
   if (view.status !== 'current' || !view.revalidation) fail(`重验证来源非current（${view.status}），不能发行`)
   const record = view.revalidation
   if (record.revision !== input.expectedRevalidationRevision) fail('重验证版本已更新，请重新预览')
+  const endpoints = record.source.tasks.flatMap(task => readOwnerEndpointCheck(task.developmentScope?.verificationCommands) ?? [])
+  if (input.dispatchMode === 'manual' && endpoints.length) {
+    fail('真实接口验证由 Owner 自主流程衔接，并在每个成果版本上逐次确认，请使用 Owner 自主执行授权')
+  }
   const sourceHash = ownerExecutionHash(record.source)
   const budget = record.source.budget
   if (budget.expiresAt <= Date.now()) fail('预算期限已过期，不能发行；不顺延')

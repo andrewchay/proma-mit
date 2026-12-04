@@ -9,6 +9,7 @@
  * - 智能通知路由：桌面发起的会话根据在场状态决定是否发飞书通知
  */
 
+import { parseOwnerExternalChatCommand, submitOwnerExternalChatCommand } from './project-owner-external-sources'
 import { BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type {
@@ -250,7 +251,7 @@ class FeishuBridge {
           // 把 NormalizedMessage 反构成旧 handleFeishuMessage 期望的 raw 形态，
           // 这样 700 行业务逻辑一行不动；msg.raw 含原始 RawMessageEvent 全字段
           const raw = (msg as { raw?: Record<string, unknown> }).raw ?? {}
-          this.handleFeishuMessage(raw).catch((error) => {
+          return this.handleFeishuMessage(raw).catch((error) => {
             console.error('[飞书 Bridge] 处理消息异常:', error)
           })
         },
@@ -512,16 +513,6 @@ class FeishuBridge {
   private async handleFeishuMessage(data: Record<string, unknown>): Promise<void> {
     if (!this.client) return
 
-    // 事件级去重（飞书网关超时重投时 event_id 相同）
-    const eventId = data.event_id as string | undefined
-    if (eventId && this.recentEventIds.has(eventId)) {
-      console.log('[飞书 Bridge] 跳过重复事件 (event_id):', eventId)
-      return
-    }
-    if (eventId) {
-      this.addToDedup(this.recentEventIds, eventId)
-    }
-
     // 解析消息
     const message = (data as { message?: Record<string, unknown> }).message
     if (!message) return
@@ -534,8 +525,44 @@ class FeishuBridge {
       return
     }
 
-    // 消息级去重（同一条消息被不同 event 包裹时 message_id 相同）
     const messageId = message.message_id as string
+    const chatId = message.chat_id as string
+    const messageType = message.message_type as string
+    const chatType = message.chat_type as string
+    const userId = (sender?.sender_id as Record<string, unknown>)?.open_id as string ?? 'unknown'
+    const mentions = message.mentions as FeishuMention[] | undefined
+
+    // 群聊中仅处理 @Bot 的消息
+    if (chatType === 'group') {
+      if (!(await this.isBotMentioned(mentions))) {
+        return
+      }
+    }
+
+    if (messageType === 'text') {
+      const rawText = safeParseJSON<{ text?: string }>(message.content as string, {}).text ?? ''
+      const command = parseOwnerExternalChatCommand(rawText.replace(/@_user_\d+/g, ''))
+      if (command) {
+        const reply = command.kind === 'identity' ? `会话 ID：${chatId}\n发送者 ID：${userId}`
+          : submitOwnerExternalChatCommand({
+            platform: 'feishu', botId: this.botConfig.id, chatId, senderId: userId, messageId, text: command.text,
+          })
+        await this.sendTextMessage(chatId, reply)
+        return
+      }
+    }
+
+    // 事件级去重（飞书网关超时重投时 event_id 相同）
+    const eventId = data.event_id as string | undefined
+    if (eventId && this.recentEventIds.has(eventId)) {
+      console.log('[飞书 Bridge] 跳过重复事件 (event_id):', eventId)
+      return
+    }
+    if (eventId) {
+      this.addToDedup(this.recentEventIds, eventId)
+    }
+
+    // 消息级去重（同一条消息被不同 event 包裹时 message_id 相同）
     if (messageId && this.recentMessageIds.has(messageId)) {
       console.log('[飞书 Bridge] 跳过重复消息 (message_id):', messageId)
       return
@@ -544,24 +571,8 @@ class FeishuBridge {
       this.addToDedup(this.recentMessageIds, messageId)
     }
 
-    const chatId = message.chat_id as string
-    const messageType = message.message_type as string
-    const chatType = message.chat_type as string
-    const userId = (sender?.sender_id as Record<string, unknown>)?.open_id as string ?? 'unknown'
-    const mentions = message.mentions as FeishuMention[] | undefined
-
-    // chatId 级处理锁：同一聊天同时只处理一条消息，防止 bot 回复被重入处理
-    if (this.processingChats.has(chatId)) {
-      console.log('[飞书 Bridge] 跳过重入消息 (chatId lock):', chatId)
-      return
-    }
-
-    // 群聊中仅处理 @Bot 的消息
-    if (chatType === 'group') {
-      if (!(await this.isBotMentioned(mentions))) {
-        return
-      }
-    }
+    // 普通 Agent 对话沿用会话锁。Owner 消息先独立落库。
+    if (this.processingChats.has(chatId)) return
 
     // 记录群聊最近用户消息 ID（用于 thread reply）
     if (chatType === 'group' && messageId) {
@@ -2007,6 +2018,18 @@ class FeishuBridge {
     const sessName = session?.title ?? binding.sessionId.slice(0, 8)
 
     return `${wsName} · ${sessName}`
+  }
+
+  async publishOwnerText(chatId: string, text: string, uuid: string): Promise<string> {
+    if (!this.client) throw new Error('飞书 Bot 当前不可用')
+    const response = await this.client.im.message.create({
+      params: { receive_id_type: 'chat_id' },
+      data: { receive_id: chatId, msg_type: 'text', content: JSON.stringify({ text }), uuid },
+    })
+    const messageId = response.data?.message_id
+    if (response.code !== 0 || !messageId) throw new Error('飞书未返回可验证的发送回执')
+    this.addToDedup(this.recentMessageIds, messageId)
+    return messageId
   }
 
   private async sendTextMessage(chatId: string, text: string): Promise<void> {

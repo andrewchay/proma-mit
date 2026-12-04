@@ -17,7 +17,7 @@ import { dispatchOwnerCommandExecution } from './project-owner-execution-dispatc
 import { cancelQueuedOwnerCommand, readUnclaimedOwnerDevelopmentWorkspaceBlock, resumeOwnerDevelopmentAfterWorkspaceCheck } from './project-owner-execution-stop'
 import { confirmOwnerPreflightReconciliation, previewOwnerPreflightReconciliation } from './project-owner-execution-preflight-reconciliation'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
-import { getOwnerAutonomousScheduleStatus } from './project-owner-autonomous-scheduler'
+import { approveOwnerEndpointCheck, getOwnerAutonomousScheduleStatus } from './project-owner-autonomous-scheduler'
 import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
 import { assertOwnerDispatchManagementCurrent, getOwnerDispatchControl, listOwnerDispatchControlEvents, setOwnerDispatchPaused } from './project-owner-dispatch-control'
 import { listOwnerExecutionAssignmentRuns, prepareOwnerExecutionAssignment } from './project-owner-execution-assignment-service'
@@ -188,6 +188,13 @@ export function registerProjectOwnerExecutionIpcHandlers(ipc: Registrar): void {
       return getOwnerAutonomousScheduleStatus(projectId, taskId)
     }),
   )
+  ipc.handle(PROJECT_IPC_CHANNELS.APPROVE_OWNER_ENDPOINT_CHECK, (_, request) => result(() => {
+    assertLocalActorEnabled()
+    const { projectId, taskId, validationId, credential } = ownerExecutionObject(request, ['projectId', 'taskId', 'validationId', 'credential'])
+    if (typeof validationId !== 'string' || !/^val-[a-f0-9]{64}$/.test(validationId)
+      || (credential !== undefined && (typeof credential !== 'string' || credential.length > 2048))) throw new Error('接口确认参数无效')
+    return approveOwnerEndpointCheck(parseOwnerExecutionSubject({ projectId, ...(taskId === undefined ? {} : { taskId }) }), validationId, credential)
+  }))
   ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_DISPATCH_CONTROL, (_, request) => result(() => {
     const value = ownerExecutionObject(request, ['projectId', 'grantId'])
     if (typeof value.projectId !== 'string' || typeof value.grantId !== 'string') throw new Error('派工控制主体无效')

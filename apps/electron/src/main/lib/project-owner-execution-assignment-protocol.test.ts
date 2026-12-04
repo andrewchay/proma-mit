@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { OwnerExecutionAssignmentCandidate, OwnerExecutionAssignmentProposal } from '@gravitas/shared'
 import { parseOwnerExecutionAssignmentProposal } from './project-owner-execution-assignment-protocol'
+import { BROWSER_CASE_PREFIX } from './owner-runtime-browser-case'
 
 const executor: OwnerExecutionAssignmentCandidate = { id: 'researcher', name: '研究员甲', role: '研究', roleTemplateId: 'research', description: '资料研究与证据整理', skills: ['竞品研究'], totalTasks: 8, completedTasks: 7, failureCount: 1, avgDurationMs: 1000, executionProfile: 'controlled', workspaceIds: ['workspace'], channelId: 'channel', modelId: 'model', runtime: 'ai-sdk' }
 const executor2: OwnerExecutionAssignmentCandidate = { ...executor, id: 'researcher2', name: '研究员乙', description: '用户研究' }
@@ -270,4 +271,34 @@ test('Given冻结网页标准明确英里换算 When模型抄错内置断言或�
   }
   const wrong = { ...greenfieldResponse, developmentScope: { ...greenfieldResponse.developmentScope!, verificationCommands: ['browser:html.loads+conversion.miles-kb'] } }
   expect(() => parseOwnerExecutionAssignmentProposal(wrong, greenfieldContext)).toThrow(/未知/)
+})
+
+test('Given汇率兑换器的冻结标准 When团队仅安排加载或成功路径 Then在派工前拒绝，原记录仍能回读', () => {
+  const frozen = {
+    ...greenfieldContext,
+    steps: greenfieldContext.steps.map(step => ({
+      ...step, acceptanceCriteria: ['CNY/HKD/USD换算结果正确可复算', '按日期拉取汇率并有失败提示与缓存'],
+    })),
+  }
+  const scope = { ...greenfieldResponse.developmentScope!, targetPaths: ['index.html', 'README.md'], allowedPaths: ['index.html', 'README.md'] }
+  const withCommands = (...verificationCommands: string[]) => ({ ...greenfieldResponse, developmentScope: { ...scope, verificationCommands } })
+  const loadOnly = withCommands('browser:html.loads')
+  expect(parseOwnerExecutionAssignmentProposal(loadOnly, frozen)).toEqual(loadOnly)
+  const options = { enforceBrowserCases: true }
+  expect(() => parseOwnerExecutionAssignmentProposal(loadOnly, frozen, true, true, options)).toThrow('先安排可运行的交互验证')
+  const fixture = { url: 'https://rates.example.com/2026-01-15', body: { rates: { USD: 1, CNY: 7.2, HKD: 7.8 } } }
+  const steps = [['set', 'from', 'CNY'], ['set', 'to', 'HKD'], ['set', 'amount', '100'], ['eq', 'result', '108.33 HKD']]
+  const success = BROWSER_CASE_PREFIX + JSON.stringify({ id: 'rates', steps, fixture })
+  expect(() => parseOwnerExecutionAssignmentProposal(withCommands(success), frozen, true, true, options)).toThrow('成功及网络故障')
+  const cached = BROWSER_CASE_PREFIX + JSON.stringify({
+    id: 'rates', fixture, steps: [...steps, ['reload', 'failure'], ['has', 'alertBox', '缓存'], ...steps],
+  })
+  const proposal = withCommands('browser:html.loads', cached)
+  expect(parseOwnerExecutionAssignmentProposal(proposal, frozen, true, true, options)).toEqual(proposal)
+  const liveOptions = { ...options, enforceEndpointChecks: true }
+  expect(() => parseOwnerExecutionAssignmentProposal(proposal, frozen, true, true, liveOptions)).toThrow('网页需要真实数据源')
+  const endpoint = { url: fixture.url, auth: 'none', checks: [{ path: 'rates.USD', type: 'positive_number' }] }
+  const withEndpoint = (url: string) => withCommands('browser:html.loads', cached, 'endpoint:json:' + JSON.stringify({ ...endpoint, url }))
+  expect(() => parseOwnerExecutionAssignmentProposal(withEndpoint('https://rates.example.com/wrong'), frozen, true, true, liveOptions)).toThrow('绑定同一数据来源')
+  expect(parseOwnerExecutionAssignmentProposal(withEndpoint(endpoint.url), frozen, true, true, liveOptions)).toEqual(withEndpoint(endpoint.url))
 })

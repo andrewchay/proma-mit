@@ -28,6 +28,7 @@ export function readOwnerDispatchControl(projectId: string, grantId: string): Ow
 }
 
 export function assertOwnerDispatchNotPaused(projectId: string, grantId: string): void {
+  if (store.getProject(projectId)?.archivedAt != null) throw new Error('项目已归档，后续派工暂停')
   if (readOwnerDispatchControl(projectId, grantId).paused) throw new Error('用户已暂停后续自主派工；已运行的执行不会因此停止')
 }
 
@@ -70,6 +71,13 @@ export function setOwnerDispatchPaused(input: { projectId: string; grantId: stri
     const subjectKey = grant.task_id ?? ''
     db.prepare('INSERT INTO project_owner_dispatch_controls(project_id,subject_key,paused,revision,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(project_id,subject_key) DO UPDATE SET paused=excluded.paused,revision=excluded.revision,updated_at=excluded.updated_at').run(input.projectId, subjectKey, input.paused ? 1 : 0, revision, updatedAt)
     db.prepare('INSERT INTO project_owner_dispatch_control_events(project_id,subject_key,grant_id,revision,paused,actor,created_at) VALUES(?,?,?,?,?,?,?)').run(input.projectId, subjectKey, input.grantId, revision, input.paused ? 1 : 0, 'local-user', updatedAt)
+    if (input.paused) db.prepare(`UPDATE project_owner_action_approvals
+      SET status='invalidated', decision_reason='dispatch_paused'
+      WHERE project_id=? AND status='allowed' AND consumed_at IS NULL AND command_id IN (
+        SELECT c.id FROM project_owner_execution_commands c
+        JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id
+        WHERE g.project_id=? AND g.task_id IS ? AND g.dispatch_mode='autonomous'
+      )`).run(input.projectId, input.projectId, grant.task_id)
     result = { projectId: input.projectId, grantId: input.grantId, paused: input.paused, revision, updatedAt }
   })()
   if (!result) throw new Error('派工控制未保存')

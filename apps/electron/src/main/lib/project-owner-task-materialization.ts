@@ -12,6 +12,7 @@ import { buildOwnerExecutionSource, OwnerExecutionPreparationConflictError, owne
 import { accumulateRetainedCandidates, resolveRetainedStepReuse } from './project-owner-retained-step-reuse'
 import { readLatestAcceptedArtifact } from './project-owner-accepted-artifact'
 import { isBrowserVerificationCommand, STAGED_FILES_VERIFICATION_COMMAND } from './owner-runtime-verification-command'
+import { OWNER_ENDPOINT_CHECK_PREFIX } from './owner-runtime-endpoint-check'
 import { projectOwnerStepCriterion } from './project-owner-criteria-trace'
 
 const subjectKey = (subject: ProjectOwnerGoalSubject) => subject.taskId ? `task:${subject.taskId}` : 'project'
@@ -173,7 +174,8 @@ function requiresFullDevelopmentDelivery(criterion: string, targetPaths: readonl
 
 /** 只有最终浏览器验收的依赖闭合、早期步骤具体写入文件可确定时才分配分步范围。 */
 function stagedBrowserDevelopment(scope: DevelopmentTaskScope | undefined, steps: readonly ProjectOwnerPlanStep[]) {
-  if (!scope?.verificationCommands?.length || !scope.verificationCommands.every(isBrowserVerificationCommand)) return null
+  if (!scope?.verificationCommands?.some(isBrowserVerificationCommand)
+    || !scope.verificationCommands.every(command => isBrowserVerificationCommand(command) || command.startsWith(OWNER_ENDPOINT_CHECK_PREFIX))) return null
   const development = steps.filter(step => step.deliveryKind === 'development')
   if (development.length < 2) return null
   const integration = development.filter(step => !development.some(other => other.dependencies.includes(step.key))

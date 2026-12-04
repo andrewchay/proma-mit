@@ -738,7 +738,7 @@ export class AgentOrchestrator {
           onDecision: (request, behavior) => {
             decideOwnerActionApproval(request, behavior, ownerActionIdentity)
           },
-          onCancel: (request) => invalidateOwnerActionApproval(request.requestId),
+          onCancel: (request, expired) => invalidateOwnerActionApproval(request.requestId, expired),
         } : undefined,
       )
 

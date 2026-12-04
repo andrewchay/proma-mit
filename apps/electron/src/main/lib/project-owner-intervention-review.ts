@@ -29,7 +29,7 @@ export function readOwnerInterventionReview(projectId: string) {
     else samples.push({ id: targetId, expected: 'continue' as const, actual: 'ask' as const })
   }
   const score = scoreOwnerInterventions(samples)
-  return { deliveryNotices: deliveryNotices ?? false, reported: { total: score.total + lateReports, missed: score.missed, late: lateReports, unnecessary: score.unnecessary } }
+  return { deliveryNotices: deliveryNotices ?? true, reported: { total: score.total + lateReports, missed: score.missed, late: lateReports, unnecessary: score.unnecessary } }
 }
 
 export function findOwnerFeedbackTarget(messages: readonly OwnerManagementMessage[], taskId: string | undefined, rating: 'missed' | 'late' | 'unnecessary') {

@@ -95,18 +95,18 @@ export function diffOwnerStateDomains(previous: OwnerStateVector | null, current
 
 export interface OwnerStateReconcileResult { changed: boolean; dirtyDomains: OwnerStateDomain[]; stateHash: string }
 
-/** 记录本次核对；只写投影，不改动任何权威事实或授权。 */
+/** 首次建立或权威事实变化才写投影。 */
 export function reconcileOwnerStateProjection(projectId: string, now = Date.now()): OwnerStateReconcileResult {
   if (!Number.isSafeInteger(now) || now < 0) throw new Error('Owner状态投影时钟无效')
   const vector = buildOwnerStateVector(projectId)
   const stateHash = ownerStateHash(vector)
   const previous = readOwnerStateProjection(projectId)
-  const dirtyDomains = previous?.stateHash === stateHash ? [] : diffOwnerStateDomains(previous?.vector ?? null, vector)
-  const changed = previous?.stateHash !== stateHash
+  if (previous?.stateHash === stateHash) return { changed: false, dirtyDomains: [], stateHash }
+  const dirtyDomains = diffOwnerStateDomains(previous?.vector ?? null, vector)
   getProjectDb().prepare(`INSERT INTO project_owner_state_projections(project_id, state_hash, vector_json, dirty_domains_json, last_reconciled_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(project_id) DO UPDATE SET state_hash=excluded.state_hash, vector_json=excluded.vector_json,
       dirty_domains_json=excluded.dirty_domains_json, last_reconciled_at=excluded.last_reconciled_at, updated_at=excluded.updated_at`)
     .run(projectId, stateHash, JSON.stringify(vector), JSON.stringify(dirtyDomains), now, now)
-  return { changed, dirtyDomains, stateHash }
+  return { changed: true, dirtyDomains, stateHash }
 }

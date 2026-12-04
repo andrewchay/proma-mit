@@ -5,6 +5,8 @@ import type { OwnerExecutionAssignmentCandidate, OwnerExecutionAssignmentContext
 import { isProtectedDevelopmentPath, normalizeRepoRelativePath, pathWithinAllowed } from './development-path-policy'
 import { COUNTER_KEYBOARD_CHECK, COUNTER_KEYBOARD_VERIFICATION_COMMAND, isBrowserVerificationCommand, MARKDOWN_VERIFICATION_COMMAND, MILES_CONVERSION_CHECK, MILES_CONVERSION_VERIFICATION_COMMAND, parseBrowserVerificationCheckIds, requiresOwnerCounterKeyboardVerification, requiresOwnerMilesConversionVerification } from './owner-runtime-verification-command'
 import { buildCommandCoversTargets, isBuildVerificationCommand, listOwnerRuntimeBuildCommands, resolveOwnerRuntimeBuildCommand } from './owner-runtime-build-command'
+import { BROWSER_CASE_MAX_CHARS, BROWSER_CASE_PREFIX, OWNER_BROWSER_CASE_INVALID, parseOwnerBrowserCase } from './owner-runtime-browser-case'
+import { OWNER_ENDPOINT_CHECK_PREFIX, readOwnerEndpointCheck } from './owner-runtime-endpoint-check'
 
 export const MILES_CONVERSION_VERIFICATION_MISSING = `英里换算验收包含具体输入和提示，请使用 ${MILES_CONVERSION_VERIFICATION_COMMAND}`
 export const MARKDOWN_BROWSER_VERIFICATION_MISMATCH = '纯 Markdown 目标无法执行 HTML 验证，请使用 document:markdown'
@@ -44,8 +46,24 @@ export const OWNER_UNKNOWN_REVIEWER_REJECTION = 'Owner人员安排选择了候�
 export const OWNER_CONTROLLED_DEVELOPMENT_SCOPE_REJECTION = '受控非研发安排不得包含代码范围'
 
 export const OWNER_BROWSER_CHECK_COMPLETION_INSTRUCTION = '内置英里换算断言与两位小数的精确目标匹配时，主进程会确保验证范围包含该断言。'
+export const OWNER_BROWSER_CASE_INSTRUCTION = '网页业务行为必须有可运行的验证，页面加载仅验证打开。'
+export const OWNER_ENDPOINT_CHECK_INSTRUCTION = '外部接口实测使用单独的本机验证，先由用户确认精确请求地址。'
+export const OWNER_ENDPOINT_CHECK_MISSING = '网页需要真实数据源，请安排精确的接口验证，或先与用户确认仅交付离线版本'
+export const OWNER_ENDPOINT_SOURCE_MISMATCH = '离线和真实接口验证必须绑定同一数据来源'
+export const OWNER_BROWSER_BEHAVIOR_MISSING = '网页完成标准包含业务行为，请先安排可运行的交互验证，再开始执行'
+export const OWNER_BROWSER_FIXTURE_MISSING = '网页完成标准包含外部数据和失败兜底，请先安排成功及网络故障的离线模拟验证'
 
-export function buildOwnerExecutionAssignmentRequest(context: OwnerExecutionAssignmentContext, requireRoleCoverage = true, browserRegistryVariant: OwnerBrowserRegistryVariant = 'current', stepDeliveryInstructions = true, roleSpecificCapabilities = true, greenfieldRootTargets = false, includeBuildCommands = true, requireSwiftPackage = true, requireCompleteGreenfieldScope = true, completeRequiredBrowserChecks = browserRegistryVariant === 'current'): OwnerExecutionAssignmentRequest {
+function browserRequirements(steps: ReadonlyArray<{ deliveryKind?: string; acceptanceCriteria?: readonly string[] }>) {
+  const criteria = steps.filter(step => step.deliveryKind !== 'text').flatMap(step => step.acceptanceCriteria ?? []).join('\n')
+  const fixture = /拉取|请求|获取|接口|fetch|api\b/i.test(criteria) && /缓存|断网|(?:失败|异常).{0,6}(?:提示|恢复|兜底)|fallback|offline|cache/i.test(criteria)
+  return {
+    fixture,
+    live: /实时汇率|(?:真实|最新|实时).{0,10}(?:接口|数据|行情)|live[- ](?:rates|data|api)/i.test(criteria) || fixture,
+    behavior: fixture || /(?:换算|转换|计算|兑换).{0,15}(?:结果|正确|复算)|(?:点击|输入|选择|click|input|select).{0,24}(?:更新|切换|清空|重算|加一|保存|重置|result|update|save|reset)|(?:重新加载|刷新|reload).{0,18}(?:保留|恢复|持久|persist|restore)/i.test(criteria),
+  }
+}
+
+export function buildOwnerExecutionAssignmentRequest(context: OwnerExecutionAssignmentContext, requireRoleCoverage = true, browserRegistryVariant: OwnerBrowserRegistryVariant = 'current', stepDeliveryInstructions = true, roleSpecificCapabilities = true, greenfieldRootTargets = false, includeBuildCommands = true, requireSwiftPackage = true, requireCompleteGreenfieldScope = true, completeRequiredBrowserChecks = browserRegistryVariant === 'current', browserCases = browserRegistryVariant === 'current', endpointChecks = browserCases): OwnerExecutionAssignmentRequest {
   return {
     expectedGoalRevision: context.goalRevision,
     expectedContextFingerprint: context.sourceContextFingerprint,
@@ -81,6 +99,15 @@ export function buildOwnerExecutionAssignmentRequest(context: OwnerExecutionAssi
           ? `本次提供development方式：验证命令只接受内置运行验证形式 ${['current', 'registry-v6'].includes(browserRegistryVariant) ? MARKDOWN_VERIFICATION_COMMAND + '、' : ''}browser:<断言标识>（多个用+连接，可选标识：${browserRegistryText(browserRegistryVariant)}）${buildRegistryText(true)}。禁止提出bun test、npm test、pytest等仓库自带测试或自写验证脚本：Owner员工不执行仓库代码。成果含HTML页面时必须至少声明一条browser断言；成果是原生或命令行程序时用对应的build命令（目标文件扩展名须与命令匹配）。无法用任何内置形式覆盖时，在reason中如实说明验证缺口，但不得留空。`
           : `本次提供development方式：验证命令只接受内置运行验证形式 browser:<断言标识>，多个用+连接，可选标识：${browserRegistryText(browserRegistryVariant)}。禁止提出bun test、npm test、pytest等仓库自带测试或自写验证脚本：Owner员工不执行仓库代码。成果含HTML页面时必须至少声明一条browser断言；无法用内置断言覆盖时，在reason中如实说明验证缺口。`]
         : ['本次只提供controlled方式：绝不能输出developmentScope，也不得声明browser断言或任何验证命令。执行员工只能交付文本，无法运行或打开成果；请在scopeReason中如实说明这一验证缺口，不要虚构代码范围、路径或运行证据。']),
+      ...(browserCases && context.executionKinds.includes('development') ? [
+        OWNER_BROWSER_CASE_INSTRUCTION,
+        '除上述内置形式外，本版允许声明式浏览器交互用例。每个用例使用独立的验证命令字符串，例如 browser:case:{"id":"convert","steps":[["set","amount","2"],["click","calculate"],["eq","result","4"]]}。set适用输入框、文本框和下拉选项；click适用按钮；eq校验可见文字完全匹配，has校验包含；控件使用HTML id而非选择器。一项用例只针对一个HTML入口，至少有操作和结果检查，最多24步。安排时按实际标准选择输入和预期结果，写入冻结用例，执行员工按冻结控件约定实现。',
+        '依赖外部数据且要求缓存或故障兜底时，用例可加fixture对象，包含精确HTTPS请求url及body；body是合成JSON，null表示网络故障。测试日期固定为2026-01-15。成功加载后可放入["reload","failure"]，重载同一页面模拟网络失败，检查页面使用此前实际保存的缓存；另测首次失败可用独立的body:null用例。固定数据仅验证行为，真实接口可用性须单独核对。禁止在用例中写凭据、脚本或真实客户数据。',
+        ...(endpointChecks ? [
+          OWNER_ENDPOINT_CHECK_INSTRUCTION,
+          '在验证命令中可增加最多一条 endpoint:json:{"url":"https://api.domain.com/rates","auth":"none","checks":[{"path":"rates.USD","type":"positive_number"}]}。仅适用公开 HTTPS GET JSON 源，填写网页实际请求及离线模拟使用的同一精确地址，以及必须满足的字段。auth 仅支持 none 或 bearer；正文、命令和聊天中不得写凭据。本地直接打开的网页优先使用允许文件页面跨域读取的匿名接口。若实际数据源是完成标准的一部分，请同时安排此验证和离线交互用例。',
+        ] : []),
+      ] : []),
       '仅输出一个符合此JSON schema的对象：{"schemaVersion":1,"contextFingerprint":"<输入中的指纹>","selectedStepKeys":["<已有步骤键>"],"scopeReason":"<范围理由>","workspaceId":"<项目工作区ID>","workspaceReason":"<工作区理由>","executionKind":"controlled或development","executionKindReason":"<执行方式理由>","assignments":[{"roleKey":"<所选岗位键>","employeeId":"<候选ID>","reason":"<匹配理由>"}],"reviewerEmployeeId":"<候选ID>","reviewerReason":"<评审理由>","developmentScope":{"targetPaths":["<所选计划源码引用路径>"],"allowedPaths":["<冻结代码候选路径>"],"verificationCommands":["<验证建议>"],"reason":"<范围理由>"}}。controlled时省略developmentScope。不要Markdown代码围栏或额外字段。',
     ].join('\n'),
     userPrompt: `请根据以下冻结的项目与团队资料，为Owner提出完整执行安排。输出必须满足系统要求的JSON格式。\n\n<assignment-context-json>\n${JSON.stringify(context)}\n</assignment-context-json>`,
@@ -100,8 +127,12 @@ export function resolveOwnerExecutionAssignmentRequest(context: OwnerExecutionAs
                 for (const requireCompleteGreenfieldScope of context.greenfieldDevelopment ? [true, false] : [false]) {
                   for (const complete of registryVariant === 'current' && context.executionKinds.includes('development')
                     && requiresOwnerMilesConversionVerification(context.steps, ['index.html'], context.objective) ? [true, false] : [false]) {
-                    const request = buildOwnerExecutionAssignmentRequest(context, requireRoleCoverage, registryVariant, stepDeliveryInstructions, roleSpecificCapabilities, greenfieldRootTargets, includeBuildCommands, requireSwiftPackage, requireCompleteGreenfieldScope, complete)
-                    if (createHash('sha256').update(JSON.stringify(request)).digest('hex') === promptHash) return request
+                    for (const cases of registryVariant === 'current' && context.executionKinds.includes('development') ? [true, false] : [false]) {
+                      for (const endpointChecks of cases ? [true, false] : [false]) {
+                        const request = buildOwnerExecutionAssignmentRequest(context, requireRoleCoverage, registryVariant, stepDeliveryInstructions, roleSpecificCapabilities, greenfieldRootTargets, includeBuildCommands, requireSwiftPackage, requireCompleteGreenfieldScope, complete, cases, endpointChecks)
+                        if (createHash('sha256').update(JSON.stringify(request)).digest('hex') === promptHash) return request
+                      }
+                    }
                   }
                 }
               }
@@ -134,7 +165,7 @@ function text(value: unknown, name: string, maximum = 1200): string {
   return value
 }
 /** 模型输出只用于提案；只接受冻结计划、项目工作区与员工候选，不接受权限、预算或执行指令。 */
-export function parseOwnerExecutionAssignmentProposal(raw: unknown, context: OwnerExecutionAssignmentProtocolContext, requireSwiftPackage = false, requireCompleteGreenfieldScope = true, options: { enforceVerificationTargets?: boolean; enforceMilesConversion?: boolean; completeRequiredBrowserChecks?: boolean } = {}): OwnerExecutionAssignmentProposal {
+export function parseOwnerExecutionAssignmentProposal(raw: unknown, context: OwnerExecutionAssignmentProtocolContext, requireSwiftPackage = false, requireCompleteGreenfieldScope = true, options: { enforceVerificationTargets?: boolean; enforceMilesConversion?: boolean; completeRequiredBrowserChecks?: boolean; enforceBrowserCases?: boolean; enforceEndpointChecks?: boolean } = {}): OwnerExecutionAssignmentProposal {
   let value = raw
   if (typeof raw === 'string') {
     try { value = JSON.parse(raw) } catch { throw new Error('Owner人员安排不是有效JSON') }
@@ -169,7 +200,9 @@ export function parseOwnerExecutionAssignmentProposal(raw: unknown, context: Own
     if (!Array.isArray(scope.verificationCommands) || !scope.verificationCommands.length || scope.verificationCommands.length > 12) throw new Error('Owner研发验证命令无效')
     const milesConversion = requiresOwnerMilesConversionVerification(selectedSteps.filter(step => step !== undefined), targetPaths, options.completeRequiredBrowserChecks ? context.objective : undefined)
     let verificationCommands = scope.verificationCommands.map(command => {
-      const value = text(command, '验证命令', 500)
+      const isCase = typeof command === 'string' && command.startsWith(BROWSER_CASE_PREFIX)
+      const limit = typeof command === 'string' && command.startsWith(OWNER_ENDPOINT_CHECK_PREFIX) ? 1500 : 500
+      const value = text(command, '验证命令', isCase ? BROWSER_CASE_MAX_CHARS : limit)
       // 只在冻结标准已指向同一种换算时，恢复该内置断言的已知误拼。
       return options.completeRequiredBrowserChecks && milesConversion && isBrowserVerificationCommand(value)
         ? value.replace(/(^browser:|\+)conversion\.miles-kb(?=\+|$)/g, `$1${MILES_CONVERSION_CHECK}`)
@@ -196,6 +229,28 @@ export function parseOwnerExecutionAssignmentProposal(raw: unknown, context: Own
       && !verificationCommands.some(command => isBrowserVerificationCommand(command) && parseBrowserVerificationCheckIds(command).includes(MILES_CONVERSION_CHECK))) {
       throw new Error(MILES_CONVERSION_VERIFICATION_MISSING)
     }
+    const cases = verificationCommands.filter(command => command.startsWith(BROWSER_CASE_PREFIX)).map(command => parseOwnerBrowserCase(command))
+    const endpoint = readOwnerEndpointCheck(verificationCommands)
+    const htmlTargets = targetPaths.filter(path => /\.html?$/i.test(path)).length
+    const canInheritHtml = codeFiles.size > 0 && targetPaths.every(path => /\.(?:js|mjs|css)$/i.test(path))
+    if (cases.length && (htmlTargets > 1 || !htmlTargets && !canInheritHtml || new Set(cases.map(item => item.id)).size !== cases.length)) {
+      throw new Error(OWNER_BROWSER_CASE_INVALID)
+    }
+    if (options.enforceBrowserCases && htmlTargets) {
+      const required = browserRequirements(selectedSteps.filter(step => step !== undefined))
+      if (required.behavior && !cases.length && !verificationCommands.some(command => isBrowserVerificationCommand(command)
+        && parseBrowserVerificationCheckIds(command).some(id => id !== 'html.loads'))) throw new Error(OWNER_BROWSER_BEHAVIOR_MISSING)
+      if (required.fixture && (!cases.some(item => item.fixture && item.fixture.body !== null)
+        || !cases.some(item => item.fixture && (item.fixture.body === null || item.steps.some(step => step[0] === 'reload'))))) {
+        throw new Error(OWNER_BROWSER_FIXTURE_MISSING)
+      }
+      const explicitOffline = /仅(?:使用|接入|验证|交付)?[\s，、]*(?:模拟|离线)|offline[- ]only|mock[- ]only/i.test(context.objective ?? '')
+      if (options.enforceEndpointChecks && required.live && !explicitOffline && !endpoint) throw new Error(OWNER_ENDPOINT_CHECK_MISSING)
+      if (endpoint && (!cases.some(item => item.fixture && new URL(item.fixture.url).href === endpoint.url)
+        || cases.some(item => item.fixture && new URL(item.fixture.url).origin !== new URL(endpoint.url).origin))) {
+        throw new Error(OWNER_ENDPOINT_SOURCE_MISMATCH)
+      }
+    }
     if (codeFiles.size === 0) {
       // 绿地：项目里没有既有代码候选，目标就是本次要新建的文件。
       // 路径已由 normalizeRepoRelativePath 拒绝绝对路径、父目录与反斜杠，受保护路径也已拒绝；
@@ -203,6 +258,7 @@ export function parseOwnerExecutionAssignmentProposal(raw: unknown, context: Own
       if (allowedPaths.some(path => !pathWithinAllowed(path, targetPaths))) throw new Error('Owner绿地研发允许范围必须是目标路径的子集')
       if (requireCompleteGreenfieldScope && targetPaths.some(path => !pathWithinAllowed(path, allowedPaths))) throw new Error('Owner绿地研发允许范围必须覆盖全部目标文件')
       for (const command of verificationCommands) {
+        if (command.startsWith(BROWSER_CASE_PREFIX) || command.startsWith(OWNER_ENDPOINT_CHECK_PREFIX)) continue
         if (command === MARKDOWN_VERIFICATION_COMMAND) continue
         if (isBuildVerificationCommand(command)) {
           // 原生/命令行项目没有网页可断言，用固定 argv 的构建命令产出真实退出码；

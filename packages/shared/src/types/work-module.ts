@@ -177,6 +177,12 @@ export const PROJECT_IPC_CHANNELS = {
   SAVE_WEB_WATCH: 'project:save-web-watch',
   RUN_WEB_WATCH: 'project:run-web-watch',
   LIST_WEB_WATCH_RUNS: 'project:list-web-watch-runs',
+  GET_OWNER_EXTERNAL_SOURCES: 'project:get-owner-external-sources',
+  GET_OWNER_EXTERNAL_OBSERVATION: 'project:get-owner-external-observation',
+  ADD_OWNER_EXTERNAL_SOURCE: 'project:add-owner-external-source',
+  REMOVE_OWNER_EXTERNAL_SOURCE: 'project:remove-owner-external-source',
+  CHECK_OWNER_EXTERNAL_DOCUMENT: 'project:check-owner-external-document',
+  SET_OWNER_DOCUMENT_WEBHOOK: 'project:set-owner-document-webhook',
   GET_WEB_CHANGE_OBSERVATION: 'project:get-web-change-observation',
   RECORD_WEB_OBSERVATION_FEEDBACK: 'project:record-web-observation-feedback',
   GET_WEB_OBSERVATION_QUALITY: 'project:get-web-observation-quality',
@@ -212,6 +218,7 @@ export const PROJECT_IPC_CHANNELS = {
   PREPARE_OWNER_EXECUTION_ASSIGNMENT: 'project:prepare-owner-execution-assignment',
   LIST_OWNER_EXECUTION_ASSIGNMENT_RUNS: 'project:list-owner-execution-assignment-runs',
   GET_OWNER_AUTONOMOUS_SCHEDULE_STATUS: 'project:get-owner-autonomous-schedule-status',
+  APPROVE_OWNER_ENDPOINT_CHECK: 'project:approve-owner-endpoint-check',
   GET_OWNER_DISPATCH_CONTROL: 'project:get-owner-dispatch-control',
   SET_OWNER_DISPATCH_CONTROL: 'project:set-owner-dispatch-control',
   LIST_OWNER_DISPATCH_CONTROL_EVENTS: 'project:list-owner-dispatch-control-events',
@@ -243,6 +250,12 @@ export const PROJECT_IPC_CHANNELS = {
   SAVE_OWNER_MANAGER_PROFILE: 'project:save-owner-manager-profile',
   DELETE_OWNER_MANAGER_PROFILE: 'project:delete-owner-manager-profile',
   GET_OWNER_MANAGEMENT: 'project:get-owner-management',
+  LIST_OWNER_PUBLICATIONS: 'project:list-owner-publications',
+  LIST_OWNER_REWORK_REPLAYS: 'project:list-owner-rework-replays',
+  RUN_OWNER_REWORK_REPLAY: 'project:run-owner-rework-replay',
+  DECIDE_OWNER_REWORK_REPLAY: 'project:decide-owner-rework-replay',
+  PREPARE_OWNER_PUBLICATION: 'project:prepare-owner-publication',
+  APPROVE_OWNER_PUBLICATION: 'project:approve-owner-publication',
   PREVIEW_OWNER_DESIGN_SYSTEM_INSTALL: 'project:preview-owner-design-system-install',
   INSTALL_OWNER_DESIGN_SYSTEM: 'project:install-owner-design-system',
   CONFIRM_OWNER_TEAM_WORKSPACE_ACCESS: 'project:confirm-owner-team-workspace-access',
@@ -251,6 +264,7 @@ export const PROJECT_IPC_CHANNELS = {
   RETAKE_OWNER_ASSIGNMENT: 'project:retake-owner-assignment',
   DECIDE_OWNER_CONVERSATION_CHANGE: 'project:decide-owner-conversation-change',
   SET_OWNER_MANAGEMENT_STATUS: 'project:set-owner-management-status',
+  CANCEL_OWNER_SCHEDULED_FOLLOW_UP: 'project:cancel-owner-scheduled-follow-up',
   GET_OWNER_GOAL_DRAFT: 'project:get-owner-goal-draft',
   SAVE_OWNER_GOAL_DRAFT: 'project:save-owner-goal-draft',
   CREATE_PROJECT: 'project:create-project',
@@ -2194,4 +2208,38 @@ export interface ProjectTaskReadiness {
   blockers: ProjectTaskReadinessBlocker[]
   /** 面向高级详情的内部事实说明 */
   diagnostics: string[]
+}
+export type OwnerExternalPlatform = 'feishu' | 'dingtalk'
+
+export type OwnerExternalSourceInput = { platform: OwnerExternalPlatform; botId: string } & (
+  { kind: 'document'; url: string; operatorId?: string } | { kind: 'chat'; chatId: string; senderId: string }
+)
+
+export type OwnerExternalObservation = {
+  id: string
+  projectId: string
+  sourceId: string
+  goalRevision: number
+  platform: OwnerExternalPlatform
+  kind: 'document' | 'chat'
+  label: string
+  url?: string
+  previousText?: string
+  text: string
+  truncated: boolean
+  observedAt: number
+}
+
+export type OwnerExternalSourcesView = {
+  bots: Array<{ id: string; name: string; platform: OwnerExternalPlatform }>
+  sources: Array<OwnerExternalSourceInput & {
+    id: string
+    title: string | null
+    checkedAt: number | null
+    error: string | null
+    webhookEnabled: boolean
+  }>
+  observations: Array<Pick<OwnerExternalObservation, 'id' | 'sourceId' | 'kind' | 'label' | 'observedAt'> & {
+    state: 'queued' | 'waiting' | 'unavailable' | 'processing' | 'reviewed' | 'failed'
+  }>
 }

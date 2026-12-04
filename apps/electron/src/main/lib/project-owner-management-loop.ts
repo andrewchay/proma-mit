@@ -1,3 +1,5 @@
+import { nextOwnerScheduledFollowUp, reconcileOwnerScheduledFollowUps } from './project-owner-followups'
+import { createHash } from 'node:crypto'
 import { prepareOwnerLocalResourceSample, readOwnerLocalResourceWait, recheckOwnerLocalResources } from './project-owner-local-resources'
 import { findOwnerFollowupFuse, hasUnstartedOwnerConversation, preparePendingOwnerConversation } from './project-owner-management-conversation'
 import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
@@ -225,7 +227,8 @@ class OwnerEventReconciliationError extends Error {
 export function reconcileOwnerManagement(projectId: string): void {
   const db = store.getProjectDb()
   // 提交前收到唤醒不能消费未提交事件；启动扫描会补偿进程关闭时未发出的唤醒。
-  if (db.isTransactionActive() || !store.getProject(projectId) || getOwnerManager(projectId)?.status !== 'active') return
+  const project = store.getProject(projectId)
+  if (db.isTransactionActive() || !project || project.archivedAt != null || getOwnerManager(projectId)?.status !== 'active') return
   renewExpiredProfiles(projectId)
   reportStaleManagementDelegations(projectId)
   try {
@@ -247,7 +250,7 @@ export function reconcileOwnerManagement(projectId: string): void {
       db.transaction(() => {
         if (getOwnerManager(projectId)?.status !== 'active') return
         // 同库其他消费者已完成时，不重复发消息或准备。
-        if (!listPendingOwnerManagementEvents(projectId).some(item => item.id === event.id)) return
+        if (!db.prepare('SELECT 1 FROM project_owner_management_events WHERE id=? AND project_id=? AND consumed_at IS NULL').get(event.id, projectId)) return
         handle(event)
         consumeOwnerManagementEvent(event)
       })()
@@ -523,6 +526,7 @@ function recoverConfirmedPlanRenewalAssignment(projectId: string): void {
 function queuedOwnerManagementExecutions(projectId?: string): { id: string; projectId: string; taskId: string }[] {
   return store.getProjectDb().prepare(`
     SELECT e.id, e.project_id AS projectId, e.entity_id AS taskId FROM agent_executions e
+    JOIN projects project ON project.id=e.project_id AND project.archived_at IS NULL
     JOIN project_owner_management_claims c ON c.execution_id=e.id AND c.task_id=e.entity_id
     JOIN controlled_task_preparations p ON p.execution_id=e.id AND p.task_id=e.entity_id
       AND p.project_id=e.project_id AND p.owner_management_delegation_id=c.delegation_id
@@ -537,6 +541,27 @@ function queuedOwnerManagementExecutions(projectId?: string): { id: string; proj
   `).all(...(projectId === undefined ? [] : [projectId])) as { id: string; projectId: string; taskId: string }[]
 }
 
+export const OWNER_PENDING_SWEEP_MS = 30_000
+export const OWNER_RECOVERY_SWEEP_MS = 5 * 60_000
+
+/** 只取项目 ID。待处理扫描由部分索引覆盖，恢复扫描也排除从未启用或已归档项目。 */
+export function listOwnerReconcileProjects(mode: 'pending' | 'recovery'): string[] {
+  const db = store.getProjectDb()
+  const rows = mode === 'pending'
+    ? db.prepare(`WITH due(project_id) AS (
+        SELECT project_id FROM project_owner_management_events WHERE consumed_at IS NULL
+        UNION SELECT project_id FROM project_owner_followups WHERE state='scheduled' AND due_at<=?
+      ) SELECT e.project_id FROM due e JOIN projects p ON p.id=e.project_id
+      WHERE p.archived_at IS NULL
+      AND json_extract((SELECT m.payload FROM project_owner_managers m WHERE m.project_id=e.project_id ORDER BY m.revision DESC LIMIT 1),'$.status')='active'`).all(Date.now())
+    : db.prepare(`SELECT p.id AS project_id FROM projects p
+      WHERE p.archived_at IS NULL AND json_extract((SELECT m.payload FROM project_owner_managers m
+        WHERE m.project_id=p.id ORDER BY m.revision DESC LIMIT 1),'$.status')='active'`).all()
+  const projects = new Set((rows as { project_id: string }[]).map(row => row.project_id))
+  for (const queued of queuedOwnerManagementExecutions()) projects.add(queued.projectId)
+  return [...projects]
+}
+
 /** 主进程生命周期，不依赖页面挂载。旧项目无管理身份不会被启动扫描启用。 */
 export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementChanged) => void): () => Promise<void> {
   let stopped = false
@@ -545,17 +570,19 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
   const wakeTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /**
    * 失败退避：对账失败多为"来源/回执不匹配"这类确定性错误，立即重试只会空转。
-   * 次数与截止持久化到 SQLite，重启后继续退避；同一错误第 3 次起只提示一次。
+   * 次数与截止持久化到 SQLite，重启后继续退避。首次失败即提示，同一错误只提示一次。
    */
   const failures = require('./project-owner-management-failures') as typeof import('./project-owner-management-failures')
-  const noteBlocked = (projectId: string, key: string) => {
+  const noteBlocked = (projectId: string, key: string, cause: unknown, retryUntil: number) => {
     try {
+      const phase = cause instanceof OwnerEventReconciliationError ? '处理已保存的项目事件' : '核对执行或审批状态'
+      const seconds = Math.max(1, Math.ceil((retryUntil - Date.now()) / 1000))
       appendOwnerManagementMessage({
         projectId,
-        eventId: `owner-loop-blocked:${projectId}:${key.slice(0, 24)}`,
+        eventId: 'owner-loop-blocked:' + createHash('sha256').update(JSON.stringify([projectId, key])).digest('hex'),
         role: 'assistant',
         kind: 'attention',
-        content: '项目推进遇到持续的内部核对问题，待处理记录已保留。我会间隔一段时间再次检查；在问题解决前不会把这次工作当作已完成，也不会因此绕过原有授权和费用核对。',
+        content: `Owner 在${phase}时失败。已有记录已保留，预计 ${seconds} 秒后重新核对。当前无需你重新提交。若需要你确认范围或费用，会在项目对话中单独提示。`,
       })
     } catch (cause) { console.warn('[Owner管理] 无法保存退避提示', projectId, cause); throw cause }
   }
@@ -574,10 +601,10 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
   const recordFailure = (projectId: string, cause: unknown): void => {
     const key = cause instanceof OwnerEventReconciliationError ? `event:${cause.eventId}` : cause instanceof Error ? cause.message : String(cause)
     const failure = failures.recordOwnerManagementFailure(projectId, key)
-    if (failure.attemptCount >= 3 && !failure.notified) {
+    if (!failure.notified) {
       try {
         store.getProjectDb().transaction(() => {
-          if (failures.markOwnerManagementFailureNotified(projectId, key)) noteBlocked(projectId, key)
+          if (failures.markOwnerManagementFailureNotified(projectId, key)) noteBlocked(projectId, key, cause, failure.retryUntil)
         })()
       } catch (notificationError) { console.warn('[Owner管理] 退避提示将在下次对账时重试', projectId, notificationError) }
     }
@@ -586,7 +613,14 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
   }
   const run = (projectId: string): void => {
     if (stopped) return
+    const project = store.getProject(projectId)
+    if (!project || project.archivedAt != null) {
+      clearWake(projectId)
+      pending.delete(projectId)
+      return
+    }
     if (inFlight.has(projectId)) { pending.add(projectId); return }
+    if (getOwnerManager(projectId)?.status !== 'active') { clearWake(projectId); return }
     const blocked = failures.readOwnerManagementFailure(projectId)
     if (blocked && blocked.retryUntil > Date.now()) { scheduleWake(projectId, blocked.retryUntil); return }
     clearWake(projectId)
@@ -599,10 +633,11 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
       }
       ;(require('./project-owner-employee-interactions') as typeof import('./project-owner-employee-interactions')).reconcileLostOwnerEmployeeInteractions(projectId)
       scanOwnerExecutionObservations(projectId)
+      reconcileOwnerScheduledFollowUps(projectId, checkedAt)
       reconcileOwnerManagement(projectId)
       if (getOwnerManager(projectId)?.status === 'active') {
         const { nextOwnerEmployeeInteractionDeadline } = require('./project-owner-employee-interactions') as typeof import('./project-owner-employee-interactions')
-        scheduleWake(projectId, Math.min(nextOwnerEmployeeInteractionDeadline(projectId, checkedAt), nextOwnerExecutionObservationDeadline(projectId, checkedAt)))
+        scheduleWake(projectId, Math.min(nextOwnerEmployeeInteractionDeadline(projectId, checkedAt), nextOwnerExecutionObservationDeadline(projectId, checkedAt), nextOwnerScheduledFollowUp(projectId)))
       }
     } catch (cause) {
       recordFailure(projectId, cause)
@@ -610,19 +645,21 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
     }
     if (getOwnerManager(projectId)?.status !== 'active') return
     inFlight.add(projectId)
+    const canContinue = () => !stopped && store.getProject(projectId)?.archivedAt == null && getOwnerManager(projectId)?.status === 'active'
     const task = (async () => {
       pending.delete(projectId)
-      if (stopped || getOwnerManager(projectId)?.status !== 'active') return
+      if (!canContinue()) return
       const { recoverPendingOwnerExecutionStartIntents } = await import('./project-owner-execution-start-intent')
+      if (!canContinue()) return
       await recoverPendingOwnerExecutionStartIntents(projectId)
       const { prepareHistoricalConflictedReplan } = await import('./project-owner-execution-start-intent')
+      if (!canContinue()) return
       prepareHistoricalConflictedReplan(projectId)
-      if (stopped || getOwnerManager(projectId)?.status !== 'active') return
       const queued = queuedOwnerManagementExecutions(projectId)
       if (queued.length) {
         const { tryStartExecution, cancelAgentExecution } = await import('./agent-employee-service')
         for (const { id, taskId } of queued) {
-          if (stopped || getOwnerManager(projectId)?.status !== 'active') return
+          if (!canContinue()) return
           const pendingExecution = store.getAgentExecution(id)
           if (pendingExecution?.status !== 'queued' || pendingExecution.sessionId) continue
           // 已占额请求属于该主体正在处理的这一轮；排队后的普通补充按既有对话顺序接续。
@@ -657,7 +694,7 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
       const subjects = new Set<string>()
       const conversations = new Set<string>()
       for (const link of links) {
-        if (stopped) break
+        if (!canContinue()) break
         const subject = JSON.parse(link.payload) as { targetTaskId?: string; conversationMessageId?: string; purpose?: string; requestId?: string; goalRevision?: number; planRevision?: number }
         const subjectKey = subject.targetTaskId ?? 'project'
         if (subjects.has(subjectKey)) continue
@@ -744,7 +781,7 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
             recheckOwnerLocalResources(projectId)
             break
           }
-          if (stopped || getOwnerManager(projectId)?.status !== 'active') return
+          if (!canContinue()) return
           // 质量对话优先于内部安排；交付可能在安排等待期间形成，启动前必须按当前事实再核验。
           const currentPlan = subject.purpose === 'owner_execution_assignment' ? getProjectOwnerPlanDraft(projectId, subject.targetTaskId) : null
           if (currentPlan && (!isOwnerRevisionCurrentForAutomation(currentPlan) || hasCompleteOwnerManagementDelivery(projectId, subject.targetTaskId, currentPlan))) {
@@ -795,10 +832,15 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
     run(projectId)
     if (scheduledProjects.size && !batchTimer) batchTimer = setTimeout(runNextProject, 0)
   }
-  const runAllProjects = (): void => {
-    for (const project of store.listProjects()) scheduledProjects.add(project.id)
-    if (!batchTimer && scheduledProjects.size) batchTimer = setTimeout(runNextProject, 0)
+  const scheduleProjects = (mode: 'pending' | 'recovery') => {
+    try {
+      for (const projectId of listOwnerReconcileProjects(mode)) {
+        if (!inFlight.has(projectId)) scheduledProjects.add(projectId)
+      }
+      if (!batchTimer && scheduledProjects.size) batchTimer = setTimeout(runNextProject, 0)
+    } catch (cause) { console.warn('[Owner管理] 补扫失败，待处理事件仍保留', cause) }
   }
+  const runAllProjects = () => scheduleProjects('recovery')
   // 一个项目释放并发位置，也应唤醒其他项目已经占额的队列。周期扫作为兜底。
   let queueWake: ReturnType<typeof setTimeout> | undefined
   const wake = (projectId: string): void => {
@@ -817,17 +859,26 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
   const unsubscribe = onOwnerManagementWake(wake)
   const unsubscribeSchedule = onOwnerAutonomousScheduleWake(wake)
   requestActiveOwnerManagementRescan = runAllProjects
-  const timer = setInterval(runAllProjects, 30_000)
-  timer.unref?.()
-  // 首次启动沿用既有的同步对账契约；后续周期和唤醒补扫分批执行。
-  for (const project of store.listProjects()) run(project.id)
+  const pendingTimer = setInterval(() => scheduleProjects('pending'), OWNER_PENDING_SWEEP_MS)
+  const recoveryTimer = setInterval(runAllProjects, OWNER_RECOVERY_SWEEP_MS)
+  pendingTimer.unref?.()
+  recoveryTimer.unref?.()
+  // 已有待办沿用启动时可见的对账契约；空闲 Owner 的补偿与到期登记分批进行。
+  const recovery = new Set(listOwnerReconcileProjects('recovery'))
+  for (const projectId of listOwnerReconcileProjects('pending')) {
+    recovery.delete(projectId)
+    run(projectId)
+  }
+  for (const projectId of recovery) scheduledProjects.add(projectId)
+  if (scheduledProjects.size && !batchTimer) batchTimer = setTimeout(runNextProject, 0)
   return async () => {
     stopped = true
     if (batchTimer) clearTimeout(batchTimer)
     if (queueWake) clearTimeout(queueWake)
     scheduledProjects.clear()
     if (requestActiveOwnerManagementRescan === runAllProjects) requestActiveOwnerManagementRescan = null
-    clearInterval(timer)
+    clearInterval(pendingTimer)
+    clearInterval(recoveryTimer)
     for (const projectId of wakeTimers.keys()) clearWake(projectId)
     unsubscribe()
     unsubscribeSchedule()

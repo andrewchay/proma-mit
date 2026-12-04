@@ -3,7 +3,7 @@ import { useStore } from 'jotai'
 import { toast } from 'sonner'
 import { activeViewAtom } from '../atoms/active-view'
 import { notificationsEnabledAtom, sendDesktopNotification } from '../atoms/notifications'
-import { getOwnerManagementEditor, loadOwnerManagementAtom, ownerAttentionAlertKey, ownerAttentionAlertsAtom, ownerConversationNavigationAtom, ownerConversationNoticesAtom, ownerManagementEditorsAtom } from '../atoms/project-owner-management-atoms'
+import { ownerAttentionAlertKey, ownerAttentionAlertsAtom, ownerConversationNavigationAtom, ownerConversationNoticesAtom } from '../atoms/project-owner-management-atoms'
 import type { OwnerManagementMessage } from '@gravitas/shared'
 
 const ownerNotices: Partial<Record<OwnerManagementMessage['kind'], { title: string; description: string }>> = {
@@ -19,6 +19,10 @@ const ownerNotices: Partial<Record<OwnerManagementMessage['kind'], { title: stri
 }
 
 function ownerNotice(message: OwnerManagementMessage): { title: string; description: string } | undefined {
+  if (message.eventId.startsWith('owner-endpoint-approval:')) return { title: 'Owner 等待真实接口确认', description: '打开项目对话，核对当前成果版本、请求地址和检查内容。' }
+  if (message.eventId.startsWith('owner-followup-reviewed:')) return { title: 'Owner 已完成到期跟进', description: '在项目对话中查看核对结果。' }
+  if (message.eventId.startsWith('owner-followup-skipped:')) return { title: 'Owner 到期跟进未完成', description: message.content }
+  if (message.eventId.startsWith('owner-document-reviewed:')) return { title: 'Owner 已核对项目文档的变化', description: '打开项目对话查看对任务的影响和需要确认的事项。' }
   const notice = ownerNotices[message.kind]
   if (notice || message.kind !== 'management_progress') return notice
   if (!/已按你确认的结果与边界开始组织执行|上次启动核对已经完成|员工.{0,40}(?:已完成|失败|停滞|被阻塞)|阶段成果已准备好/.test(message.content)) return undefined
@@ -26,7 +30,7 @@ function ownerNotice(message: OwnerManagementMessage): { title: string; descript
 }
 
 function requiresAttention(message: OwnerManagementMessage): boolean {
-  return ['attention', 'clarification', 'configuration_required', 'execution_arranged', 'change_proposal'].includes(message.kind)
+  return /^owner-(document-reviewed|followup-reviewed):/.test(message.eventId) || ['attention', 'clarification', 'configuration_required', 'execution_arranged', 'change_proposal'].includes(message.kind)
     || (message.kind === 'planning_confirmation' && /请.{0,10}确认.{0,15}(预算|授权|范围)/u.test(message.content))
 }
 
@@ -54,9 +58,10 @@ export function useGlobalOwnerManagementListeners(): void {
       if (store.get(notificationsEnabledAtom)) sendDesktopNotification(title, description, true, { onNavigate: navigate })
     }
     const receive = async (projectId: string, messageId?: string, reviewerCommandId?: string): Promise<void> => {
-      const loaded = await store.set(loadOwnerManagementAtom, projectId)
+      const loaded = await api.getOwnerManagement({ projectId, detail: reviewerCommandId ? 'rework' : 'notification', ...(!reviewerCommandId && messageId ? { messageId } : {}) })
       if (stopped) return
-      const view = loaded ?? getOwnerManagementEditor(store.get(ownerManagementEditorsAtom), projectId).view
+      if (!loaded.ok) throw new Error(loaded.error.message)
+      const view = loaded.value
       if (reviewerCommandId) {
         for (const report of view?.reworkReports ?? []) {
           const evidence = report.patterns.find(item => !item.accepted && item.failures.length === 2
@@ -69,8 +74,14 @@ export function useGlobalOwnerManagementListeners(): void {
       }
       // 恢复最近可见更新的入口，但不把历史进展重新发成系统通知。
       const activePrompts = new Set([...(view?.budgetCheckpointMessageIds ?? []), ...(view?.sourcePromptMessageIds ?? []), ...(view?.toolPromptMessageIds ?? []), ...(view?.scopePromptMessageIds ?? [])])
+      const endpointPrompt = view?.messages.findLast(item => item.eventId.startsWith('owner-endpoint-approval:'))
+      if (endpointPrompt && (!messageId || endpointPrompt.id === messageId)) {
+        const schedule = await api.getOwnerAutonomousScheduleStatus?.({ projectId, taskId: endpointPrompt.taskId })
+        if (stopped) return
+        if (schedule?.ok && endpointPrompt.eventId === `owner-endpoint-approval:${schedule.value.endpointApproval?.validationId}`) activePrompts.add(endpointPrompt.id)
+      }
       const isCurrentNotice = (item: OwnerManagementMessage) => item.role === 'assistant' && ownerNotice(item)
-        && (item.kind !== 'attention' || !/^(owner-budget:|owner-source-wait:|owner-tool-wait:|owner-delivery-scope:)/.test(item.eventId) || activePrompts.has(item.id))
+        && (item.kind !== 'attention' || !/^(owner-budget:|owner-source-wait:|owner-tool-wait:|owner-delivery-scope:|owner-endpoint-approval:)/.test(item.eventId) || activePrompts.has(item.id))
       const latestNotice = view?.messages.filter(isCurrentNotice).at(-1)
       if (latestNotice) {
         store.set(ownerConversationNoticesAtom, previous => {
@@ -84,6 +95,7 @@ export function useGlobalOwnerManagementListeners(): void {
       // 启动恢复待办入口，只有实时且可核验的新事项才主动提醒。
       const message = messageId ? view?.messages.find(item => item.id === messageId && item.role === 'assistant') : undefined
       if (messageId && !message) return
+      if (message?.eventId.startsWith('owner-endpoint-approval:') && !activePrompts.has(message.id)) return
       if (message?.kind === 'execution_observation') return
       const notice = message ? ownerNotice(message) : undefined
       if (messageId && !message?.questionId && !notice) return
@@ -99,7 +111,7 @@ export function useGlobalOwnerManagementListeners(): void {
         store.set(ownerAttentionAlertsAtom, previous => { const key = ownerAttentionAlertKey(projectId, message.taskId); const current = previous.get(key); if (current && current.createdAt > message.createdAt) return previous; const next = new Map(previous); next.set(key, { messageId: message.id, createdAt: message.createdAt }); return next })
       }
       if (message && notice && isCurrentNotice(message) && (requiresAttention(message) || (message.kind === 'delivery' && view?.interventionReview?.deliveryNotices)) && !message.questionId) {
-        const key = message.kind === 'delivery' ? message.id : JSON.stringify([projectId, message.taskId, message.kind, message.content.replace(/\s+/gu, ' ').trim()])
+        const key = message.kind === 'delivery' || /^owner-(endpoint-approval|document-reviewed|followup-reviewed):/.test(message.eventId) ? message.id : JSON.stringify([projectId, message.taskId, message.kind, message.content.replace(/\s+/gu, ' ').trim()])
         notify(projectId, key, notice.title, notice.description, message.taskId, message.id, message.createdAt)
       }
     }
@@ -108,7 +120,7 @@ export function useGlobalOwnerManagementListeners(): void {
       if (change?.projectId) void receive(change.projectId, change.messageId, change.reviewerCommandId).catch(report)
     })
     // 恢复启动前已落库的问题，弥补窗口尚未创建时错过的主进程推送。
-    if (api.listProjects) void api.listProjects().then(async projects => {
+    if (api.listProjects) void api.listProjects(false).then(async projects => {
       for (const project of projects) {
         if (stopped) break
         if (project && typeof project === 'object' && 'id' in project && typeof project.id === 'string') await receive(project.id).catch(report)

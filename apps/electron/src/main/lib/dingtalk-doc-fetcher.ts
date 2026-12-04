@@ -63,17 +63,50 @@ export class DingTalkDocFetcher {
    *
    * @param docUrl 钉钉在线文档链接（https://alidocs.dingtalk.com/i/nodes/{nodeId}）
    */
-  async fetchDoc(docUrl: string): Promise<DingTalkDocFetchResult> {
+  async fetchDoc(docUrl: string, operatorId?: string): Promise<DingTalkDocFetchResult> {
     const nodeId = DingTalkDocFetcher.parseNodeIdFromUrl(docUrl)
     if (!nodeId) {
       throw new Error('无法从文档链接解析 nodeId，请确认是钉钉在线文档链接（alidocs.dingtalk.com/i/nodes/...）')
     }
-    const content = await this.fetchNodeContent(nodeId)
+    const content = operatorId ? await this.fetchBlockText(nodeId, operatorId) : await this.fetchNodeContent(nodeId)
     return {
       title: nodeId,
       content,
       sourceUrl: docUrl,
     }
+  }
+
+  /** 用绑定的操作人读取在线文档正文，不依赖旧的纪要导入接口。 */
+  private async fetchBlockText(docKey: string, operatorId: string): Promise<string> {
+    const tokenResponse = await fetch(`${DINGTALK_API_BASE}/oauth2/accessToken`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({ appKey: this.appKey, appSecret: this.appSecret }),
+    })
+    const token = (await tokenResponse.json()) as { accessToken?: string }
+    if (!tokenResponse.ok || !token.accessToken) throw new Error('钉钉文档应用认证失败')
+    const url = new URL(`${DINGTALK_API_BASE}/doc/suites/documents/${encodeURIComponent(docKey)}/blocks`)
+    url.searchParams.set('operatorId', operatorId)
+    const blockWindow = 100
+    const maxBlocks = 1000
+    const signal = AbortSignal.timeout(20_000)
+    const paragraphs: string[] = []
+    for (let start = 0; start <= maxBlocks; start += blockWindow) {
+      const end = start === maxBlocks ? start : start + blockWindow - 1
+      url.searchParams.set('startIndex', String(start))
+      url.searchParams.set('endIndex', String(end))
+      const response = await fetch(url, { headers: { 'x-acs-dingtalk-access-token': token.accessToken }, signal })
+      const data = await response.json() as { success?: boolean; result?: { data?: Array<{ index?: number }> } }
+      const blocks = data.result?.data
+      if (!response.ok || data.success === false || !Array.isArray(blocks)
+        || blocks.length > end - start + 1
+        || blocks.some(block => block.index !== undefined && (!Number.isSafeInteger(block.index) || block.index < start || block.index > end))) {
+        throw new Error('无法完整读取钉钉文档正文')
+      }
+      if (start === maxBlocks && blocks.length) throw new Error('钉钉文档超过可跟踪的 1000 个顶层块')
+      paragraphs.push(...blocks.slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map(block => extractBlockText(block).join(' ')))
+      if (blocks.length < blockWindow) return paragraphs.join('\n')
+    }
+    throw new Error('无法确认钉钉文档正文已读完')
   }
 
   /** 读取文档节点内容（钉钉文档 API；路径需按开放平台当前文档确认） */
@@ -91,6 +124,12 @@ export class DingTalkDocFetcher {
     if (!content) throw new Error('钉钉文档返回内容为空')
     return content
   }
+}
+
+function extractBlockText(value: unknown): string[] {
+  if (!value || typeof value !== 'object') return []
+  if (Array.isArray(value)) return value.flatMap(extractBlockText)
+  return Object.entries(value).flatMap(([key, item]) => key === 'text' && typeof item === 'string' ? [item] : extractBlockText(item))
 }
 
 /** 从设置创建文档拉取器（未配置时返回 null） */

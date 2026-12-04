@@ -9,6 +9,7 @@
  * 每个 DingTalkBridge 实例对应一个 Bot，由 DingTalkBridgeManager 管理。
  */
 
+import { parseOwnerExternalChatCommand, submitOwnerExternalChatCommand } from './project-owner-external-sources'
 import { BrowserWindow } from 'electron'
 import type {
   DingTalkBridgeState,
@@ -62,6 +63,7 @@ interface DWClientDownStream {
 
 /** 钉钉机器人消息体 */
 interface DingTalkRobotMessage {
+  msgId?: string
   msgtype: string
   text?: { content: string }
   /** msgtype === 'picture' 时使用 */
@@ -203,8 +205,14 @@ class DingTalkBridge {
 
       // 注册 CALLBACK：订阅机器人消息
       this.client.registerCallbackListener(sdk.TOPIC_ROBOT, (msg: DWClientDownStream) => {
-        this.client?.send(msg.headers.messageId, { status: sdk.EventAck.SUCCESS })
-        this.handleRobotMessage(msg)
+        try {
+          const ownerReply = this.receiveOwnerCommand(msg)
+          this.client?.send(msg.headers.messageId, { status: sdk.EventAck.SUCCESS })
+          if (ownerReply) void this.replyTextViaWebhook(ownerReply.webhook, ownerReply.text)
+          else this.handleRobotMessage(msg)
+        } catch (error) {
+          console.warn('[钉钉 Bridge] Owner 消息未落库，等待平台重投', error)
+        }
       })
 
       // 注册 EVENT：其他事件类型（自动 ACK）
@@ -284,6 +292,20 @@ class DingTalkBridge {
   }
 
   /** 处理机器人消息（串行排队，避免并发竞争） */
+  private receiveOwnerCommand(msg: DWClientDownStream): { webhook: string; text: string } | undefined {
+    let data: DingTalkRobotMessage
+    try { data = JSON.parse(msg.data) as DingTalkRobotMessage } catch { return }
+    if (data?.msgtype !== 'text' || typeof data.text?.content !== 'string') return
+    const command = parseOwnerExternalChatCommand(data.text.content)
+    if (!command) return
+    const text = command.kind === 'identity' ? `会话 ID：${data.conversationId}\n发送者 ID：${data.senderId}`
+      : submitOwnerExternalChatCommand({
+        platform: 'dingtalk', botId: this.botConfig.id, chatId: data.conversationId, senderId: data.senderId,
+        messageId: data.msgId || msg.headers.messageId, text: command.text,
+      })
+    return { webhook: data.sessionWebhook, text }
+  }
+
   private handleRobotMessage(msg: DWClientDownStream): void {
     this.messageQueue = this.messageQueue
       .then(() => this.processRobotMessage(msg))

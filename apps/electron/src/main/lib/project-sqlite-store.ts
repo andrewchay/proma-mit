@@ -545,16 +545,90 @@ function migrate(database: SqliteCompat): void {
       payload TEXT NOT NULL, integrity_hash TEXT NOT NULL,
       PRIMARY KEY (project_id, revision)
     );
+    CREATE TABLE IF NOT EXISTS project_owner_external_sources (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      platform TEXT NOT NULL,
+      bot_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      target TEXT NOT NULL,
+      sender_id TEXT NOT NULL DEFAULT '',
+      operator_id TEXT,
+      url TEXT,
+      title TEXT,
+      content_hash TEXT,
+      snapshot TEXT,
+      webhook_token_hash TEXT,
+      webhook_triggered_at INTEGER,
+      due_at INTEGER,
+      checked_at INTEGER,
+      error TEXT,
+      UNIQUE(project_id, platform, bot_id, kind, target, sender_id)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_external_chat
+      ON project_owner_external_sources(platform, bot_id, target, sender_id) WHERE kind = 'chat';
+    CREATE INDEX IF NOT EXISTS idx_owner_external_due
+      ON project_owner_external_sources(due_at) WHERE kind = 'document';
+    CREATE TABLE IF NOT EXISTS project_owner_external_observations (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      source_id TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      observed_at INTEGER NOT NULL,
+      payload TEXT NOT NULL,
+      integrity_hash TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_external_observed
+      ON project_owner_external_observations(project_id, observed_at DESC);
+    CREATE TABLE IF NOT EXISTS project_owner_rework_evaluations (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      state TEXT NOT NULL, created_at INTEGER NOT NULL, payload TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_rework_eval_running ON project_owner_rework_evaluations(project_id) WHERE state='running';
+    CREATE TABLE IF NOT EXISTS project_owner_rework_evaluation_decisions (
+      evaluation_id TEXT NOT NULL REFERENCES project_owner_rework_evaluations(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, decision TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_rework_eval_decision ON project_owner_rework_evaluation_decisions(project_id);
+    CREATE TABLE IF NOT EXISTS project_owner_publications (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      reference_json TEXT NOT NULL, destination_json TEXT NOT NULL, goal_revision INTEGER NOT NULL,
+      plan_revision INTEGER NOT NULL, approval_hash TEXT NOT NULL, state TEXT NOT NULL,
+      receipt TEXT, created_at INTEGER NOT NULL, approved_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_publications_project ON project_owner_publications(project_id);
+    CREATE TABLE IF NOT EXISTS project_owner_followups (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      subject_key TEXT NOT NULL,
+      goal_revision INTEGER NOT NULL,
+      plan_revision INTEGER NOT NULL,
+      delegation_id TEXT NOT NULL,
+      due_at INTEGER NOT NULL,
+      check_text TEXT NOT NULL,
+      remaining INTEGER NOT NULL,
+      state TEXT NOT NULL,
+      message_id TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_followup_active
+      ON project_owner_followups(project_id, subject_key) WHERE state IN ('scheduled','queued');
+    CREATE INDEX IF NOT EXISTS idx_owner_followup_due
+      ON project_owner_followups(due_at, project_id) WHERE state='scheduled';
+    CREATE INDEX IF NOT EXISTS idx_owner_followup_project ON project_owner_followups(project_id, subject_key);
     CREATE TABLE IF NOT EXISTS project_owner_management_events (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
       payload TEXT NOT NULL, integrity_hash TEXT NOT NULL, consumed_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_owner_management_pending ON project_owner_management_events(project_id, consumed_at);
+    CREATE INDEX IF NOT EXISTS idx_owner_management_unconsumed ON project_owner_management_events(project_id) WHERE consumed_at IS NULL;
     CREATE TABLE IF NOT EXISTS project_owner_management_messages (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, event_id TEXT NOT NULL,
       payload TEXT NOT NULL, integrity_hash TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_owner_management_messages ON project_owner_management_messages(project_id);
+    CREATE INDEX IF NOT EXISTS idx_owner_management_delivery_subject
+      ON project_owner_management_messages(project_id, json_extract(payload,'$.taskId'))
+      WHERE json_extract(payload,'$.kind')='delivery';
     CREATE TABLE IF NOT EXISTS project_owner_management_traces (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, payload TEXT NOT NULL, integrity_hash TEXT NOT NULL
     );

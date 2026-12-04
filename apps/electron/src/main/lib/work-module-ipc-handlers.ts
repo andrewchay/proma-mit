@@ -460,6 +460,30 @@ export function registerWorkModuleIpcHandlers(): void {
   ipcMain.handle(PROJECT_IPC_CHANNELS.GET_PROJECT, async (_, id: string) => {
     return getProject(id)
   })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.GET_OWNER_EXTERNAL_SOURCES, async (_, projectId: string) => {
+    const { getOwnerExternalSources } = await import('./project-owner-external-sources')
+    return getOwnerExternalSources(projectId)
+  })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.GET_OWNER_EXTERNAL_OBSERVATION, async (_, projectId: string, id: string) => {
+    const { readOwnerExternalObservation } = await import('./project-owner-external-sources')
+    return readOwnerExternalObservation(projectId, id)
+  })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.ADD_OWNER_EXTERNAL_SOURCE, async (_, projectId: string, input: import('@gravitas/shared').OwnerExternalSourceInput) => {
+    const { addOwnerExternalSource } = await import('./project-owner-external-sources')
+    return addOwnerExternalSource(projectId, input)
+  })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.REMOVE_OWNER_EXTERNAL_SOURCE, async (_, projectId: string, id: string) => {
+    const { removeOwnerExternalSource } = await import('./project-owner-external-sources')
+    removeOwnerExternalSource(projectId, id)
+  })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.CHECK_OWNER_EXTERNAL_DOCUMENT, async (_, projectId: string, id: string) => {
+    const { checkOwnerExternalDocument } = await import('./project-owner-external-sources')
+    await checkOwnerExternalDocument(projectId, id)
+  })
+  ipcMain.handle(PROJECT_IPC_CHANNELS.SET_OWNER_DOCUMENT_WEBHOOK, async (_, projectId: string, id: string, enabled: boolean) => {
+    const { setOwnerDocumentWebhook } = await import('./project-owner-external-sources')
+    return setOwnerDocumentWebhook(projectId, id, enabled === true)
+  })
   ipcMain.handle(PROJECT_IPC_CHANNELS.GET_WEB_WATCH, (_, projectId: string) => getProjectWebWatchConfig(projectId))
   ipcMain.handle(PROJECT_IPC_CHANNELS.SAVE_WEB_WATCH, (_, input: Parameters<typeof saveProjectWebWatchConfig>[0]) => saveProjectWebWatchConfig(input))
   ipcMain.handle(PROJECT_IPC_CHANNELS.RUN_WEB_WATCH, async (_, projectId: string) => runProjectWebWatch(projectId))
@@ -507,7 +531,16 @@ export function registerWorkModuleIpcHandlers(): void {
     return updateProject(id, patch)
   })
   ipcMain.handle(PROJECT_IPC_CHANNELS.ARCHIVE_PROJECT, async (_, id: string) => archiveProject(id))
-  ipcMain.handle(PROJECT_IPC_CHANNELS.RESTORE_PROJECT, async (_, id: string) => restoreProject(id))
+  ipcMain.handle(PROJECT_IPC_CHANNELS.RESTORE_PROJECT, async (_, id: string) => {
+    const project = await restoreProject(id)
+    if (project) {
+      const { requestOwnerManagementWake } = require('./project-owner-management-events') as typeof import('./project-owner-management-events')
+      const { requestOwnerAutonomousScheduleWake } = require('./project-owner-autonomous-scheduler-events') as typeof import('./project-owner-autonomous-scheduler-events')
+      requestOwnerManagementWake(id)
+      requestOwnerAutonomousScheduleWake(id)
+    }
+    return project
+  })
   ipcMain.handle(PROJECT_IPC_CHANNELS.LIST_TASK_ARRANGEMENT_SUGGESTIONS, async () => {
     const { listTaskArrangementSuggestions } = await import('./project-todo-arrangement-service')
     return listTaskArrangementSuggestions()

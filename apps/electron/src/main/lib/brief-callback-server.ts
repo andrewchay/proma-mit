@@ -33,6 +33,18 @@ export function startBriefCallbackServer(port = 8765): Promise<number> {
         handleFormSubmit(req, res, match[1]!)
         return
       }
+      const documentHook = url.pathname.match(/^\/owner-document-hook\/([a-f0-9-]{36})$/)
+      if (req.method === 'POST' && documentHook) {
+        const { acceptOwnerDocumentWebhook } = require('./project-owner-external-sources') as typeof import('./project-owner-external-sources')
+        try {
+          const accepted = acceptOwnerDocumentWebhook(documentHook[1]!, req.headers.authorization)
+          res.writeHead(accepted ? 202 : 404, { 'Cache-Control': 'no-store' })
+        } catch {
+          res.writeHead(503, { 'Cache-Control': 'no-store' })
+        }
+        res.end()
+        return
+      }
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end('Not Found')
     })

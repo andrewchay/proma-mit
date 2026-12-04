@@ -18,7 +18,15 @@ import React from 'react';import {createRoot} from 'react-dom/client';
 import {Provider,createStore} from 'jotai';
 import {ProjectView} from ${JSON.stringify(join(renderer, 'components/projects/ProjectView.tsx'))};
 const empty=async()=>[];
-window.electronAPI={listChannels:empty,listAgentWorkspaces:empty,paa:{agentEmployees:{list:empty},projectWorkspace:{listByProject:empty},project:{listProjects:async()=>[{id:'p',title:'产品定位',description:'形成建议',status:'planning',createdAt:1,updatedAt:1}],getOwnerGoalDraft:async()=>({ok:true,value:null}),getOwnerManagement:async()=>({ok:true,value:{messages:[]}}),getOwnerManagementDelegation:async()=>({ok:true,value:null}),onProjectActivityChanged:()=>()=>{},listTasks:empty,listMeetingNotes:empty,getKanbanBoard:async()=>null,listDingTalkTodoRetries:empty,listTaskDependencies:empty,listTaskBlockers:empty,listProjectAlerts:empty,listProjectActivities:empty,listTaskStatuses:empty,listPilotInbox:empty}},getSettings:async()=>({})};
+let source=null, checked=false;
+const ownerSources={
+  getOwnerExternalSources:async()=>({bots:[{id:'bot',name:'项目 Bot',platform:'feishu'}],sources:source?[source]:[],observations:checked?[{id:'change',sourceId:'doc',kind:'document',label:'上线计划',observedAt:1,state:'reviewed'}]:[]}),
+  addOwnerExternalSource:async(projectId,input)=>{if(projectId!=='p'||input.botId!=='bot')throw Error('绑定项目或 Bot 错误');source={...input,id:'doc',title:'上线计划',checkedAt:null,error:null,webhookEnabled:false};return 'doc'},
+  checkOwnerExternalDocument:async(projectId,id)=>{if(projectId!=='p'||id!=='doc')throw Error('检查来源错误');source.checkedAt=2;checked=true},
+  getOwnerExternalObservation:async(projectId,id)=>({projectId,id,label:'上线计划',kind:'document',previousText:'周二上线',text:'周五上线',truncated:false})
+};
+
+window.electronAPI={listChannels:empty,listAgentWorkspaces:empty,paa:{agentEmployees:{list:empty},projectWorkspace:{listByProject:empty},project:{...ownerSources,listProjects:async()=>[{id:'p',title:'产品定位',description:'形成建议',status:'planning',createdAt:1,updatedAt:1}],getOwnerGoalDraft:async()=>({ok:true,value:null}),getOwnerManagement:async()=>({ok:true,value:{messages:[]}}),getOwnerManagementDelegation:async()=>({ok:true,value:null}),onProjectActivityChanged:()=>()=>{},listTasks:empty,listMeetingNotes:empty,getKanbanBoard:async()=>null,listDingTalkTodoRetries:empty,listTaskDependencies:empty,listTaskBlockers:empty,listProjectAlerts:empty,listProjectActivities:empty,listTaskStatuses:empty,listPilotInbox:empty}},getSettings:async()=>({})};
 createRoot(document.getElementById('root')).render(<Provider store={createStore()}><ProjectView/></Provider>);
 `)
   await build({ entryPoints: [entry], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl', '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
@@ -47,6 +55,14 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     await nav.getByRole('tab', { name: '更多' }).click()
     const categories = page.getByLabel('项目详情分类')
     for (const name of ['任务', '资料', '交付治理']) await categories.getByRole('button', { name, exact: true }).waitFor()
+    await categories.getByRole('button', { name: 'Owner 来源', exact: true }).click()
+    await page.getByRole('heading', { name: '绑定 Owner 外部来源' }).waitFor()
+    await page.getByLabel('文档链接').fill('https://team.feishu.cn/docx/test')
+    await page.getByRole('button', { name: '绑定来源', exact: true }).click()
+    await page.getByText('已分析', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '查看证据', exact: true }).click()
+    await page.getByText('周五上线', { exact: true }).waitFor()
+
     await nav.getByRole('tab', { name: 'Owner' }).click()
     await page.getByLabel('希望达成的目标').waitFor()
     expect(browserErrors).toEqual([])
