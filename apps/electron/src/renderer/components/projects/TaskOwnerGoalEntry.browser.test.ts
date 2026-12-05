@@ -68,14 +68,18 @@ createRoot(document.getElementById('root')).render(<App />);
       join(renderer, 'components/projects/ProjectOwnerGoalPanel.tsx'),
       join(renderer, 'components/projects/ProjectOwnerConversation.tsx'),
       join(renderer, 'components/ui/dialog.tsx')].join(',')], { cwd: root, env: process.env, stdio: 'pipe' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
     const path = new URL(request.url).pathname
-    if (path === '/entry.js' || path === '/style.css') return new Response(Bun.file(join(directory, path.slice(1))))
+    if (path === '/entry.js' || path === '/style.css') {
+      return new Response(await Bun.file(join(directory, path.slice(1))).arrayBuffer(), {
+        headers: { 'Content-Type': path === '/style.css' ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8' },
+      })
+    }
     return new Response('<!doctype html><html><head><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } })
   } })
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
   try {
-    browser = await chromium.launch({ headless: true })
+    browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
     const page = await browser.newPage({ viewport: { width: 360, height: 480 } })
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))

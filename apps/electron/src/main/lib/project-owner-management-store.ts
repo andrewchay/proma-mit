@@ -32,9 +32,11 @@ function read<T>(row: PayloadRow): T {
   return value as T
 }
 
-function assertDeliveryMessage(message: Pick<OwnerManagementMessage, 'role' | 'kind' | 'delivery' | 'deliveryReference' | 'deliveryReviewDecision' | 'localTextAction' | 'chainReview' | 'teamWorkspaceProposal' | 'teamWorkspaceApproval' | 'fileChangeObservationId' | 'webChangeObservationId'>): void {
+function assertDeliveryMessage(message: Pick<OwnerManagementMessage, 'role' | 'kind' | 'delivery' | 'deliveryReference' | 'deliveryReviewDecision' | 'localTextAction' | 'chainReview' | 'teamWorkspaceProposal' | 'teamWorkspaceApproval' | 'fileChangeObservationId' | 'webChangeObservationId' | 'externalSourceObservationId' | 'scheduledFollowUpId'>): void {
   if (message.kind === 'file_change_observation' ? message.role !== 'assistant' || typeof message.fileChangeObservationId !== 'string' || !/^[a-f0-9]{64}$/.test(message.fileChangeObservationId) : message.fileChangeObservationId !== undefined) throw new Error('Owner文件变化观察身份无效')
   if (message.kind === 'web_change_observation' ? message.role !== 'assistant' || typeof message.webChangeObservationId !== 'string' || !/^[a-f0-9]{64}$/.test(message.webChangeObservationId) : message.webChangeObservationId !== undefined) throw new Error('Owner外部变化观察身份无效')
+  if (message.kind === 'external_source_observation' ? message.role !== 'assistant' || typeof message.externalSourceObservationId !== 'string' || !/^[a-f0-9]{64}$/.test(message.externalSourceObservationId) : message.externalSourceObservationId !== undefined) throw new Error('Owner项目外部来源观察身份无效')
+  if (message.kind === 'scheduled_followup' ? message.role !== 'assistant' || typeof message.scheduledFollowUpId !== 'string' || !/^[a-f0-9]{64}$/.test(message.scheduledFollowUpId) : message.scheduledFollowUpId !== undefined) throw new Error('Owner计划跟进身份无效')
   const proposal = message.teamWorkspaceProposal
   if (proposal !== undefined && (message.role !== 'assistant' || message.kind !== 'attention'
     || !proposal || typeof proposal.workspaceId !== 'string' || !proposal.workspaceId.trim()
@@ -119,7 +121,7 @@ export function appendOwnerManagementMessage(input: Omit<OwnerManagementMessage,
   const existing = store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_management_messages WHERE id = ?').get(id) as PayloadRow | undefined
   if (existing) {
     const old = read<OwnerManagementMessage>(existing)
-    if (old.projectId !== input.projectId || old.conversationId !== manager.conversationId || old.content !== input.content || old.planningTaskId !== input.planningTaskId || old.interventionTargetId !== input.interventionTargetId || old.sourcePromptId !== input.sourcePromptId || old.questionId !== input.questionId || old.taskId !== input.taskId || JSON.stringify(old.employeeInteraction) !== JSON.stringify(input.employeeInteraction) || JSON.stringify(old.runEvidence) !== JSON.stringify(input.runEvidence) || old.goalRevision !== input.goalRevision || old.fileChangeObservationId !== input.fileChangeObservationId || old.webChangeObservationId !== input.webChangeObservationId || old.changeId !== input.changeId || JSON.stringify(old.changeDecision) !== JSON.stringify(input.changeDecision) || JSON.stringify(old.executionObservation) !== JSON.stringify(input.executionObservation) || JSON.stringify(old.delivery) !== JSON.stringify(input.delivery) || JSON.stringify(old.deliveryReference) !== JSON.stringify(input.deliveryReference) || old.deliveryReviewDecision !== input.deliveryReviewDecision || old.localTextAction !== input.localTextAction || JSON.stringify(old.chainReview) !== JSON.stringify(input.chainReview) || JSON.stringify(old.teamWorkspaceProposal) !== JSON.stringify(input.teamWorkspaceProposal) || JSON.stringify(old.teamWorkspaceApproval) !== JSON.stringify(input.teamWorkspaceApproval)) throw new Error('Owner管理消息与已有事件不一致')
+    if (old.projectId !== input.projectId || old.conversationId !== manager.conversationId || old.content !== input.content || old.planningTaskId !== input.planningTaskId || old.interventionTargetId !== input.interventionTargetId || old.sourcePromptId !== input.sourcePromptId || old.questionId !== input.questionId || old.taskId !== input.taskId || JSON.stringify(old.employeeInteraction) !== JSON.stringify(input.employeeInteraction) || JSON.stringify(old.runEvidence) !== JSON.stringify(input.runEvidence) || old.goalRevision !== input.goalRevision || old.fileChangeObservationId !== input.fileChangeObservationId || old.webChangeObservationId !== input.webChangeObservationId || old.externalSourceObservationId !== input.externalSourceObservationId || old.scheduledFollowUpId !== input.scheduledFollowUpId || old.changeId !== input.changeId || JSON.stringify(old.changeDecision) !== JSON.stringify(input.changeDecision) || JSON.stringify(old.executionObservation) !== JSON.stringify(input.executionObservation) || JSON.stringify(old.delivery) !== JSON.stringify(input.delivery) || JSON.stringify(old.deliveryReference) !== JSON.stringify(input.deliveryReference) || old.deliveryReviewDecision !== input.deliveryReviewDecision || old.localTextAction !== input.localTextAction || JSON.stringify(old.chainReview) !== JSON.stringify(input.chainReview) || JSON.stringify(old.teamWorkspaceProposal) !== JSON.stringify(input.teamWorkspaceProposal) || JSON.stringify(old.teamWorkspaceApproval) !== JSON.stringify(input.teamWorkspaceApproval)) throw new Error('Owner管理消息与已有事件不一致')
     return old
   }
   const message: OwnerManagementMessage = { ...input, id, conversationId: manager.conversationId, createdAt: Date.now() }
@@ -231,15 +233,42 @@ export function appendOwnerManagementTrace(input: OwnerManagementTraceEntry): Ow
 export function recordStaleOwnerManagementTrace(projectId: string, delegationId: string, taskId?: string): void {
   appendOwnerManagementTrace({ eventId: `management-delegation-stale-trace:${delegationId}`, projectId, ...(taskId ? { taskId } : {}), phase: 'owner_response', state: 'blocked', createdAt: Date.now(), detailCode: 'authorization_changed' })
 }
-export function getOwnerManagementView(projectId: string): OwnerManagementView {
+export function getLatestOwnerDeliveryMessageId(projectId: string, taskId?: string): string | undefined {
+  const row = store.getProjectDb().prepare(`SELECT id FROM project_owner_management_messages WHERE project_id=?
+    AND json_extract(payload, '$.kind')='delivery' AND json_extract(payload,'$.taskId') IS ? ORDER BY rowid DESC LIMIT 1`)
+    .get(projectId, taskId ?? null) as { id: string } | undefined
+  return row?.id
+}
+
+export function getOwnerManagementView(projectId: string, mode: 'full' | 'summary' | 'notification' = 'full', messageId?: string, taskId?: string): OwnerManagementView {
   const manager = getOwnerManager(projectId)
-  const messages = (store.getProjectDb().prepare("SELECT payload, integrity_hash FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.kind') <> 'execution_observation' ORDER BY rowid DESC LIMIT 200").all(projectId) as PayloadRow[]).reverse().map(row => {
+  const db = store.getProjectDb()
+  const limit = mode === 'full' ? 200 : 24
+  const rows = db.prepare(`
+    SELECT payload, integrity_hash FROM project_owner_management_messages
+    WHERE project_id = ? AND json_extract(payload, '$.kind') <> 'execution_observation'
+      ${taskId ? "AND json_extract(payload, '$.taskId') = ?" : ''} ORDER BY rowid DESC LIMIT ?
+  `).all(projectId, ...(taskId ? [taskId] : []), limit + Number(mode === 'summary')) as PayloadRow[]
+  const olderMessagesAvailable = mode === 'summary' && rows.length > limit
+  const messages = rows.slice(0, limit).reverse().map(row => {
     const message = read<OwnerManagementMessage>(row)
     assertDeliveryMessage(message)
     if (!manager || message.projectId !== projectId || message.conversationId !== manager.conversationId) throw new Error('Owner管理会话身份不匹配')
     return message
   })
-  const trace = (store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_management_traces WHERE project_id = ? ORDER BY rowid DESC LIMIT 100').all(projectId) as PayloadRow[]).reverse().map(row => {
+
+  if (messageId && !messages.some(message => message.id === messageId)) {
+    const requested = getOwnerManagementMessage(projectId, messageId)
+    if (requested) messages.unshift(requested)
+  }
+  if (mode === 'summary' && manager) {
+    const latestDelivery = getLatestOwnerDeliveryMessageId(projectId, taskId)
+    if (latestDelivery && !messages.some(message => message.id === latestDelivery)) {
+      const delivery = getOwnerManagementMessage(projectId, latestDelivery)
+      if (delivery) messages.unshift(delivery)
+    }
+  }
+  const trace = mode === 'notification' ? [] : (store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_management_traces WHERE project_id = ? ORDER BY rowid DESC LIMIT ?').all(projectId, mode === 'summary' ? 20 : 100) as PayloadRow[]).reverse().map(row => {
     const entry = parseTraceEntry(read<unknown>(row))
     if (entry.projectId !== projectId) throw new Error('Owner诊断Trace项目归属无效')
     return entry
@@ -247,7 +276,7 @@ export function getOwnerManagementView(projectId: string): OwnerManagementView {
   const employeeInteractions = (require('./project-owner-employee-interactions') as typeof import('./project-owner-employee-interactions')).listOwnerEmployeeInteractions(projectId)
   const projection = manager ? (require('./project-owner-state-projection') as typeof import('./project-owner-state-projection')).readOwnerStateProjection(projectId) : null
   const actionRequests = (require('./project-owner-action-approval') as typeof import('./project-owner-action-approval')).listOwnerPendingActionRequests(projectId)
-  return { manager, messages, ...(projection ? { stateProjection: { stateHash: projection.stateHash, dirtyDomains: projection.dirtyDomains, lastReconciledAt: projection.lastReconciledAt } } : {}), ...(actionRequests.length ? { actionRequests } : {}), ...(employeeInteractions.length ? { employeeInteractions } : {}), pendingEvents: listPendingOwnerManagementEvents(projectId).length, questions: [], trace }
+  return { manager, messages, ...(projection ? { stateProjection: { stateHash: projection.stateHash, dirtyDomains: projection.dirtyDomains, lastReconciledAt: projection.lastReconciledAt } } : {}), ...(actionRequests.length ? { actionRequests } : {}), ...(employeeInteractions.length ? { employeeInteractions } : {}), pendingEvents: (db.prepare('SELECT COUNT(*) AS count FROM project_owner_management_events WHERE project_id=? AND consumed_at IS NULL').get(projectId) as { count: number }).count, questions: [], trace, ...(olderMessagesAvailable ? { olderMessagesAvailable } : {}) }
 }
 
 /** 可信回调只追加来源事件；真正的问题展示由后台重读Run与快照后处理。 */

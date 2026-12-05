@@ -29,13 +29,15 @@ export interface OwnerManagementMessage {
   conversationId: string
   eventId: string
   role: 'user' | 'assistant'
-  kind: 'goal' | 'configuration_required' | 'planning_confirmation' | 'attention' | 'clarification' | 'answer' | 'plan_proposal' | 'management_progress' | 'execution_arranged' | 'conversation' | 'reply' | 'change_proposal' | 'change_decision' | 'execution_observation' | 'file_change_observation' | 'web_change_observation' | 'employee_interaction' | 'delivery'
+  kind: 'goal' | 'configuration_required' | 'planning_confirmation' | 'attention' | 'clarification' | 'answer' | 'plan_proposal' | 'management_progress' | 'execution_arranged' | 'conversation' | 'reply' | 'change_proposal' | 'change_decision' | 'execution_observation' | 'file_change_observation' | 'web_change_observation' | 'external_source_observation' | 'scheduled_followup' | 'employee_interaction' | 'delivery'
   employeeInteraction?: import('./project-owner-employee-interaction').OwnerEmployeeInteraction
   /** 失败请求的结构化证据；只来自本地回执，不含账单确认。 */
   runEvidence?: OwnerRunEvidence
   fileChangeObservationId?: string
   /** 外部变化观察记录 id；只有 assistant 的 web_change_observation 才能携带。 */
   webChangeObservationId?: string
+  externalSourceObservationId?: string
+  scheduledFollowUpId?: string
   executionObservation?: OwnerExecutionObservation
   delivery?: OwnerManagementDelivery
   deliveryReference?: OwnerManagementDeliveryReference
@@ -140,6 +142,12 @@ export interface OwnerManagementTraceEntry {
   detailCode?: OwnerManagementTraceDetailCode
 }
 
+export interface OwnerEndpointReceiptSummary {
+  httpStatus: number | null
+  outcome: 'passed' | 'contract_mismatch' | 'request_failed' | 'file_origin_denied'
+  failedFields: string[]
+}
+
 export interface OwnerReviewHistory {
   id: string
   taskId?: string
@@ -151,6 +159,18 @@ export interface OwnerReviewHistory {
   markdownRetryReviewerId?: string
   interruptedMarkdownReview?: true
   steps: Array<{ label: string; detail: string; at?: number }>
+  audit?: {
+    grantId: string
+    grantIssuedAt: number
+    grantExpiresAt: number
+    workspaceId: string
+    sourceHash: string
+    artifactHash?: string
+    workers: Array<{ role: 'executor' | 'reviewer'; employeeId: string; commandId: string; executionId?: string; state: string; startedAt?: number }>
+    controls: Array<{ paused: boolean; at: number }>
+    approvals: Array<{ toolName: string; fingerprint: string; status: string; requestedAt: number; decidedAt: number | null; consumedAt: number | null; reason: string | null }>
+    validations: Array<{ id: string; kind: 'browser' | 'endpoint' | 'other'; state: string; at?: number; digest?: string; approvedAt?: number; interruptedBeforeStart?: number[]; endpoint?: OwnerEndpointReceiptSummary }>
+  }
 }
 
 export interface OwnerReworkEvidence {
@@ -215,10 +235,15 @@ export interface OwnerManagementView {
   questions: OwnerManagementQuestion[]
   changes?: OwnerConversationChangeView[]
   trace?: OwnerManagementTraceEntry[]
+  olderMessagesAvailable?: boolean
+  followUps?: OwnerScheduledFollowUp[]
   reviewHistory?: OwnerReviewHistory[]
   reworkReports?: OwnerReworkReport[]
   deliveryValidations?: OwnerDeliveryValidationRecord[]
 }
+
+export type OwnerManagementReadRequest = { projectId: string; detail?: 'summary' | 'history' | 'rework' | 'notification'; messageId?: string; taskId?: string }
+  | { projectId: string; detail: 'delivery'; deliveryReference: OwnerManagementDeliveryReference }
 
 export interface SendOwnerManagementMessageRequest {
   projectId: string
@@ -281,7 +306,7 @@ export interface OwnerManagementApi {
   deleteOwnerManagerProfile: (request: { projectId: string; expectedRevision: number }) => Promise<ProjectOwnerGoalResult<null>>
   onOwnerManagementChanged: (callback: (change: { projectId: string; messageId?: string; reviewerCommandId?: string }) => void) => () => void
   answerOwnerManagementQuestion: (request: AnswerOwnerManagementQuestionRequest) => Promise<ProjectOwnerGoalResult<ProjectOwnerGoalDraft>>
-  getOwnerManagement: (request: { projectId: string }) => Promise<ProjectOwnerGoalResult<OwnerManagementView>>
+  getOwnerManagement: (request: OwnerManagementReadRequest) => Promise<ProjectOwnerGoalResult<OwnerManagementView>>
   /** 仅在已确认方案与有效授权下重排一次；请求ID保证幂等。 */
   retakeOwnerAssignment: (request: { projectId: string; taskId?: string; requestId: string }) => Promise<ProjectOwnerGoalResult<{ enqueued: boolean }>>
   confirmOwnerTeamWorkspaceAccess: (request: ConfirmOwnerTeamWorkspaceAccessRequest) => Promise<ProjectOwnerGoalResult<void>>
@@ -483,4 +508,57 @@ export interface OwnerManagementDelegationView {
   initialPlanningRecovery?: OwnerInitialPlanningRecovery
   /** Owner模型开销占项目总预算的占比上限用量；只读展示，不代表账单。 */
   ownerModelBudget?: { limitMicros: number; usedMicros: number; settledMicros: number; ratedUsageMicros?: number; inFlightMicros: number; remainingMicros: number; ratio: number }
+}
+
+export interface OwnerPublication {
+  id: string
+  destinationId: string
+  chatId: string
+  state: 'awaiting_approval' | 'sending' | 'sent' | 'needs_confirmation'
+  approvalHash: string
+  receipt?: string
+}
+
+export interface OwnerReworkReplay {
+  id: string
+  createdAt: number
+  benchmarkHash: string
+  status: 'running' | 'completed' | 'interrupted'
+  outcomes?: {
+    baseline: OwnerReworkReplayMetrics
+    candidate: OwnerReworkReplayMetrics
+    heldOutBaseline: OwnerReworkReplayMetrics
+    heldOutCandidate: OwnerReworkReplayMetrics
+  }
+  eligible?: boolean
+  decision?: 'adopted' | 'rolled_back'
+  active?: boolean
+  suggestion?: { criterion: string; failures: number }
+}
+
+export interface OwnerReworkReplayMetrics {
+  cases: number
+  firstPass: number
+  reworkRounds: number
+  falseAcceptances: number
+  verifiedDelivered: number
+  msPerVerifiedDelivery: number | null
+  costUsdPerVerifiedDelivery: number | null
+}
+
+
+export const OWNER_FOLLOW_UP_MIN_MINUTES = 5
+export const OWNER_FOLLOW_UP_MAX_MINUTES = 7 * 24 * 60
+
+export interface OwnerFollowUpProposal {
+  afterMinutes: number
+  check: string
+}
+
+export interface OwnerScheduledFollowUp {
+  id: string
+  taskId?: string
+  dueAt: number
+  check: string
+  state: 'scheduled' | 'queued' | 'completed' | 'cancelled' | 'skipped'
 }

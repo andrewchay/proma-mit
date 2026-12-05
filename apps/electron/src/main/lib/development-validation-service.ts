@@ -25,10 +25,12 @@ import { resolveDevelopmentWorktree } from './agent-development-worktree'
 import { developmentWorktreeMatchesSnapshot, loadDevelopmentSnapshot, readDevelopmentSnapshotContentsAsync, type DevelopmentSnapshotScope } from './development-snapshot-service'
 import { normalizeRepoRelativePath } from './development-task-service'
 import { DEVELOPMENT_VALIDATION_OUTPUT_TAIL_CHARS, parseDevelopmentValidationRecord } from './development-validation-record'
-import { completeOwnerDevelopmentValidationAttempt, ownerDevelopmentValidationId, readOwnerDevelopmentValidationAttempt, reserveOwnerDevelopmentValidationAttempt } from './development-validation-attempt'
+import { completeOwnerDevelopmentValidationAttempt, markOwnerDevelopmentValidationNotStarted, ownerDevelopmentValidationId, readOwnerDevelopmentValidationAttempt, reserveOwnerDevelopmentValidationAttempt } from './development-validation-attempt'
 import { ownerExecutionHash } from './project-owner-execution-hash'
 import { readOwnerCommandFrozenSource } from './project-owner-employee-runtime'
 import { executeBrowserVerificationCommand, isBrowserVerificationCommand, MARKDOWN_VERIFICATION_COMMAND, STAGED_FILES_VERIFICATION_COMMAND } from './owner-runtime-verification-command'
+import { BROWSER_CASE_PREFIX } from './owner-runtime-browser-case'
+import { assertOwnerEndpointCredential, executeOwnerEndpointCheck, OWNER_ENDPOINT_CHECK_PREFIX, OwnerEndpointNotStartedError, parseOwnerEndpointCheck, readOwnerEndpointReceiptSummary } from './owner-runtime-endpoint-check'
 import { isBuildVerificationCommand, resolveOwnerRuntimeBuildCommand } from './owner-runtime-build-command'
 import { buildSeatbeltProfile, SANDBOX_EXEC_PATH } from './pinned-verifier-sandbox'
 
@@ -97,6 +99,7 @@ function listTaskExecutions(taskId: string) {
 export async function runDevelopmentValidation(taskId: string, command: string, options: { timeoutMs?: number; executionId?: string; validationId?: string } = {}): Promise<DevelopmentValidationResult> {
   const trimmed = command?.trim()
   if (!trimmed) throw new DevelopmentValidationError('验证命令不能为空')
+  if (trimmed.startsWith(OWNER_ENDPOINT_CHECK_PREFIX)) throw new DevelopmentValidationError('真实接口验证须从 Owner 项目对话确认')
   const task = getTask(taskId)
   if (!task?.developmentScope) throw new DevelopmentValidationError('任务缺少研发执行范围')
   const authorized = task.developmentScope.verificationCommands ?? []
@@ -237,7 +240,7 @@ export function runOwnerMarkdownSupplement(taskId: string, executionId: string, 
 function assertQueuedOwnerValidationGrant(projectId: string, grantId: string, qualityRetryExecutionId?: string): void {
   const grant = getProjectDb().prepare("SELECT dispatch_mode FROM project_owner_execution_grants WHERE id=? AND project_id=? AND state='active' AND expires_at>?")
     .get(grantId, projectId, Date.now()) as { dispatch_mode: string } | undefined
-  if (!grant) throw new DevelopmentValidationError('等待浏览器验证期间授权已撤销或过期')
+  if (!grant) throw new DevelopmentValidationError('等待验证期间授权已撤销或过期')
   if (grant.dispatch_mode === 'autonomous') {
     const { assertOwnerDispatchManagementCurrent, assertOwnerDispatchNotPaused } = require('./project-owner-dispatch-control') as typeof import('./project-owner-dispatch-control')
     assertOwnerDispatchManagementCurrent(projectId, grantId, qualityRetryExecutionId)
@@ -245,12 +248,25 @@ function assertQueuedOwnerValidationGrant(projectId: string, grantId: string, qu
   }
 }
 
-async function runFrozenDevelopmentValidation(world: ValidationWorld, trimmed: string, options: { timeoutMs?: number; validationId?: string; grantId?: string; qualityRetryExecutionId?: string }): Promise<DevelopmentValidationResult> {
+async function runFrozenDevelopmentValidation(world: ValidationWorld, trimmed: string, options: { timeoutMs?: number; validationId?: string; grantId?: string; qualityRetryExecutionId?: string; recheckGrant?: () => void; endpoint?: { credential?: string } }): Promise<DevelopmentValidationResult> {
   if (!developmentWorktreeMatchesSnapshot(world.worktreePath, world.snapshot, world.snapshotScope)) {
     throw new DevelopmentValidationError('工作目录与冻结快照不一致，请先返工或重新交付')
   }
 
   const startedAt = Date.now()
+  let endpointRun: Awaited<ReturnType<typeof executeOwnerEndpointCheck>> | undefined
+  if (trimmed.startsWith(OWNER_ENDPOINT_CHECK_PREFIX)) {
+    if (!options.endpoint || !options.grantId) throw new DevelopmentValidationError('真实接口验证缺少本机确认')
+    const grantId = options.grantId
+    const authorize = () => {
+      try {
+        assertQueuedOwnerValidationGrant(world.binding.projectId, grantId)
+        options.recheckGrant?.()
+        if (!validationWorldStillMatches(world)) throw new DevelopmentValidationError('真实接口验证的冻结快照或范围已变化')
+      } catch { throw new OwnerEndpointNotStartedError('真实接口验证前授权或成果已变化，请刷新后重新确认') }
+    }
+    endpointRun = await executeOwnerEndpointCheck(parseOwnerEndpointCheck(trimmed), options.endpoint.credential, authorize)
+  }
   const inheritedFiles = world.snapshotScope.inheritedFiles ?? []
   const priorFiles = new Map([...world.snapshotScope.priorDeliveryFiles ?? [], ...inheritedFiles].map(file => [file.path, file.newSha256]))
   const unchangedPriorPaths = world.snapshot.files.flatMap(file =>
@@ -272,7 +288,8 @@ async function runFrozenDevelopmentValidation(world: ValidationWorld, trimmed: s
         timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         beforeStart: () => {
           try {
-            if (options.grantId) assertQueuedOwnerValidationGrant(world.binding.projectId, options.grantId, options.qualityRetryExecutionId)
+            if (options.recheckGrant) options.recheckGrant()
+            else if (options.grantId) assertQueuedOwnerValidationGrant(world.binding.projectId, options.grantId, options.qualityRetryExecutionId)
             if (!validationWorldStillMatches(world)) return '等待浏览器验证期间工作目录或冻结授权范围已变更，未运行验证'
           } catch (error) {
             return error instanceof Error ? error.message + '，未运行验证' : '原验证授权不可用，未运行验证'
@@ -343,7 +360,7 @@ async function runFrozenDevelopmentValidation(world: ValidationWorld, trimmed: s
       const file = world.snapshot.files.find(item => item.path === path)
       return { path, passed: Boolean(file?.newSha256 && file.newBytes > 0) }
     })) : undefined
-  const { exitCode, timedOut, output, rawOutputSha256, rawOutputByteLength } = browserRun
+  const { exitCode, timedOut, output, rawOutputSha256, rawOutputByteLength } = endpointRun ?? browserRun
     ?? commandRun ?? documentRun ?? stagedFilesRun ?? await runCommand(trimmed, world.worktreePath, options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
   const finishedAt = Date.now()
 
@@ -400,7 +417,7 @@ function fileVerificationResult(checks: Array<{ path: string; passed: boolean }>
  * 在Owner研发Executor成功结算后，按冻结白名单逐条运行一次验证。
  * 会话目录中的running预留是崩溃后的unknown哨兵；同一Owner命令绝不自动重跑。
  */
-export async function runOwnerDevelopmentValidations(ownerCommandId: string): Promise<DevelopmentValidationResult[]> {
+export async function runOwnerDevelopmentValidations(ownerCommandId: string, recheckGrant?: () => void, endpointApproval?: { validationId: string; credential?: string }): Promise<DevelopmentValidationResult[]> {
   const database = getProjectDb()
   const command = database.prepare(`SELECT c.id, c.project_id, c.grant_id, c.source_task_id, c.source_step_link_id, c.source_hash, c.role, c.state,
       c.execution_id, c.actual_cost_micros, c.usage_record_key, c.usage_evidence,
@@ -432,6 +449,7 @@ export async function runOwnerDevelopmentValidations(ownerCommandId: string): Pr
   }
   const commands = frozenTask.developmentScope.verificationCommands ?? []
   if (!commands.length) throw new DevelopmentValidationError('冻结研发范围没有白名单验证命令')
+  const browserCaseBatch = commands.some(item => item.startsWith(BROWSER_CASE_PREFIX))
   const world = resolveValidationWorld(command.source_task_id, command.execution_id)
   if (world.binding.workspaceId !== source.workspaceId
     || ownerExecutionHash(world.scope) !== ownerExecutionHash(frozenTask.developmentScope)) {
@@ -441,6 +459,13 @@ export async function runOwnerDevelopmentValidations(ownerCommandId: string): Pr
   const results: DevelopmentValidationResult[] = []
   for (const verificationCommand of commands) {
     const validationId = ownerDevelopmentValidationId(ownerCommandId, verificationCommand, world.snapshot.contentHash)
+    const isEndpoint = verificationCommand.startsWith(OWNER_ENDPOINT_CHECK_PREFIX)
+    if (isEndpoint) {
+      if (endpointApproval?.validationId === validationId) {
+        assertOwnerEndpointCredential(parseOwnerEndpointCheck(verificationCommand), endpointApproval.credential)
+        assertQueuedOwnerValidationGrant(command.project_id, command.grant_id)
+      } else if (endpointApproval || readOwnerDevelopmentValidationAttempt(world.sessionDirectory, validationId)?.state !== 'running') continue
+    } else if (endpointApproval) continue
     const attempt = {
       ownerCommandId, projectId: command.project_id, grantId: command.grant_id,
       taskId: command.source_task_id, stepLinkId: command.source_step_link_id, sourceHash: command.source_hash,
@@ -466,17 +491,24 @@ export async function runOwnerDevelopmentValidations(ownerCommandId: string): Pr
     }
     let result: DevelopmentValidationResult
     try {
-      result = await runDevelopmentValidation(command.source_task_id, verificationCommand, {
-        executionId: command.execution_id,
-        validationId,
-      })
+      result = isEndpoint
+        ? await runFrozenDevelopmentValidation(world, verificationCommand, { validationId, grantId: command.grant_id, endpoint: endpointApproval, recheckGrant })
+        : browserCaseBatch && isBrowserVerificationCommand(verificationCommand)
+        ? await runFrozenDevelopmentValidation(world, verificationCommand, { validationId, grantId: command.grant_id, recheckGrant })
+        : await runDevelopmentValidation(command.source_task_id, verificationCommand, {
+          executionId: command.execution_id, validationId,
+        })
     } catch (cause) {
+      if (isEndpoint && cause instanceof OwnerEndpointNotStartedError) {
+        markOwnerDevelopmentValidationNotStarted(world.sessionDirectory, reservation.attempt)
+        throw cause
+      }
       // 已返回的错误是失败终态。进程崩溃留下的占位仍按未知处理，不自动重跑。
-      const output = cause instanceof Error ? cause.message : '验证异常退出'
+      const output = isEndpoint ? '真实接口验证未启动或授权失效，已保留尝试记录' : cause instanceof Error ? cause.message : '验证异常退出'
       result = {
         id: validationId, taskId: world.taskId, executionId: world.executionId, command: verificationCommand,
         startedAt: attempt.startedAt, finishedAt: Date.now(), exitCode: null, timedOut: false,
-        status: validationWorldStillMatches(world) ? 'failed' : 'stale', snapshotContentHash: world.snapshot.contentHash,
+        status: !isEndpoint && validationWorldStillMatches(world) ? 'failed' : 'stale', snapshotContentHash: world.snapshot.contentHash,
         outputTail: output.slice(-DEVELOPMENT_VALIDATION_OUTPUT_TAIL_CHARS),
         outputTruncated: output.length > DEVELOPMENT_VALIDATION_OUTPUT_TAIL_CHARS,
         rawOutputSha256: createHash('sha256').update(output).digest('hex'), rawOutputByteLength: Buffer.byteLength(output),
@@ -490,7 +522,103 @@ export async function runOwnerDevelopmentValidations(ownerCommandId: string): Pr
     completeOwnerDevelopmentValidationAttempt(world.sessionDirectory, attempt)
     results.push(result)
   }
+  if (endpointApproval && !results.length) throw new DevelopmentValidationError('真实接口确认与当前冻结版本不一致')
   return results
+}
+
+export function readOwnerEndpointValidation(input: { taskId: string; executionId: string; commandId: string; command: string; verifyWorktree?: boolean }) {
+  try {
+    const world = resolveValidationWorld(input.taskId, input.executionId)
+    if (input.verifyWorktree !== false && !validationWorldStillMatches(world)) return { state: 'unknown' } as const
+    const validationId = ownerDevelopmentValidationId(input.commandId, input.command, world.snapshot.contentHash)
+    const attempt = readOwnerDevelopmentValidationAttempt(world.sessionDirectory, validationId)
+    if (attempt && attempt.state !== 'not_started') {
+      const state = readOwnerBrowserValidationContinuation({ ...input, commands: [input.command], verifyWorktree: false })
+      // 重启后有完整回执即可继续；只有占位时保留 unknown。
+      return { state: state === 'ready' ? 'reconcile' : state } as const
+    }
+    if (attempt && (attempt.command !== input.command || attempt.ownerCommandId !== input.commandId || attempt.executionId !== input.executionId
+      || attempt.taskId !== input.taskId || attempt.verificationConfigHash !== world.binding.verificationConfigHash)) return { state: 'unknown' } as const
+    return { state: 'waiting', approval: { taskId: input.taskId, commandId: input.commandId,
+      validationId, snapshotHash: world.snapshot.contentHash, ...parseOwnerEndpointCheck(input.command) } } as const
+  } catch { return { state: 'unknown' } as const }
+}
+
+/** 展示绑定准确执行及快照的回执标识，不读取工作树内容或展示响应正文。 */
+export function readOwnerDevelopmentValidationAudit(taskId: string, executionId: string, commandId: string) {
+  try {
+    const world = resolveValidationWorld(taskId, executionId)
+    const checks = (world.scope.verificationCommands ?? []).slice(0, 16).map(command => {
+      const id = ownerDevelopmentValidationId(commandId, command, world.snapshot.contentHash)
+      const kind = command.startsWith(OWNER_ENDPOINT_CHECK_PREFIX) ? 'endpoint' : isBrowserVerificationCommand(command) ? 'browser' : 'other'
+      const attempt = readOwnerDevelopmentValidationAttempt(world.sessionDirectory, id)
+      if (!attempt) return { id, kind, state: 'missing' } as const
+      if (attempt.ownerCommandId !== commandId || attempt.taskId !== taskId || attempt.executionId !== executionId
+        || attempt.projectId !== world.binding.projectId || attempt.command !== command
+        || attempt.snapshotContentHash !== world.snapshot.contentHash || attempt.verificationConfigHash !== world.binding.verificationConfigHash) {
+        return { id, kind, state: 'unknown' } as const
+      }
+      const authorization = kind === 'endpoint' ? { approvedAt: attempt.startedAt, interruptedBeforeStart: attempt.interruptedBeforeStart } : {}
+      if (attempt.state !== 'completed') return { id, kind, state: attempt.state, ...authorization } as const
+      try {
+        const receipt = readValidationRecord(world.sessionDirectory, id, taskId, executionId)
+        if (!receipt.binding || hashJson(receipt.binding) !== hashJson(world.binding)
+          || receipt.command !== command || receipt.snapshotContentHash !== world.snapshot.contentHash
+          || receipt.startedAt < world.snapshot.createdAt) throw new Error('回执来源变化')
+        return { id, kind, state: receipt.status, at: receipt.finishedAt, digest: receipt.rawOutputSha256, ...authorization,
+          ...(kind === 'endpoint' ? { endpoint: readOwnerEndpointReceiptSummary(receipt.outputTail) } : {}) } as const
+      } catch {
+        return { id, kind, state: 'unknown', ...authorization } as const
+      }
+    })
+    return { artifactHash: world.snapshot.contentHash, checks }
+  } catch { return undefined }
+}
+
+/** 已有评审回执时，直接读取同一私有会话里的接口批准时间。 */
+export function readOwnerEndpointApprovalAudit(input: { taskId: string; executionId: string; commandId: string; snapshotHash: string; command: string; validationId: string }) {
+  try {
+    const execution = getAgentExecution(input.executionId)
+    if (!execution || execution.ownerCommandId !== input.commandId || execution.entityId !== input.taskId || execution.entityType !== 'task') return {}
+    const meta = getAgentSessionMeta(execution.sessionId)
+    const workspace = meta?.workspaceId ? getAgentWorkspace(meta.workspaceId) : undefined
+    if (!workspace) return {}
+    const attempt = readOwnerDevelopmentValidationAttempt(getAgentSessionWorkspacePath(workspace.slug, execution.sessionId), input.validationId)
+    if (!attempt || attempt.ownerCommandId !== input.commandId || attempt.taskId !== input.taskId || attempt.executionId !== input.executionId
+      || attempt.projectId !== execution.projectId || attempt.workspaceId !== workspace.id || attempt.command !== input.command
+      || attempt.snapshotContentHash !== input.snapshotHash
+      || attempt.validationId !== ownerDevelopmentValidationId(input.commandId, input.command, input.snapshotHash)) return {}
+    return { approvedAt: attempt.startedAt, interruptedBeforeStart: attempt.interruptedBeforeStart }
+  } catch { return {} }
+}
+
+/** 仅恢复新式浏览器批次。未知的在途回执仍需核对，不重新派工或覆盖既有结果。 */
+export function readOwnerBrowserValidationContinuation(input: {
+  taskId: string; executionId: string; commandId: string; commands: readonly string[]
+  verifyWorktree?: boolean
+}): 'complete' | 'ready' | 'unknown' {
+  const { taskId, executionId, commandId, commands } = input
+  try {
+    const world = resolveValidationWorld(taskId, executionId)
+    if (input.verifyWorktree !== false
+      && !developmentWorktreeMatchesSnapshot(world.worktreePath, world.snapshot, world.snapshotScope)) return 'unknown'
+    let pending = false
+    for (const command of commands) {
+      const validationId = ownerDevelopmentValidationId(commandId, command, world.snapshot.contentHash)
+      const attempt = readOwnerDevelopmentValidationAttempt(world.sessionDirectory, validationId)
+      if (!attempt) { pending = true; continue }
+      if (attempt.validationId !== validationId || attempt.ownerCommandId !== commandId || attempt.command !== command
+        || attempt.projectId !== world.binding.projectId || attempt.taskId !== taskId || attempt.executionId !== executionId
+        || attempt.snapshotContentHash !== world.snapshot.contentHash || attempt.verificationConfigHash !== world.binding.verificationConfigHash) return 'unknown'
+      const result = readValidationRecord(world.sessionDirectory, validationId, taskId, executionId)
+      if (!result.binding || hashJson(result.binding) !== hashJson(world.binding) || result.snapshotContentHash !== world.snapshot.contentHash
+        || result.command !== command || result.status === 'stale' || result.startedAt < world.snapshot.createdAt) return 'unknown'
+      if (attempt.state !== 'completed') pending = true
+    }
+    return pending ? 'ready' : 'complete'
+  } catch {
+    return 'unknown'
+  }
 }
 
 /** 列出任务全部验证记录（按结束时间倒序）。 */

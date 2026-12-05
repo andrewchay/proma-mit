@@ -11,6 +11,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { OWNER_ACTION_APPROVAL_TTL_MS } from './project-owner-action-approval'
 import type {
   PromaPermissionMode,
   PermissionRequest,
@@ -161,13 +162,14 @@ interface PendingPermission {
   resolve: (result: PermissionResult) => void
   request: PermissionRequest
   onDecision?: (behavior: 'allow' | 'deny') => void
-  onCancel?: () => void
+  onCancel?: (expired?: boolean) => void
+  cleanup: () => void
 }
 
 export interface OwnerActionApprovalCallbacks {
   onRequest: (request: PermissionRequest) => void
   onDecision: (request: PermissionRequest, behavior: 'allow' | 'deny') => void
-  onCancel: (request: PermissionRequest) => void
+  onCancel: (request: PermissionRequest, expired?: boolean) => void
 }
 
 /** 会话级白名单 */
@@ -300,37 +302,42 @@ export class AgentPermissionService {
       }
 
       return new Promise<PermissionResult>((resolve) => {
+        const cancel = (message: string, expired = false) => {
+          const pending = this.pendingPermissions.get(request.requestId)
+          if (!pending) return
+          this.pendingPermissions.delete(request.requestId)
+          pendingCancel(pending, expired)
+          resolve({ behavior: 'deny', message })
+        }
+        const abort = () => cancel('操作已中止')
+        const timer = ownerSensitiveAction
+          ? setTimeout(() => cancel('Owner 动作审批已过期；需要重新发起确认。', true), OWNER_ACTION_APPROVAL_TTL_MS)
+          : undefined
+        timer?.unref?.()
         this.pendingPermissions.set(request.requestId, {
           resolve,
           request,
+          cleanup: () => {
+            if (timer) clearTimeout(timer)
+            options.signal.removeEventListener('abort', abort)
+          },
           ...(ownerSensitiveAction ? {
             onDecision: (behavior: 'allow' | 'deny') => ownerActionApproval?.onDecision(request, behavior),
-            onCancel: () => ownerActionApproval?.onCancel(request),
+            onCancel: (expired?: boolean) => ownerActionApproval?.onCancel(request, expired),
           } : {}),
         })
 
         // 如果 signal 被中止，自动拒绝
-        options.signal.addEventListener('abort', () => {
-          if (this.pendingPermissions.has(request.requestId)) {
-            pendingCancel(this.pendingPermissions.get(request.requestId))
-            this.pendingPermissions.delete(request.requestId)
-            resolve({ behavior: 'deny' as const, message: '操作已中止' })
-          }
-        }, { once: true })
+        options.signal.addEventListener('abort', abort, { once: true })
         if (options.signal.aborted) {
-          const pending = this.pendingPermissions.get(request.requestId)
-          pendingCancel(pending)
-          this.pendingPermissions.delete(request.requestId)
-          resolve({ behavior: 'deny' as const, message: '操作已中止' })
+          abort()
           return
         }
         try {
           sendToRenderer(request)
           this.notifyExternal(request)
         } catch (error) {
-          pendingCancel(this.pendingPermissions.get(request.requestId))
-          this.pendingPermissions.delete(request.requestId)
-          resolve({ behavior: 'deny' as const, message: `权限请求无法送达，操作未执行：${error instanceof Error ? error.message : '界面不可用'}` })
+          cancel(`权限请求无法送达，操作未执行：${error instanceof Error ? error.message : '界面不可用'}`)
         }
       })
     }
@@ -360,6 +367,7 @@ export class AgentPermissionService {
     if (!pending) return null
     const sessionId = pending.request.sessionId
     if (pending.request.requiresPerActionApproval && alwaysAllow) throw new Error('Owner敏感动作只能逐次确认')
+    pending.cleanup()
     try {
       pending.onDecision?.(behavior)
     } catch (error) {
@@ -781,8 +789,9 @@ export class AgentPermissionService {
   }
 }
 
-function pendingCancel(pending: PendingPermission | undefined): void {
-  try { pending?.onCancel?.() } catch { /* 审计故障时仍保持拒绝，不执行工具 */ }
+function pendingCancel(pending: PendingPermission, expired = false): void {
+  pending.cleanup()
+  try { pending.onCancel?.(expired) } catch { /* 审计故障时仍保持拒绝，不执行工具 */ }
 }
 
 function isComputerUseTool(toolName: string): boolean {

@@ -1,4 +1,4 @@
-import { listProjects } from './project-sqlite-store'
+import { getProject, listProjects } from './project-sqlite-store'
 import { reconcilePilotOverview } from './project-pilot-intent-store'
 import { dispatchReadyPilotIntents } from './project-pilot-dispatch'
 import { getPilotControlSnapshot } from './project-pilot-control'
@@ -30,8 +30,9 @@ export async function reconcileAllPilotProjects(signal?: AbortSignal, dependenci
         startExecution: dependencies.startExecution!,
       }
     : undefined
-  for (const project of listProjects()) {
+  for (const project of listProjects(false)) {
     if (signal?.aborted) break
+    if (getProject(project.id)?.archivedAt != null) continue
     try {
       const snapshot = await reconcilePilotOverview(project.id, signal)
       if (signal?.aborted) break
@@ -39,7 +40,7 @@ export async function reconcileAllPilotProjects(signal?: AbortSignal, dependenci
       const dispatchableIntentIds = snapshot.intents
         .filter((intent) => intent.kind === 'ready_candidate' || intent.kind === 'review_candidate')
         .map((intent) => intent.id)
-      if (dispatchableIntentIds.length > 0 && inspectGrantStatus(project.id) === 'active') {
+      if (dispatchableIntentIds.length > 0 && getProject(project.id)?.archivedAt == null && inspectGrantStatus(project.id) === 'active') {
         await dispatchReadyPilotIntents(project.id, dispatchableIntentIds, signal, dispatchDependencies)
       }
     } catch (error) {
@@ -77,13 +78,13 @@ export function startPilotBackgroundReconcile(dependencies?: PilotBackgroundDepe
   }
   // 任务事件即时唤醒；运行中的扫描只追加一次补跑，周期扫描继续补偿删除等缺项目身份的事件。
   const unsubscribe = onTaskChange((task) => {
-    if (!task || stopped) return
+    if (!task || stopped || getProject(task.projectId)?.archivedAt != null) return
     void reconcile().catch((error) => {
       if (!controller.signal.aborted) console.warn(`[Pilot] 任务事件对账或受控派发失败 project=${task.projectId}`, error)
     })
   })
   const unsubscribeChain = onProjectChainChange((projectId) => {
-    if (stopped) return
+    if (stopped || getProject(projectId)?.archivedAt != null) return
     void reconcile().catch((error) => {
       if (!controller.signal.aborted) console.warn(`[Pilot] 项目链事件对账或受控派发失败 project=${projectId}`, error)
     })

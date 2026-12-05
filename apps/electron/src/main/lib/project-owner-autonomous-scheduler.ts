@@ -5,7 +5,7 @@ import { ownerExecutionToolNamesForScope } from './project-owner-execution-gates
 import { ownerSourceWaitEvent, readOwnerSuppliedSource } from './project-owner-source-recovery'
 import { appendOwnerManagementMessage, getOwnerManager } from './project-owner-management-store'
 import { readOwnerQualityAction, readOwnerQualityArtifact } from './project-owner-quality-actions'
-import type { OwnerExecutionCommandRole, OwnerExecutionNextAction, OwnerTechnicalReviewVerdict, ProjectOwnerGoalSubject } from '@gravitas/shared'
+import type { OwnerExecutionAutonomousScheduleStatus, OwnerExecutionCommandRole, OwnerExecutionNextAction, OwnerTechnicalReviewVerdict, ProjectOwnerGoalSubject } from '@gravitas/shared'
 import { dispatchAutonomousOwnerCommandExecution } from './project-owner-execution-dispatcher'
 import { getOwnerExecutionRevalidation } from './project-owner-execution-revalidation'
 import { getOwnerTaskMaterializationRecord } from './project-owner-task-materialization'
@@ -20,6 +20,11 @@ import { isCompletedStatus } from './task-status-logic'
 import * as store from './project-sqlite-store'
 import { listOwnerTechnicalReviewEvidence } from './project-owner-technical-review'
 import { assertOwnerDispatchManagementCurrent, readOwnerDispatchControl } from './project-owner-dispatch-control'
+import { BROWSER_CASE_PREFIX } from './owner-runtime-browser-case'
+import { isBrowserVerificationCommand } from './owner-runtime-verification-command'
+import { OWNER_ENDPOINT_CHECK_PREFIX } from './owner-runtime-endpoint-check'
+import { OWNER_ACTION_APPROVAL_TTL_MS } from './project-owner-action-approval'
+import { requestOwnerManagementChanged } from './project-owner-management-events'
 
 export type OwnerAutonomousScheduleState =
   | 'no_grant'
@@ -33,24 +38,7 @@ export type OwnerAutonomousScheduleState =
   | 'running'
   | 'waiting'
 
-export interface OwnerAutonomousScheduleStatus {
-  projectId: string
-  state: OwnerAutonomousScheduleState
-  grantId?: string
-  deliveryPublished?: true
-  waitingQuestion?: { taskId?: string }
-  taskId?: string
-  role?: OwnerExecutionCommandRole
-  reservedCostMicros: number
-  committedCostMicros: number
-  runReservations: number
-  reason: string
-  reworkOrdinal?: number
-  reviewVerdict?: OwnerTechnicalReviewVerdict
-  reviewSummary?: string
-  reviewFindings?: string[]
-  nextAction?: OwnerExecutionNextAction
-}
+export type OwnerAutonomousScheduleStatus = OwnerExecutionAutonomousScheduleStatus
 interface GrantRow {
   id: string
   project_id: string
@@ -78,6 +66,7 @@ interface CommandRow {
 type Action =
   | { kind: 'dispatch'; commandId: string; ackFingerprint: string; taskId: string; role: OwnerExecutionCommandRole }
   | { kind: 'queue'; subject: ProjectOwnerGoalSubject; input: { grantId: string; taskId: string; role: OwnerExecutionCommandRole; reworkOrdinal: number; expectedRevalidationRevision: number }; taskId: string; role: OwnerExecutionCommandRole }
+  | { kind: 'validate'; commandId: string }
 interface Evaluation {
   sourceWait?: { taskId: string; subjectTaskId?: string; kind: 'tool' | 'source' }
   status: OwnerAutonomousScheduleStatus
@@ -159,7 +148,8 @@ function roleContinuation(command: CommandRow | null, subject: ProjectOwnerGoalS
   if (command.state === 'released' || command.state === 'cancelled') return { status: status(projectId, 'waiting', `Owner ${role} 命令已取消/释放；不自动重试`, details) }
   return { status: status(projectId, 'waiting', `Owner ${role} 未以已知费用和成功终态收敛（command=${command.state}, execution=${command.execution_status ?? 'none'}）；停止自动续派`, details) }
 }
-function evaluate(projectId: string, taskId?: string): Evaluation {
+function evaluate(projectId: string, taskId?: string, verifyBrowserWorktree = true): Evaluation {
+  if (store.getProject(projectId)?.archivedAt != null) return { status: status(projectId, 'archived', '项目已归档，后续派工暂停。') }
   const now = Date.now()
   const grant = store.getProjectDb().prepare('SELECT * FROM project_owner_execution_grants WHERE project_id=? AND (? IS NULL OR task_id=?) ORDER BY issued_at DESC, rowid DESC LIMIT 1')
     .get(projectId, taskId ?? null, taskId ?? null) as GrantRow | undefined
@@ -267,13 +257,48 @@ function evaluate(projectId: string, taskId?: string): Evaluation {
         if (budgetExhausted && progress.action?.kind === 'queue') return { status: status(projectId, 'waiting', '授权费用或运行次数已耗尽；返工不派发，未自动增加额度', { ...progress.status, state: 'waiting', reason: '授权费用或运行次数已耗尽；返工不派发，未自动增加额度', nextAction: 'human_decision' }) }
         return progress
       }
+      const reviewer = getRoleCommand(projectId, grant.id, task.id, 'reviewer', reworkOrdinal)
       if (frozenTask.developmentScope && executor) {
         const { isOwnerCommandFinalizing } = require('./agent-employee-service') as typeof import('./agent-employee-service')
         if (isOwnerCommandFinalizing(executor.id)) {
           return { status: status(projectId, 'running', '本轮研发验证仍在保存，结束后会继续核对评审派发条件。', { ...details, taskId: task.id, reworkOrdinal, nextAction: 'review' }) }
         }
+        const commands = frozenTask.developmentScope.verificationCommands ?? []
+        const endpointCommand = commands.find(command => command.startsWith(OWNER_ENDPOINT_CHECK_PREFIX))
+        const localCommands = commands.filter(isBrowserVerificationCommand)
+        if (!reviewer && executor.execution_id && localCommands.some(command => command.startsWith(BROWSER_CASE_PREFIX))
+          && localCommands.length === commands.length - Number(Boolean(endpointCommand))) {
+          const { readOwnerBrowserValidationContinuation } = require('./development-validation-service') as typeof import('./development-validation-service')
+          const verification = readOwnerBrowserValidationContinuation({
+            taskId: task.id, executionId: executor.execution_id, commandId: executor.id, commands: localCommands, verifyWorktree: verifyBrowserWorktree,
+          })
+          if (verification === 'ready') return {
+            status: status(projectId, 'ready', '从原快照继续未完成的浏览器验证。', { ...details, taskId: task.id, reworkOrdinal, nextAction: 'review' }),
+            action: { kind: 'validate', commandId: executor.id },
+          }
+          if (verification === 'unknown') return {
+            status: status(projectId, 'waiting', '浏览器验证回执缺失或无法核对，已保留原成果与执行记录。', { ...details, taskId: task.id, reworkOrdinal, nextAction: 'human_decision' }),
+          }
+        }
+        if (!reviewer && executor.execution_id && endpointCommand) {
+          const { readOwnerEndpointValidation } = require('./development-validation-service') as typeof import('./development-validation-service')
+          const endpoint = readOwnerEndpointValidation({
+            taskId: task.id, executionId: executor.execution_id, commandId: executor.id, command: endpointCommand, verifyWorktree: verifyBrowserWorktree,
+          })
+          if (endpoint.state === 'reconcile') return {
+            status: status(projectId, 'ready', '从原验证回执恢复接口检查记录。', { ...details, taskId: task.id, reworkOrdinal, nextAction: 'review' }),
+            action: { kind: 'validate', commandId: executor.id },
+          }
+          if (endpoint.state !== 'complete') return {
+            status: status(projectId, 'waiting', endpoint.state === 'waiting'
+              ? '本轮需要你确认真实接口访问，当前成果和本机检查已保留。'
+              : '真实接口回执尚未完成或无法核对，已保留原尝试。', {
+              ...details, taskId: task.id, reworkOrdinal, nextAction: 'human_decision',
+              ...(endpoint.state === 'waiting' ? { endpointApproval: endpoint.approval } : {}),
+            }),
+          }
+        }
       }
-      const reviewer = getRoleCommand(projectId, grant.id, task.id, 'reviewer', reworkOrdinal)
       const reviewerProgress = roleContinuation(reviewer, subject, grant.id, task.id, 'reviewer', reworkOrdinal, record.revision)
       if (reviewerProgress !== 'complete') {
         if (budgetExhausted && reviewerProgress.action?.kind === 'queue') return { status: status(projectId, 'waiting', '授权费用或运行次数已耗尽；Reviewer 不派发，未自动增加额度', { ...reviewerProgress.status, state: 'waiting', reason: '授权费用或运行次数已耗尽；Reviewer 不派发，未自动增加额度', nextAction: 'human_decision' }) }
@@ -327,12 +352,12 @@ function pausedBeforeClaim(commandId: string, projectId: string): boolean {
     JOIN agent_executions e ON e.id=c.execution_id AND e.owner_command_id=c.id
     WHERE c.id=? AND c.project_id=? AND c.state='queued' AND e.status='queued' AND e.session_id=''
       AND NOT EXISTS (SELECT 1 FROM project_owner_execution_start_attempts a WHERE a.execution_id=e.id)`).get(commandId, projectId) as { grant_id: string } | undefined
-  return Boolean(row && readOwnerDispatchControl(projectId, row.grant_id).paused)
+  return Boolean(row && (store.getProject(projectId)?.archivedAt != null || readOwnerDispatchControl(projectId, row.grant_id).paused))
 }
 export function getOwnerAutonomousScheduleStatus(projectId: string, taskId?: string): OwnerAutonomousScheduleStatus {
   if (typeof projectId !== 'string' || !projectId.trim()) throw new Error('项目ID无效')
   if (taskId !== undefined && store.getTask(taskId)?.projectId !== projectId) throw new Error('Owner任务不属于当前项目')
-  const evaluation = evaluate(projectId, taskId)
+  const evaluation = evaluate(projectId, taskId, false)
   const localWait = evaluation.action || (isOwnerWaitingForLocalResources(projectId) && (evaluation.status.state === 'no_grant' || evaluation.status.nextAction === 'await_owner_quality'))
     ? readOwnerLocalResourceWait() : null
   const execution = localWait ? withResourceWait(evaluation.status, localWait) : evaluation.status
@@ -358,13 +383,39 @@ export function getOwnerAutonomousScheduleStatus(projectId: string, taskId?: str
     ? '上次管理请求费用待核对。可在 Owner 对话确认重新规划，保留原费用预留。'
     : '上次管理请求的运行或费用待核对，请打开 Owner 对话查看。', { nextAction: 'human_decision' })
 }
+
+export async function approveOwnerEndpointCheck(subject: ProjectOwnerGoalSubject, validationId: string, credential?: string): Promise<boolean> {
+  const { endpointApproval: approval, grantId } = evaluate(subject.projectId, subject.taskId).status
+  if (approval?.validationId !== validationId || !grantId) throw new Error('真实接口确认已失效，请刷新后核对当前成果和授权')
+  const grant = store.getProjectDb().prepare('SELECT * FROM project_owner_execution_grants WHERE id=? AND project_id=?').get(grantId, subject.projectId) as GrantRow
+  const controlRevision = readOwnerDispatchControl(subject.projectId, grant.id).revision
+  const expiresAt = Math.min(grant.expires_at, Date.now() + OWNER_ACTION_APPROVAL_TTL_MS)
+  const recheckConfirmation = () => {
+    const control = readOwnerDispatchControl(subject.projectId, grant.id)
+    const latest = store.getProjectDb().prepare('SELECT id FROM project_owner_execution_grants WHERE project_id=? AND task_id IS ? ORDER BY issued_at DESC, rowid DESC LIMIT 1')
+      .get(subject.projectId, grant.task_id) as { id: string } | undefined
+    const current = getOwnerExecutionRevalidation({ projectId: subject.projectId, taskId: grant.task_id ?? undefined })
+    if (Date.now() >= expiresAt || control.paused || control.revision !== controlRevision || latest?.id !== grant.id
+      || current.status !== 'current' || current.revalidation?.id !== grant.revalidation_id
+      || current.revalidation.revision !== grant.revalidation_revision || current.revalidation.integrityHash !== grant.revalidation_integrity_hash
+      || getPilotPolicy(subject.projectId)?.revision !== grant.policy_revision) throw new Error('真实接口确认已失效')
+  }
+  const { runOwnerDevelopmentValidations } = await import('./development-validation-service')
+  try {
+    const results = await runOwnerDevelopmentValidations(approval.commandId, recheckConfirmation, { validationId, credential })
+    return results.some(result => result.id === validationId && result.status === 'passed')
+  } finally {
+    requestOwnerManagementChanged({ projectId: subject.projectId }, () => true)
+    requestOwnerAutonomousScheduleWake(subject.projectId)
+  }
+}
 export async function runOwnerAutonomousSchedule(projectId: string, driver: OwnerAutonomousSchedulerDriver = defaultDriver): Promise<OwnerAutonomousScheduleStatus> {
   const pending = inFlight.get(projectId)
   if (pending) {
     rerunRequested.add(projectId)
     return pending
   }
-  const task = (async () => {
+  const task = (async (): Promise<OwnerAutonomousScheduleStatus> => {
     let evaluation = evaluate(projectId)
     const grantId = evaluation.status.grantId
     if (grantId) {
@@ -408,7 +459,16 @@ export async function runOwnerAutonomousSchedule(projectId: string, driver: Owne
         role: 'assistant', kind: 'attention', content: current.reason,
       })
     }
-    if (!evaluation.action) return evaluation.status
+    if (!evaluation.action) {
+      const approval = evaluation.status.endpointApproval
+      if (approval && grantId) {
+        const scope = store.getProjectDb().prepare('SELECT task_id FROM project_owner_execution_grants WHERE project_id=? AND id=?')
+          .get(projectId, grantId) as { task_id: string | null } | undefined
+        appendOwnerManagementMessage({ projectId, taskId: scope?.task_id ?? undefined, eventId: `owner-endpoint-approval:${approval.validationId}`,
+          role: 'assistant', kind: 'attention', content: '当前成果的本机检查已保留。请在项目对话确认本版本要访问的数据接口，之后我会继续验收。' })
+      }
+      return evaluation.status
+    }
     const sample = prepareOwnerLocalResourceSample()
     if (sample) {
       await sample
@@ -419,6 +479,17 @@ export async function runOwnerAutonomousSchedule(projectId: string, driver: Owne
     if (localWait) {
       recheckOwnerLocalResources(projectId)
       return withResourceWait(evaluation.status, localWait)
+    }
+    if (evaluation.action.kind === 'validate') {
+      const { runOwnerDevelopmentValidations } = await import('./development-validation-service')
+      try { await runOwnerDevelopmentValidations(evaluation.action.commandId) }
+      catch (error) {
+        return { ...evaluation.status, state: 'waiting', nextAction: 'human_decision',
+          reason: error instanceof Error ? error.message : '浏览器验证未能续接，已保留原成果。' }
+      }
+      const next = evaluate(projectId)
+      if (!next.action || next.action.kind !== 'validate') rerunRequested.add(projectId)
+      return next.status
     }
     if (evaluation.action.kind === 'dispatch') {
       try {
@@ -469,7 +540,7 @@ export async function runOwnerAutonomousSchedule(projectId: string, driver: Owne
 }
 export function startOwnerAutonomousScheduler(): void {
   if (lifecycleStarted) return
-  const projects = store.listProjects()
+  const projects = store.listProjects(false)
   lifecycleStarted = true
   onOwnerAutonomousScheduleWake(projectId => { void runOwnerAutonomousSchedule(projectId).catch(error => console.error('[Owner Scheduler] 事件调度失败:', error)) })
   onProjectChainChange(requestOwnerAutonomousScheduleWake)

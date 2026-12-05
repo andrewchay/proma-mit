@@ -14,6 +14,7 @@ import { existsSync } from 'node:fs'
 import { extname, isAbsolute, relative, resolve } from 'node:path'
 import { resolveOwnerRuntimeAssertionTemplates } from './owner-runtime-assertion-templates'
 import { runOwnerRuntimeBrowserAssertions, type OwnerRuntimeBrowserCheckResult } from './owner-runtime-browser-verifier'
+import { BROWSER_CASE_PREFIX, ownerBrowserCaseTemplate, parseOwnerBrowserCase } from './owner-runtime-browser-case'
 
 export const BROWSER_VERIFICATION_PREFIX = 'browser:'
 export const MARKDOWN_VERIFICATION_COMMAND = 'document:markdown'
@@ -51,6 +52,7 @@ export function isBrowserVerificationCommand(command: string): boolean {
 export function parseBrowserVerificationCheckIds(command: string): string[] {
   const trimmed = command.trim()
   if (!isBrowserVerificationCommand(trimmed)) throw new Error(`不是浏览器验证命令：${command}`)
+  if (trimmed.startsWith(BROWSER_CASE_PREFIX)) return [`case.${parseOwnerBrowserCase(trimmed).id}`]
   const ids = trimmed.slice(BROWSER_VERIFICATION_PREFIX.length).split('+').map(item => item.trim()).filter(Boolean)
   if (ids.length === 0) throw new Error('浏览器验证命令缺少断言标识')
   if (new Set(ids).size !== ids.length) throw new Error('浏览器验证命令存在重复断言标识')
@@ -97,12 +99,15 @@ export async function executeBrowserVerificationCommand(input: {
   timeoutMs: number
   beforeStart?: () => string | void
 }): Promise<BrowserVerificationOutcome> {
-  const checkIds = parseBrowserVerificationCheckIds(input.command)
+  const command = input.command.trim()
+  const descriptor = command.startsWith(BROWSER_CASE_PREFIX) ? parseOwnerBrowserCase(command) : undefined
+  const templates = descriptor
+    ? [ownerBrowserCaseTemplate(descriptor)] : resolveOwnerRuntimeAssertionTemplates(parseBrowserVerificationCheckIds(command))
   const browserPaths = input.targetPaths.some(path => /\.html?$/i.test(path))
     ? input.targetPaths : [...input.targetPaths, ...input.inheritedBrowserTargets ?? []]
   const targets = selectBrowserVerificationTargets(input.workspaceRoot, browserPaths)
+  if (descriptor && targets.length !== 1) throw new Error('浏览器交互用例需要唯一的 HTML 目标')
   const perFileBudget = Math.max(5_000, Math.floor(input.timeoutMs / targets.length))
-  const templates = resolveOwnerRuntimeAssertionTemplates(checkIds)
   const resourcePaths = [...new Set([...input.targetPaths, ...input.inheritedResourcePaths ?? []])]
     .filter(path => ['.js', '.mjs', '.css'].includes(extname(path).toLowerCase()) && existsSync(resolve(input.workspaceRoot, path)))
   const collected: OwnerRuntimeBrowserCheckResult[] = []

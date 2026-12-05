@@ -1,3 +1,5 @@
+import { OwnerReworkReplayPanel } from './OwnerReworkReplayPanel'
+import { OwnerPublicationPanel } from './OwnerPublicationPanel'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ownerDeliveryValidationBlocker, type OwnerManagementDeliveryReference } from '@gravitas/shared'
@@ -16,6 +18,8 @@ import { getOwnerConversationChangeEditor, ownerConversationChangeEditorsAtom } 
 import { OwnerDeliveredArtifact } from './OwnerDeliveredArtifact'
 import { OwnerDeliveryCatalog, ownerDeliveryItems, ownerExecutionArtifacts } from './OwnerDeliveryCatalog'
 import { OwnerReworkReviewPanel, ownerReviewRoundAnchor } from './OwnerReworkReviewPanel'
+import { OwnerEndpointApprovalCard } from './OwnerEndpointApprovalCard'
+import { OwnerRunAudit } from './OwnerRunAudit'
 import { OwnerDesignHistory, designDeliveryAnchor, revealOwnerHistoryTarget } from './OwnerDesignHistory'
 import { OwnerDesignBrief } from './OwnerDesignBrief'
 import { findLatestDeliveryReview, findReferencedDelivery } from './owner-delivery-reference'
@@ -78,12 +82,22 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const [wideScreen, setWideScreen] = useAtom(wideScreenAtom)
   useEffect(() => { const query = window.matchMedia('(min-width: 1280px)'); const update = () => setWideScreen(query.matches); query.addEventListener('change', update); return () => query.removeEventListener('change', update) }, [setWideScreen])
   const [discussionOpen, setDiscussionOpen] = useAtom(discussionOpenAtom)
+  const historyAtom = useMemo(() => atom<{ view?: import('@gravitas/shared').OwnerManagementView; loading?: boolean; error?: string }>({}), [projectId, taskId])
+  const [history, setHistory] = useAtom(historyAtom)
+  const loadHistory = () => {
+    if (history.loading) return
+    setHistory(previous => ({ ...previous, loading: true, error: '' }))
+    void window.electronAPI.paa.project.getOwnerManagement({ projectId, detail: 'history', ...(taskId ? { taskId } : {}) }).then(result => {
+      if (!result.ok) throw new Error(result.error.message)
+      setHistory({ view: result.value })
+    }).catch(cause => setHistory(previous => ({ ...previous, loading: false, error: cause instanceof Error ? cause.message : '历史读取失败' })))
+  }
   const subject = useMemo(() => ({ projectId, ...(taskId ? { taskId } : {}) }), [projectId, taskId])
   const dispatchEvents = getOwnerDispatchEvents(useAtomValue(ownerDispatchEventsAtom), subject)
   const loadDispatchEvents = useSetAtom(loadOwnerDispatchEventsAtom)
   const view = useMemo(() => atom(get => ({ editor: getOwnerManagementEditor(get(ownerManagementEditorsAtom), projectId), composer: getOwnerMessageComposer(get(ownerMessageComposersAtom), subject), plan: getOwnerPlanEditor(get(ownerPlanEditorsAtom), subject), delegation: getOwnerDelegationEditor(get(ownerDelegationEditorsAtom), subject), usage: getOwnerCommandProgress(get(ownerCommandProgressAtom), subject) })), [projectId, subject])
   const { editor, composer, plan, delegation, usage } = useAtomValue(view)
-  useEffect(() => { if (editor.view?.manager) void loadDispatchEvents(subject) }, [editor.view?.manager, loadDispatchEvents, subject])
+  useEffect(() => { if (discussionOpen && editor.view?.manager) void loadDispatchEvents(subject) }, [discussionOpen, editor.view?.manager?.conversationId, loadDispatchEvents, subject])
   const grant = getOwnerGrantEditor(useAtomValue(ownerGrantEditorsAtom), subject)
   const dispatchControls = useAtomValue(ownerDispatchControlsAtom)
   const dispatchPaused = grant.grant ? getOwnerDispatchEditor(dispatchControls, subject.projectId, grant.grant.grantId).control?.paused : false
@@ -104,8 +118,8 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     return () => { active = false; window.removeEventListener('focus', refresh) }
   }, [projectId, rememberAcceptanceChain])
   useEffect(() => { if (plan.snapshot) void loadGrant(subject) }, [loadGrant, subject, plan.snapshot?.revision])
-  useEffect(() => { if (editor.view?.manager && !plan.historyLoaded && !plan.historyLoading && !plan.historyError) void loadPlanHistory(subject) }, [editor.view?.manager, plan.historyLoaded, plan.historyLoading, plan.historyError, loadPlanHistory, subject])
-  useEffect(() => { if (editor.view?.manager && !grant.historyLoaded && !grant.historyLoading && !grant.historyError && !grant.confirming && !grant.revoking) void loadGrantHistory(subject) }, [editor.view?.manager, grant.historyLoaded, grant.historyLoading, grant.historyError, grant.confirming, grant.revoking, loadGrantHistory, subject])
+  useEffect(() => { if (discussionOpen && editor.view?.manager && !plan.historyLoaded && !plan.historyLoading && !plan.historyError) void loadPlanHistory(subject) }, [discussionOpen, editor.view?.manager?.conversationId, plan.historyLoaded, plan.historyLoading, plan.historyError, loadPlanHistory, subject])
+  useEffect(() => { if (discussionOpen && editor.view?.manager && !grant.historyLoaded && !grant.historyLoading && !grant.historyError && !grant.confirming && !grant.revoking) void loadGrantHistory(subject) }, [discussionOpen, editor.view?.manager?.conversationId, grant.historyLoaded, grant.historyLoading, grant.historyError, grant.confirming, grant.revoking, loadGrantHistory, subject])
   const [attentionAlerts, setAttentionAlerts] = useAtom(ownerAttentionAlertsAtom)
   const [dismissedEvidenceAlerts, setDismissedEvidenceAlerts] = useAtom(dismissedEvidenceAlertsAtom)
   const attentionKey = ownerAttentionAlertKey(projectId, taskId)
@@ -130,6 +144,17 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     pendingDiscussionFocus.current = null
   }, [discussionOpen])
   const [selectedDelivery, setSelectedDelivery] = useState<{ messageId: string; stepKey: string; artifactHash: string } | null>(null)
+  const detailedValidation = useMemo(() => atom<import('@gravitas/shared').OwnerDeliveryValidationRecord[]>([]), [projectId, taskId])
+  const [historicalValidations, setHistoricalValidations] = useAtom(detailedValidation)
+  useEffect(() => {
+    if (!selectedDelivery || editor.view?.deliveryValidations?.some(record => record.messageId === selectedDelivery.messageId
+      && record.artifactHash === selectedDelivery.artifactHash && (!record.stepKey || record.stepKey === selectedDelivery.stepKey))) return
+    let current = true
+    void window.electronAPI.paa.project.getOwnerManagement({ projectId, detail: 'delivery', deliveryReference: selectedDelivery })
+      .then(result => { if (current && result.ok) setHistoricalValidations(result.value.deliveryValidations ?? []) })
+      .catch(() => { if (current) setHistoricalValidations([]) })
+    return () => { current = false }
+  }, [projectId, selectedDelivery, editor.view?.deliveryValidations, setHistoricalValidations])
   useEffect(() => setSelectedDelivery(null), [projectId, taskId])
   useEffect(() => { if (selectedDelivery && artifactWorkspaceRef.current) { artifactWorkspaceRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); artifactWorkspaceRef.current.focus({ preventScroll: true }) } }, [selectedDelivery])
   const [retakeStatus, setRetakeStatus] = useState('')
@@ -142,8 +167,17 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const load = useSetAtom(loadOwnerManagementAtom), loadPlan = useSetAtom(loadOwnerPlanAtom), edit = useSetAtom(editOwnerMessageAtom), send = useSetAtom(sendOwnerMessageAtom)
   const loadedMessage = useRef('')
   const [clock, setClock] = useState(Date.now())
-  const reviewHistory = editor.view?.reviewHistory?.filter(round => taskId === undefined || round.taskId === taskId) ?? []
-  const reworkReports = editor.view?.reworkReports?.filter(report => taskId === undefined || report.scopeTaskId === taskId) ?? []
+  const liveReviews = editor.view?.reviewHistory ?? []
+  const historicalReviews = new Map(history.view?.reviewHistory?.map(round => [round.id, round]))
+  for (const round of liveReviews) {
+    const audit = historicalReviews.get(round.id)
+    historicalReviews.set(round.id, audit?.audit && audit.qualityState === round.qualityState && JSON.stringify(audit.steps) === JSON.stringify(round.steps)
+      ? { ...round, audit: audit.audit } : round)
+  }
+  const liveReviewIds = new Set(liveReviews.map(round => round.id))
+  const reviewHistory = [...liveReviews.map(round => historicalReviews.get(round.id)!), ...[...historicalReviews.values()].filter(round => !liveReviewIds.has(round.id))]
+    .filter(round => taskId === undefined || round.taskId === taskId)
+  const reworkReports = (history.view?.reworkReports ?? editor.view?.reworkReports)?.filter(report => taskId === undefined || report.scopeTaskId === taskId) ?? []
   const escalatedReviews = reviewHistory.filter((round, index) => round.businessTaskId && round.qualityState === 'escalated' && reviewHistory.findIndex(item => item.businessTaskId === round.businessTaskId) === index)
   const blockedReviews = reviewHistory.filter((round, index) => round.businessTaskId && round.qualityState === 'blocked' && reviewHistory.findIndex(item => item.businessTaskId === round.businessTaskId) === index)
   const interruptedReviews = reviewHistory.filter(round => round.interruptedMarkdownReview)
@@ -180,7 +214,9 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   }
   const counterSupplementNotice = counterSupplement?.projectId === projectId && counterSupplement.message
   const messages = editor.view?.messages.filter(message => message.taskId === taskId && message.kind !== 'goal') ?? []
-  const timeline = ownerDiscussionTimeline(messages, plan.history, plan.snapshot, grant.history, grant.grant, dispatchEvents.events)
+  const summaryIds = new Set(messages.map(message => message.id))
+  const historyMessages = history.view?.messages.filter(message => message.taskId === taskId && message.kind !== 'goal' && !summaryIds.has(message.id)) ?? []
+  const timeline = ownerDiscussionTimeline([...historyMessages, ...messages], plan.history, plan.snapshot, grant.history, grant.grant, dispatchEvents.events)
   const latestUserMessage = messages.findLast(message => message.role === 'user')
   const latestUserMessageIndex = timeline.findIndex(entry => entry.kind === 'message' && entry.message.id === latestUserMessage?.id)
   const latestMessageIndex = timeline.findLastIndex(entry => entry.kind === 'message')
@@ -191,7 +227,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const budgetCheckpoint = messages.find(message => editor.view?.budgetCheckpointMessageIds?.includes(message.id))
   const sourcePrompt = messages.find(message => editor.view?.sourcePromptMessageIds?.includes(message.id))
   const toolPrompt = messages.find(message => editor.view?.toolPromptMessageIds?.includes(message.id))
-  const isHistoricalPrompt = (eventId: string) => eventId.startsWith('owner-budget:') || eventId.startsWith('owner-source-wait:') || eventId.startsWith('owner-tool-wait:')
+  const isHistoricalPrompt = (eventId: string) => eventId.startsWith('owner-budget:') || eventId.startsWith('owner-source-wait:') || eventId.startsWith('owner-tool-wait:') || eventId.startsWith('owner-endpoint-approval:')
   const latestAttention = budgetCheckpoint ?? sourcePrompt ?? toolPrompt ?? (latestAssistantMessage?.kind === 'attention'
     && !isHistoricalPrompt(latestAssistantMessage.eventId) ? latestAssistantMessage : undefined)
   const priorAttention = !latestAttention ? messages.findLast(message => message.role === 'assistant' && message.kind === 'attention') : undefined
@@ -248,11 +284,10 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
         try {
           while (queued && !disposed) {
             queued = false
-            await load(projectId)
+            await load(subject)
             if (disposed) break
-            await loadPlan(subject)
-            await loadGrant(subject)
-            if (!disposed) await Promise.all([loadPlanHistory(subject), loadGrantHistory(subject)])
+            await Promise.all([loadPlan(subject), loadGrant(subject), refreshCommandProgress(subject)])
+            if (discussionOpen && !disposed) await Promise.all([loadPlanHistory(subject), loadGrantHistory(subject), loadDispatchEvents(subject)])
           }
         } finally { running = false }
       })()
@@ -260,7 +295,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     refresh(); window.addEventListener('focus', refresh)
     const off = window.electronAPI?.paa?.project?.onOwnerManagementChanged?.(change => { if (change.projectId === projectId) refresh() })
     return () => { disposed = true; window.removeEventListener('focus', refresh); off?.() }
-  }, [load, loadPlan, loadGrant, loadPlanHistory, loadGrantHistory, projectId, subject])
+  }, [load, loadPlan, loadGrant, refreshCommandProgress, loadPlanHistory, loadGrantHistory, loadDispatchEvents, discussionOpen, projectId, subject])
   // 项目Owner消息属于同一段持续对话：执行、确认与交付都必须留在用户眼前，
   // 不能因为写入时的目标版本较旧就在确认后整段消失。
   const waitingForUser = Boolean(budgetCheckpoint || sourcePrompt || toolPrompt)
@@ -319,7 +354,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const pendingDeliveredItem = pendingDeliveredItems?.find(item => item.localTextRevision?.previousMessageId === deliveredRound?.delivery?.localTextRevisionOf && item.localTextRevision)
     ?? pendingDeliveredItems?.[0]
   const pendingDeliveredReference = deliveredRound && pendingDeliveredItem ? { messageId: deliveredRound.id, stepKey: pendingDeliveredItem.stepKey, artifactHash: pendingDeliveredItem.artifactHash } : undefined
-  const validationFor = (reference: OwnerManagementDeliveryReference | null | undefined) => reference ? editor.view?.deliveryValidations?.find(record => record.messageId === reference.messageId && record.artifactHash === reference.artifactHash && (!reference.stepKey || record.stepKey === reference.stepKey)) : undefined
+  const validationFor = (reference: OwnerManagementDeliveryReference | null | undefined) => reference ? [...(editor.view?.deliveryValidations ?? []), ...historicalValidations].find(record => record.messageId === reference.messageId && record.artifactHash === reference.artifactHash && (!reference.stepKey || record.stepKey === reference.stepKey)) : undefined
   const acceptanceBlocker = ownerDeliveryValidationBlocker(validationFor(pendingDeliveredReference))
   const evidenceRisk = deliveredRound?.delivery?.items.map(item => {
     const reference = { messageId: deliveredRound.id, stepKey: item.stepKey, artifactHash: item.artifactHash }
@@ -338,7 +373,23 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     && !messages.some(message => message.role === 'assistant'
       && ['reply', 'conversation', 'clarification', 'answer', 'plan_proposal', 'change_proposal', 'change_decision', 'delivery'].includes(message.kind)
       && message.createdAt >= ownerResponseTrace.createdAt))
-  const showOwnerWorking = Boolean(editor.view?.manager && editor.view.manager.status === 'active'
+  const nextFollowUp = editor.view?.followUps?.find(item => item.taskId === taskId && (item.state === 'scheduled' || item.state === 'queued'))
+  const followUpAction = useMemo(() => atom({ busy: false, error: '' }), [projectId, taskId, nextFollowUp?.id])
+  const [followUpStatus, setFollowUpStatus] = useAtom(followUpAction)
+  async function cancelFollowUp() {
+    if (!nextFollowUp || followUpStatus.busy) return
+    setFollowUpStatus({ busy: true, error: '' })
+    try {
+      const response = await window.electronAPI.paa.project.cancelOwnerScheduledFollowUp({ projectId, id: nextFollowUp.id })
+      if (!response.ok) throw new Error(response.error.message)
+      await load(subject)
+      setFollowUpStatus({ busy: false, error: '' })
+    } catch (error) {
+      setFollowUpStatus({ busy: false, error: error instanceof Error ? error.message : '取消跟进失败' })
+    }
+  }
+  const showOwnerWorking = Boolean(editor.view?.manager && editor.view.manager.status === 'active' && !waitingForUser
+    && !(lastTimelineMessage?.kind === 'attention' && (!ownerResponseTrace || lastTimelineMessage.createdAt >= ownerResponseTrace.createdAt))
     && (composer.sending || ownerReplyRunning
       || (lastTimelineMessage?.role === 'user' && lastTimelineMessage.deliveryReviewDecision !== 'deferred' && !lastTimelineMessage.teamWorkspaceApproval)))
   const revealDiscussionTarget = (target: string): void => {
@@ -360,9 +411,12 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     && !originalGoalBlock && !hasOpenQuestions && !hasPendingChange && escalatedReviews.length === 0
   const needsDecision = Boolean(pendingAction || latestWorkspaceProposal || needsArrangementRetry || authorizationDecision
     || waitingForDecision || hasOpenQuestions || hasPendingChange || acceptanceSchedule || pendingDeliveredItem
-    || executionAttention || originalGoalBlock || waitingOnSchedule || budgetCheckpoint
+    || executionAttention || originalGoalBlock || waitingOnSchedule || currentSchedule?.endpointApproval || budgetCheckpoint
     || sourcePrompt || toolPrompt || escalatedReviews.length || interruptedReviews.length)
-  const deliveryMessages = taskId ? messages : editor.view?.messages ?? []
+  const deliverySummary = taskId ? messages : editor.view?.messages ?? []
+  const deliverySummaryIds = new Set(deliverySummary.map(message => message.id))
+  const deliveryMessages = [...(history.view?.messages ?? []).filter(message => (!taskId || message.taskId === taskId)
+    && !deliverySummaryIds.has(message.id) && (message.kind === 'delivery' || message.deliveryReference)), ...deliverySummary]
   const deliveryItems = ownerDeliveryItems(deliveryMessages)
   const executionArtifacts = ownerExecutionArtifacts(currentCommands, deliveryItems.filter(({ message }) => message.taskId === taskId))
   const budget = delegation.view?.delegation
@@ -394,6 +448,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     { active: dispatchPaused, title: '后续自主派工已暂停',
       detail: runningCommand ? '正在运行的工作会继续。' : '恢复派工后，Owner 会按原授权核对待办。',
       action: '查看派工控制', target: 'owner-project-progress' },
+    { active: currentSchedule?.endpointApproval, title: '运行验证需要确认访问范围', action: '查看待确认操作' },
     { active: acceptanceSchedule || pendingDeliveredItem, title: acceptanceSchedule ? '成果等待人工业务验收' : '成果待你审阅', action: '查看成果和验收' },
     { active: Boolean(budgetCheckpoint || sourcePrompt || toolPrompt), title: 'Owner正在等你处理一项待确认内容。', action: '查看待决定事项', target: 'owner-project-decisions' },
     { active: waitingForDecision || escalatedReviews.length > 0 || hasOpenQuestions || hasPendingChange || waitingOnSchedule,
@@ -510,6 +565,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
             subject={subject} record={validationFor(selectedDelivery)} onChanged={() => load(projectId)} />}
           {selectedBlocker && <p role="alert" className="mt-2 text-sm text-amber-700">{selectedBlocker}</p>}
           {selectedReview && <p role="status" className="mt-2 text-sm">{selectedReview.deliveryReviewDecision === 'accepted' ? '你已认可这个成果版本' : '你已提出这个成果版本需要修改'} · {new Date(selectedReview.createdAt).toLocaleString('zh-CN')}</p>}
+          <OwnerPublicationPanel key={`publication:${selectedDelivery.messageId}:${selectedDelivery.stepKey}`} projectId={projectId} reference={selectedDelivery} />
           <div className="mt-3 flex flex-wrap gap-2">{([{ value: 'accepted', label: '认可这个版本' }, { value: 'changes_requested', label: '需要修改' }] as const).map(choice => <button type="button" key={choice.value} disabled={composer.sending || Boolean(composer.pending) || !editor.view?.manager || (choice.value === 'accepted' && Boolean(selectedBlocker))} aria-pressed={composer.deliveryReviewDecision === choice.value && composer.deliveryReference?.messageId === selectedDelivery.messageId && composer.deliveryReference?.artifactHash === selectedDelivery.artifactHash && composer.deliveryReference?.stepKey === selectedDelivery.stepKey} className="rounded-lg bg-primary/10 px-3 py-2 text-sm text-primary disabled:opacity-50 aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={() => { edit({ subject, text: composer.text, deliveryReference: selectedDelivery, deliveryReviewDecision: choice.value }); focusReplyComposer() }}>{choice.label}</button>)}</div>
         </div>}
         <OwnerDeliveredArtifact item={selectedArtifact} validation={validationFor(selectedDelivery)} feedbackCapacity={4000 - composer.text.length} feedbackDisabled={composer.sending || Boolean(composer.pending) || !editor.view?.manager} onRequestChanges={canReviewSelected ? (excerpt, intent) => { const text = excerpt ? `${composer.text}${composer.text.trim() ? '\n\n' : ''}${intent === 'question' ? '针对这段内容提问' : '针对这段内容提出修改'}：\n“${excerpt}”\n` : composer.text; if (text.length > 4000) return; edit({ subject, text, deliveryReference: selectedDelivery, deliveryReviewDecision: null }); focusReplyComposer() } : undefined} />
@@ -528,6 +584,16 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
             {currentStatus.detail && <p className="line-clamp-2 basis-full break-words text-sm leading-5 text-muted-foreground">{currentStatus.detail}</p>}</div>
           {currentStatus.action && <button type="button" className="mt-2 text-sm font-medium text-primary underline underline-offset-4" onClick={() => revealOwnerHistoryTarget(currentStatus.target ?? 'owner-project-decisions')}>{currentStatus.action}</button>}
         </div>
+        {nextFollowUp && <div className="flex flex-wrap items-start justify-between gap-2 border-t border-border/60 px-4 py-3 text-sm sm:px-6">
+          <div className="min-w-0 space-y-1">
+            <p className="font-medium">下一次跟进 <time dateTime={new Date(nextFollowUp.dueAt).toISOString()}>{formatMessageTime(nextFollowUp.dueAt)}</time></p>
+            <p className="break-words text-muted-foreground">{nextFollowUp.check}</p>
+            {nextFollowUp.state === 'queued' && <p className="text-xs text-muted-foreground">已到期，等待 Owner 核对</p>}
+            {editor.view?.manager?.status === 'paused' && <p className="text-xs text-muted-foreground">恢复 Owner 后检查这条跟进。</p>}
+            {followUpStatus.error && <p role="alert" className="text-xs text-destructive">{followUpStatus.error}</p>}
+          </div>
+          <button type="button" className="text-xs text-primary underline" disabled={followUpStatus.busy} onClick={() => void cancelFollowUp()}>取消跟进</button>
+        </div>}
         <dl className="grid grid-cols-2 gap-px border-t border-border/60 bg-border/50 sm:grid-cols-3">
           <div className="bg-card px-4 py-3 sm:px-6"><dt className="text-xs text-muted-foreground">已交付版本</dt><dd className="mt-1 text-2xl font-semibold tabular-nums">{editor.error || !editor.view ? '—' : deliveryItems.length}</dd></div>
           <div className="bg-card px-4 py-3 sm:px-6"><dt className="text-xs text-muted-foreground">需要你处理</dt><dd className={cn('mt-1 text-2xl font-semibold', needsAttention && 'text-primary')}>{editor.error || !editor.view ? '—' : needsAttention ? '待处理' : '暂无'}</dd></div>
@@ -545,7 +611,8 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
             <p>查看 Owner 的最新说明后，可以直接在对话里回复。</p>
             <button type="button" className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground" onClick={prepareDecisionReply}>{budgetCheckpoint ? '回复预算决定' : sourcePrompt ? '补充原文' : '回复 Owner'}</button>
           </div>}
-          {waitingOnSchedule && <div className="rounded-lg bg-amber-500/10 p-3 text-sm">
+          {currentSchedule?.endpointApproval && <OwnerEndpointApprovalCard key={currentSchedule.endpointApproval.validationId} subject={subject} approval={currentSchedule.endpointApproval} onChanged={() => { void refreshCommandProgress(subject) }} />}
+          {waitingOnSchedule && !currentSchedule.endpointApproval && <div className="rounded-lg bg-amber-500/10 p-3 text-sm">
             <p>{ownerFacingMessage(currentSchedule.reason || '当前工作需要先核对前置条件。')}</p>
             <button type="button" className="mt-2 text-primary underline" onClick={focusReplyComposer}>回复 Owner</button>
           </div>}
@@ -608,7 +675,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
             </div>
           </section>}
         </details>
-        <details className="min-w-0 rounded-xl bg-background/70 p-3" aria-label="项目进展" id={progress ? undefined : 'owner-project-progress'} tabIndex={-1}>
+        <details onToggle={event => { if (event.currentTarget.open) loadHistory() }} className="min-w-0 rounded-xl bg-background/70 p-3" aria-label="项目进展" id={progress ? undefined : 'owner-project-progress'} tabIndex={-1}>
           <summary className="cursor-pointer text-sm font-semibold">项目进展</summary>
           {(assignmentTrace || ownerProcessing) && <div className="mt-3 rounded-xl bg-primary/5 px-4 py-3 text-sm" role="status" aria-label="Owner组织进度">
           <div className="flex items-center gap-2">
@@ -621,7 +688,10 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
             <summary className="cursor-pointer text-sm font-medium">员工进展与运行记录</summary>
             {progress(focusReplyComposer)}
           </details>}
+          {history.loading && <p role="status" className="text-xs text-muted-foreground">正在读取历史…</p>}
+          {history.error && <button type="button" className="text-xs text-primary underline" onClick={loadHistory}>历史读取失败，重试</button>}
           <OwnerReworkReviewPanel reports={reworkReports} />
+          <OwnerReworkReplayPanel projectId={projectId} />
           {reviewHistory.length > 0 && <details data-owner-review-history className="mt-3 rounded-xl bg-muted/40 p-4">
             <summary className="cursor-pointer text-sm font-medium">查看进展与决策依据</summary>
             {reviewHistory.map(round => <section key={round.id} id={ownerReviewRoundAnchor(round.id)} tabIndex={-1} className="mt-3 rounded-lg bg-background/70 p-3">
@@ -629,6 +699,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
               <ol className="mt-2 space-y-2 text-sm">
                 {round.steps.map(step => <li key={step.label}><div className="flex flex-wrap items-center gap-x-2"><span className="font-medium">{step.label}</span>{step.at !== undefined && <time className="text-xs text-muted-foreground" dateTime={new Date(step.at).toISOString()}>{new Date(step.at).toLocaleString('zh-CN')}</time>}</div><p className="whitespace-pre-wrap break-words text-muted-foreground">{step.detail}</p></li>)}
               </ol>
+              {round.audit && <OwnerRunAudit audit={round.audit} />}
             </section>)}
           </details>}
         </details>
@@ -665,9 +736,11 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
       <OwnerDesignHistory messages={messages} onSelect={(messageId, stepKey, artifactHash) => selectDelivery({ messageId, stepKey, artifactHash })} />
       {acceptanceHistoryError && <p role="alert" className="text-xs text-destructive">业务验收记录读取失败，当前对话可能不完整。</p>}
       {acceptanceHistory.length > 0 && <section aria-label="业务验收记录" className="space-y-2">{acceptanceHistory.map(event => <article key={event.id} className="rounded-xl bg-primary/5 p-3 text-sm"><p className="font-medium">{event.actor === 'local-user' ? '你' : event.actor} {event.action === 'accept' ? '验收通过' : '要求修改'} · 版本 {event.version}</p><p className="mt-1 whitespace-pre-wrap break-words">{event.comment}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(event.at).toLocaleString('zh-CN')} · 项目交付记录</p></article>)}</section>}
-      {timeline.length > 0 && <div className="space-y-3" role="log" aria-label="Owner历史对话" aria-live="polite" aria-relevant="additions">
-        {olderEntries.length > 0 && <details key={JSON.stringify([projectId, taskId])} data-owner-earlier-messages className="rounded-xl bg-background/70 p-3">
-          <summary className="cursor-pointer text-sm font-medium">展开更早的对话 · {olderEntries.length} 条</summary>
+      {(timeline.length > 0 || editor.view?.olderMessagesAvailable) && <div className="space-y-3" role="log" aria-label="Owner历史对话" aria-live="polite" aria-relevant="additions">
+        {(olderEntries.length > 0 || editor.view?.olderMessagesAvailable) && <details onToggle={event => { if (event.currentTarget.open) loadHistory() }} key={JSON.stringify([projectId, taskId])} data-owner-earlier-messages className="rounded-xl bg-background/70 p-3">
+          <summary className="cursor-pointer text-sm font-medium">展开更早的对话{history.view || !editor.view?.olderMessagesAvailable ? ` · ${olderEntries.length} 条` : ''}</summary>
+          {history.loading && <p role="status" className="text-xs text-muted-foreground">正在读取历史…</p>}
+          {history.error && <button type="button" className="text-xs text-primary underline" onClick={loadHistory}>历史读取失败，重试</button>}
           <div className="mt-3 space-y-3">{olderEntries.map(renderTimelineEntry)}</div>
         </details>}
         <div className="space-y-3" aria-label="最新一轮对话">{latestEntries.map(renderTimelineEntry)}</div>
@@ -678,9 +751,9 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
         if (next.length > 4000) return false
         edit({ subject, text: next }); focusReplyComposer(); return true
       }} />}
-      {messages.some(message => message.kind === 'delivery' && message.delivery) && <details className="rounded-xl bg-background/70 p-3" aria-label="交付成果记录">
+      {(deliveryItems.length > 0 || editor.view?.olderMessagesAvailable) && <details onToggle={event => { if (event.currentTarget.open) loadHistory() }} className="rounded-xl bg-background/70 p-3" aria-label="交付成果记录">
         <summary className="cursor-pointer text-sm font-medium">查看交付成果与评审</summary>
-        <div className="mt-3 space-y-3 text-sm">{messages.filter(message => message.kind === 'delivery' && message.delivery).map(message => <section key={message.id} className="rounded-lg bg-muted/40 p-3"><p className="font-medium">Owner 质量检查后的交付 · 方案 v{message.delivery?.planVersion}</p><p className="mt-1 text-xs text-muted-foreground">{message.delivery?.items.map(item => item.title).join('、')}。Owner 质量检查不等于人类业务认可或发布批准。</p><button type="button" className="mt-2 text-xs text-primary underline" onClick={() => revealOwnerHistoryTarget(`owner-message-${message.id}`)}>查看准确成果与评审</button></section>)}</div>
+        <div className="mt-3 space-y-3 text-sm">{deliveryMessages.filter(message => message.kind === 'delivery' && message.delivery).map(message => <section key={message.id} className="rounded-lg bg-muted/40 p-3"><p className="font-medium">Owner 质量检查后的交付 · 方案 v{message.delivery?.planVersion}</p><p className="mt-1 text-xs text-muted-foreground">{message.delivery?.items.map(item => item.title).join('、')}。Owner 质量检查不等于人类业务认可或发布批准。</p><button type="button" className="mt-2 text-xs text-primary underline" onClick={() => revealOwnerHistoryTarget(`owner-message-${message.id}`)}>查看准确成果与评审</button></section>)}</div>
       </details>}</div></details>}
     </section>
     {editor.view?.manager && <form className="sticky bottom-0 z-10 px-2.5 pb-2.5 md:px-[18px] md:pb-[18px]" aria-label="向Owner发送消息" onSubmit={event => { event.preventDefault(); if (canSendMessage) void send(subject) }}>

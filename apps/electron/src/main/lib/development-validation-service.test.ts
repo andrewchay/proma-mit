@@ -468,3 +468,52 @@ test('Given 验证浏览器因本地资源超限退出 When 保存并回读 Then
     expect(receipt).toMatchObject({ status: 'timeout', exitCode: null, checks: [{ detail: expect.stringContaining('本地内存预算') }] })
   } finally { setOwnerRuntimeBrowserRunner(null) }
 })
+
+test('Given 同一冻结页面两条验证 When 第一条已写回而第二条未运行 Then 续接只读原回执并识别待执行项', async () => {
+  const { setOwnerRuntimeBrowserRunner } = await import('./owner-runtime-browser-verifier')
+  const { readOwnerBrowserValidationContinuation } = await import('./development-validation-service')
+  const { reserveOwnerDevelopmentValidationAttempt, ownerDevelopmentValidationId, completeOwnerDevelopmentValidationAttempt } = await import('./development-validation-attempt')
+  const { loadDevelopmentSnapshot } = await import('./development-snapshot-service')
+  const w = fixture()
+  const task = store.getTask(w.taskId)!
+  const load = 'browser:html.loads'
+  const scenario = 'browser:case:{"id":"answer","steps":[["click","calculate"],["eq","result","42"]]}'
+  const commands = [load, scenario]
+  const commandId = 'owner-browser-continuation-test'
+  writeFileSync(join(w.worktreePath, 'src', 'index.html'), '<!doctype html><button id="calculate">显示</button><p id="result">42</p>')
+  store.updateTask(w.taskId, { developmentScope: { ...task.developmentScope!, targetPaths: ['src/index.html'], verificationCommands: commands } })
+  submitDevelopmentDelivery(w.executionId)
+  const snapshot = loadDevelopmentSnapshot(w.sessionDirectory, w.executionId)
+  const read = () => readOwnerBrowserValidationContinuation({ taskId: w.taskId, executionId: w.executionId, commandId, commands })
+  const seen: string[] = []
+  setOwnerRuntimeBrowserRunner(async input => ({
+    relativePath: input.filePath, durationMs: 1, timedOut: false,
+    checks: input.templates.map(template => {
+      seen.push(template.id)
+      return { id: template.id, title: template.title, status: 'passed' as const, detail: '验证替身回执' }
+    }),
+  }))
+  const createAttempt = (command: string, previous: Awaited<ReturnType<typeof runDevelopmentValidation>>) => ({
+    ownerCommandId: commandId, projectId: task.projectId, grantId: 'test-grant', taskId: task.id, stepLinkId: 'test-step',
+    sourceHash: 'a'.repeat(64), executionId: w.executionId, workspaceId: previous.binding!.workspaceId,
+    command, snapshotContentHash: snapshot.contentHash, verificationConfigHash: previous.binding!.verificationConfigHash,
+    validationId: ownerDevelopmentValidationId(commandId, command, snapshot.contentHash), startedAt: previous.startedAt,
+  })
+  try {
+    expect(read()).toBe('ready')
+    const first = await runDevelopmentValidation(w.taskId, load, { validationId: ownerDevelopmentValidationId(commandId, load, snapshot.contentHash) })
+    completeOwnerDevelopmentValidationAttempt(w.sessionDirectory, reserveOwnerDevelopmentValidationAttempt(w.sessionDirectory, createAttempt(load, first)).attempt)
+    expect(read()).toBe('ready')
+    const pending = createAttempt(scenario, first)
+    reserveOwnerDevelopmentValidationAttempt(w.sessionDirectory, pending)
+    expect(read()).toBe('unknown')
+    const second = await runDevelopmentValidation(w.taskId, scenario, { validationId: pending.validationId })
+    expect(second.checks?.[0]?.id).toBe('case.answer')
+    expect(read()).toBe('ready')
+    completeOwnerDevelopmentValidationAttempt(w.sessionDirectory, pending)
+    expect(read()).toBe('complete')
+    expect(seen).toEqual(['html.loads', 'case.answer'])
+    writeFileSync(join(w.worktreePath, 'src', 'index.html'), '<!doctype html><p>已更改</p>')
+    expect(read()).toBe('unknown')
+  } finally { setOwnerRuntimeBrowserRunner(null) }
+})

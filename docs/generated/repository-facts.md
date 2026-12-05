@@ -8,6 +8,6 @@
 | @gravitas/shared | 0.2.200 |
 | @gravitas/core | 0.2.24 |
 | @gravitas/ui | 0.1.4 |
-| Bun 测试 / Playwright 测试文件 | 885 |
-| Electron 主进程 lib TypeScript 文件 | 1402 |
-| Electron 渲染进程 TypeScript/TSX 文件 | 678 |
+| Bun 测试 / Playwright 测试文件 | 891 |
+| Electron 主进程 lib TypeScript 文件 | 1414 |
+| Electron 渲染进程 TypeScript/TSX 文件 | 683 |

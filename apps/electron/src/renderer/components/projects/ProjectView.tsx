@@ -1,3 +1,4 @@
+import { OwnerExternalSourcesPanel } from './OwnerExternalSourcesPanel'
 import { ProjectWebWatchHistory, type ProjectWebWatchRunView } from './ProjectWebWatchHistory'
 import { OwnerConversationUpdates } from './OwnerConversationUpdates'
 import { OwnerProjectStatusList } from './OwnerProjectStatusList'
@@ -1061,7 +1062,7 @@ function ProjectDetail({
   onBack: () => void
   onRefresh: () => void
 }): React.ReactElement {
-  const [detailTab, setDetailTab] = useState<'pilot' | 'tasks' | 'notes' | 'board' | 'gantt' | 'dependencies' | 'activity' | 'risk' | 'brief' | 'chain' | 'knowledge' | 'workspaces' | 'aicost' | 'web-watch'>('pilot')
+  const [detailTab, setDetailTab] = useState<'pilot' | 'tasks' | 'notes' | 'board' | 'gantt' | 'dependencies' | 'activity' | 'risk' | 'brief' | 'chain' | 'knowledge' | 'workspaces' | 'aicost' | 'web-watch' | 'owner-sources'>('pilot')
   const visitedDetailTabs = React.useRef(new Set<string>())
   visitedDetailTabs.current.add(detailTab)
   const primaryTabAtom = useMemo(() => atom<'owner' | 'chain' | 'pilot'>('owner'), [project.id])
@@ -1514,6 +1515,7 @@ function ProjectDetail({
           { key: 'knowledge', label: '资料' },
           { key: 'chain', label: '交付治理' },
           { key: 'web-watch', label: '外网扫描' },
+          { key: 'owner-sources', label: 'Owner 来源' },
           { key: 'workspaces', label: '工作空间' },
           { key: 'notes', label: '会议纪要' },
           { key: 'board', label: '看板' },
@@ -1597,6 +1599,7 @@ function ProjectDetail({
             setDetailTab('chain')
           }
         }} />}
+        {detailTab === 'owner-sources' && <OwnerExternalSourcesPanel key={project.id} projectId={project.id} />}
         {detailTab === 'web-watch' && <ProjectWebWatchPanel projectId={project.id} projectTitle={project.title} projectDescription={project.description} />}
         {visitedDetailTabs.current.has('chain') && <div hidden={detailTab !== 'chain'}><ProjectChainPanel key={project.id} projectId={project.id} tasks={dependencyTasks} dependencies={dependencies} blockers={blockers} refreshTasks={loadData} /></div>}
         <CreateProjectTaskDialog

@@ -208,6 +208,37 @@ export async function runOwnerRuntimeVerificationSmoke(configRoot: string): Prom
   assert.equal(run.timedOut, false, '断言执行超时')
   assert(run.durationMs >= 0, '断言耗时异常')
 
+  // 声明式用例必须跑真实 DOM 交互，重载后在同一隔离存储中读取先前保存的结果。
+  const fixtureUrl = 'https://owner-case.invalid/2026-01-15'
+  writeFileSync(join(workspaceRoot, 'local-case.html'), `<!doctype html><meta charset="utf-8">
+    <input id="amount" value="1"><p id="result">待计算</p><p id="status">获取中</p>
+    <script>
+      const amount = document.getElementById('amount');
+      const result = document.getElementById('result');
+      const status = document.getElementById('status');
+      let rate = 0;
+      const render = () => { if (rate) result.textContent = String(Number(amount.value) * rate); };
+      amount.addEventListener('input', render);
+      fetch(${JSON.stringify(fixtureUrl)}).then(response => response.json()).then(data => {
+        rate = data.rate; localStorage.setItem('demo-rate', String(rate)); status.textContent = '已更新'; render();
+      }).catch(() => {
+        rate = Number(localStorage.getItem('demo-rate')); status.textContent = rate ? '使用缓存' : '无本地缓存'; render();
+      });
+    </script>`)
+  const runCase = (id: string, body: unknown, steps: string[][]) => executeBrowserVerificationCommand({
+    workspaceRoot, targetPaths: ['local-case.html'], timeoutMs: 20_000,
+    command: 'browser:case:' + JSON.stringify({ id, fixture: { url: fixtureUrl, body }, steps }),
+  })
+  const offlineCache = await runCase('offline-cache', { rate: 3 }, [
+    ['set', 'amount', '7'], ['eq', 'result', '21'], ['reload', 'failure'],
+    ['eq', 'status', '使用缓存'], ['set', 'amount', '10'], ['eq', 'result', '30'],
+  ])
+  assert.equal(offlineCache.exitCode, 0, offlineCache.output)
+  const coldFailure = await runCase('first-failure', null, [
+    ['set', 'amount', '7'], ['eq', 'status', '无本地缓存'],
+  ])
+  assert.equal(coldFailure.exitCode, 0, coldFailure.output)
+
   // 2) 命令层聚合：同一套证据格式与门禁字段
   const commandRun = await executeBrowserVerificationCommand({
     workspaceRoot,

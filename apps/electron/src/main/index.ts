@@ -582,6 +582,13 @@ async function bootstrap(): Promise<void> {
     const { recoverPendingOwnerExecutionStartIntents } = await import('./lib/project-owner-execution-start-intent')
     await recoverPendingOwnerExecutionStartIntents()
   })
+  await safeAwait('recoverOwnerPublications', async () => {
+    if (allowMultipleInstancesForTest) return
+    const { recoverOwnerPublications } = await import('./lib/project-owner-publication')
+    recoverOwnerPublications()
+    const { recoverOwnerReworkReplays } = await import('./lib/project-owner-rework-replay')
+    recoverOwnerReworkReplays()
+  })
   await safeAwait('startOwnerManagementLoop', async () => {
     const { startOwnerManagementLoop } = await import('./lib/project-owner-management-loop')
     stopOwnerManagementLoop = startOwnerManagementLoop(change => {
@@ -595,6 +602,11 @@ async function bootstrap(): Promise<void> {
     stopPilotBackgroundReconcile = startPilotBackgroundReconcile()
   })
   powerMonitor.on('resume', handleSystemResume)
+  await safeAwait('startOwnerExternalSourceScheduler', async () => {
+    if (!APP_AUTOMATIC_SIDE_EFFECTS) return
+    const { startOwnerExternalSourceScheduler } = await import('./lib/project-owner-external-sources')
+    stopOwnerExternalSourceScheduler = startOwnerExternalSourceScheduler()
+  })
   await safeAwait('startProjectWebWatchScheduler', async () => {
     if (!APP_AUTOMATIC_SIDE_EFFECTS) return
     const { startProjectWebWatchScheduler } = await import('./lib/project-web-watch-service')
@@ -811,6 +823,7 @@ app.on('window-all-closed', () => {
 
 let stopPilotBackgroundReconcile: (() => void) | null = null
 let stopOwnerManagementLoop: (() => void) | null = null
+let stopOwnerExternalSourceScheduler: (() => void) | null = null
 
 function handleSystemResume(): void {
   console.info('[项目管理] 系统唤醒，重新扫描项目状态')
@@ -829,6 +842,7 @@ app.on('before-quit', () => {
   // 标记正在退出，让 close 事件不再阻止关闭
   setQuitting()
   stopOwnerManagementLoop?.()
+  stopOwnerExternalSourceScheduler?.()
   stopPilotBackgroundReconcile?.()
   powerMonitor.off('resume', handleSystemResume)
   // 释放应用自启的本地 HTTP 服务，避免退出后残留端口。

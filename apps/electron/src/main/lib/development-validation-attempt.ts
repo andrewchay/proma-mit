@@ -18,7 +18,8 @@ export interface OwnerDevelopmentValidationAttempt {
   verificationConfigHash: string
   validationId: string
   startedAt: number
-  state: 'running' | 'completed'
+  state: 'running' | 'completed' | 'not_started'
+  interruptedBeforeStart?: number[]
 }
 
 export type OwnerDevelopmentValidationReservation =
@@ -39,6 +40,12 @@ export function reserveOwnerDevelopmentValidationAttempt(
   if (existsSync(path)) {
     const existing = readAttempt(path)
     if (!sameAttempt(existing, input)) throw new Error('Owner验证尝试ID与冻结命令来源冲突')
+    if (existing.state === 'not_started') {
+      const attempt: OwnerDevelopmentValidationAttempt = { version: 1, ...input, state: 'running',
+        interruptedBeforeStart: [...(existing.interruptedBeforeStart ?? []), existing.startedAt].slice(-16) }
+      writeJsonFileAtomic(path, attempt)
+      return { kind: 'reserved', attempt }
+    }
     return existing.state === 'completed' ? { kind: 'completed', attempt: existing } : { kind: 'unknown', attempt: existing }
   }
 
@@ -76,6 +83,16 @@ export function completeOwnerDevelopmentValidationAttempt(
   return completed
 }
 
+/** 只在 HTTPS 调用前的授权门禁明确拒绝时回到待确认，保留上次确认的时间。 */
+export function markOwnerDevelopmentValidationNotStarted(directory: string, attempt: OwnerDevelopmentValidationAttempt): void {
+  const path = attemptPath(directory, attempt.validationId)
+  const current = readAttempt(path)
+  if (!sameAttempt(current, attempt) || current.state !== 'running' || current.startedAt !== attempt.startedAt) {
+    throw new Error('无法核对未启动的验证尝试')
+  }
+  writeJsonFileAtomic(path, { ...current, state: 'not_started' })
+}
+
 export function readOwnerDevelopmentValidationAttempt(directory: string, validationId: string): OwnerDevelopmentValidationAttempt | undefined {
   const path = attemptPath(directory, validationId)
   if (!existsSync(path)) return undefined
@@ -98,12 +115,15 @@ function readAttempt(path: string): OwnerDevelopmentValidationAttempt {
 function isAttempt(value: unknown): value is OwnerDevelopmentValidationAttempt {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const row = value as Record<string, unknown>
-  return Object.keys(row).length === 15 && row.version === 1
+  const interrupted = row.interruptedBeforeStart
+  return Object.keys(row).length === (interrupted === undefined ? 15 : 16) && row.version === 1
+    && (interrupted === undefined || Array.isArray(interrupted) && interrupted.length <= 16
+      && interrupted.every(at => Number.isSafeInteger(at) && at >= 0))
     && ['ownerCommandId', 'projectId', 'grantId', 'taskId', 'stepLinkId', 'executionId', 'workspaceId', 'command'].every(key => typeof row[key] === 'string' && Boolean((row[key] as string).trim()))
     && ['sourceHash', 'snapshotContentHash', 'verificationConfigHash'].every(key => typeof row[key] === 'string' && /^[a-f0-9]{64}$/.test(row[key] as string))
     && typeof row.validationId === 'string' && /^val-[a-f0-9]{64}$/.test(row.validationId)
     && Number.isSafeInteger(row.startedAt) && (row.startedAt as number) >= 0
-    && (row.state === 'running' || row.state === 'completed')
+    && (row.state === 'running' || row.state === 'completed' || row.state === 'not_started')
 }
 
 function sameAttempt(existing: OwnerDevelopmentValidationAttempt, expected: Omit<OwnerDevelopmentValidationAttempt, 'version' | 'state'>): boolean {

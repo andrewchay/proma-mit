@@ -99,7 +99,7 @@ export function resumeOwnerLateCompletion(commandId: string, isSessionActive: (s
       return
     }
     assertCurrent(audit, isSessionActive)
-    await runOwnerDevelopmentValidations(commandId)
+    await runOwnerDevelopmentValidations(commandId, () => { assertCurrent(audit, isSessionActive) })
     db.transaction(() => {
       const current = assertCurrent(audit, isSessionActive)
       const commands = current.scope.verificationCommands ?? []

@@ -5,7 +5,7 @@
  * 全链使用真实服务（准备 / 材料化 / 重验证 / 发行 / 调度 / 终态结算 / 质量管理循环），
  * 仅模型与传输是替身，不发送真实 Provider 请求。
  */
-import { afterAll, beforeAll, expect, mock, test } from 'bun:test'
+import { afterAll, beforeAll, expect, mock, spyOn, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -60,11 +60,12 @@ const BRIEF_QUOTE = '面向已访谈的现有用户'
 const CODE_BRIEF_TITLE = '形成规格 base.css'
 const BASE_CSS = 'body { color: navy; }\n'
 const PARTIAL_HTML = '<!doctype html><html><!-- 上次失败前已保存 --></html>\n'
+const INTERACTIVE_CRITERION = '浏览器输入 abc 后显示 ABC'
 
 interface JourneyCall { role: 'executor' | 'reviewer'; taskTitle: string; reworkOrdinal: number }
 const businessCalls: JourneyCall[] = []
 
-async function fixture(codeBrief = false, throughConversation = false) {
+async function fixture(codeBrief = false, throughConversation = false, verificationCommands = ['browser:html.loads']) {
   const project = store.createProject({ title: '混合批次接替旅程', description: '' })
   const repo = gitRepository()
   const workspace = workspaces.createAgentWorkspace(`mixed-journey-${randomUUID()}`, repo)
@@ -84,7 +85,7 @@ async function fixture(codeBrief = false, throughConversation = false) {
     summary: '先定规格，再实现',
     assumptions: [],
     risks: [],
-    steps: TWO_STEPS(roleKey, codeBrief),
+    steps: TWO_STEPS(roleKey, codeBrief, verificationCommands.some(command => command.startsWith('browser:case:'))),
     changeReason: '建立混合方案',
   })
   plans.confirmProjectOwnerPlanDraft(project.id, 1, 1)
@@ -93,7 +94,7 @@ async function fixture(codeBrief = false, throughConversation = false) {
     requestId: randomUUID(), expectedPreparationRevision: 0, expectedPolicyRevision: null, expectedGoalRevision: 1, expectedPlanRevision: 2,
     selectedStepKeys: ['brief', 'delivery'], executionKind: 'development' as const,
     developmentScope: codeBrief
-      ? { workspaceId: workspace.id, targetPaths: ['index.html', 'base.css'], allowedPaths: ['index.html', 'base.css'], verificationCommands: ['browser:html.loads'] }
+      ? { workspaceId: workspace.id, targetPaths: ['index.html', 'base.css'], allowedPaths: ['index.html', 'base.css'], verificationCommands }
       : { workspaceId: workspace.id, targetPaths: ['index.html'], allowedPaths: ['index.html', 'README.md'], verificationCommands: ['git status'] },
     qualityManagementVersion: 1 as const, employeeRuntimeVersion: 2 as const,
     executorEmployeeId: executor.id, reviewerEmployeeId: reviewer.id,
@@ -116,10 +117,11 @@ interface RunnerOptions {
   partialPage?: boolean
   changeRetainedFile?: boolean
   throughConversation?: boolean
+  interactivePage?: boolean
 }
 
 /** 替身 Runner：业务执行走真实受控出口，Owner 规划返回质量决定或普通回应。 */
-function installRunner(canFinishDevelopment = () => false, { codeBrief, partialPage, changeRetainedFile, throughConversation }: RunnerOptions = {}) {
+function installRunner(canFinishDevelopment = () => false, { codeBrief, partialPage, changeRetainedFile, throughConversation, interactivePage }: RunnerOptions = {}) {
   registry.setHeadlessAgentRunner(async (input, callbacks) => {
     callbacks.onRuntimeStarted?.()
     const execution = store.getAgentExecutionBySessionId(input.sessionId)
@@ -154,13 +156,22 @@ function installRunner(canFinishDevelopment = () => false, { codeBrief, partialP
           if (partialPage && !cssStep) expect(readFileSync(join(cwd, 'index.html'), 'utf8')).toBe(PARTIAL_HTML)
           if (changeRetainedFile && !cssStep) writeFileSync(join(cwd, 'base.css'), 'body { color: red; }\n')
           const cssLink = codeBrief ? '<link rel="stylesheet" href="base.css">' : ''
-          writeFileSync(join(cwd, filename), cssStep ? BASE_CSS : `<!doctype html><html>${cssLink}<body><h1>验收页面</h1></body></html>\n`)
+          const controls = interactivePage
+            ? `<input id="word"><p id="output"></p><script>document.getElementById("word").oninput = e => { document.getElementById("output").textContent = e.target.value${command.rework_ordinal ? '.toUpperCase()' : ''}; };</script>`
+            : ''
+          writeFileSync(join(cwd, filename), cssStep ? BASE_CSS : `<!doctype html><html>${cssLink}<body><h1>验收页面</h1>${controls}</body></html>\n`)
           content = `已提交 ${filename}。`
         } else {
           const { ownerDevelopmentArtifactFromPrompt } = await import('./project-owner-development-artifact')
           const artifact = ownerDevelopmentArtifactFromPrompt(input.userMessage)!
-          content = JSON.stringify({ schemaVersion: 3, artifactHash: artifact.contentHash, verdict: 'approved', summary: '页面文件与验证结果可核对',
-            criteria: [{ criterion: cssStep ? '样式指定藏青色' : codeBrief ? '浏览器可打开页面' : '页面可打开', status: 'met', evidence: '快照包含可直接核对的文件', quote: cssStep ? BASE_CSS.trim() : '<h1>验收页面</h1>' }], findings: [], blockerReason: null })
+          const criterion = cssStep ? '样式指定藏青色' : interactivePage ? INTERACTIVE_CRITERION : codeBrief ? '浏览器可打开页面' : '页面可打开'
+          const failedEndpoint = interactivePage && artifact.validationEvidence?.some(item => item.command.startsWith('endpoint:json:') && item.status === 'failed')
+          const failed = failedEndpoint || (interactivePage && artifact.validationEvidence?.some(item => item.command.startsWith('browser:case:') && item.status === 'failed'))
+          content = JSON.stringify({
+            schemaVersion: 3, artifactHash: artifact.contentHash, verdict: failed ? 'changes_requested' : 'approved', summary: '页面文件与验证结果可核对',
+            criteria: [{ criterion, status: failed ? 'not_met' : 'met', evidence: failedEndpoint ? '真实数据接口返回失败回执' : failed ? '交互实测没有显示大写结果' : '快照包含可直接核对的文件', quote: failed ? null : cssStep ? BASE_CSS.trim() : '<h1>验收页面</h1>' }],
+            findings: failedEndpoint ? [{ severity: 'high', description: '接口请求失败', requestedChange: '核对来源并重新验证' }] : failed ? [{ severity: 'high', description: '显示结果没有大写', requestedChange: '把输入转换为大写后再显示' }] : [], blockerReason: null,
+          })
         }
       }
       callbacks.onComplete([{ id: randomUUID(), role: 'assistant', content, createdAt: Date.now() }], {
@@ -180,6 +191,7 @@ function installRunner(canFinishDevelopment = () => false, { codeBrief, partialP
     const observation = conversation?.executionObservation
     const binding = { projectId: source.link.projectId, goalVersion: source.context.goal.goal.goalVersion, contextFingerprint: source.context.fingerprint }
     const artifactHash = delivery?.developmentArtifact?.contentHash ?? delivery?.artifact?.contentSha256
+    const requiresRework = interactivePage && delivery?.review?.verdict === 'changes_requested'
     const assignment = throughConversation ? source.assignmentContext : undefined
     const continued = throughConversation && conversation?.messages.some(message => message.role === 'user' && message.content === CONTINUE_PAGE)
     const result = assignment
@@ -194,10 +206,10 @@ function installRunner(canFinishDevelopment = () => false, { codeBrief, partialP
         schemaVersion: 1, kind: 'quality_decision', binding, messageId: conversation!.throughMessageId,
         message: '已按完整成果与独立检查核对。',
         decision: {
-          reviewerCommandId: observation.commandId, artifactHash, verdict: 'accept',
-          reason: '规格步骤的成果与独立检查均满足验收标准',
-          criteria: delivery.review.criteria.map(item => ({ criterion: item.criterion, status: 'met', evidence: '成果正文包含对应依据', quote: item.quote ?? BRIEF_QUOTE })),
-          findings: [],
+          reviewerCommandId: observation.commandId, artifactHash, verdict: requiresRework ? 'rework' : 'accept',
+          reason: requiresRework ? '运行回执未显示预期的大写结果' : '成果与独立检查满足验收标准',
+          criteria: delivery.review.criteria.map(item => ({ criterion: item.criterion, status: item.status, evidence: item.evidence, quote: item.quote ?? null })),
+          findings: requiresRework ? delivery.review.findings : [],
         },
       }
       : continued && !observation
@@ -364,9 +376,9 @@ async function prepareSupersedingBatch(
   return { materializationInput, preview: material.previewOwnerTaskMaterialization(f.subject, materializationInput) }
 }
 
-const TWO_STEPS = (roleKey: string, codeBrief = false) => [
+const TWO_STEPS = (roleKey: string, codeBrief = false, interactivePage = false) => [
   { key: 'brief', title: codeBrief ? CODE_BRIEF_TITLE : '形成规格', outcome: codeBrief ? '可复用的样式文件' : '规格说明', acceptanceCriteria: [codeBrief ? '样式指定藏青色' : '范围明确'], dependencies: [] as string[], roleKey, deliveryKind: codeBrief ? 'development' as const : 'text' as const },
-  { key: 'delivery', title: '实现页面', outcome: '可运行的页面', acceptanceCriteria: [codeBrief ? '浏览器可打开页面' : '页面可打开'], dependencies: ['brief'], roleKey, deliveryKind: 'development' as const },
+  { key: 'delivery', title: '实现页面', outcome: '可运行的页面', acceptanceCriteria: [interactivePage ? INTERACTIVE_CRITERION : codeBrief ? '浏览器可打开页面' : '页面可打开'], dependencies: ['brief'], roleKey, deliveryKind: 'development' as const },
 ]
 
 /** 等规格验收完成、研发步骤失败；返回规格任务。 */
@@ -529,6 +541,145 @@ test('Given连续两次恢复 When第二次材料化 Then更早已验收的步�
 }, 120_000)
 
 const CONTINUE_PAGE = '请保留已验收的 base.css，接着完成上次没有完成的页面。验收和授权范围沿用原来。'
+
+test('Given新网页交互验收 When首次行为失败 Then原Owner返工复验并在原对话交付', async () => {
+  const scenario = 'browser:case:{"id":"uppercase","steps":[["set","word","abc"],["eq","output","ABC"]]}'
+  const f = await fixture(true, false, ['browser:html.loads', scenario])
+  const browser = await import('./owner-runtime-browser-verifier')
+  const conversation = await import('./project-owner-management-questions')
+  const checksRun: string[] = []
+  installRunner(() => true, { codeBrief: true, interactivePage: true })
+  browser.setOwnerRuntimeBrowserRunner(async input => ({
+    relativePath: 'index.html', durationMs: 1, timedOut: false,
+    checks: input.templates.map(template => {
+      checksRun.push(template.id)
+      if (template.id === 'case.uppercase') {
+        expect(template.browserCase?.steps).toEqual([['set', 'word', 'abc'], ['eq', 'output', 'ABC']])
+        const fixed = readFileSync(input.filePath, 'utf8').includes('toUpperCase()')
+        return { id: template.id, title: template.title, status: fixed ? 'passed' as const : 'failed' as const, detail: fixed ? '转换结果为 ABC' : '转换结果仍为 abc' }
+      }
+      return { id: template.id, title: template.title, status: 'passed' as const, detail: '验收替身' }
+    }),
+  }))
+  for (const event of managementStore.listPendingOwnerManagementEvents(f.project.id)) managementStore.consumeOwnerManagementEvent(event)
+  const stopWake = scheduleEvents.onOwnerAutonomousScheduleWake(projectId => {
+    if (projectId === f.project.id) void scheduler.runOwnerAutonomousSchedule(projectId)
+  })
+  const stopManagement = management.startOwnerManagementLoop()
+  try {
+    const preview = material.previewOwnerTaskMaterialization(f.subject, f.materializationInput)
+    const grant = await executionLaunch.launchOwnerPreparedExecution(
+      { ...f.subject, input: f.materializationInput, previewFingerprint: preview.previewFingerprint }, { schedule: async () => {} },
+    )
+    await scheduler.runOwnerAutonomousSchedule(f.project.id)
+    const read = () => conversation.getOwnerManagementConversation(f.project.id)
+    await until(() => read().messages.some(item => item.kind === 'delivery'), 'Owner交付网页与原验证回执', 30_000,
+      () => scheduler.getOwnerAutonomousScheduleStatus(f.project.id))
+    const view = read()
+    const delivery = view.messages.find(item => item.kind === 'delivery')!
+    const page = delivery.delivery!.items.find(item => item.stepKey === 'delivery')!
+    expect(view.deliveryValidations?.find(item => item.artifactHash === page.artifactHash)?.validations).toEqual([
+      expect.objectContaining({ status: 'passed', command: scenario, checks: [expect.objectContaining({ id: 'case.uppercase' })] }),
+      expect.objectContaining({ status: 'passed', checks: [expect.objectContaining({ id: 'html.loads' })] }),
+    ])
+    expect(checksRun.slice().sort()).toEqual(['case.uppercase', 'case.uppercase', 'html.loads', 'html.loads'])
+    const commands = executionCommand.listOwnerExecutionCommands(f.subject)
+    expect(commands.every(item => item.grantId === grant.grantId)).toBe(true)
+    expect(commands.filter(item => item.taskTitle === '实现页面' && item.role === 'executor').map(item => item.reworkOrdinal).sort()).toEqual([0, 1])
+  } finally {
+    await stopManagement()
+    stopWake()
+    browser.setOwnerRuntimeBrowserRunner(null)
+    const manager = managementStore.getOwnerManager(f.project.id)
+    if (manager?.status === 'active') managementStore.setOwnerManagerStatus(f.project.id, manager.revision, 'paused')
+  }
+}, 60_000)
+
+test('Given真实接口待确认 When暂停再恢复且接口首次失败 Then保留原证据并要求对返工版本重新确认', async () => {
+  const endpoint = 'endpoint:json:{"url":"https://rates.example.com/latest","auth":"bearer","checks":[{"path":"rates.HKD","type":"positive_number"}]}'
+  const scenario = 'browser:case:{"id":"uppercase","steps":[["set","word","abc"],["eq","output","ABC"]]}'
+  const f = await fixture(true, false, ['browser:html.loads', scenario, endpoint])
+  const browser = await import('./owner-runtime-browser-verifier')
+  const connection = await import('./owner-runtime-endpoint-check')
+  const conversation = await import('./project-owner-management-questions')
+  const dispatchControl = await import('./project-owner-dispatch-control')
+  const { registerProjectOwnerExecutionIpcHandlers } = await import('./project-owner-execution-ipc')
+  const handlers = new Map<string, (event: unknown, request: unknown) => unknown>()
+  registerProjectOwnerExecutionIpcHandlers({ handle: (channel, handler) => { handlers.set(channel, handler) } })
+  const approve = (validationId: string) => handlers.get(PROJECT_IPC_CHANNELS.APPROVE_OWNER_ENDPOINT_CHECK)!(undefined,
+    { ...f.subject, validationId, credential: 'local-test-credential' })
+  const inspect = connection.executeOwnerEndpointCheck
+  const networkGate = Promise.withResolvers<void>()
+  let sent = 0
+  const request = mock(async (_url: URL, credential: string | undefined, authorize: () => void) => {
+    if (request.mock.calls.length === 1) await networkGate.promise
+    authorize()
+    expect(credential).toBe('local-test-credential')
+    sent += 1
+    return sent === 1 ? { status: 403 } : { status: 200, body: { rates: { HKD: 7.8 } } }
+  })
+  const probe = spyOn(connection, 'executeOwnerEndpointCheck').mockImplementation((check, credential, authorize) => inspect(check, credential, authorize, request))
+  installRunner(() => true, { codeBrief: true, interactivePage: true })
+  browser.setOwnerRuntimeBrowserRunner(async input => ({
+    relativePath: 'index.html', durationMs: 1, timedOut: false,
+    checks: input.templates.map(template => ({ id: template.id, title: template.title, status: 'passed', detail: '本机验收替身' })),
+  }))
+  for (const event of managementStore.listPendingOwnerManagementEvents(f.project.id)) managementStore.consumeOwnerManagementEvent(event)
+  const stopWake = scheduleEvents.onOwnerAutonomousScheduleWake(projectId => {
+    if (projectId === f.project.id) void scheduler.runOwnerAutonomousSchedule(projectId)
+  })
+  const stopManagement = management.startOwnerManagementLoop()
+  const status = () => scheduler.getOwnerAutonomousScheduleStatus(f.project.id)
+  const read = () => conversation.getOwnerManagementConversation(f.project.id)
+  try {
+    const preview = material.previewOwnerTaskMaterialization(f.subject, f.materializationInput)
+    const grant = await executionLaunch.launchOwnerPreparedExecution(
+      { ...f.subject, input: f.materializationInput, previewFingerprint: preview.previewFingerprint }, { schedule: async () => {} },
+    )
+    await scheduler.runOwnerAutonomousSchedule(f.project.id)
+    await until(() => Boolean(status().endpointApproval), '等待第一轮接口确认', 30_000, status)
+    const first = status().endpointApproval!
+    expect(request).not.toHaveBeenCalled()
+    expect(first).toMatchObject({ url: 'https://rates.example.com/latest', auth: 'bearer' })
+    const firstCheck = approve(first.validationId)
+    await until(() => request.mock.calls.length === 1, '接口连接前等待')
+    expect(await approve(first.validationId)).toMatchObject({ ok: false })
+    const paused = dispatchControl.setOwnerDispatchPaused({ projectId: f.project.id, grantId: grant.grantId, expectedRevision: 0, paused: true })
+    expect(sent).toBe(0)
+    dispatchControl.setOwnerDispatchPaused({ projectId: f.project.id, grantId: grant.grantId, expectedRevision: paused.revision, paused: false })
+    networkGate.resolve()
+    expect(await firstCheck).toMatchObject({ ok: false })
+    expect(sent).toBe(0)
+    expect(status().endpointApproval).toEqual(first)
+    expect(await approve(first.validationId)).toEqual({ ok: true, value: false })
+    await until(() => Boolean(status().endpointApproval && status().endpointApproval?.validationId !== first.validationId), '等待返工版本接口确认', 30_000, status)
+    const second = status().endpointApproval!
+    expect(sent).toBe(1)
+    expect(await approve(first.validationId)).toMatchObject({ ok: false })
+    expect(read().messages.some(item => item.kind === 'delivery')).toBe(false)
+    expect(await approve(second.validationId)).toEqual({ ok: true, value: true })
+    await until(() => read().messages.some(item => item.kind === 'delivery'), 'Owner交付独立验收后的页面', 30_000, status)
+    const audit = read().reviewHistory?.find(round => round.reworkOrdinal === 1)?.audit
+    expect(audit).toMatchObject({ grantId: grant.grantId, artifactHash: second.snapshotHash,
+      workers: [expect.objectContaining({ role: 'executor' }), expect.objectContaining({ role: 'reviewer' })],
+      controls: [expect.objectContaining({ paused: false }), expect.objectContaining({ paused: true })],
+      validations: expect.arrayContaining([expect.objectContaining({ id: second.validationId, kind: 'endpoint', state: 'passed' })]),
+    })
+    expect(read().reviewHistory?.find(round => round.id === first.commandId)?.audit?.validations)
+      .toContainEqual(expect.objectContaining({ id: first.validationId, kind: 'endpoint', state: 'failed', interruptedBeforeStart: [expect.any(Number)],
+        endpoint: { httpStatus: 403, outcome: 'request_failed', failedFields: [] } }))
+    expect(sent).toBe(2)
+    expect(JSON.stringify(read())).not.toContain('local-test-credential')
+  } finally {
+    networkGate.resolve()
+    await stopManagement()
+    stopWake()
+    probe.mockRestore()
+    browser.setOwnerRuntimeBrowserRunner(null)
+    const manager = managementStore.getOwnerManager(f.project.id)
+    if (manager?.status === 'active') managementStore.setOwnerManagerStatus(f.project.id, manager.revision, 'paused')
+  }
+}, 90_000)
 
 test('Given 样式已验收且页面被主仓未提交文件阻塞 When 用户清理后重新核对 Then 原授权只续跑页面并交付', async () => {
   const f = await fixture(true)

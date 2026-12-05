@@ -7,6 +7,7 @@ import { loadOwnerRuntimeAtom } from './project-owner-runtime-atoms'
 interface OwnerConversationEditor {
   view: OwnerManagementView | null
   generation: number
+  taskId?: string
   loading: boolean
   savingQuestionId: string | null
   drafts: Record<string, Record<string, string>>
@@ -43,14 +44,17 @@ export const editOwnerManagementAnswerAtom = atom(null, (get, set, input: { proj
   entries.set(input.projectId, { ...old, drafts: { ...old.drafts, [input.questionId]: { ...old.drafts[input.questionId], [input.key]: input.value } }, requestIds: { ...old.requestIds, [input.questionId]: crypto.randomUUID() }, error: '' })
   set(ownerManagementEditorsAtom, entries)
 })
-export const loadOwnerManagementAtom = atom(null, async (get, set, projectId: string) => {
+export const loadOwnerManagementAtom = atom(null, async (get, set, input: string | ProjectOwnerGoalSubject) => {
+  const projectId = typeof input === 'string' ? input : input.projectId
+  const old = getOwnerManagementEditor(get(ownerManagementEditorsAtom), projectId)
+  const taskId = typeof input === 'string' ? old.taskId : input.taskId
   const api = get(ownerManagementApiAtom) ?? window.electronAPI?.paa?.project
   if (!api?.getOwnerManagement) return
   const update = (patch: Partial<OwnerConversationEditor>) => { const entries = new Map(get(ownerManagementEditorsAtom)); entries.set(projectId, { ...getOwnerManagementEditor(entries, projectId), ...patch }); set(ownerManagementEditorsAtom, entries) }
   const generation = getOwnerManagementEditor(get(ownerManagementEditorsAtom), projectId).generation + 1
-  update({ generation, loading: true })
+  update({ generation, loading: true, taskId })
   try {
-    const result = await api.getOwnerManagement({ projectId })
+    const result = await api.getOwnerManagement({ projectId, detail: 'summary', ...(taskId ? { taskId } : {}) })
     if (!result.ok) throw new Error(result.error.message)
     if (result.value.manager && result.value.manager.projectId !== projectId) throw new Error('Owner对话项目身份不一致')
     if (getOwnerManagementEditor(get(ownerManagementEditorsAtom), projectId).generation === generation) update({ view: result.value, error: '' })

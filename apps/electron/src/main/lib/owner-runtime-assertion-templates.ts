@@ -8,6 +8,8 @@
  * - 目标结构不存在时返回 skipped 而不是 failed，skipped 不等于通过。
  */
 
+import type { OwnerBrowserCase } from './owner-runtime-browser-case'
+
 export interface OwnerRuntimeAssertionTemplate {
   /** 稳定的断言标识，进入证据 checks[].id */
   id: string
@@ -19,6 +21,7 @@ export interface OwnerRuntimeAssertionTemplate {
    * 使用立即执行函数，避免污染页面作用域。
    */
   script: string
+  browserCase?: OwnerBrowserCase
 }
 
 /** 从 document 冒泡到 window，一次按键只派发一次，避免重复移动。 */

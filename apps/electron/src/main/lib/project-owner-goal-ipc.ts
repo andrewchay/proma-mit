@@ -3,7 +3,7 @@ import { sendOwnerManagementMessage } from './project-owner-management-conversat
 function managementDelegation(): typeof import('./project-owner-management-delegation') { return require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation') }
 import { setOwnerManagerStatus } from './project-owner-management-store'
 import { requestOwnerManagementWake } from './project-owner-management-events'
-import { getOwnerManagementConversation, answerOwnerManagementQuestion } from './project-owner-management-questions'
+import { getOwnerManagementConversation, getOwnerManagementDeliveryDetails, answerOwnerManagementQuestion } from './project-owner-management-questions'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
 import { PROJECT_IPC_CHANNELS, type ProjectOwnerGoalResult } from '@gravitas/shared'
 import { getProjectOwnerGoalDraft, ProjectOwnerGoalConflictError, saveProjectOwnerGoalDraft } from './project-owner-goal-service'
@@ -77,9 +77,68 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
     return null
   }))
   ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT, (_, request) => result(() => {
-    const value = requestFields(request, ['projectId'])
-    return getOwnerManagementConversation(value.projectId as string)
+    const { projectId, detail, deliveryReference, messageId, taskId } = requestFields(request, ['projectId', 'detail', 'deliveryReference', 'messageId', 'taskId'])
+    if (taskId !== undefined && ((detail !== 'summary' && detail !== 'history') || typeof taskId !== 'string' || !taskId.trim() || taskId.length > 128)) throw new Error('Owner任务范围无效')
+    if (messageId !== undefined && (detail !== 'notification' || typeof messageId !== 'string' || !/^[a-f0-9]{64}$/.test(messageId))) throw new Error('Owner通知消息身份无效')
+    if (detail === 'delivery' && deliveryReference && typeof deliveryReference === 'object' && !Array.isArray(deliveryReference)) {
+      const { messageId, stepKey, artifactHash, ...unknown } = deliveryReference as Record<string, unknown>
+      if (Object.keys(unknown).length || typeof messageId !== 'string' || !messageId.trim()
+        || (stepKey !== undefined && (typeof stepKey !== 'string' || !stepKey.trim()))
+        || typeof artifactHash !== 'string' || !/^[a-f0-9]{64}$/.test(artifactHash)) throw new Error('Owner交付版本身份无效')
+      return getOwnerManagementDeliveryDetails(projectId as string, { messageId, stepKey, artifactHash })
+    }
+    if (deliveryReference !== undefined || (detail !== undefined && detail !== 'summary' && detail !== 'history' && detail !== 'rework' && detail !== 'notification')) throw new Error('Owner读取范围无效')
+    return getOwnerManagementConversation(projectId as string, detail, messageId as string | undefined, taskId as string | undefined)
   }))
+  const replays = () => require('./project-owner-rework-replay') as typeof import('./project-owner-rework-replay')
+  ipc.handle(PROJECT_IPC_CHANNELS.LIST_OWNER_REWORK_REPLAYS, (_, request) => result(() => {
+    const value = requestFields(request, ['projectId'])
+    return replays().listOwnerReworkReplays(value.projectId as string)
+  }))
+  ipc.handle(PROJECT_IPC_CHANNELS.RUN_OWNER_REWORK_REPLAY, async (_, request) => {
+    try {
+      assertLocalActorEnabled()
+      const value = requestFields(request, ['projectId'])
+      return { ok: true, value: await replays().runOwnerReworkReplay(value.projectId as string) }
+    } catch (cause) { return result(() => { throw cause }) }
+  })
+  ipc.handle(PROJECT_IPC_CHANNELS.DECIDE_OWNER_REWORK_REPLAY, (_, request) => result(() => {
+    assertLocalActorEnabled()
+    const value = requestFields(request, ['projectId', 'id', 'decision'])
+    if (typeof value.id !== 'string' || (value.decision !== 'adopted' && value.decision !== 'rolled_back')) throw new Error('复跑决定无效')
+    replays().decideOwnerReworkReplay(value.projectId as string, value.id, value.decision)
+    return null
+  }))
+  const publication = () => require('./project-owner-publication') as typeof import('./project-owner-publication')
+  const parsePublication = (request: unknown, prepare: boolean) => {
+    const value = requestFields(request, prepare ? ['projectId', 'reference', 'destinationId'] : ['projectId', 'reference'])
+    const reference = value.reference as Partial<import('@gravitas/shared').OwnerManagementDeliveryReference> | undefined
+    if (!reference || typeof reference.messageId !== 'string' || !/^[a-f0-9]{64}$/.test(reference.messageId)
+      || typeof reference.artifactHash !== 'string' || !/^[a-f0-9]{64}$/.test(reference.artifactHash)
+      || typeof reference.stepKey !== 'string' || !reference.stepKey.trim() || reference.stepKey.length > 100
+      || Object.keys(reference).some(key => !['messageId', 'artifactHash', 'stepKey'].includes(key))) throw new Error('发布成果身份无效')
+    return { projectId: value.projectId as string, reference: reference as import('@gravitas/shared').OwnerManagementDeliveryReference,
+      destinationId: value.destinationId }
+  }
+  ipc.handle(PROJECT_IPC_CHANNELS.LIST_OWNER_PUBLICATIONS, (_, request) => result(() => {
+    const input = parsePublication(request, false)
+    return publication().listOwnerPublications(input.projectId, input.reference)
+  }))
+  ipc.handle(PROJECT_IPC_CHANNELS.PREPARE_OWNER_PUBLICATION, (_, request) => result(() => {
+    assertLocalActorEnabled()
+    const input = parsePublication(request, true)
+    if (typeof input.destinationId !== 'string') throw new Error('请选择发布会话')
+    return publication().prepareOwnerPublication(input.projectId, input.reference, input.destinationId)
+  }))
+  ipc.handle(PROJECT_IPC_CHANNELS.APPROVE_OWNER_PUBLICATION, async (_, request) => {
+    try {
+      assertLocalActorEnabled()
+      const value = requestFields(request, ['projectId', 'id', 'approvalHash'])
+      if (typeof value.id !== 'string' || !/^[a-f0-9]{64}$/.test(value.id)
+        || typeof value.approvalHash !== 'string' || !/^[a-f0-9]{64}$/.test(value.approvalHash)) throw new Error('发布确认身份无效')
+      return { ok: true, value: await publication().approveOwnerPublication(value.projectId as string, value.id, value.approvalHash) }
+    } catch (cause) { return result(() => { throw cause }) }
+  })
   ipc.handle(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_DESIGN_SYSTEM_INSTALL, (_, request) => result(() => {
     const value = requestFields(request, ['projectId', 'brandId'])
     if (typeof value.brandId !== 'string') throw new Error('设计系统身份无效')
@@ -110,6 +169,14 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
   }))
   ipc.handle(PROJECT_IPC_CHANNELS.SEND_OWNER_MANAGEMENT_MESSAGE, (_, request) => result(() => sendOwnerManagementMessage(request)))
   ipc.handle(PROJECT_IPC_CHANNELS.ANSWER_OWNER_MANAGEMENT_QUESTION, (_, request) => result(() => answerOwnerManagementQuestion(request)))
+  ipc.handle(PROJECT_IPC_CHANNELS.CANCEL_OWNER_SCHEDULED_FOLLOW_UP, (_, request) => result(() => {
+    assertLocalActorEnabled()
+    const value = requestFields(request, ['projectId', 'id'])
+    if (typeof value.id !== 'string' || !/^[a-f0-9]{64}$/.test(value.id)) throw new Error('计划跟进身份无效')
+    const { cancelOwnerScheduledFollowUp } = require('./project-owner-followups') as typeof import('./project-owner-followups')
+    cancelOwnerScheduledFollowUp(value.projectId as string, value.id)
+    return null
+  }))
   ipc.handle(PROJECT_IPC_CHANNELS.SET_OWNER_MANAGEMENT_STATUS, (_, request) => result(() => {
     const value = requestFields(request, ['projectId', 'expectedRevision', 'status'])
     assertLocalActorEnabled()
