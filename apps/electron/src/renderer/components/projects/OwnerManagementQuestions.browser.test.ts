@@ -130,13 +130,13 @@ window.fixture.publishEndpoint=(message,active)=>{endpointId=active;window.fixtu
     fetch: () => new Response('<!doctype html><div id="root"></div><script src="/entry.js"></script>', {
       headers: { 'Content-Type': 'text/html; charset=utf-8' },
     }),
-    routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'progress-entry.js')), {
+    routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, 'progress-entry.js')).arrayBuffer(), {
       headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
     }) },
   })
   try {
     await page.goto(`http://127.0.0.1:${server.port}`)
-    await page.waitForFunction('window.fixture.subscribed()')
+    await page.waitForFunction('window.fixture?.subscribed() === true')
     const routineProgress = { id: 'routine-1', projectId: 'p', conversationId: 'conversation', eventId: 'event-routine', role: 'assistant', kind: 'management_progress', content: '我正在按授权范围准备团队安排。', createdAt: 1 }
     await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), routineProgress)
     expect(await page.getByRole('button', { name: '打开对话', exact: true }).count()).toBe(0)
