@@ -11,7 +11,7 @@ const directory = mkdtempSync(join(tmpdir(), 'project-owner-entry-'))
 afterAll(() => rmSync(directory, { recursive: true, force: true }))
 const browserTest = existsSync(chromium.executablePath()) ? test : test.skip
 
-browserTest('Given 项目管理模式 When 用户打开项目 Then 导航优先展示 Owner 和交付物', async () => {
+browserTest('Given 项目管理模式 When 打开和创建项目 Then 优先展示 Owner 和交付物且创建只提交一次', async () => {
   const entry = join(directory, 'entry.tsx')
   writeFileSync(entry, `
 import React from 'react';import {createRoot} from 'react-dom/client';
@@ -19,6 +19,15 @@ import {Provider,createStore} from 'jotai';
 import {ProjectView} from ${JSON.stringify(join(renderer, 'components/projects/ProjectView.tsx'))};
 const empty=async()=>[];
 window.electronAPI={listChannels:empty,listAgentWorkspaces:empty,paa:{agentEmployees:{list:empty},projectWorkspace:{listByProject:empty},project:{listProjects:async()=>[{id:'p',title:'产品定位',description:'形成建议',status:'planning',createdAt:1,updatedAt:1}],getOwnerGoalDraft:async()=>({ok:true,value:null}),getOwnerManagement:async()=>({ok:true,value:{messages:[]}}),getOwnerManagementDelegation:async()=>({ok:true,value:null}),onProjectActivityChanged:()=>()=>{},listTasks:empty,listMeetingNotes:empty,getKanbanBoard:async()=>null,listDingTalkTodoRetries:empty,listTaskDependencies:empty,listTaskBlockers:empty,listProjectAlerts:empty,listProjectActivities:empty,listTaskStatuses:empty,listPilotInbox:empty}},getSettings:async()=>({})};
+window.createCalls = 0;
+window.electronAPI.paa.project.createProject = async ({title,description}) => {
+  window.createCalls++;
+  return {id:'created-project',title,description,status:'planning',createdAt:1,updatedAt:1};
+};
+window.electronAPI.paa.project.createOwnerDedicatedWorkspace = () => new Promise(resolve => {
+  window.finishWorkspace = () => resolve({ok:true,value:{id:'created-workspace'}});
+});
+window.electronAPI.paa.projectWorkspace.bind = async () => ({id:'binding'});
 createRoot(document.getElementById('root')).render(<Provider store={createStore()}><ProjectView/></Provider>);
 `)
   await build({ entryPoints: [entry], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl', '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
@@ -49,6 +58,18 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     for (const name of ['任务', '资料', '交付治理']) await categories.getByRole('button', { name, exact: true }).waitFor()
     await nav.getByRole('tab', { name: 'Owner' }).click()
     await page.getByLabel('希望达成的目标').waitFor()
+    await page.getByRole('button', { name: '← 返回', exact: true }).click()
+    await page.getByRole('button', { name: '+ 新建项目', exact: true }).click()
+    await page.getByPlaceholder('项目名称').fill('异步建仓项目')
+    await page.getByRole('button', { name: '创建', exact: true }).dblclick()
+    const pending = page.getByRole('button', { name: '正在创建…', exact: true })
+    await pending.waitFor()
+    expect(await pending.isDisabled()).toBe(true)
+    expect(await page.getByRole('button', { name: '取消', exact: true }).isDisabled()).toBe(true)
+    await page.waitForFunction('typeof window.finishWorkspace === "function"')
+    expect(await page.evaluate<number>('window.createCalls')).toBe(1)
+    await page.evaluate('window.finishWorkspace()')
+    await page.getByRole('button', { name: '与 异步建仓项目 的 Owner 对话', exact: true }).waitFor()
     expect(browserErrors).toEqual([])
   } catch (error) {
     throw new Error(`项目页面未达到预期：${browserErrors.join('\n')}\n${await page.locator('body').innerText()}`, { cause: error })

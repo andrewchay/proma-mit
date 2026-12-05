@@ -59,11 +59,11 @@ test('Given 历史Run冻结提示指纹不属于已知格式 When 读取运行�
   })
   expect(() => planningSource.resolveOwnerPlanningTask(f.link.planningTaskId)).toThrow('Owner规划来源记录无效')
 })
-test('Given Owner专用工作区请求 When 名称无效或夹带未知字段 Then 拒绝；合法名称创建带Git基线的工作区', () => {
-  expect(invoke(PROJECT_IPC_CHANNELS.CREATE_OWNER_DEDICATED_WORKSPACE, { name: '' })).toMatchObject({ ok: false })
-  expect(invoke(PROJECT_IPC_CHANNELS.CREATE_OWNER_DEDICATED_WORKSPACE, { name: `Owner-${randomUUID()}`, rootPath: '/etc' })).toMatchObject({ ok: false })
+test('Given Owner专用工作区请求 When 名称无效或夹带未知字段 Then 拒绝；合法名称创建带Git基线的工作区', async () => {
+  expect(await invoke(PROJECT_IPC_CHANNELS.CREATE_OWNER_DEDICATED_WORKSPACE, { name: '' })).toMatchObject({ ok: false })
+  expect(await invoke(PROJECT_IPC_CHANNELS.CREATE_OWNER_DEDICATED_WORKSPACE, { name: `Owner-${randomUUID()}`, rootPath: '/etc' })).toMatchObject({ ok: false })
   const name = `Owner-${randomUUID()}`
-  const result = invoke(PROJECT_IPC_CHANNELS.CREATE_OWNER_DEDICATED_WORKSPACE, { name }) as { ok: boolean; value?: { name: string; slug: string; rootPath?: string } }
+  const result = await invoke(PROJECT_IPC_CHANNELS.CREATE_OWNER_DEDICATED_WORKSPACE, { name }) as { ok: boolean; value?: { name: string; slug: string; rootPath?: string } }
   expect(result.ok).toBe(true)
   expect(result.value).toMatchObject({ name, slug: name.toLowerCase() })
   expect(result.value?.rootPath).toContain('owner-dev-repos')
