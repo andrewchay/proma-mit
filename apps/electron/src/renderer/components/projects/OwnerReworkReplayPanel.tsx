@@ -3,12 +3,13 @@ import { useMemo } from 'react'
 import type { OwnerReworkReplay, ProjectOwnerGoalResult } from '@gravitas/shared'
 
 export function OwnerReworkReplayPanel({ projectId }: { projectId: string }) {
-  const api = window.electronAPI.paa.project
+  const api = window.electronAPI?.paa?.project
   const state = useMemo(() => atom<{ reports: OwnerReworkReplay[]; loaded: boolean; busy: boolean; error: string }>(
     { reports: [], loaded: false, busy: false, error: '' },
   ), [projectId])
   const [view, setView] = useAtom(state)
   async function update(action?: () => Promise<ProjectOwnerGoalResult<unknown>>) {
+    if (!api?.listOwnerReworkReplays) return
     setView(previous => ({ ...previous, busy: true, error: '' }))
     try {
       const result = await action?.()
@@ -19,7 +20,7 @@ export function OwnerReworkReplayPanel({ projectId }: { projectId: string }) {
       setView(previous => ({ ...previous, busy: false, error: error instanceof Error ? error.message : String(error) }))
     }
   }
-  if (!api.listOwnerReworkReplays) return null
+  if (!api?.listOwnerReworkReplays) return null
   return <details className="mt-3 rounded-lg border p-3 text-xs" onToggle={event => { if (event.currentTarget.open && !view.loaded && !view.busy) void update() }}>
     <summary className="cursor-pointer text-sm font-medium">交付复跑与改进记录</summary>
     <p className="mt-2 text-muted-foreground">用同一组冻结的汇率兑换器样例，对比只检查加载和实际执行换算。复跑使用本地浏览器与合成样例，不消耗模型额度。</p>

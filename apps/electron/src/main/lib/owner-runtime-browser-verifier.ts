@@ -10,10 +10,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { constants as osConstants, setPriority } from 'node:os'
-import { extname, isAbsolute, relative, resolve } from 'node:path'
+import { constants as osConstants, setPriority, tmpdir } from 'node:os'
+import { extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { OWNER_RUNTIME_ASSERTION_TEMPLATES, type OwnerRuntimeAssertionTemplate, selectOwnerRuntimeAssertionTemplates } from './owner-runtime-assertion-templates'
 import { browserCaseFixtureScript, browserCaseStepsScript, OWNER_BROWSER_CASE_REQUEST_COUNT } from './owner-runtime-browser-case'
 
@@ -322,24 +322,26 @@ const defaultBrowserRunner: OwnerRuntimeBrowserRunner = async ({ filePath, resou
       if (onInterrupt) interrupt.signal.removeEventListener('abort', onInterrupt)
     }
   }
+  const fixture = templates[0]?.browserCase?.fixture
+  let fixtureDirectory: string | undefined
+  let fixturePreloadId: string | undefined
+  const installFixture = (failure: boolean) => {
+    if (!fixture) return
+    fixtureDirectory ??= mkdtempSync(join(tmpdir(), 'owner-browser-fixture-'))
+    const preloadPath = join(fixtureDirectory, failure ? 'failure.cjs' : 'response.cjs')
+    // 由隔离分区在每次页面脚本执行前安装模拟，重载时更换为离线响应。
+    writeFileSync(preloadPath, `if (process.isMainFrame) require('electron').contextBridge.executeInMainWorld({
+      func: () => { ${browserCaseFixtureScript(fixture, failure)} }
+    })`, { mode: 0o600 })
+    if (fixturePreloadId) partitionSession.unregisterPreloadScript(fixturePreloadId)
+    fixturePreloadId = partitionSession.registerPreloadScript({ type: 'frame', filePath: preloadPath })
+  }
   try {
     // 独立 partition 已隔离历史数据；仍清一次，防止同名会话被复用时残留。
     await withinDeadline(() => partitionSession.clearStorageData({
       storages: ['localstorage', 'indexdb', 'websql', 'cookies', 'serviceworkers', 'cachestorage'],
     }), '清理历史存储')
-    const scenario = templates[0]?.browserCase
-    const debuggerClient = window.webContents.debugger
-    let fixtureId: string | undefined
-    const installFixture = async (failure: boolean) => {
-      if (!scenario?.fixture) return
-      if (!debuggerClient.isAttached()) debuggerClient.attach('1.3')
-      if (fixtureId) await debuggerClient.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier: fixtureId })
-      const response = await debuggerClient.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-        source: browserCaseFixtureScript(scenario.fixture, failure),
-      }) as { identifier: string }
-      fixtureId = response.identifier
-    }
-    if (scenario?.fixture) await withinDeadline(() => installFixture(scenario.fixture?.body === null), '模拟响应初始化')
+    if (fixture) installFixture(fixture.body === null)
     await withinDeadline(() => window.loadFile(filePath), '页面加载')
     // 注入错误收集器，供 html.loads 断言读取；注入失败不致命。
     await withinDeadline(
@@ -381,7 +383,7 @@ const defaultBrowserRunner: OwnerRuntimeBrowserRunner = async ({ filePath, resou
           const reload = steps.findIndex(step => step[0] === 'reload')
           raw = await perform(reload < 0 ? steps : steps.slice(0, reload))
           if (raw?.passed && reload >= 0) {
-            await withinDeadline(() => installFixture(true), '模拟网络故障')
+            installFixture(true)
             await withinDeadline(() => window.loadFile(filePath), '重新打开页面检查缓存')
             const after = await perform(steps.slice(reload + 1))
             raw = { passed: after?.passed === true, detail: `${raw.detail}；重新加载后：${after?.detail ?? '没有结果'}` }
@@ -433,6 +435,8 @@ const defaultBrowserRunner: OwnerRuntimeBrowserRunner = async ({ filePath, resou
     clearInterval(sampleResources)
     window.webContents.off('console-message', onConsole as never)
     if (!window.isDestroyed()) window.destroy()
+    if (fixturePreloadId) partitionSession.unregisterPreloadScript(fixturePreloadId)
+    if (fixtureDirectory) rmSync(fixtureDirectory, { recursive: true, force: true })
   }
   // 预算中断是未完成的验证，沿用现有 timeout 证据分类，避免误当行为断言失败。
   return { checks, durationMs: Date.now() - startedAt, timedOut: timedOut || interrupt.signal.aborted, relativePath: filePath }

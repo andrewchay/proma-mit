@@ -117,7 +117,7 @@ import {activeViewAtom} from ${JSON.stringify(join(renderer, 'atoms/active-view.
 import {notificationsEnabledAtom} from ${JSON.stringify(join(renderer, 'atoms/notifications.ts'))};
 const store=createStore();store.set(notificationsEnabledAtom,true);let listener,desktopNotifications=0,reads=0,readGate=null,releaseRead=null,endpointId;const view={manager:{schemaVersion:1,projectId:'p',ownerId:'owner',conversationId:'conversation',revision:1,status:'active',createdAt:1,updatedAt:1},pendingEvents:0,messages:[],questions:[]};
 window.electronAPI={sendSystemNotification:async()=>{desktopNotifications++},onSystemNotificationClicked:()=>()=>{},paa:{project:{listProjects:async()=>[],getOwnerManagement:async()=>{reads++;const snapshot=structuredClone(view);if(readGate){const gate=readGate;readGate=null;await gate}return {ok:true,value:snapshot}},getOwnerAutonomousScheduleStatus:async()=>({ok:true,value:{endpointApproval:endpointId?{validationId:endpointId}:undefined}}),onOwnerManagementChanged:cb=>{listener=cb;return()=>{listener=null}}}}};
-window.fixture={raceAttention:message=>{view.messages.push(message);listener?.({projectId:'p',messageId:message.id});readGate=new Promise(resolve=>{releaseRead=resolve});void store.set(loadOwnerManagementAtom,'p')},releaseRead:()=>releaseRead?.(),disableNotifications:()=>store.set(notificationsEnabledAtom,false),push:message=>{if(message.id!=='not-persisted')view.messages.push(message);listener?.({projectId:'p',messageId:message.id})},pushInternal:message=>{if(message)view.messages.push(message);listener?.({projectId:'p'})},resetNavigation:()=>{store.set(activeViewAtom,'settings');store.set(ownerConversationNavigationAtom,{projectId:'other',at:Date.now()})},facts:()=>({navigation:store.get(ownerConversationNavigationAtom),activeView:store.get(activeViewAtom),notices:[...store.get(ownerConversationNoticesAtom)],alerts:[...store.get(ownerAttentionAlertsAtom)],desktopNotifications,reads})};
+window.fixture={subscribed:()=>Boolean(listener),raceAttention:message=>{view.messages.push(message);listener?.({projectId:'p',messageId:message.id});readGate=new Promise(resolve=>{releaseRead=resolve});void store.set(loadOwnerManagementAtom,'p')},releaseRead:()=>releaseRead?.(),disableNotifications:()=>store.set(notificationsEnabledAtom,false),push:message=>{if(message.id!=='not-persisted')view.messages.push(message);listener?.({projectId:'p',messageId:message.id})},pushInternal:message=>{if(message)view.messages.push(message);listener?.({projectId:'p'})},resetNavigation:()=>{store.set(activeViewAtom,'settings');store.set(ownerConversationNavigationAtom,{projectId:'other',at:Date.now()})},facts:()=>({navigation:store.get(ownerConversationNavigationAtom),activeView:store.get(activeViewAtom),notices:[...store.get(ownerConversationNoticesAtom)],alerts:[...store.get(ownerAttentionAlertsAtom)],desktopNotifications,reads})};
 function Harness(){useGlobalOwnerManagementListeners();return <Toaster/>}createRoot(document.getElementById('root')).render(<Provider store={store}><Harness/></Provider>);
 window.fixture.publishRework=(reports,reviewerCommandId)=>{view.reworkReports=reports;listener?.({projectId:'p',reviewerCommandId})};
 window.fixture.publishEndpoint=(message,active)=>{endpointId=active;window.fixture.push(message)};
@@ -125,12 +125,18 @@ window.fixture.publishEndpoint=(message,active)=>{endpointId=active;window.fixtu
   await build({ entryPoints: [join(directory, 'progress-entry.tsx')], outfile: join(directory, 'progress-entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
   const browser = await launchBrowser()
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
-  // 必须显式声明 UTF-8：页面按 quirks 模式缺省 windows-1252 解码，会把脚本里的中文正则和文案全部损坏。
-  await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
-    ? route.fulfill({ path: join(directory, 'progress-entry.js'), contentType: 'application/javascript; charset=utf-8' })
-    : route.fulfill({ body: '<div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html; charset=utf-8' }))
+  page.setDefaultTimeout(5000)
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0,
+    fetch: () => new Response('<!doctype html><div id="root"></div><script src="/entry.js"></script>', {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    }),
+    routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'progress-entry.js')), {
+      headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
+    }) },
+  })
   try {
-    await page.goto('https://owner-test.invalid/')
+    await page.goto(`http://127.0.0.1:${server.port}`)
+    await page.waitForFunction('window.fixture.subscribed()')
     const routineProgress = { id: 'routine-1', projectId: 'p', conversationId: 'conversation', eventId: 'event-routine', role: 'assistant', kind: 'management_progress', content: '我正在按授权范围准备团队安排。', createdAt: 1 }
     await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), routineProgress)
     expect(await page.getByRole('button', { name: '打开对话', exact: true }).count()).toBe(0)
@@ -198,5 +204,5 @@ window.fixture.publishEndpoint=(message,active)=>{endpointId=active;window.fixtu
     await page.evaluate(value => (window as unknown as { fixture: { publishEndpoint: (value: unknown, active: string) => void } }).fixture.publishEndpoint(value, 'b'), secondEndpoint)
     await endpointNotice.nth(1).waitFor()
     expect(await page.evaluate<string>('window.fixture.facts().notices[0][1].messageId')).toBe('endpoint-b')
-  } finally { await browser.close() }
+  } finally { server.stop(true); await browser.close() }
 }, 30000)

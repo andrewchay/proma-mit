@@ -717,6 +717,8 @@ export function ProjectList({
   const [showCreate, setShowCreate] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [newDesc, setNewDesc] = useState('')
+  const [isCreating, setIsCreating] = useState(false)
+  const creatingRef = React.useRef(false)
   /** 新项目的工作空间来源：默认创建 Owner 专用工作区，也可绑定已有工作区 */
   const [workspaceMode, setWorkspaceMode] = useState<'new' | 'existing'>('new')
   const [existingWorkspaceId, setExistingWorkspaceId] = useState('')
@@ -749,41 +751,47 @@ export function ProjectList({
   }
 
   const handleCreate = async () => {
-    if (!newTitle.trim()) return
+    if (creatingRef.current || !newTitle.trim()) return
     if (workspaceMode === 'existing' && !existingWorkspaceId) {
       alert('请选择要绑定的现有工作区，或改选「创建新的 Owner 专用工作区」。')
       return
     }
-    let project: Project
+    creatingRef.current = true
+    setIsCreating(true)
     try {
-      project = await callProjectAPI<Project>('createProject', {
-        title: newTitle,
-        description: newDesc,
-      })
-    } catch (err) {
-      console.error('创建项目失败:', err)
-      alert('创建项目失败: ' + (err instanceof Error ? err.message : String(err)))
-      return
-    }
-    // 每个项目需要一个工作空间：新建默认创建 Owner 专用工作区（带本地 Git 目录），
-    // 绑定失败不 rollback 项目，明确提示去「工作区」页签手动补绑。
-    try {
-      let workspaceId = existingWorkspaceId
-      if (workspaceMode === 'new') {
-        const response = await window.electronAPI.paa.project.createOwnerDedicatedWorkspace({ name: `Owner-${project.id.slice(0, 8)}-${crypto.randomUUID().slice(0, 6)}` })
-        if (!response.ok) throw new Error(response.error.message)
-        workspaceId = response.value.id
+      let project: Project
+      try {
+        project = await callProjectAPI<Project>('createProject', {
+          title: newTitle,
+          description: newDesc,
+        })
+      } catch (err) {
+        console.error('创建项目失败:', err)
+        alert('创建项目失败: ' + (err instanceof Error ? err.message : String(err)))
+        return
       }
-      await window.electronAPI.paa.projectWorkspace.bind(project.id, workspaceId)
-    } catch (err) {
-      alert(`项目已创建，但工作空间绑定未成功：${err instanceof Error ? err.message : String(err)}\n\n请打开项目「工作区」页签手动绑定或创建；绑定前 Owner 无法写入项目文件。`)
+      // 绑定失败时保留已创建的项目，提示用户到「工作区」页签补绑。
+      try {
+        let workspaceId = existingWorkspaceId
+        if (workspaceMode === 'new') {
+          const response = await window.electronAPI.paa.project.createOwnerDedicatedWorkspace({ name: `Owner-${project.id.slice(0, 8)}-${crypto.randomUUID().slice(0, 6)}` })
+          if (!response.ok) throw new Error(response.error.message)
+          workspaceId = response.value.id
+        }
+        await window.electronAPI.paa.projectWorkspace.bind(project.id, workspaceId)
+      } catch (err) {
+        alert(`项目已创建，但工作空间绑定未成功：${err instanceof Error ? err.message : String(err)}\n\n请打开项目「工作区」页签手动绑定或创建；绑定前 Owner 无法写入项目文件。`)
+      }
+      onProjectsChange([...projects, project])
+      setNewTitle('')
+      setNewDesc('')
+      setExistingWorkspaceId('')
+      setWorkspaceMode('new')
+      setShowCreate(false)
+    } finally {
+      creatingRef.current = false
+      setIsCreating(false)
     }
-    onProjectsChange([...projects, project])
-    setNewTitle('')
-    setNewDesc('')
-    setExistingWorkspaceId('')
-    setWorkspaceMode('new')
-    setShowCreate(false)
   }
 
   // 打开创建面板时加载现有工作区目录，供「使用现有工作区」选择
@@ -832,7 +840,7 @@ export function ProjectList({
       </div>
 
       {showCreate && (
-        <div className="p-4 bg-card rounded-lg border space-y-3">
+        <fieldset disabled={isCreating} className="min-w-0 p-4 bg-card rounded-lg border space-y-3">
           <h3 className="text-sm font-medium">新建项目</h3>
           <input
             type="text"
@@ -881,7 +889,7 @@ export function ProjectList({
               disabled={workspaceMode === 'existing' && !existingWorkspaceId}
               className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-md disabled:opacity-50"
             >
-              创建
+              {isCreating ? '正在创建…' : '创建'}
             </button>
             <button
               onClick={() => setShowCreate(false)}
@@ -890,7 +898,7 @@ export function ProjectList({
               取消
             </button>
           </div>
-        </div>
+        </fieldset>
       )}
 
       {isLoading ? (
