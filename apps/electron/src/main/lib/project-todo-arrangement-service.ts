@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { ApplyTaskArrangementSuggestionInput, Project, Task, TaskArrangementSuggestion, TaskAssignee, TaskDependency, TaskStatusDef } from './project-types'
 import * as store from './project-sqlite-store'
-import { isCompletedStatus } from './task-status-logic'
+import { resolveStateGroup } from './task-status-logic'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const fingerprint = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -15,7 +15,10 @@ function suggestionForProject(project: Project, tasks: Task[], statuses: TaskSta
     entries.push(blocker.reason)
     blockersByTask.set(blocker.taskId, entries)
   }
-  const openTasks = tasks.filter((task) => !isCompletedStatus(task.status, statuses))
+  const openTasks = tasks.filter(task => {
+    const group = resolveStateGroup(task.status, statuses)
+    return task.status !== 'draft' && group !== 'completed' && group !== 'cancelled' && !store.hasOwnerPlanningTaskEvidence(task.id)
+  })
   const workload = new Map<string, { assignee: TaskAssignee; memberId?: string; count: number }>()
   for (const task of openTasks) {
     if (!task.assignee || task.assignee.userId.startsWith('agent-')) continue
@@ -34,7 +37,7 @@ function suggestionForProject(project: Project, tasks: Task[], statuses: TaskSta
     let suggestedAssigneeMemberId: string | undefined
     let assigneeReason: string | undefined
     if (!task.assignee) {
-      const candidate = candidates.find((entry) => entry.assignee.userId !== task.assignee?.userId)
+      const candidate = candidates[0]
       if (candidate) {
         suggestedAssignee = candidate.assignee
         suggestedAssigneeMemberId = candidate.memberId
@@ -78,12 +81,12 @@ function suggestionForProject(project: Project, tasks: Task[], statuses: TaskSta
       dueDate: suggestedDueDate,
       status: suggestedStatus?.id,
     }
+    if (!reviewReasons.length) continue
     const id = fingerprint({ projectId: project.id, projectArchivedAt: project.archivedAt ?? null, taskId: task.id, taskUpdatedAt: task.updatedAt, taskStatus: task.status, priority: task.priority, dependencies: edges, blockers, updates })
     suggestions.push({
       id,
       projectId: project.id,
       projectTitle: project.title,
-      ...(project.archivedAt ? { projectArchivedAt: project.archivedAt } : {}),
       taskId: task.id,
       taskTitle: task.title,
       taskUpdatedAt: task.updatedAt,
@@ -103,10 +106,11 @@ function suggestionForProject(project: Project, tasks: Task[], statuses: TaskSta
   return suggestions
 }
 
-/** 只读扫描全部项目（含归档）；不创建规划Run、不调用模型、不派发员工。 */
+/** 只读扫描仍可推进的项目；不创建规划 Run、不调用模型、不派发员工。 */
 export function listTaskArrangementSuggestions(): TaskArrangementSuggestion[] {
-  return store.listProjects()
-    .flatMap((project) => suggestionForProject(project, store.listTasks(project.id, { includeSubTasks: true, includeDrafts: true }), store.listTaskStatuses(project.id), store.listTaskDependencies(project.id)))
+  return store.listProjects(false)
+    .filter(project => project.status !== 'completed' && project.status !== 'cancelled')
+    .flatMap((project) => suggestionForProject(project, store.listTasks(project.id, { includeDrafts: true, includeSubTasks: true }), store.listTaskStatuses(project.id), store.listTaskDependencies(project.id)))
     .sort((left, right) => {
       const now = Date.now()
       const rank = (item: TaskArrangementSuggestion): number => item.blockers.length > 0 ? 0
@@ -164,7 +168,9 @@ export function applyTaskArrangementSuggestion(raw: unknown): Task {
   let updated: Task | null = null
   database.transaction(() => {
     const before = store.getTask(input.taskId)
-    if (!before || before.projectId !== currentSuggestion.projectId || before.updatedAt !== input.expectedUpdatedAt) throw new Error('任务已变化，旧建议不能应用；请重新扫描核对。')
+    const project = store.getProject(currentSuggestion.projectId)
+    if (!before || before.projectId !== currentSuggestion.projectId || before.updatedAt !== input.expectedUpdatedAt
+      || !project || project.archivedAt != null || project.status === 'completed' || project.status === 'cancelled') throw new Error('任务已变化，旧建议不能应用；请重新扫描核对。')
     updated = store.updateTaskWithoutOwnerScheduleWake(input.taskId, updates)
     if (!updated) throw new Error('任务已不存在')
     store.recordProjectActivity({
