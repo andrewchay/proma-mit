@@ -3,18 +3,20 @@ import { A2uiSurface, createComponentImplementation, type ReactCatalogComponent 
 import { Catalog, MessageProcessor, type SurfaceModel } from '@a2ui/web_core'
 import { CommonSchemas, type AgentToRendererMessage } from '@a2ui/web_core/v1_0'
 import { z } from 'a2ui-zod'
+import { SegmentedButton, SegmentedGroup } from '@/components/ui/segmented-control'
 import type { CostAuditView } from './cost-audit-result'
 
 const Stack = createComponentImplementation({
   name: 'Stack',
   schema: z.object({ children: CommonSchemas.ChildList, horizontal: z.boolean().optional() }),
-}, ({ props, buildChild }) => (
-  <div className={props.horizontal ? 'flex flex-wrap gap-2' : 'min-w-0 space-y-3'}>
-    {props.children.map(child => typeof child === 'string'
-      ? <React.Fragment key={child}>{buildChild(child)}</React.Fragment>
-      : <React.Fragment key={`${child.id}:${child.basePath}`}>{buildChild(child.id, child.basePath)}</React.Fragment>)}
-  </div>
-))
+}, ({ props, buildChild }) => {
+  const children = props.children.map(child => typeof child === 'string'
+    ? <React.Fragment key={child}>{buildChild(child)}</React.Fragment>
+    : <React.Fragment key={`${child.id}:${child.basePath}`}>{buildChild(child.id, child.basePath)}</React.Fragment>)
+  return props.horizontal
+    ? <SegmentedGroup label="费用审计分组">{children}</SegmentedGroup>
+    : <div className="min-w-0 space-y-3">{children}</div>
+})
 
 const PlainText = createComponentImplementation({
   name: 'PlainText',
@@ -29,14 +31,9 @@ const Choice = createComponentImplementation({
   name: 'Choice',
   schema: z.object({ label: z.string(), selected: CommonSchemas.DynamicBoolean, action: CommonSchemas.Action }),
 }, ({ props }) => (
-  <button
-    type="button"
-    aria-pressed={props.selected}
-    className="rounded border px-2 py-1 text-xs hover:bg-muted focus-visible:outline focus-visible:outline-2 aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-    onClick={() => void props.action()}
-  >
+  <SegmentedButton selected={props.selected} onClick={() => void props.action()}>
     {props.label}
-  </button>
+  </SegmentedButton>
 ))
 
 const catalog = new Catalog<ReactCatalogComponent>('https://gravitas.local/catalogs/cost-audit/v1', '1.0', [Stack, PlainText, Choice], [])

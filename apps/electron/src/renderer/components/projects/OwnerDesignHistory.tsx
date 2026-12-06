@@ -5,10 +5,19 @@ export function designDeliveryAnchor(messageId: string, stepKey: string, artifac
   return `owner-design-${encodeURIComponent(JSON.stringify([messageId, stepKey, artifactHash]))}`
 }
 
-/** 打开目标所在的折叠区，再导航到对应记录。 */
+export const OWNER_REVEAL_PANE = 'owner:reveal-pane'
+
+/** 打开目标所在的视图和折叠区，再导航到对应记录。 */
 export function revealOwnerHistoryTarget(id: string): void {
   const target = document.getElementById(id)
   if (!target) return
+  const hiddenPane = target.closest<HTMLElement>('[data-owner-pane][hidden]')
+  if (hiddenPane && !hiddenPane.dispatchEvent(new Event(OWNER_REVEAL_PANE, { bubbles: true, cancelable: true }))) {
+    requestAnimationFrame(() => {
+      if (!hiddenPane.hidden) revealOwnerHistoryTarget(id)
+    })
+    return
+  }
   for (let node: HTMLElement | null = target; node; node = node.parentElement) {
     if (node instanceof HTMLDetailsElement) node.open = true
   }

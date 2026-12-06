@@ -315,6 +315,7 @@ export function NewMediaModuleView(): React.ReactElement {
                         item.kind === 'publish' && item.targetId === draft.id && item.platform === platform &&
                           (!latest || item.requestedAt > latest.requestedAt) ? item : latest, undefined)
                       : undefined
+                    const directorWechat = platform === 'wechat-official-account' && draft.directorPlanId
                     const status = handoff ? HANDOFF_STATUS[handoff.status] : action ? ACTION_STATUS[action.status] : '草稿'
                     return (
                       <div key={platform} className="rounded-xl bg-muted/50 p-3">
@@ -342,7 +343,11 @@ export function NewMediaModuleView(): React.ReactElement {
                           )}
                         </div>
                         <div className="mt-1 text-sm">{copy.title}</div>
-                        <details className="mt-2 text-xs text-foreground/65"><summary className="cursor-pointer">查看完整文案</summary><p className="mt-2 whitespace-pre-wrap">{copy.body}</p><p className="mt-2">{copy.hashtags.join(' ')}</p></details>
+                        {directorWechat
+                          ? <WechatDirectorDraft key={`${draft.id}:${designRevision}`} draftId={draft.id} copy={copy} actions={actions}
+                            onApprovalCreated={created => setActions(previous => [created, ...previous])}
+                            onOpenApproval={id => { actionToFocus.current = id; setSubView('outbound') }} />
+                          : <details className="mt-2 text-xs text-foreground/65"><summary className="cursor-pointer">查看完整文案</summary><p className="mt-2 whitespace-pre-wrap">{copy.body}</p><p className="mt-2">{copy.hashtags.join(' ')}</p></details>}
                         {action && ['rejected', 'executed', 'simulated'].includes(action.status) && (
                           <button className="mt-2 text-xs text-primary hover:underline" onClick={() => void requestPublish(draft, platform)}>
                             新建排程与审批
@@ -353,7 +358,6 @@ export function NewMediaModuleView(): React.ReactElement {
                   })}
                 </div>
                 {draft.directorPlanId && draft.platformCopies.xiaohongshu && <DirectorDesignPreview key={`${draft.id}:${designRevision}`} draftId={draft.id} revision={designRevision} onPrepare={(assetId) => prepareHandoff(draft.id, selectedAccountId, assetId)} />}
-                {draft.directorPlanId && draft.platformCopies['wechat-official-account'] && <WechatDirectorDraft key={`${draft.id}:${designRevision}`} draftId={draft.id} />}
               </article>)}
             </section>
             <section id="xiaohongshu-handoffs" aria-label="小红书发布交接" tabIndex={-1}>

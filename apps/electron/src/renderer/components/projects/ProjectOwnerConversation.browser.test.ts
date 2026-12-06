@@ -49,9 +49,11 @@ const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Prov
     expect(await page.getByRole('checkbox', { name: /持续推进本项目/ }).count()).toBe(0)
     await page.getByRole('button', { name: '提交目标', exact: true }).click()
     const overview = page.getByLabel('Owner当前状态')
+    const pane = (name: string) => page.getByRole('group', { name: 'Owner 工作台视图' }).getByRole('button', { name, exact: true })
     await overview.getByText('已交付版本', { exact: true }).waitFor()
     expect(await page.getByLabel('资源消耗').isVisible()).toBe(false)
     const details = page.getByText('项目详情', { exact: true })
+    await pane('进展').click()
     await details.click()
     await page.getByText('目标与方案', { exact: true }).click()
     await page.getByRole('button', { name: '调整目标' }).waitFor()
@@ -60,6 +62,7 @@ const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Prov
     expect(await page.getByLabel('Owner当前工作台').count()).toBe(1)
     await page.getByText('确认项目模型预算与有效期后，Owner 会开始整理方案。', { exact: true }).waitFor()
     // 授权确认属于用户要做的决定：授权提示内联出现在顶部「需要你决定」区块，不在页面底部单独占位。
+    await pane('待你决定').click()
     await page.getByLabel('需要你决定').getByText('确认项目预算与管理范围', { exact: true }).waitFor()
     await page.getByLabel('需要你决定').getByText(/Owner提示需要恢复项目管理授权/).waitFor()
     expect(await page.getByRole('button', { name: '查看本次规划请求', exact: true }).count()).toBe(0)
@@ -72,11 +75,13 @@ const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Prov
     await page.goto(`http://127.0.0.1:${server.port}/?expired`)
     await page.getByLabel('希望达成的目标').fill('续接已有项目与委托')
     await page.getByRole('button', { name: '提交目标', exact: true }).click()
+    await pane('进展').click()
     await details.click()
     await page.getByText('目标与方案', { exact: true }).click()
     await page.getByRole('button', { name: '调整目标' }).waitFor()
     expect(await page.getByLabel('Owner管理委托').count()).toBe(1)
     // 到期授权同样属于顶部决定事项：卡内联在「需要你决定」内，并提供核对提示而非底部跳转链接。
+    await pane('待你决定').click()
     await page.getByLabel('需要你决定').getByText('项目管理授权需要核对', { exact: true }).waitFor()
     expect(await page.getByRole('link', { name: '核对项目预算与授权范围' }).count()).toBe(0)
     // 模型设置可展开更换；添加渠道不等于切换 Owner。
