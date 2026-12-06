@@ -32,6 +32,9 @@ function truncate(text: string, max: number): string {
  */
 export function getToolPhrase(toolName: string, input: Record<string, unknown>): ToolPhrase {
   switch (toolName) {
+    case 'RunCostAudit':
+      return { label: '查看费用审计', loadingLabel: '正在汇总费用' }
+
     case 'Read': {
       const fp = input.file_path ?? input.filePath
       if (typeof fp === 'string') {
