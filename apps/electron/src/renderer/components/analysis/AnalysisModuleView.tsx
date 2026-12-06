@@ -10,7 +10,7 @@
  * 不会用推测数字填充。
  */
 import * as React from 'react'
-import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import {
   BarChart3,
   Calendar,
@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import type { AnalysisReport } from '@gravitas/shared'
 import { ModuleBackButton } from '@/components/app-shell/ModuleBackButton'
 import {
@@ -270,21 +271,8 @@ export function AnalysisModuleView(): React.ReactElement {
           </div>
 
           <h2 className="px-3 pt-2 text-xs font-medium">报告归档</h2>
-          <div className="px-3 py-2 flex items-center gap-1 border-b border-border/50">
-            {TYPE_FILTERS.map(({ id, label }) => (
-              <button
-                key={label}
-                aria-pressed={typeFilter === id}
-                onClick={() => setTypeFilter(id)}
-                className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
-                  typeFilter === id
-                    ? 'bg-primary/15 text-primary'
-                    : 'text-foreground/55 hover:bg-foreground/[0.05]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="border-b border-border/50 px-3 py-2">
+            <SegmentedControl label="报告类型" options={TYPE_FILTERS} value={typeFilter} onChange={setTypeFilter} />
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto">
@@ -396,6 +384,14 @@ export function AnalysisModuleView(): React.ReactElement {
 }
 
 /** 报告详情：摘要 + 各 section 图表 + 建议 */
+const REPORT_VIEWS = [
+  { id: 'overview', label: '概览' },
+  { id: 'details', label: '明细' },
+  { id: 'evidence', label: '证据' },
+] as const
+
+type ReportView = (typeof REPORT_VIEWS)[number]['id']
+
 function ReportDetail({
   report,
   onClose,
@@ -403,6 +399,18 @@ function ReportDetail({
   report: AnalysisReport
   onClose: () => void
 }): React.ReactElement {
+  const viewAtom = React.useMemo(() => atom<ReportView>('overview'), [])
+  const [view, setView] = useAtom(viewAtom)
+  const scrollRef = React.useRef<HTMLDivElement>(null)
+  const scrollPositions = React.useRef<Partial<Record<ReportView, number>>>({})
+  React.useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollPositions.current[view] ?? 0
+  }, [view])
+
+  const selectView = (next: ReportView): void => {
+    if (scrollRef.current) scrollPositions.current[view] = scrollRef.current.scrollTop
+    setView(next)
+  }
   const Icon = TYPE_META[report.type].icon
 
   return (
@@ -425,15 +433,35 @@ function ReportDetail({
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5">
-        {/* 摘要 */}
-        <div className="rounded-lg bg-foreground/[0.03] px-3.5 py-3">
-          <div className="text-[11px] font-medium text-foreground/45 mb-1.5">摘要</div>
-          <p className="text-[13px] text-foreground/80 leading-relaxed">{report.summary}</p>
-        </div>
+      <div className="shrink-0 border-b border-border/50 px-5 py-2">
+        <SegmentedControl label="报告视图" options={REPORT_VIEWS} value={view} onChange={selectView} />
+      </div>
 
-        {/* 图表区 */}
-        {report.sections.map((section) => (
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5">
+        {view === 'overview' && <>
+          <div className="rounded-lg bg-foreground/[0.03] px-3.5 py-3">
+            <div className="text-[11px] font-medium text-foreground/45 mb-1.5">摘要</div>
+            <p className="text-[13px] text-foreground/80 leading-relaxed">{report.summary}</p>
+          </div>
+          {report.recommendations.length > 0 && (
+            <div className="rounded-xl bg-primary/[0.06] p-4">
+              <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground/80 mb-2.5">
+                <Sparkles size={14} className="text-primary" />
+                建议
+              </div>
+              <ul className="space-y-1.5">
+                {report.recommendations.map((rec, idx) => (
+                  <li key={idx} className="flex items-start gap-2 text-[13px] text-foreground/75">
+                    <span className="mt-1.5 w-1 h-1 rounded-full bg-primary/60 flex-shrink-0" />
+                    <span className="leading-relaxed">{rec}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>}
+        {view === 'details' && report.sections.length === 0 && <p className="text-sm text-muted-foreground">暂无明细。</p>}
+        {view === 'details' && report.sections.map((section) => (
           <div key={section.id} className="rounded-xl bg-card p-4 shadow-sm">
             <div className="text-[13px] font-medium text-foreground/80 mb-3">{section.title}</div>
             <AnalysisSectionBody
@@ -449,26 +477,24 @@ function ReportDetail({
             )}
           </div>
         ))}
-
-        {/* 建议 */}
-        {report.recommendations.length > 0 && (
-          <div className="rounded-xl bg-primary/[0.06] p-4">
-            <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground/80 mb-2.5">
-              <Sparkles size={14} className="text-primary" />
-              建议
-            </div>
-            <ul className="space-y-1.5">
-              {report.recommendations.map((rec, idx) => (
-                <li key={idx} className="flex items-start gap-2 text-[13px] text-foreground/75">
-                  <span className="mt-1.5 w-1 h-1 rounded-full bg-primary/60 flex-shrink-0" />
-                  <span className="leading-relaxed">{rec}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        {view === 'evidence' && <>
+          <p className="text-xs text-muted-foreground">本报告保存的统计数据 · {formatPeriod(report.period)}</p>
+          {report.sections.length === 0 && <p className="text-sm text-muted-foreground">暂无统计数据。</p>}
+          {report.sections.map(section => <ReportEvidence key={section.id} section={section} />)}
+        </>}
       </div>
     </div>
+  )
+}
+
+function ReportEvidence({ section }: { section: AnalysisReport['sections'][number] }) {
+  const openAtom = React.useMemo(() => atom(false), [])
+  const [open, setOpen] = useAtom(openAtom)
+  return (
+    <details className="rounded-lg border border-border p-3" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm font-medium">{section.title}</summary>
+      {open && <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 text-xs">{JSON.stringify(section.data, null, 2) ?? '暂无数据'}</pre>}
+    </details>
   )
 }
 

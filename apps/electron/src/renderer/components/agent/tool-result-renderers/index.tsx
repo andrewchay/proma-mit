@@ -16,6 +16,7 @@ import { WebSearchResultRenderer } from './web-search-result'
 import { WebFetchResultRenderer } from './web-fetch-result'
 import { TaskGetResultRenderer } from './task-get-result'
 import { TaskListResultRenderer } from './task-list-result'
+import { CostAuditResultRenderer } from './cost-audit-result'
 import { DefaultResultRenderer } from './default-result'
 
 export interface ToolResultRendererProps {
@@ -46,6 +47,8 @@ export function ToolResultRenderer({ toolName, input, result, isError, basePath 
       return <WebFetchResultRenderer result={result} isError={isError} />
     case 'TaskGet':
       return <TaskGetResultRenderer result={result} isError={isError} />
+    case 'RunCostAudit':
+      return isError ? <DefaultResultRenderer result={result} isError /> : <CostAuditResultRenderer result={result} />
     case 'TaskList':
       return <TaskListResultRenderer result={result} isError={isError} />
     default:
