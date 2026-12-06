@@ -55,7 +55,7 @@ export function OwnerTodoScanPanel({ onOpenTask }: OwnerTodoScanPanelProps): Rea
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 className="text-sm font-semibold">Owner 待办梳理</h2>
-        <p className="mt-1 text-xs text-muted-foreground">主窗口运行期间每 30 分钟扫描全部项目（含归档）；展示优先级、依赖和阻塞，并给出负责人、日期或状态建议。依据本地项目事实生成，不调用模型；信息不足会标为待确认。</p>
+        <p className="mt-1 text-xs text-muted-foreground">主窗口运行期间每 30 分钟扫描仍可推进的项目，显示需要核对的负责人、日期和阻塞。依据本地任务生成，不调用模型。</p>
       </div>
       <button type="button" onClick={() => requestScan(Date.now())} disabled={scan.isScanning} className="rounded-md border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50">
         {scan.isScanning ? '扫描中…' : '立即扫描'}
@@ -68,7 +68,7 @@ export function OwnerTodoScanPanel({ onOpenTask }: OwnerTodoScanPanelProps): Rea
         const changes = formatChanges(item)
         return <article key={`${item.projectId}:${item.taskId}`} className="rounded-lg bg-muted/40 p-3">
           <button type="button" disabled={!onOpenTask} onClick={() => onOpenTask?.(item.projectId, item.taskId)} className="block w-full text-left disabled:cursor-default">
-            <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{item.projectTitle}</span>{item.projectArchivedAt && <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-700">归档项目</span>}<span>优先级：{item.priority}</span><span>状态：{item.taskStatusName}</span></span>
+            <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{item.projectTitle}</span><span>优先级：{item.priority}</span><span>状态：{item.taskStatusName}</span></span>
             <span className="mt-1 block text-sm font-medium">{item.taskTitle}</span>
             <span className="mt-1 block text-xs text-muted-foreground">当前负责人：{item.currentAssignee?.displayName ?? '未指定'}{item.currentDueDate ? ` · 当前截止：${new Date(item.currentDueDate).toLocaleDateString()}` : ' · 未设置截止日期'}</span>
             {item.dependencies.length > 0 && <span className="mt-1 block text-xs text-muted-foreground">依赖：{item.dependencies.join('、')}</span>}
