@@ -14,9 +14,9 @@ import { getProjectOwnerGoalDraft, listProjectOwnerGoalHistory } from './project
 import { parseProjectOwnerPlanProposal } from './project-owner-planning'
 import { locateOwnerCode } from './project-owner-code-locator'
 import { getProjectOwnerRoleAdviceCatalog } from './project-owner-role-catalog'
-import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt, getRecoveredOwnerPlanSource, isRecoverableOwnerBoundRevisionReceipt, isRecoverableOwnerInitialPlanReceipt, isRetryableOwnerBoundRevisionReceipt, OWNER_BOUND_REVISION_SUPERSEDED, verifyGeneratedOwnerPlan } from './project-owner-planning-run-service'
+import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt, getRecoveredOwnerPlanSource, isRecoverableOwnerBoundRevisionReceipt, isRecoverableOwnerConversationPlanReceipt, isRecoverableOwnerInitialPlanReceipt, isRetryableOwnerBoundRevisionReceipt, OWNER_BOUND_REVISION_SUPERSEDED, verifyGeneratedOwnerPlan } from './project-owner-planning-run-service'
 import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwnerPlanningTask, type OwnerPlanningSnapshot } from './project-owner-planning-source'
-import { parseProjectOwnerPlanningResponse, usesOwnerRosterGrounding, usesOwnerFixedBudgetGrounding, usesOwnerBrowserVerificationRouting, usesOwnerSourceInspectionRouting, usesSingleTextReviewFolding } from './project-owner-planning-protocol'
+import { ownerPlanResponseRequestsUserConfirmation, parseProjectOwnerPlanningResponse, usesOwnerRosterGrounding, usesOwnerFixedBudgetGrounding, usesOwnerBrowserVerificationRouting, usesOwnerSourceInspectionRouting, usesSingleTextReviewFolding } from './project-owner-planning-protocol'
 import { getProject, getProjectDb, getTask } from './project-sqlite-store'
 import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
 import { listOwnerExecutionCommands } from './project-owner-execution-command'
@@ -387,8 +387,14 @@ function isVerifiedOwnerDevelopmentNarrowing(plan: ProjectOwnerPlanDraft): boole
   } catch { return false }
 }
 
-/** 已授权的项目Owner在原目标/资料范围内接纳自身生成的方案；不是伪造用户审批。 */
+/** 从已保存的规划回执读取只会收紧确认要求的标记。 */
+export function ownerPlanRequestsUserConfirmation(plan: ProjectOwnerPlanDraft): boolean {
+  const receipt = plan.sourceRun && getOwnerPlanningRunReceipt(plan.sourceRun.receiptId)
+  return !!receipt && ownerPlanResponseRequestsUserConfirmation(receipt.responseText)
+}
+
 export function ownerPlanNeedsDeliveryScopeConfirmation(plan: ProjectOwnerPlanDraft): boolean {
+  if (ownerPlanRequestsUserConfirmation(plan)) return true
   // 有反馈影响评估时以评估为准：within_confirmed_boundary 表示未超出已确认边界，Owner 可自主接纳。
   const assessment = plan.proposal.deliveryFeedbackAssessment
   if (assessment) {
@@ -444,17 +450,22 @@ function hasCurrentBoundRevisionInputs(projectId: string, executionId: string, f
     && hasLatestBoundRevisionInput(projectId, frozen)
 }
 
-function hasLatestBoundRevisionInput(projectId: string, frozen: OwnerPlanningSnapshot): boolean {
+function hasLatestOwnerConversationInput(projectId: string, frozen: OwnerPlanningSnapshot): boolean {
   const { targetTaskId, conversationMessageId } = frozen.link
-  const feedback = frozen.context.conversation?.deliveryFeedback
-  if (!conversationMessageId || !feedback || frozen.context.conversation?.deliveryFeedbackBindingVersion !== 1) return false
+  if (!conversationMessageId) return false
   const lastUser = getProjectDb().prepare(`SELECT id FROM project_owner_management_messages WHERE project_id=?
     AND json_extract(payload,'$.taskId') IS ? AND json_extract(payload,'$.role')='user' ORDER BY rowid DESC LIMIT 1`)
     .get(projectId, targetTaskId ?? null) as { id: string } | undefined
+  return lastUser?.id === conversationMessageId
+}
+
+function hasLatestBoundRevisionInput(projectId: string, frozen: OwnerPlanningSnapshot): boolean {
+  const feedback = frozen.context.conversation?.deliveryFeedback
+  if (!feedback || frozen.context.conversation?.deliveryFeedbackBindingVersion !== 1 || !hasLatestOwnerConversationInput(projectId, frozen)) return false
   const latestDelivery = getProjectDb().prepare(`SELECT id FROM project_owner_management_messages WHERE project_id=?
     AND json_extract(payload,'$.taskId') IS ? AND json_extract(payload,'$.kind')='delivery' ORDER BY rowid DESC LIMIT 1`)
-    .get(projectId, targetTaskId ?? null) as { id: string } | undefined
-  return lastUser?.id === conversationMessageId && latestDelivery?.id === feedback.messageId
+    .get(projectId, frozen.link.targetTaskId ?? null) as { id: string } | undefined
+  return latestDelivery?.id === feedback.messageId
 }
 
 /** 只有明确的协议失败、已记账且仍为当前交付与意见的原请求可以补做一次规划。 */
@@ -522,7 +533,8 @@ export function isOwnerRevisionCurrentForAutomation(plan: ProjectOwnerPlanDraft)
   return !!frozen && receipt.projectId === plan.projectId && frozen.link.targetTaskId === plan.taskId
     && frozen.link.planRevision + (autoConfirmed ? 2 : 1) === plan.revision
     && (kind === 'bound_revision' ? hasCurrentBoundRevisionInputs(plan.projectId, executionId, frozen)
-      : hasCurrentRecoveryAuthorization(plan.projectId, executionId, frozen))
+      : hasCurrentRecoveryAuthorization(plan.projectId, executionId, frozen)
+        && (kind !== 'conversation' || hasLatestOwnerConversationInput(plan.projectId, frozen)))
 }
 
 function matchesCurrentOwnerRevisionRetryRun(frozen: OwnerPlanningSnapshot, executionId: string): boolean {
@@ -535,7 +547,7 @@ function matchesCurrentOwnerRevisionRetryRun(frozen: OwnerPlanningSnapshot, exec
 }
 
 /** 内部可信Run入口，不注册IPC；原文解析+历史反查+双CAS，不接受客户端proposal/actor/origin。 */
-export function appendGeneratedOwnerPlan(receiptId: string, mode: 'live' | 'recover_initial_plan' | 'recover_bound_revision' = 'live'): ProjectOwnerPlanDraft {
+export function appendGeneratedOwnerPlan(receiptId: string, mode: 'live' | 'recover_initial_plan' | 'recover_bound_revision' | 'recover_conversation_plan' = 'live'): ProjectOwnerPlanDraft {
   return planTransaction(() => {
     const receipt = getOwnerPlanningRunReceipt(receiptId)
     if (!receipt?.validTerminal || receipt.stopped || receipt.error) throw new Error('Owner没有可生成提案的可信终态')
@@ -555,9 +567,15 @@ export function appendGeneratedOwnerPlan(receiptId: string, mode: 'live' | 'reco
         && planRevision === 0 && !conversationMessageId
       const revision = previous && mode === 'recover_bound_revision' && isRecoverableOwnerBoundRevisionReceipt(previous, receipt)
         && planRevision >= 1 && conversationMessageId && conversation?.deliveryFeedbackBindingVersion === 1 && feedback
-      if (!initial && !revision) throw new Error('Owner方案没有可复用的原回执')
+      const conversational = previous && mode === 'recover_conversation_plan' && isRecoverableOwnerConversationPlanReceipt(previous, receipt)
+        && conversationMessageId && conversation?.currentPlan?.state === 'confirmed' && !feedback
+      if (!initial && !revision && !conversational) throw new Error('Owner方案没有可复用的原回执')
       if (revision) {
         if (!hasCurrentBoundRevisionInputs(receipt.projectId, receipt.executionId, frozen)) throw new Error('Owner修订的用户意见、交付版本、费用记录或原授权已变化')
+      } else if (conversational) {
+        if (!hasLatestOwnerConversationInput(receipt.projectId, frozen) || !hasCurrentRecoveryAuthorization(receipt.projectId, receipt.executionId, frozen)) {
+          throw new OwnerPlanningSourceChangedError('对话消息或原自主授权已变化，旧方案未应用')
+        }
       } else if (!hasCurrentRecoveryAuthorization(receipt.projectId, receipt.executionId, frozen)) throw new Error('Owner方案的原自主授权已变化')
     }
     const currentSource = resolveOwnerPlanningTask(receipt.planningTaskId, mode !== 'live')

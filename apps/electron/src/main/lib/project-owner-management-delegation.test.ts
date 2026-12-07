@@ -300,6 +300,62 @@ test.each(['到期', '撤销'])('Given首次规划无输出且授权%s When 确�
   }
 }, 15_000)
 
+test.each([false, true])('Given 旧版拒绝含待确认标记的对话方案（有新消息=%s） When 核对原回执 Then 只恢复仍适用的方案', async (superseded) => {
+  const f = fixture()
+  const projectId = f.project.id
+  const { fingerprint, sources } = plans.getProjectOwnerPlanningContext(projectId)
+  const step = { key: 'brief', title: '形成建议', outcome: '定位建议', acceptanceCriteria: ['核验数据来源'], dependencies: [], roleKey: sources.roles[0]!.key, deliveryKind: 'text' }
+  plans.saveProjectOwnerPlanDraft(projectId, 1, 0, { expectedContextFingerprint: fingerprint, summary: '交付定位建议', assumptions: [], risks: [], steps: [step], changeReason: '确定初版交付' })
+  plans.confirmProjectOwnerPlanDraft(projectId, 1, 1)
+  const input = { ...f.input, autonomousExecution: true as const }
+  const grant = issue({ ...f, input })
+  const { sendOwnerManagementMessage, preparePendingOwnerConversation } = await import('./project-owner-management-conversation')
+  const runs = await import('./project-owner-planning-run-service')
+  const protocol = await import('./project-owner-planning-protocol')
+  try {
+    const manager = managementStore.getOwnerManager(projectId)!
+    const message = sendOwnerManagementMessage({ projectId, conversationId: manager.conversationId, requestId: randomUUID(), expectedGoalRevision: 1, content: '1' })
+    expect(preparePendingOwnerConversation(projectId)).toBe(true)
+    const link = store.getProjectDb().prepare('SELECT planning_task_id FROM project_owner_planning_links WHERE project_id=? AND request_id=?')
+      .get(projectId, `conversation:${message.id}`) as { planning_task_id: string } | undefined
+    const planningTaskId = link?.planning_task_id
+    expect(planningTaskId).toBeDefined()
+    await startDelegatedOwnerPlanningTask(planningTaskId!)
+    const execution = store.listAgentExecutionsByEntity('task', planningTaskId!)[0]!
+    const snapshot = resolveOwnerPlanningSession(execution.sessionId!)!
+    const response = { kind: 'plan_proposal', schemaVersion: 1, needsUserConfirmation: true,
+      binding: { projectId, goalVersion: snapshot.link.goalVersion, contextFingerprint: snapshot.context.fingerprint },
+      proposal: { summary: '交付定位建议和用户核验步骤', assumptions: [], risks: [], steps: [{ ...step, acceptanceCriteria: ['注明待用户核验的数据来源'] }] },
+    }
+    const legacy = spyOn(protocol, 'parseProjectOwnerPlanningResponse').mockImplementationOnce(() => { throw new Error('Owner规划响应包含未知字段') })
+    try {
+      callbacks.get(execution.sessionId!)!.onComplete([], {
+        runtimeResult: { type: 'result', subtype: 'success', session_id: execution.sessionId!, finish_reason: 'stop', result: JSON.stringify(response),
+          usage: { input_tokens: 10, output_tokens: 20 }, owner_planning_usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: null, cacheWriteTokens: null } },
+      })
+      await until(() => store.getAgentExecution(execution.id)?.status === 'failed')
+    } finally { legacy.mockRestore() }
+    const failure = runs.getOwnerPlanningRunOutcome(execution.id)!
+    const before = calls
+    if (superseded) {
+      sendOwnerManagementMessage({ projectId, conversationId: manager.conversationId, requestId: randomUUID(), expectedGoalRevision: 1, content: '暂时保留原方案' })
+      expect(runs.recoverInitialOwnerPlanningResponse(execution.id)).toBe(false)
+      expect(runs.getOwnerPlanningRunOutcome(execution.id)).toEqual(failure)
+      expect(plans.getProjectOwnerPlanDraft(projectId)).toMatchObject({ state: 'confirmed', revision: 2 })
+      expect(calls).toBe(before)
+      return
+    }
+    expect(runs.recoverInitialOwnerPlanningResponse(execution.id)).toBe(true)
+    expect(runs.recoverInitialOwnerPlanningResponse(execution.id)).toBe(false)
+    reconcileOwnerManagement(projectId)
+    expect(runs.getOwnerPlanningRunOutcome(execution.id)).toMatchObject({ state: 'proposed', receiptId: failure.receiptId, planRevision: 3 })
+    expect(plans.getProjectOwnerPlanDraft(projectId)).toMatchObject({ state: 'proposed', revision: 3 })
+    expect(getOwnerManagementConversation(projectId).messages.some(message => message.eventId.startsWith('owner-delivery-scope:'))).toBe(true)
+    expect(store.getAgentExecution(execution.id)?.status).toBe('failed')
+    expect(calls).toBe(before)
+  } finally { service.revokeOwnerManagementDelegation(projectId, grant.id) }
+})
+
 test.each(['unchanged', 'revoked', 'replaced_after_recovery'] as const)('Given 首次规划结构被旧版拒绝（授权=%s） When 重复核对 Then 只在原授权内复用回执', async (authorization) => {
   const f = fixture()
   const input = { ...f.input, autonomousExecution: true as const }

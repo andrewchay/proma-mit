@@ -69,6 +69,16 @@ test('Given generated提案 When 人工确认 Then local-user确认，不能客�
   expect(plans.confirmProjectOwnerPlanDraft(f.project.id, 1, 1)).toMatchObject({ state: 'confirmed', actor: 'local-user', origin: 'generated' }); expect(plans.listProjectOwnerPlanHistory(f.project.id)).toHaveLength(2)
   expect(() => plans.saveProjectOwnerPlanDraft(f.project.id, 1, 2, { ...f.response.proposal, origin: 'generated', changeReason: '伪造', expectedContextFingerprint: f.link.contextFingerprint })).toThrow('未知字段')
 })
+test('Given 规划回执请求用户确认 When 读取方案 Then 仅用户可确认，原回执完整保留', () => {
+  const f = accepted(prepared())
+  const result = { ...f.result, result: JSON.stringify({ ...f.response, needsUserConfirmation: true }) }
+  const outcome = runService.recordOwnerPlanningRun(f.executionId, 'ai-sdk', result)!
+  expect(outcome.state).toBe('proposed')
+  expect(runService.getOwnerPlanningRunReceipt(outcome.receiptId)?.responseText).toBe(result.result)
+  expect(plans.getProjectOwnerPlanDraft(f.project.id)?.proposal).not.toHaveProperty('needsUserConfirmation')
+  expect(() => plans.confirmProjectOwnerPlanDraftForOwner(f.project.id, 1, 1)).toThrow('需要你确认')
+  expect(plans.confirmProjectOwnerPlanDraft(f.project.id, 1, 1)).toMatchObject({ state: 'confirmed', actor: 'local-user' })
+})
 test('Given 来源或Plan期间变化 When 晚到终态 Then 原文/真实USD保存，不覆盖新内容', () => {
   const f = accepted(prepared()); saveProjectOwnerGoalDraft(f.project.id, 1, { objective: '新的定位目标' })
   const outcome = runService.recordOwnerPlanningRun(f.executionId, 'ai-sdk', { ...f.result, total_cost_usd: 0.12 })!; expect(outcome.state).toBe('stale'); expect(runService.getOwnerPlanningRunReceipt(outcome.receiptId)?.cost).toEqual({ source: 'runtime_reported', usd: 0.12 }); expect(plans.getProjectOwnerPlanDraft(f.project.id)).toBeNull()

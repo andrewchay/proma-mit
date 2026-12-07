@@ -8,7 +8,7 @@ import { getOwnerInitialPlanningRecoveryCutoff, getPendingOwnerInitialPlanningRe
 import type { OwnerManagementEvent } from '@gravitas/shared'
 import { prepareOwnerUnchangedAnswer, projectOwnerManagementRunResult } from './project-owner-management-questions'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { confirmProjectOwnerPlanDraftForOwner, getCurrentBoundRevisionRetrySource, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, matchesCurrentBoundRevisionRetry, ownerPlanNeedsDeliveryScopeConfirmation } from './project-owner-plan-service'
+import { confirmProjectOwnerPlanDraftForOwner, getCurrentBoundRevisionRetrySource, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, matchesCurrentBoundRevisionRetry, ownerPlanNeedsDeliveryScopeConfirmation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
 import { getOwnerRuntimeBinding, prepareOwnerPlanning, resolveOwnerRuntimeBindingFromDefaults, OWNER_BOUND_REVISION_RETRY_PREFIX, OWNER_INITIAL_PLAN_RETRY_PREFIX, OWNER_QUALITY_RETRY_PREFIX, ownerInitialPlanRetryRequestId } from './project-owner-runtime-binding'
 import { onOwnerManagementChanged, onOwnerManagementWake, type OwnerManagementChanged } from './project-owner-management-events'
 import { appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManagementMessage, getOwnerManager, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentRecheck, recordOwnerManagementRenewalRecheck, recordStaleOwnerManagementTrace } from './project-owner-management-store'
@@ -105,7 +105,8 @@ function acceptPlanAndArrange(event: OwnerManagementEvent, proposed: NonNullable
   const delegation = getOwnerManagementDelegation(event.projectId, event.taskId)
   if (delegation.state !== 'active' || !delegation.delegation) return
   if (!delegation.delegation.autonomousExecution) {
-    prepareOwnerManagementAssignment(event)
+    if (ownerPlanRequestsUserConfirmation(proposed)) waitForDeliveryScopeConfirmation(proposed)
+    else prepareOwnerManagementAssignment(event)
     return
   }
   const feedback = proposed.proposal.deliveryFeedbackAssessment
@@ -426,7 +427,7 @@ function recoverMissingProposedPlanAssignment(projectId: string): void {
   for (const { subject_key: subjectKey } of subjects) {
     const taskId = subjectKey.startsWith('task:') ? subjectKey.slice(5) : undefined
     const plan = getProjectOwnerPlanDraft(projectId, taskId)
-    if (!plan || plan.state !== 'proposed' || !isOwnerRevisionCurrentForAutomation(plan)) continue
+    if (!plan || plan.state !== 'proposed' || !isOwnerRevisionCurrentForAutomation(plan) || ownerPlanRequestsUserConfirmation(plan)) continue
     const delegation = getOwnerManagementDelegation(projectId, taskId)
     if (delegation.state !== 'active' || !delegation.delegation) continue
     const assignments = listOwnerExecutionAssignmentRuns({ projectId, ...(taskId ? { taskId } : {}) })
