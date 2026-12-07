@@ -26,6 +26,7 @@ import {
   conversationsAtom,
   streamingStatesAtom,
   chatStreamErrorsAtom,
+  removeChatStreamError,
   chatMessageRefreshAtom,
   conversationModelsAtom,
   chatPendingMessageAtom,
@@ -225,12 +226,7 @@ function ChatViewInner({ conversationId }: ChatViewProps): React.ReactElement {
     const consumePending = options?.consumePendingAttachments ?? true
 
     // 清除当前对话的错误消息
-    setChatStreamErrors((prev) => {
-      if (!prev.has(conversationId)) return prev
-      const map = new Map(prev)
-      map.delete(conversationId)
-      return map
-    })
+    setChatStreamErrors((prev) => removeChatStreamError(prev, conversationId))
 
     // 判断是否为第一条消息（发送前历史为空）
     const messageCountBeforeSend = options?.messageCountBeforeSend ?? messages.length
@@ -645,11 +641,7 @@ function ChatViewInner({ conversationId }: ChatViewProps): React.ReactElement {
                 type="button"
                 className="shrink-0 p-0.5 rounded hover:bg-destructive/10 transition-colors"
                 onClick={() => {
-                  setChatStreamErrors((prev) => {
-                    const map = new Map(prev)
-                    map.delete(conversationId)
-                    return map
-                  })
+                  setChatStreamErrors((prev) => removeChatStreamError(prev, conversationId))
                 }}
               >
                 <X className="size-3.5" />

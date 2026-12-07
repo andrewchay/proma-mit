@@ -186,9 +186,23 @@ export const INITIAL_MESSAGE_LIMIT = 10
 
 /**
  * 流式错误消息 Map — 以 conversationId 为 key
- * 错误发生时写入，下次发送或手动关闭时清除
+ * 错误发生时写入；下次发送、新流式内容到达、流式完成或手动关闭时清除
  */
 export const chatStreamErrorsAtom = atom<Map<string, string>>(new Map())
+
+/**
+ * 从错误 Map 中移除某个对话的错误条目
+ * 无该条目时原样返回（保持引用不变，避免无意义的重渲染）
+ */
+export function removeChatStreamError(
+  prev: Map<string, string>,
+  conversationId: string
+): Map<string, string> {
+  if (!prev.has(conversationId)) return prev
+  const map = new Map(prev)
+  map.delete(conversationId)
+  return map
+}
 
 /** 当前对话的错误消息（派生只读原子） */
 export const currentChatErrorAtom = atom<string | null>((get) => {
