@@ -230,6 +230,14 @@ export interface OwnerPlanningConversationContext {
     ownerDecision: string
     reviewerSummary: string
   }
+  /** 用户明确要求复核的未验收草稿，由当前阻断记录绑定，只作为任务资料。 */
+  retainedDraft?: {
+    ownerExecutionId: string
+    reviewerCommandId: string
+    artifactHash: string
+    title: string
+    content: string
+  }
   /** v1按准确业务命令读取完整文本成果；缺省保持旧摘要上下文。 */
   deliveryReview?: OwnerManagementDeliveryReview
   /** v1由主进程绑定后台回应的消息身份；缺省保留历史模型回填契约。 */

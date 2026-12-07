@@ -33,6 +33,17 @@ const BACKGROUND_CLAIM_PATTERNS: RegExp[] = [
   /(?:已|正在)(?:在后台)?(?:安排|派发)/,
 ]
 
+// 自由回复本身不能下发命令。已派发或已要求返工由对应的系统事件报告，
+// 其他任务在排队也不能为这条回复的派工说法提供证据。
+const COMPLETED_DISPATCH_CLAIM = /(?:已经|已|刚刚)(?:在后台)?(?:派工|派发|下发|安排(?:了)?(?:员工|执行|返工|修复)|(?:要求|让|通知|指派)(?:了)?[^，。！？；\n]{0,24}?(?:修复|返工|重跑|复查|重新验证))/
+
+function claimsCompletedDispatch(content: string): boolean {
+  return splitClaimUnits(content, 'clause').some(unit => {
+    const claim = COMPLETED_DISPATCH_CLAIM.exec(unit)
+    return claim !== null && !/(?:未|没有|并未|尚未|并没有)\s*$/.test(unit.slice(0, claim.index))
+  })
+}
+
 /**
  * 分句内的否定词。
  *
@@ -71,25 +82,25 @@ export function claimsBackgroundWork(content: string): boolean {
 /** 按句子剔除没有事实支撑的后台说法；保留原意中可核对的部分。 */
 export function stripUnsupportedClaims(content: string, facts: OwnerClaimFacts): { content: string; removed: string[] } {
   const hasBackgroundWork = facts.pendingEvents > 0 || facts.runningExecutions > 0 || facts.queuedCommands > 0
-  if (hasBackgroundWork) return { content, removed: [] }
   const sentences = splitClaimUnits(content, 'sentence').map(item => item.trim()).filter(Boolean)
   const removed: string[] = []
   const kept = sentences.filter(sentence => {
-    if (!claimsBackgroundWork(sentence)) return true
+    if (!claimsCompletedDispatch(sentence) && (hasBackgroundWork || !claimsBackgroundWork(sentence))) return true
     removed.push(sentence)
     return false
   })
   if (removed.length === 0) return { content, removed }
   // 删掉的若是末句，残余文本会以逗号/分号结尾；去掉断口再返回。
   const rest = kept.join('').trim().replace(/[，,；;、]+$/, '')
-  return { content: rest || '当前没有正在进行的后台任务；具体状态以上面的记录为准。', removed }
+  return { content: rest || (hasBackgroundWork ? '派工及返工进展请查看项目执行记录。' : '当前没有正在进行的后台任务；具体状态以上面的记录为准。'), removed }
 }
 
 /** 返回违反“说法对应事实”的消息；空数组表示当前可见说法都有事实支撑。 */
 export function findOwnerClaimViolations(messages: ReadonlyArray<OwnerClaimMessage>, facts: OwnerClaimFacts): OwnerClaimMessage[] {
   const hasBackgroundWork = facts.pendingEvents > 0 || facts.runningExecutions > 0 || facts.queuedCommands > 0
-  if (hasBackgroundWork) return []
-  return messages.filter(message => message.role !== 'user' && claimsBackgroundWork(message.content))
+  return messages.filter(message => message.role !== 'user' && (
+    (message.kind === 'reply' && claimsCompletedDispatch(message.content)) || (!hasBackgroundWork && claimsBackgroundWork(message.content))
+  ))
 }
 
 export interface OwnerClaimViolationReport { violations: OwnerClaimMessage[]; facts: OwnerClaimFacts }

@@ -1,5 +1,5 @@
 /** Owner职责与受控载体分离。A阶段只追加配置/暂停准备，不开放任何模型调用。 */
-import { withOwnerConversationContext } from './project-owner-management-conversation'
+import { withOwnerConversationContext, withOwnerRetainedDraft } from './project-owner-management-conversation'
 import { recordOwnerManagementBinding } from './project-owner-management-store'
 import { createHash, randomUUID } from 'node:crypto'
 import { getAgentWorkspace } from './agent-workspace-manager'
@@ -266,7 +266,8 @@ export function prepareOwnerPlanning(projectId: string, raw: unknown, mode: 'ord
     const existingConversation = existingSnapshot?.source_snapshot ? (JSON.parse(existingSnapshot.source_snapshot) as import('@gravitas/shared').ProjectOwnerPlanningContext).conversation : undefined
     const historyThroughMessageId = existingConversation?.historyThroughMessageId
     const baseContext = getProjectOwnerPlanningContext(projectId, taskId)
-    const context = conversationMessageId ? withOwnerConversationContext(baseContext, conversationMessageId, historyThroughMessageId, existingConversation ? existingConversation.interactionVersion ?? 1 : 2, existingConversation ? existingConversation.deliveryReview?.version ?? 0 : 1, existingConversation ? existingConversation.observationMessageBindingVersion ?? 0 : 1, existingConversation ? existingConversation.employeeInteractionVersion ?? 0 : 1, existingConversation?.employeeInteractions, existingConversation ? existingConversation.deliveredArtifacts !== undefined : true, existingConversation?.deliveryReview, existingConversation ? existingConversation.deliveredArtifacts?.version : 2, existingConversation ? existingConversation.deliveryFeedbackBindingVersion ?? 0 : 1, existingConversation ? existingConversation.activeTeamRuns : true, existingConversation ? existingConversation.followUpVersion === 1 : true) : baseContext
+    const conversationContext = conversationMessageId ? withOwnerConversationContext(baseContext, conversationMessageId, historyThroughMessageId, existingConversation ? existingConversation.interactionVersion ?? 1 : 2, existingConversation ? existingConversation.deliveryReview?.version ?? 0 : 1, existingConversation ? existingConversation.observationMessageBindingVersion ?? 0 : 1, existingConversation ? existingConversation.employeeInteractionVersion ?? 0 : 1, existingConversation?.employeeInteractions, existingConversation ? existingConversation.deliveredArtifacts !== undefined : true, existingConversation?.deliveryReview, existingConversation ? existingConversation.deliveredArtifacts?.version : 2, existingConversation ? existingConversation.deliveryFeedbackBindingVersion ?? 0 : 1, existingConversation ? existingConversation.activeTeamRuns : true, existingConversation ? existingConversation.followUpVersion === 1 : true) : baseContext
+    const context = !existingConversation || existingConversation.retainedDraft ? withOwnerRetainedDraft(conversationContext) : conversationContext
     const plan = getProjectOwnerPlanDraft(projectId, taskId)
     if (binding.revision !== bindingRevision || context.goal.revision !== goalRevision || context.fingerprint !== contextFingerprint || (plan?.revision ?? 0) !== planRevision || !ownerCarrierBindingMatches(binding, facts)) throw new Error('Owner目标、来源、计划或载体配置已更新，请重新确认')
     let request = buildProjectOwnerPlanningRequest(context)

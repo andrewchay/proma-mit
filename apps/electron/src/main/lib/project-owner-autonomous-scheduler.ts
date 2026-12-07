@@ -3,7 +3,7 @@ import { getStoreHandle } from './knowledge-index-service'
 import { checkOwnerExecutionPrerequisites } from './project-owner-intervention-policy'
 import { ownerExecutionToolNamesForScope } from './project-owner-execution-gates'
 import { ownerSourceWaitEvent, readOwnerSuppliedSource } from './project-owner-source-recovery'
-import { appendOwnerManagementMessage, getOwnerManager } from './project-owner-management-store'
+import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManager } from './project-owner-management-store'
 import { readOwnerQualityAction, readOwnerQualityArtifact } from './project-owner-quality-actions'
 import type { OwnerExecutionAutonomousScheduleStatus, OwnerExecutionCommandRole, OwnerExecutionNextAction, OwnerTechnicalReviewVerdict, ProjectOwnerGoalSubject } from '@gravitas/shared'
 import { dispatchAutonomousOwnerCommandExecution } from './project-owner-execution-dispatcher'
@@ -354,6 +354,17 @@ function pausedBeforeClaim(commandId: string, projectId: string): boolean {
       AND NOT EXISTS (SELECT 1 FROM project_owner_execution_start_attempts a WHERE a.execution_id=e.id)`).get(commandId, projectId) as { grant_id: string } | undefined
   return Boolean(row && (store.getProject(projectId)?.archivedAt != null || readOwnerDispatchControl(projectId, row.grant_id).paused))
 }
+
+function readCurrentManagementBlocker(projectId: string, taskId?: string): string | undefined {
+  const row = store.getProjectDb().prepare(`SELECT id,json_extract(payload,'$.kind') AS kind FROM project_owner_management_messages
+    WHERE project_id=? AND json_extract(payload,'$.taskId') IS ?
+      AND (json_extract(payload,'$.role')='user' OR json_extract(payload,'$.kind') IN
+        ('attention','configuration_required','management_progress','execution_arranged','reply','delivery','planning_confirmation','plan_proposal','clarification'))
+    ORDER BY rowid DESC LIMIT 1`).get(projectId, taskId ?? null) as { id: string; kind: string } | undefined
+  if (row?.kind !== 'attention' && row?.kind !== 'configuration_required') return
+  return getOwnerManagementMessage(projectId, row.id)?.content.split('\n', 1)[0]?.slice(0, 420)
+}
+
 export function getOwnerAutonomousScheduleStatus(projectId: string, taskId?: string): OwnerAutonomousScheduleStatus {
   if (typeof projectId !== 'string' || !projectId.trim()) throw new Error('项目ID无效')
   if (taskId !== undefined && store.getTask(taskId)?.projectId !== projectId) throw new Error('Owner任务不属于当前项目')
@@ -375,13 +386,29 @@ export function getOwnerAutonomousScheduleStatus(projectId: string, taskId?: str
       if (blocker) return { ...execution, nextAction: 'human_decision', reason: '整体交付缺少原目标验收依据，请打开项目对话查看缺项。' }
     }
   }
-  if (question || execution.state !== 'no_grant') return execution
-  const { getOwnerManagementDelegation } = require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation')
-  const management = getOwnerManagementDelegation(projectId, taskId)
-  if (management.state !== 'attention') return execution
-  return status(projectId, 'needs_reconcile', management.initialPlanningRecovery
-    ? '上次管理请求费用待核对。可在 Owner 对话确认重新规划，保留原费用预留。'
-    : '上次管理请求的运行或费用待核对，请打开 Owner 对话查看。', { nextAction: 'human_decision' })
+  if (question || (execution.state !== 'no_grant' && !(execution.state === 'waiting' && execution.nextAction === 'await_owner_quality'))) return execution
+  // 管理请求属于授权主体，调度状态的 taskId 可能是其材料化后的业务步骤。
+  const grant = execution.grantId ? store.getProjectDb().prepare('SELECT task_id FROM project_owner_execution_grants WHERE id=?')
+    .get(execution.grantId) as { task_id: string | null } | undefined : undefined
+  const managementTaskId = grant ? grant.task_id ?? undefined : taskId
+  const blocker = readCurrentManagementBlocker(projectId, managementTaskId)
+  if (!blocker && execution.state !== 'no_grant') return execution
+  const { getOwnerManagementDelegation, hasActiveOwnerManagementRequest } = require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation')
+  const management = getOwnerManagementDelegation(projectId, managementTaskId)
+  if (management.delegation && hasActiveOwnerManagementRequest(management.delegation.id)) {
+    return { ...execution, state: 'waiting', reason: 'Owner 管理请求已排队或运行，等待结果。' }
+  }
+  if (management.initialPlanningRecovery) {
+    return { ...execution, state: 'needs_reconcile', nextAction: 'human_decision', reason: '上次管理请求费用待核对。可在 Owner 对话确认重新规划，保留原费用预留。' }
+  }
+  if (blocker || management.state === 'attention') {
+    return { ...execution, state: 'needs_reconcile', nextAction: 'human_decision', reason: blocker ?? management.attentionCheck?.outcomeDetail ?? management.detail }
+  }
+  if (execution.state === 'no_grant' && management.delegation) {
+    if (management.state === 'active') return { ...execution, state: 'waiting', reason: '管理授权已生效，团队执行尚未获准。' }
+    return { ...execution, state: 'waiting', nextAction: 'human_decision', reason: management.detail }
+  }
+  return execution
 }
 
 export async function approveOwnerEndpointCheck(subject: ProjectOwnerGoalSubject, validationId: string, credential?: string): Promise<boolean> {

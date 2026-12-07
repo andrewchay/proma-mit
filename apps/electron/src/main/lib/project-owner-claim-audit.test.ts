@@ -88,6 +88,15 @@ test('Given只有等待用户决定 When检查将来时承诺 Then仍判无依�
   expect(findOwnerClaimViolations([{ role: 'assistant', kind: 'management_progress', content: '我将立即执行剩余步骤。', createdAt: 1 }], facts)).toHaveLength(1)
 })
 
+test('Given其他任务已排队 When模型回复自述要求修复 Then仍仅保留可核对的说明', () => {
+  const facts = { ...NO_FACTS, queuedCommands: 1 }
+  const content = '这一项缺少测试证据。已要求修复未通过项并重新运行。'
+  expect(stripUnsupportedClaims(content, facts)).toEqual({
+    content: '这一项缺少测试证据。', removed: ['已要求修复未通过项并重新运行。'],
+  })
+  expect(findOwnerClaimViolations([{ role: 'assistant', kind: 'reply', content, createdAt: 1 }], facts)).toHaveLength(1)
+})
+
 test('Given普通说明或已结算说明 When检查 Then不误删', () => {
   const content = '本次失败发生在发送模型请求之前，没有产生模型费用。'
   expect(stripUnsupportedClaims(content, NO_FACTS)).toEqual({ content, removed: [] })
