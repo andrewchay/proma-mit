@@ -103,6 +103,17 @@ function parseOwnerResponseJson(input: string): unknown {
   if (start >= 0 || candidates.length !== 1) throw new Error('Owner规划响应不是唯一完整JSON对象')
   try { return JSON.parse(candidates[0]!) as unknown } catch { throw new Error('Owner规划响应不是有效JSON') }
 }
+
+/** 仅供已绑定的原始回执复核使用；该标记只能要求确认。 */
+export function ownerPlanResponseRequestsUserConfirmation(input: string): boolean {
+  if (!input || input.length > MAX_RESPONSE_CHARACTERS) return false
+  try {
+    const response = parseOwnerResponseJson(input)
+    return !!response && typeof response === 'object' && 'kind' in response && response.kind === 'plan_proposal'
+      && 'needsUserConfirmation' in response && response.needsUserConfirmation === true
+  } catch { return false }
+}
+
 function text(input: unknown, label: string, max = 2000): string {
   if (typeof input !== 'string') throw new Error(`Owner规划${label}必须是字符串`)
   if (!input.trim()) throw new Error(`Owner规划${label}不能为空`)
@@ -849,7 +860,7 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
     if (input.length > MAX_RESPONSE_CHARACTERS) throw new Error('Owner规划响应超限')
     parsed = parseOwnerResponseJson(input)
   }
-  let response = record(parsed, ['schemaVersion', 'kind', 'type', 'projectId', 'taskId', 'goalVersion', 'contextFingerprint', 'binding', 'proposal', 'reason', 'questions', 'messageId', 'message', 'change', 'decision', 'steps', 'criteriaTrace', 'deliveryFeedbackAssessment', 'note', 'meta', 'qualityLimits', 'needs_clarification', 'messageNote', 'binding_note', 'followUp'])
+  let response = record(parsed, ['schemaVersion', 'kind', 'type', 'projectId', 'taskId', 'goalVersion', 'contextFingerprint', 'binding', 'proposal', 'reason', 'questions', 'messageId', 'message', 'change', 'decision', 'steps', 'criteriaTrace', 'deliveryFeedbackAssessment', 'note', 'meta', 'qualityLimits', 'needs_clarification', 'messageNote', 'binding_note', 'followUp', 'needsUserConfirmation'])
   // 兼容模型偶发返回的旧式 type 别名；仅做无损归一化，业务字段仍按下方白名单严格校验。
   if ('type' in response) {
     if (response.type !== 'conversation_reply') throw new Error('Owner规划响应type别名仅支持对话回应')
@@ -861,11 +872,12 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
   }
   if ((response.followUp !== undefined || context.conversation?.scheduledFollowUp) && response.kind !== 'conversation_reply') throw new Error('Owner计划跟进仅允许对话核对')
   if (response.kind === 'plan_proposal') {
-    const { steps, criteriaTrace, deliveryFeedbackAssessment, note, meta, needs_clarification: unusedClarification, binding_note: unusedBindingNote, ...envelope } = response
+    const { steps, criteriaTrace, deliveryFeedbackAssessment, note, meta, needsUserConfirmation, needs_clarification: unusedClarification, binding_note: unusedBindingNote, ...envelope } = response
     const proposal = record(envelope.proposal, ['summary', 'assumptions', 'risks', 'steps', 'deliveryChangeAssessment', 'deliveryFeedbackAssessment', 'criteriaTrace', 'sourceReferences', 'needsReview', 'stepsNote'])
     // 模型的展示备注与建议审阅标记都不参与授权；只接受固定的保守形式，其他字段仍拒绝。
     if (Object.hasOwn(response, 'note') && note !== null && (typeof note !== 'string' || !/^(?:尚未执行任何步骤[，。])?(?:本计划|方案)?待用户确认[。]?$/.test(note.trim()))) throw new Error('Owner规划响应包含未知字段')
     if (Object.hasOwn(response, 'meta') && record(meta, ['reason']).reason !== 'per_user_request_in_scope') throw new Error('Owner规划响应包含未知字段')
+    if (Object.hasOwn(response, 'needsUserConfirmation') && needsUserConfirmation !== true) throw new Error('Owner规划响应包含未知字段')
     if (Object.hasOwn(proposal, 'needsReview') && proposal.needsReview !== true) throw new Error('Owner规划响应包含未知字段')
     if ((Object.hasOwn(response, 'needs_clarification') && unusedClarification !== null)
       || (Object.hasOwn(response, 'binding_note') && unusedBindingNote !== null)

@@ -10,7 +10,7 @@ import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt } from './projec
 import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
 import { appendOwnerManagementMessage, appendOwnerManagementTrace, recordOwnerManagementAnswer, getOwnerManager, getOwnerManagementMessage, getOwnerManagementView } from './project-owner-management-store'
 import { getProjectOwnerGoalDraft, saveProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { assertLocalActorEnabled, getProjectOwnerPlanDraft, ownerPlanNeedsDeliveryScopeConfirmation } from './project-owner-plan-service'
+import { assertLocalActorEnabled, getProjectOwnerPlanDraft, ownerPlanNeedsDeliveryScopeConfirmation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
 import { getOwnerManagementDelegation, readOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import * as store from './project-sqlite-store'
 
@@ -217,7 +217,7 @@ export function projectOwnerManagementRunResult(projectId: string, executionId: 
       ? `方案已保存。${plan.proposal.summary}\n当前预算不足以预留下一次 Owner 请求；我没有安排团队或启动员工。${safeFailureDetail(delegation.detail)}`
       : delegation.state !== 'active' || !delegation.delegation
         ? `方案已保存。${plan.proposal.summary}\n当前持续管理授权已失效；我没有安排团队或启动员工。重新核对并确认项目授权后，我会继续。`
-        : delegation.delegation.autonomousExecution && ownerPlanNeedsDeliveryScopeConfirmation(plan)
+        : (delegation.delegation.autonomousExecution ? ownerPlanNeedsDeliveryScopeConfirmation(plan) : ownerPlanRequestsUserConfirmation(plan))
           ? `新方案已准备好。${plan.proposal.summary}\n交付范围或验收标准有变化，等你确认后再安排团队。`
           : delegation.delegation.autonomousExecution
             ? `方案已准备好。${plan.proposal.summary}\n我会在已确认范围内自动安排团队并推进，不需要你批准普通计划或再次点击开工。`

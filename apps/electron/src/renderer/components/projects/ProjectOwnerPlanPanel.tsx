@@ -142,7 +142,7 @@ export function ProjectOwnerPlanPanel({ projectId, taskId, conversational = fals
   const editStep = (index: number, patch: Partial<(typeof editor.steps)[number]>) => edit({ subject, patch: { steps: editor.steps.map((step, i) => i === index ? { ...step, ...patch } : step) } })
   const autonomous = delegation?.delegation?.autonomousExecution === true
   const budgetPaused = autonomous && delegation.state === 'exhausted'
-  const autonomousPendingPlan = snapshot?.state === 'proposed' && autonomous
+  const autonomousPendingPlan = snapshot?.state === 'proposed' && autonomous && !scopeConfirmation
     && (!snapshot.proposal.deliveryFeedbackAssessment || snapshot.proposal.deliveryFeedbackAssessment.authorizationImpact === 'within_confirmed_boundary')
   const autonomousStatus = autonomousPendingPlan
     ? budgetPaused ? '修订方案已保存。确认项目预算后，Owner 会核对来源和余额并自行继续。'

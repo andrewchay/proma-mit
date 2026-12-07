@@ -54,6 +54,19 @@ test('Given 主流程的计划字段放错层级 When 本地解析 Then 只恢�
   expect(() => parseProjectOwnerPlanningResponse({ ...raw, proposal: { ...raw.proposal, sourceReferences: [{ path: 'other.md' }] } }, c)).toThrow('未知字段')
 })
 
+test('Given 模型额外标注待用户确认 When 解析 Then 只兼容计划顶层的 true 且仍校验绑定', async () => {
+  const { parseProjectOwnerPlanningResponse: parse } = await import('./project-owner-planning-protocol')
+  const c = context()
+  const { projectId, goalVersion, contextFingerprint, ...body } = proposal(c)
+  const envelope = { ...body, binding: { projectId, goalVersion, contextFingerprint } }
+  expect(parse({ ...envelope, needsUserConfirmation: true }, c)).toEqual(parse(envelope, c))
+  for (const invalid of [false, 'true', null]) {
+    expect(() => parse({ ...envelope, needsUserConfirmation: invalid }, c)).toThrow('未知字段')
+  }
+  expect(() => parse({ ...envelope, kind: 'needs_clarification', needsUserConfirmation: true }, c)).toThrow('未知字段')
+  expect(() => parse({ ...envelope, needsUserConfirmation: true, binding: { ...envelope.binding, projectId: 'other' } }, c)).toThrow('不匹配')
+})
+
 test('Given 已存目标与资料快照 When 构建规划请求 Then data-only、不索路径、未调用模型或创建授权', async () => {
   const protocol = await import('./project-owner-planning-protocol')
   const c = context()

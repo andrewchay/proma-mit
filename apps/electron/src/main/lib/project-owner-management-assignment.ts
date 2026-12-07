@@ -2,7 +2,7 @@ import { supportsOwnerExecutionKind, supportsOwnerMixedTeam } from '@gravitas/sh
 /** 将Owner方案接入现有团队；成果反馈形成的新方案须经用户确认后才启动。 */
 import { createHash, randomUUID } from 'node:crypto'
 import type { OwnerExecutionPreparationInput, OwnerManagementEvent } from '@gravitas/shared'
-import { getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation } from './project-owner-plan-service'
+import { getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
 import { getOwnerRuntimeBinding } from './project-owner-runtime-binding'
 import { getCurrentOwnerExecutionAssignmentContext } from './project-owner-execution-assignment-context-service'
 import { OwnerExecutionAssignmentCapabilityError, ownerAssignmentContextMatchesApprovalTransition, ownerAssignmentContextsEquivalent, parseOwnerExecutionAssignmentContext } from './project-owner-execution-assignment-context'
@@ -83,7 +83,8 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
     || event.kind === 'team_changed' && plan.revision !== event.sourceRevision
     || event.kind === 'team_changed' && plan.state !== 'confirmed' && !(plan.state === 'proposed' && event.sourceId?.startsWith('team-access:') && getOwnerManagementDelegation(event.projectId, event.taskId).state === 'active')
     || !['planning_result', 'plan_confirmed', 'team_changed', 'delegation_confirmed', 'assignment_recheck'].includes(event.kind)) return
-  if (!isOwnerRevisionCurrentForAutomation(plan) || hasCompleteOwnerManagementDelivery(event.projectId, event.taskId, plan)) return
+  if ((plan.state === 'proposed' && ownerPlanRequestsUserConfirmation(plan))
+    || !isOwnerRevisionCurrentForAutomation(plan) || hasCompleteOwnerManagementDelivery(event.projectId, event.taskId, plan)) return
   const binding = getOwnerRuntimeBinding(event.projectId)
   if (!binding) throw new Error('Owner安排缺少有效模型绑定')
   // 默认建队优先于外部工作区建议：项目已授权工作区内能按方案自动补齐团队时，不要求扩大项目资料范围。
