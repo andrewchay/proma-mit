@@ -12,6 +12,7 @@ import { useStore } from 'jotai'
 import {
   streamingStatesAtom,
   chatStreamErrorsAtom,
+  removeChatStreamError,
   conversationsAtom,
   chatMessageRefreshAtom,
   pendingAgentRecommendationAtom,
@@ -64,9 +65,21 @@ export function useGlobalChatListeners(): void {
       })
     }
 
+    /**
+     * 辅助函数：清除某个对话的错误横幅
+     *
+     * 新的流式输出（首块内容 / 完成）到来时，上一条的失败提示即视为已被取代。
+     * 这覆盖了「消息排队时上一条失败」的场景：排队消息的后续执行由主进程
+     * pumpNext 驱动，不会再经过 ChatView.handleSend，错误只在这里清除。
+     */
+    const clearStreamError = (convId: string): void => {
+      store.set(chatStreamErrorsAtom, (prev) => removeChatStreamError(prev, convId))
+    }
+
     // ===== 1. 流式内容块 =====
     const cleanupChunk = window.electronAPI.onStreamChunk(
       (event: StreamChunkEvent) => {
+        clearStreamError(event.conversationId)
         updateState(event.conversationId, (s) => ({
           ...s,
           content: s.content + event.delta,
@@ -77,6 +90,7 @@ export function useGlobalChatListeners(): void {
     // ===== 2. 流式推理内容 =====
     const cleanupReasoning = window.electronAPI.onStreamReasoning(
       (event: StreamReasoningEvent) => {
+        clearStreamError(event.conversationId)
         updateState(event.conversationId, (s) => ({
           ...s,
           reasoning: s.reasoning + event.delta,
@@ -87,6 +101,9 @@ export function useGlobalChatListeners(): void {
     // ===== 3. 流式完成 =====
     const cleanupComplete = window.electronAPI.onStreamComplete(
       (event: StreamCompleteEvent) => {
+        // 本次生成成功，清除可能残留的上一条失败提示
+        clearStreamError(event.conversationId)
+
         // 标记 streaming=false，但保留 content/reasoning 作为过渡气泡
         // 流式状态的完全清除由 ChatView 在消息加载完成后执行（见 chatMessageRefreshAtom 的 useEffect），
         // 确保不会出现「气泡消失 → 持久化消息尚未加载」的空档闪烁
