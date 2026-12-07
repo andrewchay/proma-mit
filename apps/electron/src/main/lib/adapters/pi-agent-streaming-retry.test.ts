@@ -20,6 +20,7 @@ import { buildElectronMock } from '../testing/electron-mock'
 
 mock.module('electron', () => buildElectronMock())
 mock.module('../attachment-service', () => ({
+  getMimeType: () => 'application/octet-stream',
   isImageAttachment: () => false,
   readAttachmentAsBase64: () => 'base64:mock',
   deleteAttachment: () => {},

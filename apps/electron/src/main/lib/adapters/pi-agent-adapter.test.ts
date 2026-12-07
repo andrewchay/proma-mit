@@ -36,6 +36,7 @@ mock.module('../project-owner-execution-gates', () => ({
 }))
 
 mock.module('../attachment-service', () => ({
+  getMimeType: () => 'application/octet-stream',
   isImageAttachment: (mediaType: string) => mediaType.startsWith('image/'),
   readAttachmentAsBase64: () => 'AQID',
   deleteAttachment: () => {},
