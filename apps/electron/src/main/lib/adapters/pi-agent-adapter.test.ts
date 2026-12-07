@@ -8,7 +8,7 @@ process.env.PROMA_TEST_CONFIG_DIR = boundaryTestDir
 const boundaryStore = await import('../project-sqlite-store')
 beforeAll(async () => { await boundaryStore.initProjectDb() })
 afterAll(() => { boundaryStore.closeProjectDb(); if (originalBoundaryDir === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = originalBoundaryDir; rmSync(boundaryTestDir, { recursive: true, force: true }) })
-import { describe, expect, mock, test } from 'bun:test'
+import { describe, expect, mock, spyOn, test } from 'bun:test'
 import { buildElectronMock } from '../testing/electron-mock'
 import type { Context, Model } from '@earendil-works/pi-ai'
 import { normalizeContext } from '@earendil-works/pi-ai'
@@ -36,6 +36,7 @@ mock.module('../project-owner-execution-gates', () => ({
 }))
 
 mock.module('../attachment-service', () => ({
+  getMimeType: () => 'application/octet-stream',
   isImageAttachment: (mediaType: string) => mediaType.startsWith('image/'),
   readAttachmentAsBase64: () => 'AQID',
   deleteAttachment: () => {},
@@ -258,6 +259,7 @@ mock.module('../agent-session-manager', () => ({
 }))
 
 const { PiAgentAdapter, resolveFirstTokenTimeoutMs, resolvePromptIdleTimeoutMs, shouldTreatStreamAsIdle, PI_PROMPT_FIRST_TOKEN_MAX_TIMEOUT_MS } = await import('./pi-agent-adapter')
+const visionRelay = await import('../vision-relay-service')
 
 describe('resolveFirstTokenTimeoutMs（首 token 宽限自适应）', () => {
   test('小上下文用流中空闲阈值下限（120s）', () => {
@@ -862,25 +864,30 @@ describe('PiAgentAdapter', () => {
   test('given a user uploads a JPEG when Pi sends the turn then the model receives the real image block', async () => {
     capturedPrompts = []
     const adapter = new PiAgentAdapter()
+    const relayEnabled = spyOn(visionRelay, 'isVisionRelayConfigured').mockReturnValue(true)
 
-    for await (const _message of adapter.query({
-      sessionId: 's-pi-jpeg',
-      prompt: '理解这幅图',
-      agentRuntime: 'pi',
-      provider: 'custom',
-      apiKey: 'test-key',
-      baseUrl: 'https://api.deepseek.com',
-      model: 'deepseek-v4-flash-vision-exp',
-      cwd: '/tmp',
-      attachments: [{
-        id: 'jpeg-1',
-        filename: 'photo.jpg',
-        mediaType: 'image/jpeg',
-        size: 3,
-        localPath: '/tmp/photo.jpg',
-      }],
-    })) {
-      // mock session 不返回消息。
+    try {
+      for await (const _message of adapter.query({
+        sessionId: 's-pi-jpeg',
+        prompt: '理解这幅图',
+        agentRuntime: 'pi',
+        provider: 'deepseek-openai',
+        apiKey: 'test-key',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-v4-flash',
+        cwd: '/tmp',
+        attachments: [{
+          id: 'jpeg-1',
+          filename: 'photo.jpg',
+          mediaType: 'image/jpeg',
+          size: 3,
+          localPath: '/tmp/photo.jpg',
+        }],
+      })) { /* mock session 不返回消息。 */ }
+      expect(getCapturedSessionOptions()?.customTools?.some((tool) => tool.name === 'VisionRelay')).toBe(false)
+      expect(getCapturedSettings()?.images?.blockImages).toBe(false)
+    } finally {
+      relayEnabled.mockRestore()
     }
 
     expect(capturedPrompts).toEqual([{
@@ -895,8 +902,8 @@ describe('PiAgentAdapter', () => {
     if (!sentPrompt) throw new Error('Pi 未生成 prompt')
     let finalPayload: Record<string, unknown> | undefined
     const model: Model<'openai-completions'> = {
-      id: 'deepseek-v4-flash-vision-exp',
-      name: 'deepseek-v4-flash-vision-exp',
+      id: 'deepseek-v4-flash',
+      name: 'deepseek-v4-flash',
       api: 'openai-completions',
       provider: 'custom',
       baseUrl: 'https://api.deepseek.com/v1',
@@ -930,6 +937,43 @@ describe('PiAgentAdapter', () => {
       { type: 'text', text: '理解这幅图' },
       { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AQID' } },
     ])
+  })
+
+  test('V4 Pro 用当前轮附件 ID 调用已启用的视觉渠道，主模型只接收文本', async () => {
+    capturedPrompts = []
+    const relayEnabled = spyOn(visionRelay, 'isVisionRelayConfigured').mockReturnValue(true)
+    const inspect = spyOn(visionRelay, 'inspectImageWithVisionRelay').mockResolvedValue({
+      ok: true,
+      result: { status: 'ok', source: { filename: 'upload.png' }, result: { answer: '蓝色方块' }, safety: { untrustedSource: true } },
+    })
+    const attachment = { id: 'upload-1', filename: 'upload.png', localPath: '/tmp/upload.png', mediaType: 'image/png', size: 3 }
+    mockBeforePrompt = async () => {
+      const tools = getCapturedSessionOptions()?.customTools as Array<{
+        name: string
+        execute: (id: string, args: { attachmentId: string }) => Promise<unknown>
+      }> | undefined
+      const relay = tools?.find((tool) => tool.name === 'VisionRelay')
+      if (!relay) throw new Error('缺少图片中转工具')
+      expect(await relay.execute('foreign', { attachmentId: 'other-turn' })).toMatchObject({ details: { isError: true } })
+      expect(await relay.execute('upload', { attachmentId: attachment.id })).toMatchObject({ details: { isError: false } })
+    }
+    try {
+      const adapter = new PiAgentAdapter()
+      for await (const _message of adapter.query({
+        sessionId: 's-pi-text-image-relay', prompt: '图片是什么颜色？', agentRuntime: 'pi',
+        provider: 'deepseek', apiKey: 'test-key', baseUrl: 'https://api.deepseek.com/anthropic',
+        model: 'deepseek-v4-pro', cwd: '/tmp', attachments: [attachment],
+      })) { /* mock session 不访问真实网络。 */ }
+      expect(capturedPrompts[0]?.text).toContain('upload-1')
+      expect(capturedPrompts[0]?.options?.images).toBeUndefined()
+      expect(getCapturedSettings()?.images?.blockImages).toBe(true)
+      expect(inspect).toHaveBeenCalledTimes(1)
+      expect(inspect.mock.calls[0]?.[0]).toMatchObject({ attachment })
+    } finally {
+      mockBeforePrompt = undefined
+      inspect.mockRestore()
+      relayEnabled.mockRestore()
+    }
   })
 
   test('given Pi emits completed messages before agent_end then messages are forwarded without waiting for final replay', async () => {

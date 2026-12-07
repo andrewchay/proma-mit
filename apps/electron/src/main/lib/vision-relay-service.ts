@@ -1,23 +1,20 @@
 /**
  * Vision Relay 视觉中转服务
  *
- * 为纯文本 Pi 模型（如 DeepSeek V4）接入视觉能力：把图片请求中转给
- * 一个已配置的支持视觉输入的渠道/模型，视觉模型返回结构化 JSON 描述。
- *
- * 参考官方 Proma v0.16.8 的 vision-relay-service 思路，但做了轻量适配：
- * - 不依赖 sharp：直接读取图片 base64（复用 getImageAttachmentData），
- *   通过 mediaType 白名单 + 文件大小校验保证安全
- * - 复用 proma-mit 现有 ProviderAdapter + streamSSE 链路
+ * 把用户上传的附件或当前工作区内的图片发送给已配置的视觉模型，
+ * 返回结构化描述供纯文本 Pi 模型使用。
  */
 
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { basename, extname, isAbsolute, relative, resolve } from 'node:path'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { getAdapter, streamSSE } from '@gravitas/core'
+import type { FileAttachment } from '@gravitas/shared'
+import { getMimeType, isImageAttachment, readAttachmentAsBase64 } from './attachment-service'
 import { decryptApiKey, getChannelById } from './channel-manager'
 import { getSettings } from './settings-service'
 import { getFetchFn } from './proxy-fetch'
 import { getEffectiveProxyUrl } from './proxy-settings-service'
-import type { VisionRelayConfig } from '../../types/settings'
+import { resolveDeepSeekImageSupport } from '../../types/vision-relay'
 
 /** 最大图片字节数（10MB，与官方一致） */
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -28,40 +25,32 @@ const MAX_RESULT_CHARS = 12_000
 /** 指令最大长度 */
 const MAX_INSTRUCTION_CHARS = 1_000
 
-/** 支持的图片类型（扩展名 → mediaType） */
-const SUPPORTED_IMAGE_TYPES: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-}
-
 export type VisionRelayResult =
   | { ok: true; result: { status: 'ok'; source: { filename: string }; result: Record<string, unknown>; safety: { untrustedSource: boolean } } }
   | { ok: false; code: string; message: string }
 
-/** Vision Relay 输入 */
-export interface InspectImageInput {
+type InspectImageInput = ({
+  attachment: FileAttachment
+} | {
   imagePath: string
-  instruction?: string
-  /** 允许读取的根目录（会话目录 + 授权附加目录） */
   allowedRoots: string[]
+}) & {
+  instruction?: string
   signal?: AbortSignal
 }
 
-function failure(code: string, message: string): VisionRelayResult {
+interface RelayImage {
+  attachment: FileAttachment
+  data: string
+}
+
+function failure(code: string, message: string): Extract<VisionRelayResult, { ok: false }> {
   return { ok: false, code, message }
 }
 
 function isPathWithinRoot(filePath: string, root: string): boolean {
   const rel = relative(root, filePath)
-  return rel === '' || (!!rel && !rel.startsWith('..') && !isAbsolute(rel))
-}
-
-/** 模型是否适合 Vision Relay（当前：DeepSeek V4 系列） */
-export function isVisionRelayEligibleForModel(modelId: string | undefined | null): boolean {
-  return /^deepseek-v4-(?:pro|flash)$/i.test(modelId?.trim() ?? '')
+  return Boolean(rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
 /** 是否已配置 Vision Relay */
@@ -78,53 +67,37 @@ export function getVisionRelayRouteLabel(): string | undefined {
   return channel ? `${channel.name} · ${configured.modelId}` : configured.modelId
 }
 
-/**
- * 读取并校验图片文件，返回 { path, filename, mediaType, size, data }。
- * 失败时返回 failure。
- */
-function resolveImageFile(
-  imagePath: string,
-  allowedRoots: string[],
-): { path: string; filename: string; mediaType: string; size: number; data: string } | VisionRelayResult {
-  if (!imagePath || !imagePath.trim()) {
-    return failure('VISION_FILE_NOT_AUTHORIZED', '未提供图片路径。')
-  }
-
-  const resolvedPath = resolve(imagePath)
-  if (!existsSync(resolvedPath)) {
-    return failure('VISION_FILE_NOT_AUTHORIZED', '图片不存在或不可读。')
-  }
-
-  // 目录不允许
-  const stats = statSync(resolvedPath)
-  if (stats.isDirectory()) {
-    return failure('VISION_FILE_NOT_AUTHORIZED', '视觉助手只能读取图片文件，不能读取目录。')
-  }
-
-  // 必须在授权目录内
-  const authorized = allowedRoots.some((root) => isPathWithinRoot(resolvedPath, resolve(root)))
-  if (!authorized) {
-    return failure('VISION_FILE_NOT_AUTHORIZED', '图片不在当前会话或用户已附加的授权目录中，未发送给视觉模型。')
-  }
-
-  const mediaType = SUPPORTED_IMAGE_TYPES[extname(resolvedPath).toLowerCase()]
-  if (!mediaType) {
-    return failure('VISION_UNSUPPORTED_IMAGE', '仅支持 PNG、JPEG、GIF 和 WebP 图片。')
-  }
-
-  if (stats.size <= 0 || stats.size > MAX_IMAGE_BYTES) {
-    return failure('VISION_IMAGE_TOO_LARGE', `图片需小于 ${Math.floor(MAX_IMAGE_BYTES / 1024 / 1024)}MB。`)
-  }
-
+function resolveRelayImage(input: InspectImageInput): RelayImage | Extract<VisionRelayResult, { ok: false }> {
   try {
-    const data = readFileSync(resolvedPath).toString('base64')
-    return {
-      path: resolvedPath,
-      filename: `${basename(resolvedPath, extname(resolvedPath))}.jpg`,
-      mediaType,
-      size: stats.size,
-      data,
+    let attachment: FileAttachment
+    let readImage: () => string
+    if ('attachment' in input) {
+      attachment = input.attachment
+      readImage = () => readAttachmentAsBase64(attachment.localPath)
+    } else {
+      if (!isAbsolute(input.imagePath)) return failure('VISION_FILE_NOT_AUTHORIZED', '请提供图片的绝对路径。')
+      const path = resolve(input.imagePath)
+      const realPath = realpathSync(path)
+      const authorized = input.allowedRoots.some((root) => (
+        isPathWithinRoot(path, resolve(root)) && isPathWithinRoot(realPath, realpathSync(root))
+      ))
+      if (!authorized) return failure('VISION_FILE_NOT_AUTHORIZED', '图片需位于当前工作区。')
+      const stats = statSync(realPath)
+      if (!stats.isFile()) return failure('VISION_FILE_NOT_AUTHORIZED', '视觉中转仅支持图片文件。')
+      const filename = basename(path)
+      const mediaType = getMimeType(extname(filename))
+      attachment = { id: 'vision-relay-image', filename, mediaType, size: stats.size, localPath: realPath }
+      readImage = () => readFileSync(realPath).toString('base64')
     }
+
+    if (!isImageAttachment(attachment.mediaType)) {
+      return failure('VISION_UNSUPPORTED_IMAGE', '仅支持 PNG、JPEG、GIF 和 WebP 图片。')
+    }
+    const sizeError = () => failure('VISION_IMAGE_TOO_LARGE', '图片须为非空文件，且不超过 10 MB。')
+    if (attachment.size <= 0 || attachment.size > MAX_IMAGE_BYTES) return sizeError()
+    const data = readImage()
+    if (!data || Buffer.byteLength(data, 'base64') > MAX_IMAGE_BYTES) return sizeError()
+    return { attachment, data }
   } catch {
     return failure('VISION_FILE_NOT_AUTHORIZED', '无法读取图片，未发送给视觉模型。')
   }
@@ -158,18 +131,21 @@ function parseVisionResult(content: string, filename: string): VisionRelayResult
  * 视觉模型只接收任务所需的最小提示，不转发完整 Agent 上下文。
  */
 export async function inspectImageWithVisionRelay(input: InspectImageInput): Promise<VisionRelayResult> {
-  const configured = getSettings().visionRelay as VisionRelayConfig | undefined
+  const configured = getSettings().visionRelay
   if (!configured?.enabled || !configured.channelId || !configured.modelId) {
-    return failure('VISION_NOT_CONFIGURED', '视觉助手尚未配置。请在设置 → 视觉助手中选择支持图片输入的模型。')
+    return failure('VISION_NOT_CONFIGURED', '请在设置的「模型配置」中启用图片中转，并选择支持图片的模型。')
   }
-
-  const image = resolveImageFile(input.imagePath, input.allowedRoots)
-  if ('ok' in image) return image
 
   const channel = getChannelById(configured.channelId)
   if (!channel || !channel.enabled || !channel.models.some((m) => m.id === configured.modelId && m.enabled)) {
-    return failure('VISION_ROUTE_UNAVAILABLE', '配置的视觉渠道或模型已不可用，请重新配置视觉助手。')
+    return failure('VISION_ROUTE_UNAVAILABLE', '当前视觉渠道或模型已不可用，请重新配置图片中转。')
   }
+  if (resolveDeepSeekImageSupport(channel.baseUrl, configured.modelId) === false) {
+    return failure('VISION_ROUTE_UNAVAILABLE', '配置的视觉模型仅支持文本，请选择支持图片的模型。')
+  }
+
+  const image = resolveRelayImage(input)
+  if ('ok' in image) return image
 
   let apiKey: string
   try {
@@ -180,13 +156,7 @@ export async function inspectImageWithVisionRelay(input: InspectImageInput): Pro
 
   try {
     const adapter = getAdapter(channel.provider)
-    const attachment = {
-      id: 'vision-relay-image',
-      filename: image.filename,
-      mediaType: image.mediaType,
-      localPath: image.path,
-      size: image.size,
-    }
+    const { attachment, data } = image
     const request = adapter.buildStreamRequest({
       providerType: channel.provider,
       baseUrl: channel.baseUrl,
@@ -201,7 +171,7 @@ export async function inspectImageWithVisionRelay(input: InspectImageInput): Pro
         `总输出不超过 ${MAX_RESULT_CHARS} 个字符。`,
       ].join(''),
       attachments: [attachment],
-      readImageAttachments: () => [{ mediaType: image.mediaType, data: image.data }],
+      readImageAttachments: () => [{ mediaType: attachment.mediaType, data }],
       thinkingEnabled: false,
     })
     const response = await streamSSE({
@@ -211,7 +181,7 @@ export async function inspectImageWithVisionRelay(input: InspectImageInput): Pro
       fetchFn: getFetchFn(await getEffectiveProxyUrl()),
       onEvent: () => undefined,
     })
-    return parseVisionResult(response.content.slice(0, MAX_RESULT_CHARS), image.filename)
+    return parseVisionResult(response.content.slice(0, MAX_RESULT_CHARS), attachment.filename)
   } catch (error) {
     const message = error instanceof Error ? error.message : '未知错误'
     return failure('VISION_PROVIDER_ERROR', `视觉模型调用失败：${message.slice(0, 300)}`)
