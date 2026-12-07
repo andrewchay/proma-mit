@@ -652,6 +652,47 @@ test('Given 已确认委托 When 后台启动、收到澄清并答复 Then 自�
   } finally { stop() }
 })
 
+test('Given 澄清后方案漏掉原目标追溯 When 回执可计费 Then 用同一目标及答复自主补正一次', async () => {
+  const objective = '用库存原表计算缺货量并交付核对表'
+  const f = fixture('glm-5.3-flash', 'zhipu', 'fake', { objective }, 'https://open.bigmodel.cn/api/paas/v4')
+  const input = { ...f.input, autonomousExecution: true as const }
+  const grant = service.confirmOwnerManagementDelegation({ input, previewHash: service.previewOwnerManagementDelegation(input).previewHash })
+  const stop = startOwnerManagementLoop()
+  const ready = (n: number) => store.listAgentExecutionsByProject(f.project.id).filter(item => callbacks.has(item.sessionId))
+    .sort((left, right) => left.startedAt - right.startedAt)[n]
+  const answerRun = (index: number, includeObjective: boolean) => {
+    const run = ready(index)!
+    const source = readOwnerPlanningSnapshot(run.entityId)!
+    const goal = source.context.goal.goal
+    const trace = [{ key: 'source', source: 'constraint', sourceIndex: 0, sourceText: goal.constraints[0], criticality: 'critical', stepKey: 'stock', verification: 'manual_review' }]
+    if (includeObjective) trace.push({ ...trace[0]!, key: 'root', source: 'objective', sourceText: objective })
+    const result = JSON.stringify({ schemaVersion: 1, kind: 'plan_proposal', binding: { projectId: f.project.id, goalVersion: goal.goalVersion, contextFingerprint: source.context.fingerprint }, proposal: {
+      summary: '按已给定范围核对原表', assumptions: [], risks: [], steps: [{ key: 'stock', title: '库存核对', outcome: '缺货量核对表', acceptanceCriteria: ['逐项计算缺货量'], dependencies: [], roleKey: source.context.sources.roles[0]!.key, deliveryKind: 'text' }], criteriaTrace: trace,
+    } })
+    callbacks.get(run.sessionId)!.onComplete([], { runtimeResult: { type: 'result', subtype: 'success', session_id: run.sessionId, finish_reason: 'stop', result,
+      total_cost_usd: 0.0001, usage: { input_tokens: 20, output_tokens: 50 }, owner_planning_usage: { inputTokens: 20, outputTokens: 50, cacheReadTokens: null, cacheWriteTokens: null } } })
+  }
+  try {
+    await until(() => Boolean(ready(0)))
+    clarify(ready(0)!.entityId)
+    await until(() => getOwnerManagementConversation(f.project.id).questions.some(question => question.state === 'open'))
+    const question = getOwnerManagementConversation(f.project.id).questions.find(item => item.state === 'open')!
+    const answer = answerOwnerManagementQuestion({ projectId: f.project.id, questionId: question.id, requestId: randomUUID(), expectedGoalRevision: question.goalRevision, expectedContextFingerprint: question.contextFingerprint, answers: { audience: '现有用户' } })
+    await until(() => Boolean(ready(1)))
+    answerRun(1, false)
+    await until(() => Boolean(ready(2)))
+    const retry = readOwnerPlanningSnapshot(ready(2)!.entityId)!
+    expect(retry.link.requestId).toContain('owner-initial-plan-retry:')
+    expect(retry.context.goal).toEqual(answer)
+    expect(retry.request?.systemPrompt).toContain('不得用它替代目标正文')
+    answerRun(2, true)
+    await until(() => Boolean(plans.getProjectOwnerPlanDraft(f.project.id)))
+    expect(plans.getProjectOwnerPlanDraft(f.project.id)?.proposal.criteriaTrace?.map(item => item.source)).toEqual(['constraint', 'objective'])
+    expect(getOwnerManagementConversation(f.project.id).messages.filter(message => message.kind === 'answer')).toHaveLength(1)
+    expect(store.getProjectDb().prepare('SELECT count(*) AS count FROM project_owner_planning_links WHERE project_id=? AND request_id LIKE ?').get(f.project.id, 'owner-initial-plan-retry:%')).toEqual({ count: 1 })
+  } finally { stop(); service.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+}, 15000)
+
 test('Given 只余一次请求或一次预算 When 再占额 Then 拒绝并回滚第二个执行', async () => {
   const f = fixture(); f.input.maxRequests = 1; const grant = issue(f)
   await startDelegatedOwnerPlanningTask(f.taskId)
@@ -775,12 +816,11 @@ test('Given 项目管理调用已有预算预留 When 来源变化后重新确�
     const replacement = service.confirmOwnerManagementDelegation({ input, previewHash: preview.previewHash })
     expect(replacement.id).not.toBe(grant.id)
     expect(store.getProjectDb().prepare('SELECT revoked_at FROM project_owner_management_delegations WHERE id = ?').get(grant.id)).toMatchObject({ revoked_at: expect.any(Number) })
-    // 等待「重新整理方案」进展消息且最后一条带 planningTaskId 的消息已切到新任务，
-    // 避免在慢速运行器上取到旧的 taskId。
+    // 等待新授权关联到实际已准备的规划任务，避免取到旧授权的任务。
     await until(() => {
       const messages = getOwnerManagementConversation(f.project.id).messages
       const lastPlanned = messages.findLast(message => message.planningTaskId)
-      return messages.some(message => message.kind === 'management_progress' && message.content.includes('重新整理方案'))
+      return messages.some(message => message.kind === 'management_progress' && message.content.includes('规划请求已准备，等待启动'))
         && lastPlanned?.planningTaskId !== undefined && lastPlanned.planningTaskId !== f.taskId
     })
     const conversation = getOwnerManagementConversation(f.project.id)

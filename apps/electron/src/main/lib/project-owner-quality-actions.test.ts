@@ -38,7 +38,7 @@ const rendererGoal = await import('../../renderer/atoms/project-owner-goal-atoms
 const ipcHandlers = new Map<string, (event: unknown, request: unknown) => unknown>()
 registerProjectOwnerExecutionIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
 registerProjectOwnerGoalIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
-interface Scenario { externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: boolean; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean | 'repeat' | 'trial'; trialDifferentOutcome?: boolean; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
+interface Scenario { externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: true | 'unknown_field'; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean | 'repeat' | 'trial'; trialDifferentOutcome?: boolean; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
 const sourceFactsCriterion = '只使用以上事实，不写名额或收费'
 const rosterCriterion = '候补示例与人数一致'
 const boundedTextCriterion = '控制在 120 字内'
@@ -369,7 +369,9 @@ beforeAll(async () => {
           ? [{ criterionId: 'C1', status: 'met', evidence: '对照原件核对了适用范围', evidenceId: scenario.invalidEvidenceReference ? 'R9' : 'R1' }]
           : decision.criteria, findings: decision.findings } }
       : scenario.omitQualityKind && delivery?.qualityDecisionVersion === 1 ? withoutKind : response
-    const finish = () => callbacks.onComplete([], { runtimeResult: { type: 'result', subtype: 'success', session_id: execution.sessionId, finish_reason: 'stop', result: JSON.stringify(wireResponse), ...(scenario.incompleteQualityCriteria ? { total_cost_usd: 0.0003 } : {}), owner_planning_usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: null, cacheWriteTokens: null }, usage: { input_tokens: 10, output_tokens: 20 } } })
+    const malformedDecision = scenario.incompleteQualityCriteria === 'unknown_field' && wireResponse.decision
+      ? { ...wireResponse, decision: { ...wireResponse.decision, extraField: '多余字段' } } : wireResponse
+    const finish = () => callbacks.onComplete([], { runtimeResult: { type: 'result', subtype: 'success', session_id: execution.sessionId, finish_reason: 'stop', result: JSON.stringify(malformedDecision), ...(scenario.incompleteQualityCriteria ? { total_cost_usd: 0.0003 } : {}), owner_planning_usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: null, cacheWriteTokens: null }, usage: { input_tokens: 10, output_tokens: 20 } } })
     if (scenario.hold && delivery?.qualityDecisionVersion) pending.set(execution.projectId, { finish, executionId: execution.id })
     else finish()
   })
@@ -1700,6 +1702,8 @@ test.each([false, true])('Given旧批次因质量问题待协商 When用户回�
   try {
     await until(() => actionRows(f.project.id).some(action => action.state === 'escalated'), f.project.id)
     expect(scheduler.getOwnerAutonomousScheduleStatus(f.project.id).nextAction).toBe('human_decision')
+    const original = actionRows(f.project.id)[0]!
+    const originalArtifact = actions.readOwnerQualityArtifact(original.reviewerCommandId)!
     const db = store.getProjectDb()
     if (unsettled) {
       db.prepare("UPDATE project_owner_execution_request_reservations SET state='needs_reconcile' WHERE command_id IN (SELECT id FROM project_owner_execution_commands WHERE grant_id=?)").run(f.grant.grantId)
@@ -1707,7 +1711,7 @@ test.each([false, true])('Given旧批次因质量问题待协商 When用户回�
     const { getOwnerManager } = await import('./project-owner-management-store')
     const subject = { projectId: f.project.id }
     sendOwnerManagementMessage({ ...subject, conversationId: getOwnerManager(f.project.id)!.conversationId,
-      requestId: randomUUID(), expectedGoalRevision: 1, content: '请保留旧成果，并在原目标内补充核验。' })
+      requestId: randomUUID(), expectedGoalRevision: 1, content: '请按原完成标准复核已有版本，保留原成果及记录。' })
     if (unsettled) {
       await until(() => Boolean(db.prepare("SELECT id FROM project_owner_execution_start_intents WHERE project_id=? AND recovery_status='needs_attention'").get(f.project.id)), f.project.id)
       expect(executionGrants.listOwnerExecutionGrantHistory(subject).map(item => item.state)).toEqual(['active'])
@@ -1725,6 +1729,15 @@ test.each([false, true])('Given旧批次因质量问题待协商 When用户回�
     await until(() => actionRows(f.project.id).some(action => action.grantId === grant.grantId && action.state === 'accepted'), f.project.id)
     await until(() => Boolean(db.prepare("SELECT id FROM project_owner_management_messages WHERE project_id=? AND event_id LIKE ? AND json_extract(payload,'$.kind')='delivery'")
       .get(f.project.id, `owner-delivery:${grant.grantId}:%`)), f.project.id)
+    const log = traces.get(f.project.id)!
+    expect(JSON.parse(log.find(entry => entry.role === 'owner_feedback')!.prompt).conversation.retainedDraft).toMatchObject({
+      reviewerCommandId: original.reviewerCommandId, artifactHash: original.artifactHash, content: originalArtifact.content,
+    })
+    for (const role of ['executor', 'reviewer'] as const) {
+      const prompt = log.findLast(run => run.role === role)!.prompt
+      const evidence = prompt.split('<untrusted-prior-delivery>\n')[1]?.split('\n</untrusted-prior-delivery>')[0]
+      expect(JSON.parse(evidence!)).toMatchObject({ state: 'retained_unaccepted', artifactHash: original.artifactHash, content: originalArtifact.content })
+    }
   } finally { await f.stop() }
 }, 15000)
 
@@ -2165,8 +2178,8 @@ test('Given Owner的证据编号不存在 When同一成果自主补判一次 The
   } finally { await f.stop() }
 }, 30000)
 
-test('Given Owner只回部分验收项 When在原授权内使用整份评审补判 Then 保留原拒绝且不重派执行或评审', async () => {
-  const f = await fixture({ hostBoundDecisions: 'numbered', incompleteQualityCriteria: true, hold: true })
+test.each([true, 'unknown_field'] as const)('Given Owner验收格式/缺项错误 %s When原授权内补判 Then保留原拒绝且不重派执行或评审', async incompleteQualityCriteria => {
+  const f = await fixture({ hostBoundDecisions: 'numbered', incompleteQualityCriteria, hold: true })
   try {
     await until(() => pending.has(f.project.id), f.project.id)
     const original = pending.get(f.project.id)!
@@ -2174,8 +2187,8 @@ test('Given Owner只回部分验收项 When在原授权内使用整份评审补�
     original.finish()
     await until(() => managementConversation.getOwnerManagementConversation(f.project.id).messages
       .some(message => message.kind === 'delivery'), f.project.id)
-    const { OWNER_INCOMPLETE_QUALITY_CRITERIA } = await import('./project-owner-quality-protocol')
-    expect(runs.getOwnerPlanningRunOutcome(original.executionId)?.detail).toBe(OWNER_INCOMPLETE_QUALITY_CRITERIA)
+    const { OWNER_INCOMPLETE_QUALITY_CRITERIA, OWNER_INVALID_QUALITY_FIELDS } = await import('./project-owner-quality-protocol')
+    expect(runs.getOwnerPlanningRunOutcome(original.executionId)?.detail).toBe(incompleteQualityCriteria === true ? OWNER_INCOMPLETE_QUALITY_CRITERIA : OWNER_INVALID_QUALITY_FIELDS)
     expect(actionRows(f.project.id)[0]).toMatchObject({ state: 'accepted', recoveredFromOwnerExecutionId: original.executionId })
     expect(traces.get(f.project.id)!.map(trace => trace.role)).toEqual(['executor', 'reviewer', 'owner_quality', 'owner_quality'])
   } finally { await f.stop() }

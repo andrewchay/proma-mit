@@ -53,6 +53,9 @@ test('Given Owner响应格式无效 When写回规划结果 Then对话显示具�
   projectOwnerManagementRunResult(f.project.id, f.executionId, randomUUID())
   const message = getOwnerManagementConversation(f.project.id).messages.findLast(item => item.kind === 'attention')
   expect(message?.content).toContain('失败原因：Owner规划响应不是有效JSON')
+  expect(getOwnerAutonomousScheduleStatus(f.project.id)).toMatchObject({
+    state: 'needs_reconcile', nextAction: 'human_decision', reason: expect.stringContaining('Owner规划响应不是有效JSON'),
+  })
 })
 
 function questionInput(f: ReturnType<typeof fixture>) {

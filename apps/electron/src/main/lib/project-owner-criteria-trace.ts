@@ -17,6 +17,7 @@ const MAX_TRACE_ITEMS = 64
 const MAX_SOURCE_TEXT = 2000
 const MAX_ASSUMPTIONS = 8
 export const OWNER_REVIEW_CRITERION_MAX_LENGTH = 1000
+export const OWNER_MISSING_OBJECTIVE_TRACE = '目标正文未被任何步骤承接：criteriaTrace 必须包含 source 为 objective 的条目'
 
 const CRITICALITIES = ['critical', 'advisory'] as const
 const VERIFICATIONS = ['automated', 'manual_review', 'user_decision', 'unverified'] as const
@@ -157,7 +158,7 @@ export function parseCriteriaTrace(input: unknown, goal: ProjectOwnerGoalBrief, 
   // 目标正文是整个任务的根。它若无任何步骤承接，说明计划没有对准用户真正要的东西，
   // 即便约束与验收标准都登记齐全也不算完整，退回让模型重提。
   if (goal.objective.trim() && !trace.some((item) => item.source === 'objective')) {
-    throw new Error('目标正文未被任何步骤承接：criteriaTrace 必须包含 source 为 objective 的条目')
+    throw new Error(OWNER_MISSING_OBJECTIVE_TRACE)
   }
   return trace
 }

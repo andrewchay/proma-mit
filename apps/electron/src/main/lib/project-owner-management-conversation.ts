@@ -13,13 +13,54 @@ import { assertLocalActorEnabled, getProjectOwnerPlanDraft, getProjectOwnerPlann
 import { getOwnerRuntimeBinding, prepareOwnerPlanning } from './project-owner-runtime-binding'
 import * as store from './project-sqlite-store'
 import { readOwnerExecutionObservation } from './project-owner-management-execution'
-import { getOwnerInitialPlanningRecoveryCutoff, getOwnerManagementDelegation, readOwnerProjectBudgetCheckpoint, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
+import { getOwnerInitialPlanningRecoveryCutoff, getOwnerManagementClaim, getOwnerManagementDelegation, readOwnerProjectBudgetCheckpoint, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
 
 import { requestOwnerManagementWake } from './project-owner-management-events'
 import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
 
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+type RetainedDraft = NonNullable<NonNullable<ProjectOwnerPlanningContext['conversation']>['retainedDraft']>
+const draftReviewRequest = /(?:复核|复查|核对|重新评审|重新验收)[^。！？\n]{0,18}(?:已有|现有|原稿|原成果|原版本|上一版)|(?:已有|现有|原稿|原成果|原版本|上一版)[^。！？\n]{0,18}(?:复核|复查|重新核对|重新评审|重新验收)/
+
+export function readOwnerRetainedDraft(projectId: string, ownerExecutionId: string): RetainedDraft | undefined {
+  const { readOwnerQualityActionByExecution } = require('./project-owner-quality-actions') as typeof import('./project-owner-quality-actions')
+  const action = readOwnerQualityActionByExecution(ownerExecutionId)
+  if (!action || action.projectId !== projectId || (action.state !== 'blocked' && action.state !== 'escalated')) return
+  const { assertOwnerReviewerTextDelivery } = require('./project-owner-text-delivery') as typeof import('./project-owner-text-delivery')
+  const artifact = assertOwnerReviewerTextDelivery(action.reviewerCommandId)
+  const task = artifact && store.getTask(artifact.taskId)
+  if (!artifact || !task || artifact.contentSha256 !== action.artifactHash) return
+  return { ownerExecutionId, reviewerCommandId: action.reviewerCommandId, artifactHash: action.artifactHash, title: task.title, content: artifact.content }
+}
+
+/** 仅绑定紧邻本次用户复核请求、且仍属于同一目标和方案的阻断草稿。 */
+export function withOwnerRetainedDraft(context: ProjectOwnerPlanningContext): ProjectOwnerPlanningContext {
+  const conversation = context.conversation
+  if (!conversation || conversation.deliveryFeedback || conversation.executionObservation) return context
+  const { projectId, taskId } = context.goal.goal
+  const input = getOwnerManagementMessage(projectId, conversation.throughMessageId)
+  if (input?.role !== 'user' || !draftReviewRequest.test(input.content)) return context
+  const previous = store.getProjectDb().prepare(`SELECT id FROM project_owner_management_messages
+    WHERE project_id=? AND json_extract(payload,'$.taskId') IS ?
+      AND json_extract(payload,'$.role')='assistant' AND json_extract(payload,'$.kind')<>'execution_observation'
+      AND rowid < (SELECT rowid FROM project_owner_management_messages WHERE id=?) ORDER BY rowid DESC LIMIT 1`)
+    .get(projectId, taskId ?? null, input.id) as { id: string } | undefined
+  const message = previous && getOwnerManagementMessage(projectId, previous.id)
+  if (message?.kind !== 'attention' || !message.planningTaskId) return context
+  const claim = getOwnerManagementClaim(message.planningTaskId)
+  if (!claim) return context
+  const { readOwnerPlanningSnapshot } = require('./project-owner-planning-source') as typeof import('./project-owner-planning-source')
+  const snapshot = readOwnerPlanningSnapshot(message.planningTaskId)
+  if (snapshot?.link.projectId !== projectId || snapshot.link.targetTaskId !== taskId
+    || snapshot.link.goalRevision !== context.goal.revision || snapshot.link.planRevision !== conversation.currentPlan?.revision) return context
+  const retainedDraft = readOwnerRetainedDraft(projectId, claim.executionId)
+  if (!retainedDraft) return context
+  const result = { ...context, conversation: { ...conversation, retainedDraft } }
+  if (JSON.stringify(result).length > 280000) throw new Error('复核原稿与对话合计过长，请精简当前资料后继续')
+  return result
+}
 function parse(raw: unknown): SendOwnerManagementMessageRequest {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.getPrototypeOf(raw) !== Object.prototype) throw new Error('Owner消息必须是JSON对象')
   const value = raw as Record<string, unknown>

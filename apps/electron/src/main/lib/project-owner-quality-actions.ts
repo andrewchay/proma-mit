@@ -16,7 +16,7 @@ import { requestOwnerManagementChanged } from './project-owner-management-events
 import { matchesOwnerExactTextInsertion } from './project-owner-delivery-content'
 import { findOwnerCounterSupplementValidation, isOwnerCounterSupplementCurrent, readOwnerCounterSupplement } from './project-owner-counter-supplement'
 import { isCompletedStatus } from './task-status-logic'
-import { isOwnerEvidenceGapRework, OWNER_ACCEPT_WITH_FINDINGS, OWNER_INCOMPLETE_QUALITY_CRITERIA, OWNER_INVALID_EVIDENCE_REFERENCE, parseOwnerQualityDecision } from './project-owner-quality-protocol'
+import { isOwnerEvidenceGapRework, OWNER_ACCEPT_WITH_FINDINGS, OWNER_INCOMPLETE_QUALITY_CRITERIA, OWNER_INVALID_EVIDENCE_REFERENCE, OWNER_INVALID_QUALITY_FIELDS, parseOwnerQualityDecision } from './project-owner-quality-protocol'
 
 export interface OwnerQualityAction {
   ownerExecutionId: string; ownerReceiptId: string; actor: string; projectId: string; grantId: string; taskId: string
@@ -95,7 +95,7 @@ function canReconsiderQualityAction(action: OwnerQualityAction): boolean {
   return Boolean(supplement && supplement.validation.finishedAt >= action.createdAt && isOwnerCounterSupplementCurrent(supplement))
 }
 function isRecoverableOwnerQualityProtocolError(detail: string): boolean {
-  return detail === 'Owner规划响应与目标或资料版本不匹配' || detail === OWNER_ACCEPT_WITH_FINDINGS || detail === OWNER_INVALID_EVIDENCE_REFERENCE || detail === OWNER_INCOMPLETE_QUALITY_CRITERIA
+  return detail === 'Owner规划响应与目标或资料版本不匹配' || detail === OWNER_ACCEPT_WITH_FINDINGS || detail === OWNER_INVALID_EVIDENCE_REFERENCE || detail === OWNER_INCOMPLETE_QUALITY_CRITERIA || detail === OWNER_INVALID_QUALITY_FIELDS
 }
 interface FailedOwnerQualityRecovery { previousExecutionId: string; previousDetail: string; canRetry: boolean; delegationId?: string; targetTaskId?: string }
 /** 只读取协议拒绝的原始失败，不改写原回执；是否允许复验由调用方另行显式授权。 */
@@ -123,9 +123,9 @@ function readFailedOwnerQualityRecovery(projectId: string, reviewerCommandId: st
     }
   }
   const claim = getOwnerManagementClaim(receipt.planningTaskId)
-  const missingCriteria = legacyIncomplete || outcome.detail === OWNER_INCOMPLETE_QUALITY_CRITERIA
+  const requiresAccountedRun = legacyIncomplete || outcome.detail === OWNER_INCOMPLETE_QUALITY_CRITERIA || outcome.detail === OWNER_INVALID_QUALITY_FIELDS
   const canRetry = (normalRetry || legacyIncomplete) && claim?.executionId === ownerExecutionId
-    && (!missingCriteria || hasAccountedOwnerManagementRun(receipt.planningTaskId, ownerExecutionId))
+    && (!requiresAccountedRun || hasAccountedOwnerManagementRun(receipt.planningTaskId, ownerExecutionId))
   return { previousExecutionId: ownerExecutionId, previousDetail: outcome.detail, canRetry, delegationId: claim?.delegationId, targetTaskId: snapshot?.link.targetTaskId }
 
 }

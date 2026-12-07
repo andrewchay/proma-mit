@@ -1,5 +1,5 @@
 /** Owner用途只由同库权威关联解析。配置/资料快照不是费用许可；最终发送仍须controlled准入。 */
-import { withOwnerConversationContext } from './project-owner-management-conversation'
+import { withOwnerConversationContext, withOwnerRetainedDraft } from './project-owner-management-conversation'
 import { createHash } from 'node:crypto'
 import { getAgentProviderProtocol, type OwnerExecutionAssignmentContext, type OwnerExecutionAssignmentInput, type ProjectOwnerPlanningContext } from '@gravitas/shared'
 import { getChannelById } from './channel-manager'
@@ -125,7 +125,8 @@ export function resolveOwnerPlanningTask(taskId: string, allowTerminalTask = fal
   if (link.protocolVersion === '4' && (binding.modelId !== 'deepseek-flash' || getAgentProviderProtocol(getChannelById(binding.channelId)!.provider, 'ai-sdk') !== 'openai-chat')) throw new Error('Owner规划JSON协议与冻结模型不匹配')
   const facts = getOwnerCarrierFacts(link.projectId, binding.carrierId, binding.workspaceId)
   const baseContext = getProjectOwnerPlanningContext(link.projectId, link.targetTaskId)
-  const current = link.conversationMessageId ? withOwnerConversationContext(baseContext, link.conversationMessageId, frozen.context.conversation?.historyThroughMessageId, frozen.context.conversation?.interactionVersion ?? 1, frozen.context.conversation?.deliveryReview?.version ?? 0, frozen.context.conversation?.observationMessageBindingVersion ?? 0, frozen.context.conversation?.employeeInteractionVersion ?? 0, frozen.context.conversation?.employeeInteractions, frozen.context.conversation?.deliveredArtifacts !== undefined, frozen.context.conversation?.deliveryReview, frozen.context.conversation?.deliveredArtifacts?.version, frozen.context.conversation?.deliveryFeedbackBindingVersion ?? 0, frozen.context.conversation?.activeTeamRuns, frozen.context.conversation?.followUpVersion === 1) : baseContext
+  const conversationContext = link.conversationMessageId ? withOwnerConversationContext(baseContext, link.conversationMessageId, frozen.context.conversation?.historyThroughMessageId, frozen.context.conversation?.interactionVersion ?? 1, frozen.context.conversation?.deliveryReview?.version ?? 0, frozen.context.conversation?.observationMessageBindingVersion ?? 0, frozen.context.conversation?.employeeInteractionVersion ?? 0, frozen.context.conversation?.employeeInteractions, frozen.context.conversation?.deliveredArtifacts !== undefined, frozen.context.conversation?.deliveryReview, frozen.context.conversation?.deliveredArtifacts?.version, frozen.context.conversation?.deliveryFeedbackBindingVersion ?? 0, frozen.context.conversation?.activeTeamRuns, frozen.context.conversation?.followUpVersion === 1) : baseContext
+  const current = frozen.context.conversation?.retainedDraft ? withOwnerRetainedDraft(conversationContext) : conversationContext
   const plan = getProjectOwnerPlanDraft(link.projectId, link.targetTaskId)
   const assignmentApprovalTransition = link.purpose === 'owner_execution_assignment' && plan?.state === 'confirmed'
     && plan.planFingerprint === frozen.assignmentContext?.planFingerprint && plan.revision === link.planRevision + 1

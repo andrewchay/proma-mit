@@ -4,8 +4,10 @@ import { findOwnerClosedWorklistConflict } from './project-owner-delivery-conten
 import type { OwnerQualityDecision, ProjectOwnerPlanningContext } from '@gravitas/shared'
 import { containsOwnerValidationEvidenceQuote, isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
 import { ownerSnapshotHasFilePathQuote, readOwnerMetadataQuote, resolveOwnerIndentationQuote, resolveOwnerTypographyQuote } from './project-owner-quote'
+export const OWNER_INVALID_QUALITY_FIELDS = 'Owner质量决定字段不完整或含未知字段'
+
 function object(value: unknown, fields: string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !fields.includes(key)) || fields.some(key => !Object.hasOwn(value, key))) throw new Error('Owner质量决定字段不完整或含未知字段')
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !fields.includes(key)) || fields.some(key => !Object.hasOwn(value, key))) throw new Error(OWNER_INVALID_QUALITY_FIELDS)
   return value as Record<string, unknown>
 }
 function text(value: unknown, max = 2000): string {

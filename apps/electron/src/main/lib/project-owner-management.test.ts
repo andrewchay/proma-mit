@@ -55,7 +55,7 @@ test('Given 新目标 When 保存与后台处理 Then 产生稳定Owner及同一
     const view = getOwnerManagementView(p.id)
     expect(view.messages.map(message => message.role)).toEqual(['user', 'assistant'])
     expect(view.messages[1]).toMatchObject({ kind: 'configuration_required', conversationId: manager.conversationId })
-    expect(view.messages[1]?.content).toContain('模型和团队选择由我负责')
+    expect(view.messages[1]?.content).toContain('需要先确认本项目的专用资料空间')
     expect(view.messages[1]?.content).not.toContain('配置可用模型')
     expect(view.messages[1]?.content).not.toContain('核对模型')
     expect(view.pendingEvents).toBe(0)
