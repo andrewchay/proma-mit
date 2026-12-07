@@ -2,6 +2,9 @@ import { describe, expect, mock, test, afterAll } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { normalizeContext } from '@earendil-works/pi-ai'
+import type { Model } from '@earendil-works/pi-ai'
+import { streamSimple } from '@earendil-works/pi-ai/api/anthropic-messages'
 import { buildElectronMock } from '../testing/electron-mock'
 import type { RuntimeToolDefinition } from '../agent-runtime/types'
 
@@ -316,6 +319,45 @@ describe('Pi Tool Bridge', () => {
       { type: 'text', text: '截图已附加' },
       { type: 'image', mimeType: 'image/png', data: 'AQID' },
     ])
+
+    const model: Model<'anthropic-messages'> = {
+      id: 'deepseek-flash', name: 'DeepSeek Flash', provider: 'deepseek',
+      api: 'anthropic-messages', baseUrl: 'https://api.deepseek.com/anthropic',
+      input: ['text', 'image'], reasoning: true, contextWindow: 1_000_000, maxTokens: 1024,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    }
+    let messages: unknown
+    await streamSimple(model, normalizeContext({
+      messages: [
+        { role: 'user', content: '查看浏览器截图', timestamp: 1 },
+        {
+          role: 'assistant', content: [{ type: 'toolCall', id: 'screenshot-1', name: 'WebBridgeScreenshot', arguments: {} }],
+          api: model.api, provider: model.provider, model: model.id, timestamp: 2, stopReason: 'toolUse',
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { ...model.cost, total: 0 } },
+        },
+        {
+          role: 'toolResult', toolCallId: 'screenshot-1', toolName: 'WebBridgeScreenshot',
+          content: result.content, isError: false, timestamp: 3,
+        },
+      ],
+    }), {
+      apiKey: 'test-key',
+      onPayload(payload) {
+        messages = (payload as { messages: unknown }).messages
+        throw new Error('已捕获请求，跳过真实 API')
+      },
+    }).result()
+
+    expect(messages).toEqual(expect.arrayContaining([expect.objectContaining({
+      role: 'user',
+      content: [expect.objectContaining({
+        type: 'tool_result',
+        content: [
+          { type: 'text', text: '截图已附加' },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AQID' } },
+        ],
+      })],
+    })]))
   })
 })
 

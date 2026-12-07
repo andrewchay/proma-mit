@@ -313,7 +313,7 @@ export interface AppSettings {
   autoCleanupArchivedDays?: number
   /** 主窗口状态（大小、位置、是否最大化） */
   mainWindowState?: MainWindowState
-  /** 视觉助手（Vision Relay）：为纯文本 Pi 模型（如 DeepSeek V4）中转图片请求到支持视觉的渠道 */
+  /** 视觉助手（Vision Relay）：为兼容的 Pi 文本模型指定图片中转渠道 */
   visionRelay?: VisionRelayConfig
   /**
    * Computer Use 宿主分档配置（host-level gate）。

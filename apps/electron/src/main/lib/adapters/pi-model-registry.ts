@@ -9,6 +9,7 @@ import { PROVIDER_DEFAULT_URLS } from '@gravitas/shared'
 import { getConfigDir } from '../config-paths'
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { loadPiCodingAgent } from './pi-sdk-loader'
+import { resolveDeepSeekImageSupport } from '../../../types/vision-relay'
 
 export interface PiModelRegistrationInput {
   sessionId: string
@@ -87,7 +88,9 @@ export function inferPiContextWindow(modelId: string | undefined | null): number
 export function resolvePiInputModalities(
   provider: ProviderType,
   modelId: string,
+  baseUrl = PROVIDER_DEFAULT_URLS[provider],
 ): ('text' | 'image')[] {
+  if (resolveDeepSeekImageSupport(baseUrl, modelId) === false) return ['text']
   if (provider !== 'kimi-coding') return ['text', 'image']
 
   const normalizedModelId = modelId.trim().toLowerCase()
@@ -123,7 +126,7 @@ function buildPiModelConfig(input: PiModelRegistrationInput, api: Api, baseUrl: 
     api,
     baseUrl,
     reasoning: true,
-    input: resolvePiInputModalities(input.provider, input.modelId),
+    input: resolvePiInputModalities(input.provider, input.modelId, baseUrl),
     cost,
     contextWindow,
     maxTokens: Math.min(resolvePiMaxTokens(input.provider), Math.max(1, Math.floor(contextWindow / 4))),

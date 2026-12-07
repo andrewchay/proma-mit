@@ -17,6 +17,14 @@ describe('pi-model-registry', () => {
     expect(resolvePiInputModalities('kimi-coding', 'kimi-for-coding')).toEqual(['text'])
   })
 
+  test('declares official Flash image-capable and keeps V4 Pro text-only across Pi transports', () => {
+    for (const provider of ['deepseek', 'deepseek-openai'] as const) {
+      expect(resolvePiInputModalities(provider, 'deepseek-flash')).toEqual(['text', 'image'])
+      expect(resolvePiInputModalities(provider, 'deepseek-v4-flash')).toEqual(['text', 'image'])
+      expect(resolvePiInputModalities(provider, 'deepseek-v4-pro')).toEqual(['text'])
+    }
+  })
+
   test('normalizes OpenAI-compatible base URLs for Pi runtime', () => {
     expect(resolvePiBaseUrl('openai', 'https://api.openai.com/v1/')).toBe('https://api.openai.com/v1')
     expect(resolvePiBaseUrl('deepseek-openai', 'https://api.deepseek.com/')).toBe('https://api.deepseek.com')
