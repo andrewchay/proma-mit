@@ -1,8 +1,8 @@
 import { findOwnerClosedWorklistConflict } from './project-owner-delivery-content'
 import { OWNER_TEXT_HANDOFF_HEADER } from './project-owner-delivery-content'
-import { findOwnerUnstatedWeekday, isOwnerSourceFactsCriterion } from './project-owner-source-facts'
+import { findOwnerSourceFactIssue, isOwnerSourceAttributionCriterion } from './project-owner-source-facts'
 import { bindOwnerEvidenceRows } from './project-owner-evidence-reference'
-import { findOwnerItemizedBudgetIssue, findOwnerDeliveredBudgetIssue, ownerGoalRequiresItemizedBudget } from './project-owner-budget-deliverable'
+import { findOwnerItemizedBudgetIssue, findOwnerDeliveredBudgetIssue, isOwnerBudgetCalculationCriterion, ownerGoalRequiresItemizedBudget } from './project-owner-budget-deliverable'
 import { findOwnerDeliveredRosterConflict, findOwnerRosterScenarioConflict } from './project-owner-roster-scenario'
 import { listProjectOwnerGoalHistory } from './project-owner-goal-service'
 import { assertOwnerReviewerTextDelivery } from './project-owner-text-delivery'
@@ -530,7 +530,7 @@ export function recordOwnerTechnicalReviewEvidence(reviewerCommandId: string, re
   const parseReceipt = (receipt: string) => parseOwnerTechnicalReviewResponse(receipt, criteria, artifactHash, artifactContent, development ? 'development' : 'text', validationEvidence)
   let response = parseReceipt(receiptJson)
   if (response.verdict === 'approved' && artifactContent) {
-    const budgetCriterion = criteria.findIndex(text => /(?:预算.*合计|合计.*预算|itemized budget)/i.test(text))
+    const budgetCriterion = criteria.findIndex(isOwnerBudgetCalculationCriterion)
     const explicitScenarioCriterion = criteria.findIndex(text => /候补|递补/.test(text) && /示例|例子|走查|人数/.test(text))
     const scenarioCriterion = explicitScenarioCriterion >= 0 ? explicitScenarioCriterion
       : criteria.findIndex(text => /候补|补位|递补|到场|签到|示例|核对表|名单|截止/.test(text))
@@ -543,8 +543,8 @@ export function recordOwnerTechnicalReviewEvidence(reviewerCommandId: string, re
       : null
     const worklistCriterion = criteria.findIndex(text => /(?:仅含|只含|只有|仅有|只包含|仅包含|限定|三项|工作范围)/.test(text))
     const worklistIssue = goal && !development && worklistCriterion >= 0 ? findOwnerClosedWorklistConflict(goal, artifactContent) : null
-    const factsCriterion = criteria.findIndex(isOwnerSourceFactsCriterion)
-    const factsIssue = goal && !development ? findOwnerUnstatedWeekday(goal, artifactContent) : null
+    const factsCriterion = criteria.findIndex(isOwnerSourceAttributionCriterion)
+    const factsIssue = goal && !development ? findOwnerSourceFactIssue(goal, artifactContent) : null
     const issue = budgetIssue ?? scenarioIssue ?? worklistIssue ?? factsIssue
     if (issue) {
       const criterionIndex = budgetIssue ? budgetCriterion : scenarioIssue ? scenarioCriterion : worklistIssue ? worklistCriterion : factsCriterion
@@ -556,7 +556,7 @@ export function recordOwnerTechnicalReviewEvidence(reviewerCommandId: string, re
             ...item, status: 'not_met', evidence: issue, ...(response.schemaVersion !== 1 ? { quote: null } : {}),
           } : item),
           findings: [{ severity: 'high', description: issue, requestedChange: budgetIssue
-            ? '提供可复算的逐项预算和合计。若用户允许估算，标明各项估算依据；缺少无法合理估算的输入时请明确提出。'
+            ? '按原目标核对费用分项、合计及要求的余额；保留核算过程。若用户允许估算，标明各项估算依据。'
             : issue }],
         })
       }

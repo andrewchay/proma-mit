@@ -365,10 +365,42 @@ test('Given独立评审已确认具体缺陷 When Owner明确返工并引用整�
   const decision = { ...acceptDecision(), verdict: 'rework', criteria: 'reviewer', findings }
   const parse = (raw: unknown) => parseOwnerQualityDecision(raw, c, Date.now(), true)
   expect(parse(decision)).toMatchObject({ verdict: 'rework', criteria: [{ status: 'not_met' }], findings })
+  expect(parse({ ...decision, findings: [{ ...findings[0]!, severity: 'minor' }] }).findings[0]?.severity).toBe('low')
   expect(() => parse({ ...decision, findings: [] })).toThrow('具体不满足标准')
   expect(() => parse({ ...decision, verdict: 'accept' })).toThrow()
   review.verdict = 'blocked'
   expect(() => parse(decision)).toThrow()
+})
+
+test('Given旧评审放行了互相矛盾的预算 When Owner发现冲突并以reviewer简写要求返工 Then按同版复算纠正验收而不放宽绑定', async () => {
+  const { parseOwnerQualityDecision } = await import('./project-owner-quality-protocol')
+  const c = context(), delivery = c.conversation!.deliveryReview!, review = delivery.review!
+  c.goal.goal.objective = '写试点提案。预算上限人民币 15,000 元，费用假设为配置 8,000、培训 2,000、支持 3,000 元。总额、余额可复算。'
+  const rows = '| 项目 | 金额（元） |\n|---|---|\n| 配置 | 8,000 |\n| 培训 | 2,000 |\n| 支持 | 3,000 |'
+  const corrected = rows + '\n| 合计 | 13,000 |\n| 余额 | 2,000 |'
+  const content = rows + '\n| 合计 | 15,000 |\n\n' + corrected
+  delete delivery.developmentArtifact
+  delivery.qualityDecisionBindingVersion = 2
+  delivery.artifact = { schemaVersion: 1, projectId: 'project-1', grantId: 'grant-1', commandId: 'executor', executionId: 'exec', sessionId: 'session', taskId: 'task-1', stepLinkId: 'link-1', sourceHash: 'd'.repeat(64), planRevision: 2, reworkOrdinal: 0, messageId: 'message', content, contentSha256: 'c'.repeat(64), byteLength: Buffer.byteLength(content), capturedAt: 1, integrityHash: 'e'.repeat(64) }
+  review.criteria = [
+    { criterion: '逐项复算8,000+2,000+3,000、上限15,000并核对余额可复算', status: 'met', evidence: '正文有复算', quote: '| 合计 | 13,000 |' },
+    { criterion: '保留配置费', status: 'met', evidence: '配置费未变', quote: '| 配置 | 8,000 |' },
+  ]
+  const decision = { verdict: 'rework', reason: '同一稿件保留两套合计', criteria: 'reviewer', findings: [
+    { severity: 'major', description: '原表仍写合计15000', requestedChange: '统一为正确合计13000' },
+    { severity: 'minor', description: '余额说明重复', requestedChange: '只保留核对后的余额说明' },
+  ] }
+  const parse = (raw: unknown) => parseOwnerQualityDecision(raw, c, Date.now(), true)
+  const parsed = parse(decision)
+  expect(parsed).toMatchObject({ verdict: 'rework', artifactHash: 'c'.repeat(64),
+    criteria: [{ status: 'not_met', quote: null }, { status: 'met', quote: '| 配置 | 8,000 |' }],
+    findings: [{ severity: 'high' }, { severity: 'low' }] })
+  expect(parseOwnerQualityDecision(parsed, c).verdict).toBe('rework')
+  expect(() => parse({ ...decision, artifactHash: 'a'.repeat(64) })).toThrow('与准确评审/成果不匹配')
+  expect(() => parse({ ...decision, verdict: 'accept', findings: [] })).toThrow('合计与分项加总不一致')
+  delivery.artifact.content = corrected
+  expect(() => parse(decision)).toThrow()
+  expect(parse({ ...decision, verdict: 'accept', findings: [] }).verdict).toBe('accept')
 })
 
 test('Given 同版浏览器验证失败 When Owner明确返工但错写标准占位词 Then 按冻结评审返工且拒绝通过', async () => {

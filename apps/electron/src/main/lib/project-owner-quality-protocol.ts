@@ -1,10 +1,12 @@
 import { bindOwnerEvidenceRows } from './project-owner-evidence-reference'
 import { findOwnerClosedWorklistConflict } from './project-owner-delivery-content'
+import { findOwnerItemizedBudgetIssue, isOwnerBudgetCalculationCriterion } from './project-owner-budget-deliverable'
 /** Owner质量判断纯协议。判断不等于执行，不读文件或改业务状态。 */
 import type { OwnerQualityDecision, ProjectOwnerPlanningContext } from '@gravitas/shared'
 import { containsOwnerValidationEvidenceQuote, isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
 import { ownerSnapshotHasFilePathQuote, readOwnerMetadataQuote, resolveOwnerIndentationQuote, resolveOwnerTypographyQuote } from './project-owner-quote'
 export const OWNER_INVALID_QUALITY_FIELDS = 'Owner质量决定字段不完整或含未知字段'
+const FINDING_SEVERITY_ALIASES: Readonly<Record<string, string>> = { major: 'high', blocker: 'high', minor: 'low' }
 
 function object(value: unknown, fields: string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !fields.includes(key)) || fields.some(key => !Object.hasOwn(value, key))) throw new Error(OWNER_INVALID_QUALITY_FIELDS)
@@ -49,6 +51,12 @@ export function parseOwnerQualityDecision(raw: unknown, context: ProjectOwnerPla
   if (delivery.qualityDecisionBindingVersion === 2 && review.verdict === 'blocked' && value.verdict === 'blocked') {
     value.verdict = 'escalate'
   }
+  // 已绑定的旧评审仍可能误判。只有冻结目标与同版完整正文的本地复算可以推翻其预算结论。
+  const budgetIndex = artifact && review.verdict === 'approved' && delivery.qualityDecisionBindingVersion === 2
+    ? review.criteria.findIndex(item => isOwnerBudgetCalculationCriterion(item.criterion)) : -1
+  const budgetIssue = budgetIndex < 0 ? null : findOwnerItemizedBudgetIssue(context.goal.goal, artifactContent)
+  if (budgetIssue && value.verdict === 'accept') throw new Error(budgetIssue)
+  const verifiedBudgetRework = Boolean(budgetIssue && value.verdict === 'rework' && value.criteria === 'reviewer')
   const agreesWithReview = value.verdict === 'accept' && review.verdict === 'approved' && review.criteria.every(item => item.status === 'met')
     || value.verdict === 'rework' && review.verdict === 'changes_requested' && review.criteria.some(item => item.status === 'not_met')
     || value.verdict === 'escalate' && review.verdict !== 'approved'
@@ -64,12 +72,14 @@ export function parseOwnerQualityDecision(raw: unknown, context: ProjectOwnerPla
     && Boolean(artifact) && Array.isArray(value.criteria) && value.criteria.length === 0
     && Boolean(findOwnerClosedWorklistConflict(context.goal.goal, artifactContent))
   if (sharedReviewerCriteria && (value.criteria === 'reviewer' || failedRunReworkPlaceholder || verifiedWorklistRework) && delivery.qualityDecisionBindingVersion === 2
-    && agreesWithReview && review.criteria.length > 0
+    && (agreesWithReview || verifiedBudgetRework) && review.criteria.length > 0
     && review.criteria.every(item => item.status !== 'met' || typeof item.quote === 'string' && item.quote.trim())) {
-    value.criteria = review.criteria.map(item => ({
+    value.criteria = review.criteria.map((item, index) => verifiedBudgetRework && index === budgetIndex ? {
+      criterion: item.criterion, status: 'not_met', evidence: budgetIssue, quote: null,
+    } : {
       criterion: item.criterion, status: item.status, evidence: item.evidence,
       quote: item.status === 'met' ? { from: 'reviewer' } : item.quote ?? null,
-    }))
+    })
   }
   if (value.reviewerCommandId !== observed.commandId || value.reviewerCommandId !== review.reviewerCommandId || value.artifactHash !== artifactHash || !['accept', 'rework', 'escalate'].includes(String(value.verdict)) || !Array.isArray(value.criteria) || value.criteria.length > review.criteria.length + (context.goal.goal.acceptanceCriteria?.length ?? 0) || !Array.isArray(value.findings) || value.findings.length > 32) throw new Error('Owner质量决定与准确评审/成果不匹配')
   if (value.criteria.length < review.criteria.length) {
@@ -136,8 +146,8 @@ export function parseOwnerQualityDecision(raw: unknown, context: ProjectOwnerPla
   const criteria = delivery.qualityDecisionBindingVersion === 2 ? required.map(criterion => byCriterion.get(criterion)!) : matched
   const findings: OwnerQualityDecision['findings'] = value.findings.map(item => {
     const finding = object(item, ['severity', 'description', 'requestedChange'])
-    const severity = delivery.qualityDecisionBindingVersion === 2 && ['major', 'blocker'].includes(String(finding.severity))
-      ? 'high' : finding.severity
+    const severity = delivery.qualityDecisionBindingVersion === 2 && typeof finding.severity === 'string'
+      && Object.hasOwn(FINDING_SEVERITY_ALIASES, finding.severity) ? FINDING_SEVERITY_ALIASES[finding.severity] : finding.severity
     if (severity !== 'low' && severity !== 'medium' && severity !== 'high') throw new Error('Owner质量决定缺陷等级无效')
     return { severity, description: text(finding.description), requestedChange: text(finding.requestedChange) }
   })
