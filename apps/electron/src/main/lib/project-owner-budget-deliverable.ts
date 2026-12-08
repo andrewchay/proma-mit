@@ -1,8 +1,12 @@
 import type { ProjectOwnerGoalBrief, ProjectOwnerPlanProposal } from '@gravitas/shared'
 
 const ITEMIZED_BUDGET = /(?:逐项预算|分项预算|预算明细|itemized budget)/i
-const BUDGET_TOTAL = /(?:合计|总计|总额|\btotal\b)/i
-const MAX_BUDGET = /(?:总?预算(?:上限)?(?:为|是)?\s*(?:不超过|不得超过|最多|≤|为)?)[ \t]*([\d,]+(?:\.\d{1,2})?)\s*(?:元|人民币)/
+const BUDGET_TOTAL = /(?:合计|总计|总额|总支出|\btotal\b)/i
+const BUDGET_BALANCE = /(?:余额|剩余预算|剩余金额|\bbalance\b)/i
+const NUMERAL = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?`
+const PLANNING_BUDGET_LIMIT = /(?:总?预算(?:上限)?(?:为|是)?\s*(?:不超过|不得超过|最多|≤|为)?)[ \t]*([\d,]+(?:\.\d{1,2})?)\s*(?:元|人民币)/
+const MAX_BUDGET = new RegExp(String.raw`总?预算(?:上限)?\s*(?:为|是|[:：])?\s*(?:不超过|不得超过|最多|≤)?\s*(?:(?:人民币|[¥￥])\s*(${NUMERAL})(?![\d,.])|(${NUMERAL})\s*(?:元|人民币))`)
+const FIXED_EXPENSES = /(?:费用假设|固定费用)\s*(?:为|[:：])\s*([^。；;\n]+)/
 const MARKDOWN_PATH = '(?:[a-z0-9_.-]+/)*[a-z0-9_.-]+\\.md\\b'
 const QUOTED_MARKDOWN_PATH = '[`“「"]?' + MARKDOWN_PATH + '[`”」"]?'
 const DOCUMENT_OUTPUTS = new RegExp(
@@ -26,7 +30,7 @@ export function readOwnerFixedBudget(goal: ProjectOwnerGoalBrief): { total: numb
   if (!people || !/(?:计算|核算|写清|列出|对照)[^。\n]{0,38}(?:余额|剩余预算)/.test(objective)
     || /估算|待定|约为|折扣|税费|另加|额外|可选/.test(objective)
     || [...goal.constraints, ...goal.acceptanceCriteria].some(text => /元|人数|\d\s*人|费用|折扣|税费/.test(text))) return null
-  const cap = /(?:对照\s*)?([\d,]+(?:\.\d{1,2})?)\s*元\s*(?:预算)?上限/.exec(objective)?.[1] ?? MAX_BUDGET.exec(objective)?.[1]
+  const cap = /(?:对照\s*)?([\d,]+(?:\.\d{1,2})?)\s*元\s*(?:预算)?上限/.exec(objective)?.[1] ?? PLANNING_BUDGET_LIMIT.exec(objective)?.[1]
   const maximum = cap === undefined ? undefined : amountInCents(cap)
   if (maximum === undefined) return null
   const item = /^([^\d，,。：:]+?)\s*([\d,]+(?:\.\d{1,2})?)\s*元(\s*[/／]\s*人)?$/
@@ -62,13 +66,90 @@ export function applyOwnerFixedBudgetCriteria(plan: ProjectOwnerPlanProposal, bu
 
 export function ownerGoalRequiresItemizedBudget(goal: ProjectOwnerGoalBrief): boolean {
   const goalText = [goal.objective, ...goal.constraints, ...goal.acceptanceCriteria].join('\n')
-  return ITEMIZED_BUDGET.test(goalText) && BUDGET_TOTAL.test(goalText)
+  return BUDGET_TOTAL.test(goalText) && (ITEMIZED_BUDGET.test(goalText)
+    || (MAX_BUDGET.test(goalText) && /复算|核算/.test(goalText) && readFixedExpenses(goalText) !== null))
 }
 
-function budgetTableIssue(markdown: string, maximum: number | undefined): string | null {
+export function isOwnerBudgetCalculationCriterion(text: string): boolean {
+  return ITEMIZED_BUDGET.test(text) || (/预算|费用/.test(text) && /合计|总计|总额|复算|核算|余额/.test(text))
+    || (BUDGET_TOTAL.test(text) && BUDGET_BALANCE.test(text))
+    || (/(?:逐项|分项)(?:复算|核算)/.test(text) && /金额|上限|余额|\d/.test(text))
+}
+
+/** 只采纳目标中成组给定的固定费用。组合单价、额外收费或未定费用交给一般预算核验。 */
+function readFixedExpenses(text: string): number[] | null {
+  const source = FIXED_EXPENSES.exec(text)?.[1]
+  if (!source) return null
+  const item = new RegExp(String.raw`^([^\d\s][^\d:：=＝\n]*?)\s*[:：=＝]?\s*[¥￥]?(\s*${NUMERAL})\s*元?$`)
+  const amounts = new Map<string, number>()
+  for (const entry of source.split(/[、，]|,(?!\d)/)) {
+    const match = item.exec(entry.trim())
+    if (!match) return null
+    const label = match[1]!.trim()
+    const amount = amountInCents(match[2]!)
+    if (amount === undefined || amounts.has(label) || /(?:每|人均|约|预计|待定|[*/×／%％])/.test(label)) return null
+    amounts.set(label, amount)
+  }
+  return amounts.size >= 2 ? [...amounts.values()] : null
+}
+
+function readReportedBalances(markdown: string): number[] {
+  const text = markdown.replace(/\*\*/g, '')
+  const matcher = new RegExp(String.raw`(?:余额|剩余预算|剩余金额|\bbalance\b)(?:\s*\(元\)|\s*（元）)?\s*(?:为|是|[:：=＝|])?\s*(?:人民币\s*)?[¥￥]?\s*(?:(${NUMERAL})\s*[-−－]\s*(${NUMERAL})\s*[=＝]\s*)?(${NUMERAL})(?![\d,.])`, 'gi')
+  const balances = [...text.matchAll(matcher)].flatMap(match => {
+    const amount = amountInCents(match[3]!)
+    if (amount === undefined) return []
+    if (!match[1]) return [amount]
+    const ceiling = amountInCents(match[1])
+    const total = amountInCents(match[2]!)
+    return [amount, ceiling === undefined || total === undefined ? NaN : ceiling - total]
+  })
+  return /无余额|余额(?:为|是|[:：])?\s*零/.test(text) ? [...balances, 0] : balances
+}
+
+interface OwnerBudgetCheck {
+  maximum?: number
+  balanceRequired: boolean
+  fixedExpenses: number[] | null
+}
+
+function budgetTableIssue(markdown: string, check: OwnerBudgetCheck): string | null {
   const lines = markdown.split(/\r?\n/)
+  const { maximum, balanceRequired, fixedExpenses } = check
+  const balances = balanceRequired ? readReportedBalances(markdown) : []
+  const sortedFixed = fixedExpenses?.slice().sort((a, b) => a - b)
+  const matchesFixed = (entries: readonly number[]) => sortedFixed !== undefined
+    && entries.length === sortedFixed.length
+    && entries.slice().sort((a, b) => a - b).every((amount, index) => amount === sortedFixed[index])
+  const assess = (entries: readonly number[], total: number, matches: boolean): string | null => {
+    if (!entries.length || entries.reduce((sum, entry) => sum + entry, 0) !== total) {
+      return '交付中填写的预算合计与分项加总不一致，需要提供可复算的合计。'
+    }
+    if (sortedFixed && !matches) return '预算分项金额与原目标给定的固定费用不一致，须按原始金额重新核对。'
+    if (maximum === undefined) return null
+    if (total > maximum) return '逐项预算的实算合计超过用户确认的预算上限。'
+    if (balanceRequired && (!balances.length || balances.some(balance => balance !== maximum - total))) {
+      return `预算余额缺失或不正确。用原预算上限减去已复算的合计，余额应为 ${(maximum - total) / 100} 元。`
+    }
+    return null
+  }
+  let issue: string | undefined
+  let fixedConflict: string | undefined
+  let verified = false
+  const register = (entries: readonly number[], amount: number, inBudgetSection = false) => {
+    const matches = matchesFixed(entries)
+    const result = assess(entries, amount, matches)
+    if (!result) verified = true
+    else {
+      issue ??= result
+      if (matches || (sortedFixed && inBudgetSection)) fixedConflict ??= result
+    }
+  }
   const cells = (line: string) => line.trim().replace(/^\|\s*|\s*\|$/g, '').split('|').map(value => value.trim())
+  let budgetSection = false
   for (let i = 0; i + 2 < lines.length; i++) {
+    const heading = /^#{1,6}\s+(.+)$/.exec(lines[i]!)
+    if (heading) budgetSection = /预算|budget/i.test(heading[1]!)
     if (!lines[i]!.trimStart().startsWith('|')) continue
     const header = cells(lines[i]!)
     const subtotal = header.findIndex(cell => /^(?:小计|金额|小计金额|subtotal|amount)(?:\s*[（(].+[)）])?$/i.test(cell))
@@ -79,16 +160,17 @@ function budgetTableIssue(markdown: string, maximum: number | undefined): string
       const row = cells(line)
       const amount = amountInCents(row[subtotal] ?? '')
       if (amount === undefined) break
-      if (row.slice(0, subtotal).some(cell => /^(?:合计|总计|总额|total)$/i.test(cell.replace(/\*\*/g, '').trim()))) {
-        if (entries.length && entries.reduce((sum, entry) => sum + entry, 0) === amount) {
-          return maximum !== undefined && amount > maximum ? '逐项预算的实算合计超过用户确认的预算上限。' : null
-        }
+      const labels = row.slice(0, subtotal).map(cell => cell.replace(/\*\*/g, '').trim())
+      if (labels.some(label => /^(?:费用|预算)?(?:合计|总计|总额|总支出|total)$/i.test(label))) {
+        register(entries, amount, budgetSection)
+        if (verified && !sortedFixed) return null
         break
       }
+      if (labels.some(label => BUDGET_BALANCE.test(label) || /预算上限/.test(label))) continue
       entries.push(amount)
     }
   }
-  let budgetSection = false
+  budgetSection = false
   const entries: number[] = []
   for (const line of lines) {
     const heading = /^#{1,6}\s+(.+)$/.exec(line)
@@ -105,27 +187,39 @@ function budgetTableIssue(markdown: string, maximum: number | undefined): string
       entries.length = 0
       continue
     }
-    if (BUDGET_TOTAL.test(row[1]!)) {
-      if (entries.length && entries.reduce((sum, entry) => sum + entry, 0) === amount) {
-        return maximum !== undefined && amount > maximum ? '逐项预算的实算合计超过用户确认的预算上限。' : null
-      }
-      break
+    if (BUDGET_TOTAL.test(row[1]!) && entries.length) {
+      register(entries, amount, budgetSection)
+      if (verified && !sortedFixed) return null
+      entries.length = 0
+      continue
     }
-    entries.push(amount)
+    if (!BUDGET_TOTAL.test(row[1]!) && !BUDGET_BALANCE.test(row[1]!) && !/预算上限/.test(row[1]!)) entries.push(amount)
   }
-  return '原目标要求交付逐项预算和可复算的合计。需要给出各项具体金额，并以相同金额加总；待定金额和预算上限不能作为合计。'
+  if (!fixedConflict && fixedExpenses) {
+    const equation = new RegExp(String.raw`((?:${NUMERAL}\s*[+＋]\s*)+${NUMERAL})\s*[=＝]\s*(${NUMERAL})`, 'g')
+    for (const match of markdown.replace(/\*\*/g, '').matchAll(equation)) {
+      const amounts = match[1]!.split(/[+＋]/).map(amountInCents)
+      const total = amountInCents(match[2]!)
+      if (total !== undefined && amounts.every((amount): amount is number => amount !== undefined)) register(amounts, total)
+    }
+  }
+  if (fixedConflict) return fixedConflict
+  return verified ? null : issue ?? '原目标要求交付逐项预算和可复算的合计。需要给出各项具体金额，并以相同金额加总；待定金额和预算上限不能作为合计。'
 }
 
 /** 按原目标检查最终文本中的金额和算术，预算上限不能代替实际预算表。 */
 export function findOwnerItemizedBudgetIssue(goal: ProjectOwnerGoalBrief, markdown: string): string | null {
   if (!ownerGoalRequiresItemizedBudget(goal)) return null
-  const limits = [goal.objective, ...goal.constraints, ...goal.acceptanceCriteria].flatMap(text => {
-    const amount = MAX_BUDGET.exec(text)?.[1]
+  const sources = [goal.objective, ...goal.constraints, ...goal.acceptanceCriteria]
+  const goalText = sources.join('\n')
+  const limits = sources.flatMap(text => {
+    const match = MAX_BUDGET.exec(text)
+    const amount = match?.[1] ?? match?.[2]
     const parsed = amount === undefined ? undefined : amountInCents(amount)
     return parsed === undefined ? [] : [parsed]
   })
   const maximum = limits.length ? Math.min(...limits) : undefined
-  return budgetTableIssue(markdown, maximum)
+  return budgetTableIssue(markdown, { maximum, balanceRequired: BUDGET_BALANCE.test(goalText), fixedExpenses: readFixedExpenses(goalText) })
 }
 
 export interface OwnerDocumentEvidenceItem {
