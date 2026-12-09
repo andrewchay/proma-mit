@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>［报告标题］</title>
+  <style>
+    :root {
+      --background: #f6f8fa;
+      --paper: #fff;
+      --ink: #172d43;
+      --muted: #52657a;
+      --line: #dce4e9;
+      --teal: #087f8c;
+      --link: #076d82;
+      --wash: #eef5f6;
+      --verified: #196b60;
+      --pending: #825420;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(ellipse 36rem 23rem at 74% 5rem, #afdcd3, transparent),
+        radial-gradient(ellipse 28rem 19rem at 15% 3rem, #cedfed, transparent),
+        var(--background);
+      background-repeat: no-repeat;
+      color: var(--ink);
+      font: 16px/1.8 -apple-system, BlinkMacSystemFont, "PingFang SC",
+        "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+      overflow-wrap: break-word;
+      line-break: strict;
+    }
+    h1, h2, h3 { margin: 0; line-height: 1.35; text-wrap: balance; }
+    h1 { font-size: clamp(1.9rem, 4.2vw, 3rem); }
+    h2 { font-size: clamp(1.35rem, 2.5vw, 1.7rem); }
+    h3 { font-size: 1.125rem; }
+    p { margin: 0; }
+    a { color: var(--link); text-underline-offset: .2em; }
+    :focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+    [id] { scroll-margin-top: 1rem; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: clamp(12rem, 18vw, 15.75rem) minmax(0, 1fr);
+      gap: clamp(1.5rem, 3vw, 2.5rem);
+      max-width: 93.75rem;
+      margin: auto;
+      padding: clamp(1.25rem, 3vw, 2.5rem);
+    }
+    .sidebar {
+      position: sticky;
+      top: 1.5rem;
+      align-self: start;
+      max-height: calc(100vh - 3rem);
+      overflow: auto;
+      padding: 1rem;
+    }
+    .report-name { font-size: 1.125rem; font-weight: 700; line-height: 1.4; }
+    .metadata { color: var(--muted); font-size: .875rem; }
+    .sidebar ol { display: grid; gap: .125rem; padding: 0; margin: 1.125rem 0; }
+    .sidebar li { list-style: none; }
+    .sidebar a {
+      display: grid;
+      grid-template-columns: 2ch minmax(0, 1fr);
+      gap: .625rem;
+      padding: .5rem;
+      border-radius: .375rem;
+      color: var(--ink);
+      font-size: .875rem;
+      line-height: 1.5;
+      text-decoration: none;
+    }
+    .sidebar a:hover, .sidebar a:focus-visible { background: var(--wash); }
+    .sidebar a:focus-visible { outline-offset: -2px; }
+    .chapter-number { color: var(--link); font-variant-numeric: tabular-nums; }
+    .sidebar .metadata { border-top: 1px solid var(--line); padding-top: .75rem; }
+    .skip-link { position: absolute; left: 1rem; top: -4rem; }
+    .skip-link:focus { top: .5rem; z-index: 1; background: var(--paper); padding: .25rem .75rem; }
+
+    .hero, .section, .sidebar {
+      border: 1px solid var(--line);
+      border-radius: .875rem;
+      background: var(--paper);
+    }
+    .hero, .section {
+      padding: clamp(1.125rem, 3vw, 2rem);
+      margin-bottom: 1.25rem;
+    }
+    .hero { border-top: 5px solid var(--teal); }
+    .hero h1 { margin: .45rem 0 .75rem; }
+    .hero-category { color: var(--link); font-size: .875rem; font-weight: 700; }
+    .summary { max-width: 64ch; margin-top: 1rem; font-size: 1.125rem; }
+    .toolbar { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
+    .toolbar button {
+      border: 1px solid var(--ink);
+      border-radius: .375rem;
+      background: var(--ink);
+      color: var(--paper);
+      padding: .5rem .85rem;
+      font: inherit;
+      font-size: .875rem;
+      cursor: pointer;
+    }
+    .section h2 { margin-bottom: .875rem; }
+    .section:target { border-color: var(--teal); }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+      gap: .625rem;
+      margin: 1rem 0;
+    }
+    .metric { border: 1px solid var(--line); border-radius: .5rem; background: #fbfcfd; padding: .75rem; }
+    .metric dt { color: var(--muted); font-size: .875rem; }
+    .metric dd {
+      margin: .25rem 0 0;
+      font-size: clamp(1.2rem, 2.5vw, 1.75rem);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.35;
+    }
+    .note { background: var(--wash); color: var(--muted); padding: .75rem 1rem; font-size: .9rem; }
+
+    .table-scroll { overflow-x: auto; margin-top: .875rem; }
+    table { width: 100%; min-width: 33rem; border-collapse: collapse; font-size: .9375rem; line-height: 1.6; }
+    caption { text-align: left; color: var(--muted); padding-bottom: .5rem; }
+    th, td { border-bottom: 1px solid var(--line); padding: .625rem .75rem; text-align: left; vertical-align: top; }
+    thead { background: var(--wash); }
+    tbody tr:nth-child(even) { background: #f8fafb; }
+    .status { font-weight: 650; }
+    .verified { color: var(--verified); }
+    .pending { color: var(--pending); }
+    .section h3 + p { margin-top: .375rem; }
+    .section p + h3 { margin-top: 1rem; }
+    .sources { margin: 0; padding-inline-start: 1.5rem; }
+    .sources li + li { margin-top: .5rem; }
+
+    @media screen {
+      .hero, .sidebar { box-shadow: 0 10px 30px rgb(23 45 67 / 8%); }
+
+      @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+        .hero, .sidebar {
+          background-color: rgb(255 255 255 / 58%);
+          -webkit-backdrop-filter: blur(16px) saturate(120%);
+          backdrop-filter: blur(16px) saturate(120%);
+        }
+      }
+    }
+
+    @media (max-width: 48rem) {
+      .layout { display: block; padding: .875rem; }
+      .sidebar { position: static; max-height: none; margin-bottom: .875rem; padding: .75rem; }
+      .sidebar ol { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); margin: .5rem 0 0; }
+      .sidebar .metadata { display: none; }
+    }
+
+    @page { size: A4; margin: 15mm; }
+    @media print {
+      body { background: var(--paper); font-size: 10.5pt; line-height: 1.6; }
+      .layout { display: block; max-width: none; padding: 0; }
+      .skip-link, .sidebar, .toolbar { display: none; }
+      .hero, .section { border: 0; border-radius: 0; padding: 0; margin-bottom: 16pt; }
+      .hero { border-bottom: 2pt solid var(--teal); padding-bottom: 10pt; }
+      h1 { font-size: 26pt; }
+      h2 { font-size: 16pt; }
+      h3, .summary { font-size: 12pt; }
+      h1, h2, h3, caption { break-after: avoid; }
+      .table-scroll { overflow: visible; }
+      table { min-width: 0; table-layout: fixed; font-size: 9pt; }
+      th, td { padding: 5pt 6pt; overflow-wrap: anywhere; }
+      thead { display: table-header-group; }
+      tr, .metric, .note { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <!-- 替换方括号占位。增删章节时同步更新目录、页内操作和来源链接。 -->
+  <a class="skip-link" href="#report">跳至报告正文</a>
+  <div class="layout">
+    <aside class="sidebar">
+      <p class="report-name">［项目或研究名称］</p>
+      <nav aria-label="报告目录">
+        <ol role="list">
+          <li><a href="#overview"><span class="chapter-number" aria-hidden="true">01</span>成果概览</a></li>
+          <li><a href="#evidence"><span class="chapter-number" aria-hidden="true">02</span>主要发现</a></li>
+          <li><a href="#limitations"><span class="chapter-number" aria-hidden="true">03</span>验证边界</a></li>
+          <li><a href="#next-steps"><span class="chapter-number" aria-hidden="true">04</span>下一步</a></li>
+          <li><a href="#sources"><span class="chapter-number" aria-hidden="true">05</span>来源</a></li>
+        </ol>
+      </nav>
+      <p class="metadata">［数据日期 · 版本］</p>
+    </aside>
+
+    <main id="report" tabindex="-1">
+      <header class="hero">
+        <p class="hero-category">阶段研究报告</p>
+        <h1>［报告标题］</h1>
+        <p class="metadata">［日期 · 数据范围 · 版本或快照］</p>
+        <p class="summary"><strong>［一句话核心结论］</strong>［适用条件和对读者的意义］</p>
+        <div class="toolbar">
+          <button id="print-report" type="button" hidden>打印 / 保存 PDF</button>
+          <a href="#next-steps">查看下一步</a>
+        </div>
+      </header>
+
+      <section class="section" id="overview" aria-labelledby="overview-title">
+        <h2 id="overview-title">成果概览</h2>
+        <dl class="metrics">
+          <div class="metric"><dt>［指标 · 单位］</dt><dd>［数值］</dd></div>
+          <div class="metric"><dt>［样本 · 单位］</dt><dd>［数量］</dd></div>
+          <div class="metric"><dt>［验证结果］</dt><dd>［通过数 / 总数］</dd></div>
+        </dl>
+        <p class="note">［统计期间、分母和口径说明］</p>
+      </section>
+
+      <section class="section" id="evidence" aria-labelledby="evidence-title">
+        <h2 id="evidence-title">主要发现</h2>
+        <p>［说明当前证据能支持的判断］</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的证据表">
+          <table>
+            <caption>发现、验证状态与出处</caption>
+            <thead>
+              <tr><th scope="col">发现</th><th scope="col">证据或验证条件</th><th scope="col">状态</th><th scope="col">来源</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">［发现］</th><td>［观察或可复核结果］</td><td class="status verified">已验证</td><td><a href="#source-1">来源 1</a></td></tr>
+              <tr><th scope="row">［待验证判断］</th><td>［尚缺的证据或对照］</td><td class="status pending">待验证</td><td>［验证计划或已有证据］</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" id="limitations" aria-labelledby="limitations-title">
+        <h2 id="limitations-title">验证边界</h2>
+        <h3>适用范围</h3>
+        <p>［样本、环境和方法能支持的范围］</p>
+        <h3>待核验的问题</h3>
+        <p>［尚需验证的结论，以及会改变判断的条件］</p>
+      </section>
+
+      <section class="section" id="next-steps" aria-labelledby="next-steps-title">
+        <h2 id="next-steps-title">下一步</h2>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的任务表">
+          <table>
+            <caption>后续任务与完成条件</caption>
+            <thead>
+              <tr><th scope="col">任务</th><th scope="col">完成条件</th><th scope="col">负责人与时间</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">［下一项验证或交付］</th><td>［可核对的完成证据］</td><td>［负责人 · 日期］</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" id="sources" aria-labelledby="sources-title">
+        <h2 id="sources-title">来源</h2>
+        <ol class="sources">
+          <li id="source-1">［文档、数据集或运行记录的标题 · 版本 · 页码或链接］</li>
+        </ol>
+      </section>
+    </main>
+  </div>
+  <script type="module">
+    const printButton = document.getElementById('print-report')
+    if (printButton) {
+      printButton.addEventListener('click', () => window.print())
+      printButton.hidden = false
+    }
+  </script>
+</body>
+</html>
