@@ -15,4 +15,5 @@ import type { NewMediaPlatform } from '@gravitas/shared'
 export const PLATFORM_LABEL: Record<NewMediaPlatform, string> = {
   xiaohongshu: '小红书',
   'wechat-official-account': '微信公众平台',
+  douyin: '抖音',
 }

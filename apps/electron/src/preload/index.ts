@@ -2303,6 +2303,14 @@ export interface ElectronAPI {
 
     // --- 新媒体运营本地工作台 ---
     newMedia: {
+      douyin: {
+        saveDraft: (input: import('@gravitas/shared').DouyinDraftInput) => Promise<import('@gravitas/shared').NewMediaContentDraft>
+        listPublications: () => Promise<import('@gravitas/shared').DouyinPublication[]>
+        planPublication: (input: import('@gravitas/shared').DouyinPublicationPlanInput) => Promise<import('@gravitas/shared').DouyinPublication>
+        recordPublication: (draftId: string, accountId: string, url: string) => Promise<import('@gravitas/shared').DouyinPublication>
+        recordMetrics: (input: import('@gravitas/shared').DouyinMetricsInput) => Promise<import('@gravitas/shared').DouyinPublication>
+        exportCover: (draftId: string, assetId: string) => Promise<boolean>
+      }
       content: {
         listDrafts: () => Promise<import('@gravitas/shared').NewMediaContentDraft[]>
         createDraft: (sourceText: string, platforms: import('@gravitas/shared').NewMediaPlatform[]) => Promise<import('@gravitas/shared').NewMediaContentDraft>
@@ -2348,7 +2356,8 @@ export interface ElectronAPI {
       }
       accounts: {
         list: () => Promise<import('@gravitas/shared').NewMediaConnectedAccount[]>
-        create: (input: { platform: import('@gravitas/shared').NewMediaPlatform; displayName: string }) => Promise<import('@gravitas/shared').NewMediaConnectedAccount>
+        create: (input: { platform: import('@gravitas/shared').NewMediaPlatform; displayName: string; douyinHandle?: string }) => Promise<import('@gravitas/shared').NewMediaConnectedAccount>
+        updateDouyin: (accountId: string, input: { displayName: string; douyinHandle?: string }) => Promise<import('@gravitas/shared').NewMediaConnectedAccount>
         beginAuthorization: (accountId: string) => Promise<import('@gravitas/shared').NewMediaAuthorizationStart>
         validate: (accountId: string) => Promise<import('@gravitas/shared').NewMediaConnectedAccount>
         disconnect: (accountId: string) => Promise<import('@gravitas/shared').NewMediaConnectedAccount>
@@ -5275,6 +5284,14 @@ const electronAPI: ElectronAPI = {
         listPublicationJobs: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_PUBLICATION_JOBS),
         schedulePublication: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SCHEDULE_PUBLICATION, input),
       },
+      douyin: {
+        saveDraft: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SAVE_DOUYIN_DRAFT, input),
+        listPublications: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_DOUYIN_PUBLICATIONS),
+        planPublication: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PLAN_DOUYIN_PUBLICATION, input),
+        recordPublication: (draftId, accountId, url) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_PUBLICATION, draftId, accountId, url),
+        recordMetrics: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_METRICS, input),
+        exportCover: (draftId, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.EXPORT_DOUYIN_COVER, draftId, assetId),
+      },
       community: {
         listEngagements: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_ENGAGEMENTS),
         ingestEngagement: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.INGEST_ENGAGEMENT, input),
@@ -5310,6 +5327,7 @@ const electronAPI: ElectronAPI = {
       accounts: {
         list: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_ACCOUNTS),
         create: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CREATE_ACCOUNT, input),
+        updateDouyin: (accountId, input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.UPDATE_DOUYIN_ACCOUNT, accountId, input),
         beginAuthorization: (accountId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.BEGIN_ACCOUNT_AUTHORIZATION, accountId),
         validate: (accountId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.VALIDATE_ACCOUNT, accountId),
         disconnect: (accountId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.DISCONNECT_ACCOUNT, accountId),

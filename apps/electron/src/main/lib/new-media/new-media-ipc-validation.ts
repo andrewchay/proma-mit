@@ -5,6 +5,8 @@
  * 校验失败使用稳定的错误码，便于 UI 与日志按码分支处理。
  */
 
+import { NEW_MEDIA_PLATFORMS } from '@gravitas/shared'
+
 export const NEW_MEDIA_ERROR_PREFIX = 'new_media'
 
 export type NewMediaIpcErrorCode =
@@ -102,7 +104,11 @@ export function requireEnum<T extends string>(value: unknown, allowed: readonly 
   return value as T
 }
 
-export function requirePlatform(value: unknown): string {
+export function requirePlatform(value: unknown) {
+  return requireEnum(value, NEW_MEDIA_PLATFORMS, '平台')
+}
+
+export function requireOutboundPlatform(value: unknown) {
   return requireEnum(value, ['xiaohongshu', 'wechat-official-account'] as const, '平台')
 }
 

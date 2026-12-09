@@ -1090,6 +1090,13 @@ export interface MemberSyncAllResult {
 export const NEW_MEDIA_IPC_CHANNELS = {
   LIST_DRAFTS: 'new-media:list-drafts',
   CREATE_DRAFT: 'new-media:create-draft',
+  SAVE_DOUYIN_DRAFT: 'new-media:save-douyin-draft',
+  LIST_DOUYIN_PUBLICATIONS: 'new-media:list-douyin-publications',
+  PLAN_DOUYIN_PUBLICATION: 'new-media:plan-douyin-publication',
+  RECORD_DOUYIN_PUBLICATION: 'new-media:record-douyin-publication',
+  RECORD_DOUYIN_METRICS: 'new-media:record-douyin-metrics',
+  EXPORT_DOUYIN_COVER: 'new-media:export-douyin-cover',
+  UPDATE_DOUYIN_ACCOUNT: 'new-media:update-douyin-account',
   GET_DIRECTOR_DESIGN_PREVIEW: 'new-media:get-director-design-preview',
   LIST_PUBLICATION_JOBS: 'new-media:list-publication-jobs',
   SCHEDULE_PUBLICATION: 'new-media:schedule-publication',
@@ -1168,7 +1175,9 @@ export const NEW_MEDIA_IPC_CHANNELS = {
   GET_INSIGHT_REPORT: 'new-media:get-insight-report',
 } as const
 
-export type NewMediaPlatform = 'xiaohongshu' | 'wechat-official-account'
+export const NEW_MEDIA_PLATFORMS = ['xiaohongshu', 'wechat-official-account', 'douyin'] as const
+export type NewMediaPlatform = (typeof NEW_MEDIA_PLATFORMS)[number]
+export const DOUYIN_CREATOR_CENTER_URL = 'https://creator.douyin.com/'
 export type NewMediaAuthorizationMethod = 'unavailable' | 'oauth2' | 'api_key' | 'managed_browser' | 'wechat_direct'
 export type NewMediaAccountStatus = 'disconnected' | 'authorization_pending' | 'connected' | 'expired' | 'revoked' | 'error'
 export type NewMediaCredentialProtection = 'encrypted' | 'degraded' | 'none'
@@ -1606,6 +1615,8 @@ export interface NewMediaConnectedAccount {
   id: string
   platform: NewMediaPlatform
   displayName: string
+  /** 用户手动登记的抖音号，未经平台校验。 */
+  douyinHandle?: string
   externalAccountId?: string
   status: NewMediaAccountStatus
   authorizationMethod: NewMediaAuthorizationMethod
@@ -1633,7 +1644,7 @@ export interface NewMediaAuthorizationStart {
   description: string
 }
 
-export type NewMediaAccountAuditEvent = 'account_created' | 'authorization_started' | 'connected' | 'validation_failed' | 'disconnected' | 'revoked' | 'removed'
+export type NewMediaAccountAuditEvent = 'account_created' | 'profile_updated' | 'authorization_started' | 'connected' | 'validation_failed' | 'disconnected' | 'revoked' | 'removed'
 export interface NewMediaAccountAuditEntry {
   id: string
   accountId: string
@@ -1670,9 +1681,45 @@ export interface NewMediaContentDraft {
   directorPlanId?: string
   sourceText: string
   platformCopies: Partial<Record<NewMediaPlatform, { title: string; body: string; hashtags: string[] }>>
+  /** 抖音拍摄脚本与发布文案分别保存。 */
+  douyinScript?: string
   /** 公众号正文图片清单；正文里以 nm-img:N 占位，同步时替换为平台 URL。 */
   bodyImages?: WechatBodyImage[]
   createdAt: number
+}
+
+export interface DouyinDraftInput {
+  draftId?: string
+  title: string
+  caption: string
+  script: string
+  hashtags: string[]
+}
+
+export interface DouyinPublicationPlanInput {
+  draftId: string
+  accountId: string
+  scheduledAt?: number
+}
+
+export interface DouyinMetricsInput {
+  draftId: string
+  views: number
+  likes: number
+  comments: number
+  shares: number
+}
+
+export interface DouyinPublication {
+  /** 使用草稿 ID，避免对同一草稿重复创建发布记录。 */
+  id: string
+  accountId: string
+  accountName: string
+  scheduledAt?: number
+  /** 用户在创作者中心发布后手动填写；时间是登记时间。 */
+  reported?: { url: string; recordedAt: number }
+  /** 创作者中心的累计值，保留每次录入以供复盘。 */
+  metrics: Array<Omit<DouyinMetricsInput, 'draftId'> & { recordedAt: number }>
 }
 
 /**

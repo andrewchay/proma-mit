@@ -63,15 +63,17 @@ async function requireAccount(accountId: string): Promise<NewMediaConnectedAccou
   return account
 }
 
-export async function createNewMediaAccount(input: { platform: NewMediaPlatform; displayName: string }): Promise<NewMediaConnectedAccount> {
+export async function createNewMediaAccount(input: { platform: NewMediaPlatform; displayName: string; douyinHandle?: string }): Promise<NewMediaConnectedAccount> {
   const displayName = input.displayName.trim()
   if (!displayName) throw new Error('账号名称不能为空')
   const adapter = getPlatformAdapterRegistry().get(input.platform)
+  const handle = input.platform === 'douyin' ? input.douyinHandle?.trim() : undefined
   const now = Date.now()
   const account: NewMediaConnectedAccount = {
     id: randomUUID(),
     platform: input.platform,
     displayName,
+    ...(handle ? { douyinHandle: handle } : {}),
     status: 'disconnected',
     authorizationMethod: adapter.authorization.method,
     grantedScopes: [],
@@ -80,7 +82,8 @@ export async function createNewMediaAccount(input: { platform: NewMediaPlatform;
     createdAt: now,
     updatedAt: now,
   }
-  await withAudit(account, accountAudit(account.id, 'account_created', 'local-user', `已创建${adapter.displayName}账号占位；尚未授权。`, {
+  const detail = account.platform === 'douyin' ? '已登记抖音本地账号档案。' : `已创建${adapter.displayName}账号占位；尚未授权。`
+  await withAudit(account, accountAudit(account.id, 'account_created', 'local-user', detail, {
     platform: account.platform,
     authorizationMethod: account.authorizationMethod,
   }))
@@ -89,6 +92,18 @@ export async function createNewMediaAccount(input: { platform: NewMediaPlatform;
 
 export async function listNewMediaAccounts(): Promise<NewMediaConnectedAccount[]> {
   return listNewMediaRecords(ACCOUNT_KIND)
+}
+
+export async function updateDouyinAccount(accountId: string, input: { displayName: string; douyinHandle?: string }): Promise<NewMediaConnectedAccount> {
+  return withWechatAccountLock(accountId, async () => {
+    const account = await requireAccount(accountId)
+    if (account.platform !== 'douyin') throw new Error('该账号不是抖音账号')
+    const displayName = input.displayName.trim()
+    if (!displayName) throw new Error('账号名称不能为空')
+    const updated = { ...account, displayName, douyinHandle: input.douyinHandle?.trim() || undefined, updatedAt: Date.now() }
+    await withAudit(updated, accountAudit(account.id, 'profile_updated', 'local-user', '已更新抖音本地账号档案。'))
+    return updated
+  })
 }
 
 export async function getNewMediaAccount(accountId: string): Promise<NewMediaConnectedAccount | undefined> {

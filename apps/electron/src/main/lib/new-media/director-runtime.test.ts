@@ -101,6 +101,20 @@ test('Pi 桥接的总监工具能完成确认和角色委派', async () => {
   const wechatDraft = await invoke('nm_director_save_wechat_copy', { plan_id: wechatPlan.id, title: '英语', body: '口语练习' })
   expect(wechatDraft.isError).toBe(false)
   expect(wechatDraft.data).toContain('wechat-official-account')
+  const douyinPlan = JSON.parse((await invoke('nm_director_plan', { operation: 'create', brand_id: brand.id, channel: 'douyin', proposal: '抖音短视频' })).data) as { id: string }
+  const douyinInput = { plan_id: douyinPlan.id, title: '口语练习', caption: '今天练习一句问候', script: '0-3s 问候', hashtags: ['口语'] }
+  expect((await invoke('nm_director_save_douyin_draft', douyinInput)).isError).toBe(true)
+  expect((await invoke('nm_director_confirm_plan', { plan_id: douyinPlan.id })).isError).toBe(false)
+  const douyinDraft = await invoke('nm_director_save_douyin_draft', douyinInput)
+  expect(douyinDraft.isError).toBe(false)
+  const { draftId } = JSON.parse(douyinDraft.data) as { draftId: string }
+  const { saveDirectorDesign, getDirectorDesignPreview } = await import('./director-design')
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
+  await saveDirectorDesign(draftId, '<svg viewBox="0 0 1080 1920"></svg>', async (_svg, dimensions) => {
+    expect(dimensions).toEqual({ width: 1080, height: 1920 })
+    return png
+  })
+  expect((await getDirectorDesignPreview(draftId))?.dataUrl).toContain('data:image/png;base64,')
   expect(tools.some(item => item.name === 'nm_director_xhs_draft_takeover')).toBe(true)
 })
 

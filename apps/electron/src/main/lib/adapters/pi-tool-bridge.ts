@@ -49,7 +49,8 @@ export const PI_PROMA_GOAL_CHECKPOINT_TOOL_NAME = 'GoalCheckpoint'
 const DIRECTOR_TOOL_NAMES = new Set([
   'nm_director_brand', 'nm_director_plan', 'nm_director_confirm_plan',
   'nm_director_xhs_draft_takeover',
-  'nm_director_delegate', 'nm_director_list_role_results', 'nm_director_save_xiaohongshu_copy', 'nm_director_save_wechat_copy', 'nm_director_save_design',
+  'nm_director_delegate', 'nm_director_list_role_results', 'nm_director_save_xiaohongshu_copy', 'nm_director_save_wechat_copy',
+  'nm_director_save_douyin_draft', 'nm_director_save_design',
 ])
 
 /** Pi runtime 的渐进能力开关。只有显式开启的能力才会注册到 Pi。 */
@@ -524,7 +525,7 @@ export function createPiToolBridge(inputOptions: CreatePiToolBridgeOptions): Too
     const isDirectorTool = options.allowSubAgent !== false && DIRECTOR_TOOL_NAMES.has(runtimeTool.name)
     if ((!PI_RUNTIME_TOOL_CAPABILITIES.webBridge || !isWebBridge) && (!PI_RUNTIME_TOOL_CAPABILITIES.computerUse || !isComputerUse) && !isDirectorTool) continue
     // Pi 使用 TypeBox 校验数组元素；共享工具 schema 未表达 items，这里补齐。
-    const parameters = runtimeTool.name === 'nm_director_save_xiaohongshu_copy'
+    const parameters = ['nm_director_save_xiaohongshu_copy', 'nm_director_save_douyin_draft'].includes(runtimeTool.name)
       ? { ...runtimeTool.parameters, properties: { ...runtimeTool.parameters.properties, hashtags: { type: 'array', items: { type: 'string' } } } }
       : runtimeTool.parameters
     tools.push(createBridgeTool({

@@ -59,6 +59,7 @@ export const NEW_MEDIA_KIND_REGISTRY: readonly NewMediaKindDefinition[] = [
   { kind: 'connected-account', domain: 'account', description: '已连接账号元数据' },
   { kind: 'account-audit', domain: 'audit', description: '账号授权审计' },
   { kind: 'xiaohongshu-handoff', domain: 'handoff', description: '小红书发布交接' },
+  { kind: 'douyin-publication', domain: 'handoff', description: '抖音发布计划、用户登记的作品链接与累计指标' },
   { kind: 'xiaohongshu-handoff-audit', domain: 'audit', description: '小红书交接审计（历史）' },
   { kind: 'new-media-audit', domain: 'audit', description: '统一审计事件' },
   { kind: 'report-import-batch', domain: 'import', description: '报表导入批次' },

@@ -77,7 +77,8 @@ export async function delegateDirectorRole(input: { planId: string; role: Direct
     `本次任务：\n${input.task.trim()}`,
     input.role === 'designer' && plan.channel === 'xiaohongshu' ? '小红书首版封面使用 1080 × 1440，viewBox 为 0 0 1080 1440。' : '',
     input.role === 'designer' && plan.channel === 'wechat-official-account' ? '公众号封面使用横向 900 × 383，viewBox 为 0 0 900 383；避免重要文字靠近边缘。' : '',
-    input.role === 'designer' && plan.channel !== 'xiaohongshu' && plan.channel !== 'wechat-official-account' ? '根据目标渠道和用户要求决定画布尺寸；当前支持小红书和公众号草稿。' : '',
+    input.role === 'designer' && plan.channel === 'douyin' ? '抖音短视频封面使用竖向 1080 × 1920，viewBox 为 0 0 1080 1920，重要内容靠中间。只交付封面。' : '',
+    input.role === 'copywriter' && plan.channel === 'douyin' ? '交付标题、发布文案、话题，以及分段标注时长、画面、口播和字幕的拍摄脚本。前 3 秒建立观看理由，结尾兑现开场承诺；只借鉴视频格式，素材和表达原创。' : '',
     designContext,
   ].filter(Boolean).join('\n\n')
   const result = await ctx.runSubAgent({

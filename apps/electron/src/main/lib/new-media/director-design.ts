@@ -46,6 +46,7 @@ const BODY_IMAGE_DIMENSIONS = { width: 900, height: 506 } as const
 
 function dimensionsFor(plan: { channel: string }, role: DirectorDesignRole): { width: number; height: number } | undefined {
   if (role === 'body') return BODY_IMAGE_DIMENSIONS
+  if (plan.channel === 'douyin') return { width: 1080, height: 1920 }
   // 公众号封面 900×383；小红书用渲染器默认尺寸（不传参数）。
   return plan.channel === 'wechat-official-account' ? { width: 900, height: 383 } : undefined
 }
@@ -88,7 +89,7 @@ async function saveDirectorDesignLocked(
   const draft = await getNewMediaRecord<DirectorDraft>('content-draft', draftId)
   if (!draft?.directorPlanId) throw new Error('该草稿不属于总监方案')
   const plan = await getDirectorPlan(draft.directorPlanId)
-  if (plan.status !== 'confirmed' || !['xiaohongshu', 'wechat-official-account'].includes(plan.channel)) throw new Error('请先确认对应渠道方案')
+  if (plan.status !== 'confirmed' || !['xiaohongshu', 'wechat-official-account', 'douyin'].includes(plan.channel)) throw new Error('请先确认对应渠道方案')
   if (target.role === 'body' && plan.channel !== 'wechat-official-account') throw new Error('只有公众号草稿支持正文配图')
   const handoffs = await listNewMediaRecords<{ draftId: string }>('xiaohongshu-handoff')
   if (handoffs.some(handoff => handoff.draftId === draftId)) throw new Error('草稿已准备交接；修改设计请新建草稿')
