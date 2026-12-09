@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { ownerDeliveryValidationBlocker, type OwnerManagementDeliveryReference, type OwnerPublication } from '@gravitas/shared'
+import { ownerDeliveryValidationBlocker, type OwnerManagementDeliveryReference, type OwnerPublication, type OwnerWorkbenchDecision } from '@gravitas/shared'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { getProjectOwnerPlanDraft } from './project-owner-plan-service'
 import { getLatestOwnerDeliveryMessageId, getOwnerManagementMessage, getOwnerManager, appendOwnerManagementMessage } from './project-owner-management-store'
 import { getOwnerManagementDeliveryDetails } from './project-owner-management-questions'
+import { requestOwnerManagementChanged } from './project-owner-management-events'
 import { getProject, getProjectDb } from './project-sqlite-store'
 
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
@@ -59,6 +60,26 @@ export function listOwnerPublications(projectId: string, reference: OwnerManagem
   return { destinations: destinations(projectId).map(({ id, chatId }) => ({ id, chatId })), publications: rows.map(view) }
 }
 
+export function listPendingOwnerPublications(projectId: string): OwnerWorkbenchDecision[] {
+  const rows = getProjectDb().prepare(`SELECT * FROM project_owner_publications WHERE project_id=?
+    AND state IN ('awaiting_approval','needs_confirmation') ORDER BY created_at DESC`).all(projectId) as PublicationRow[]
+  const available = new Set(destinations(projectId).map(target => target.id))
+  return rows.flatMap(row => {
+    const reference = JSON.parse(row.reference_json) as OwnerManagementDeliveryReference
+    const publication = view(row)
+    const message = getOwnerManagementMessage(projectId, reference.messageId)
+    if (row.state === 'awaiting_approval') {
+      if (!message || !available.has(publication.destinationId) || getLatestOwnerDeliveryMessageId(projectId, message.taskId) !== message.id) return []
+      const goal = getProjectOwnerGoalDraft(projectId, message.taskId)
+      const plan = getProjectOwnerPlanDraft(projectId, message.taskId)
+      if (goal?.revision !== row.goal_revision || plan?.revision !== row.plan_revision || plan.state !== 'confirmed') return []
+    }
+    return [{ id: row.id, taskId: message?.taskId, destination: 'deliveries',
+      title: row.state === 'awaiting_approval' ? '确认对外发布' : '核对对外发布回执',
+      publication: { reference, destinationId: publication.destinationId } }]
+  })
+}
+
 export function prepareOwnerPublication(projectId: string, reference: OwnerManagementDeliveryReference, destinationId: string): OwnerPublication {
   return transaction(() => {
     const target = destinations(projectId).find(item => item.id === destinationId)
@@ -74,6 +95,7 @@ export function prepareOwnerPublication(projectId: string, reference: OwnerManag
       reference_json=excluded.reference_json,destination_json=excluded.destination_json,goal_revision=excluded.goal_revision,
       plan_revision=excluded.plan_revision,approval_hash=excluded.approval_hash WHERE state='awaiting_approval'`)
       .run(id, projectId, JSON.stringify(reference), JSON.stringify(target), approval.goalRevision, approval.planRevision, approvalHash, Date.now())
+    requestOwnerManagementChanged({ projectId }, () => read(id, projectId)?.approval_hash === approvalHash)
     return view(read(id, projectId)!)
   })
 }

@@ -16,7 +16,6 @@ browserTest('Given 启动时已有Owner问题 When 恢复提醒、重复推送�
 import React from 'react';import {createRoot} from 'react-dom/client';import {Provider,createStore} from 'jotai';import {Toaster} from 'sonner';
 import {OwnerManagementQuestions} from ${JSON.stringify(join(renderer, 'components/projects/OwnerManagementQuestions.tsx'))};
 import {useGlobalOwnerManagementListeners} from ${JSON.stringify(join(renderer, 'hooks/useGlobalOwnerManagementListeners.ts'))};
-import {OwnerConversationUpdates} from ${JSON.stringify(join(renderer, 'components/projects/OwnerConversationUpdates.tsx'))};
 import {ownerConversationNavigationAtom} from ${JSON.stringify(join(renderer, 'atoms/project-owner-management-atoms.ts'))};
 import {activeViewAtom} from ${JSON.stringify(join(renderer, 'atoms/active-view.ts'))};
 import {notificationsEnabledAtom} from ${JSON.stringify(join(renderer, 'atoms/notifications.ts'))};
@@ -29,7 +28,7 @@ answerOwnerManagementQuestion:async input=>{requests.push(input);view.questions[
 getOwnerGoalDraft:async()=>({ok:true,value:goal}),getOwnerPlanningContext:async()=>({ok:true,value:{goal,fingerprint:'next',sources:{project:{id:'p',title:'项目',description:''},roles:[]}}}),getOwnerPlanDraft:async()=>({ok:true,value:null}),listOwnerPlanHistory:async()=>({ok:true,value:[]})
 }}};
 window.fixture={push:()=>listener?.({projectId:'p',messageId:'message'}),facts:()=>({requests,navigation:store.get(ownerConversationNavigationAtom),activeView:store.get(activeViewAtom)})};
-function Harness(){useGlobalOwnerManagementListeners();return <><OwnerConversationUpdates projects={[{id:'p',title:'定位项目'}]} onOpen={projectId=>{store.set(ownerConversationNavigationAtom,{projectId,at:Date.now()});store.set(activeViewAtom,'projects')}}/><OwnerManagementQuestions projectId="p"/><Toaster/></>}
+function Harness(){useGlobalOwnerManagementListeners();return <><OwnerManagementQuestions projectId="p"/><Toaster/></>}
 createRoot(document.getElementById('root')).render(<Provider store={store}><Harness/></Provider>);
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
@@ -43,8 +42,6 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Harn
   try {
     await page.goto('https://owner-test.invalid/')
     await page.getByRole('heading', { name: '有件事需要和你确认' }).waitFor()
-    await page.getByRole('region', { name: 'Owner 对话更新' }).getByRole('button', { name: /定位项目/ }).click()
-    expect(await page.evaluate<string>('window.fixture.facts().navigation.projectId')).toBe('p')
     await page.getByRole('button', { name: '打开对话', exact: true }).waitFor()
     await page.evaluate('window.fixture.push()')
     expect(await page.getByRole('button', { name: '打开对话', exact: true }).count()).toBe(1)

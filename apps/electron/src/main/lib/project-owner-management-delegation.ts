@@ -286,6 +286,15 @@ export function getOwnerModelBudgetUsage(projectId: string, projectBudgetMicros:
   return { projectBudgetMicros, ownerModelLimitMicros: limit, ownerModelMicros, ownerModelSettledMicros, ownerModelRatedUsageMicros, ownerModelInFlightMicros: ownerModelMicros - ownerModelSettledMicros - ownerModelRatedUsageMicros, executionMicros: execution, remainingOwnerModelMicros: Math.max(0, limit - ownerModelMicros) }
 }
 
+/** 使用与预算检查点相同的项目累计占额口径。 */
+export function readOwnerWorkbenchBudget(projectId: string): import('@gravitas/shared').OwnerWorkbenchBudget | undefined {
+  const delegation = latest(projectId)?.delegation
+  if (!delegation) return
+  const limitMicros = delegation.maxCostMicros
+  const usage = getOwnerModelBudgetUsage(projectId, limitMicros)
+  return { scope: 'project', limitMicros, committedMicros: usage.ownerModelMicros + usage.executionMicros }
+}
+
 function historicalUsage(projectId: string): { usedRequests: number; reservedCostMicros: number; managementReservedCostMicros: number; executionReservedCostMicros: number } {
   const rows = store.getProjectDb().prepare('SELECT id, payload, integrity_hash FROM project_owner_management_delegations WHERE project_id = ? ORDER BY rowid').all(projectId) as Array<{ id: string } & Row>
   const delegations = rows.map(row => {

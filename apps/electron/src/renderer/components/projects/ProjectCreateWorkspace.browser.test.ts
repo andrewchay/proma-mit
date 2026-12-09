@@ -3,13 +3,21 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from '@playwright/test'
+import { chromium, type BrowserContext } from '@playwright/test'
 
 const root = resolve(import.meta.dir, '../../../../../..')
 const renderer = join(root, 'apps/electron/src/renderer')
 const directory = mkdtempSync(join(tmpdir(), 'project-create-workspace-'))
-const servers: Array<{ stop: (closeConnections?: boolean) => void }> = []
-afterAll(() => { for (const server of servers) server.stop(true); rmSync(directory, { recursive: true, force: true }) })
+let context: BrowserContext | undefined
+afterAll(async () => {
+  await context?.close()
+  rmSync(directory, { recursive: true, force: true })
+})
+async function newPage() {
+  context ??= await chromium.launchPersistentContext(join(directory, 'chromium'), { headless: true, timeout: 10_000,
+    args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
+  return context.newPage()
+}
 const browserTest = existsSync(chromium.executablePath()) ? test : test.skip
 
 interface FixtureFacts { created: number; workspaceName: string | null; bindCalls: Array<{ projectId: string; workspaceId: string }> }
@@ -29,7 +37,7 @@ browserTest('Given 新建项目面板 When 默认创建 Then 创建 Owner 专用
     expect(facts.created).toBe(1)
     expect(facts.workspaceName).toMatch(/^Owner-p1-[0-9a-f]{6}$/)
     expect(facts.bindCalls).toEqual([{ projectId: 'p1', workspaceId: 'w-new' }])
-  } finally { await page.context().browser()?.close() }
+  } finally { await page.close() }
 }, 30000)
 
 browserTest('Given 新建项目面板 When 选择使用现有工作区 Then 不创建新工作区并绑定所选', async () => {
@@ -46,7 +54,7 @@ browserTest('Given 新建项目面板 When 选择使用现有工作区 Then 不�
     expect(facts.created).toBe(1)
     expect(facts.workspaceName).toBeNull()
     expect(facts.bindCalls).toEqual([{ projectId: 'p1', workspaceId: 'w1' }])
-  } finally { await page.context().browser()?.close() }
+  } finally { await page.close() }
 }, 30000)
 
 async function renderFixture(): Promise<void> {
@@ -72,10 +80,10 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Proj
 }
 
 async function openPage() {
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'entry.js'))) } })
-  servers.push(server)
-  const browser = await chromium.launch({ headless: true })
-  const page = await browser.newPage()
-  await page.goto(`http://127.0.0.1:${server.port}`)
+  const page = await newPage()
+  await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
+    ? route.fulfill({ path: join(directory, 'entry.js'), contentType: 'application/javascript' })
+    : route.fulfill({ body: '<div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html' }))
+  await page.goto('https://owner-test.invalid/')
   return page
 }

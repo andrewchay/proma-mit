@@ -1,0 +1,57 @@
+import type { OwnerExecutionAutonomousScheduleStatus } from './project-owner'
+import type { OwnerManagementDeliveryReference } from './project-owner-management'
+
+export interface OwnerWorkbenchTask {
+  id: string
+  title: string
+  state: 'open' | 'draft' | 'paused' | 'completed' | 'cancelled'
+  statusLabel: string
+  responsibility: 'owner' | 'human' | 'unassigned'
+  assignee?: string
+  parentId?: string
+  executionSubTask?: true
+  blocker?: string
+  updatedAt: number
+}
+
+export interface OwnerWorkbenchDecision {
+  id: string
+  title: string
+  taskId?: string
+  destination?: 'owner' | 'deliveries'
+  publication?: { reference: OwnerManagementDeliveryReference; destinationId: string }
+}
+
+export interface OwnerWorkbenchRun {
+  id: string
+  taskId: string
+  title: string
+  state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'stale'
+  management?: boolean
+  error?: string
+  updatedAt: number
+}
+
+export interface OwnerWorkbenchBudget {
+  scope: 'project' | 'execution'
+  committedMicros: number
+  limitMicros: number
+}
+
+/** 只读摘要。缺失的来源保留错误，费用是账本占额。 */
+export interface OwnerWorkbenchSnapshot {
+  projectId: string
+  objective?: string
+  planState?: 'proposed' | 'confirmed' | 'stale'
+  paused?: boolean
+  schedule?: OwnerExecutionAutonomousScheduleStatus
+  scheduleSubjectTaskId?: string
+  tasks?: OwnerWorkbenchTask[]
+  runs?: OwnerWorkbenchRun[]
+  decisions: OwnerWorkbenchDecision[]
+  planChanges: Array<{ version: number; state: string; reason: string; createdAt: number }>
+  delivery?: 'pending' | 'accepted' | 'changes_requested'
+  budget?: OwnerWorkbenchBudget
+  updatedAt?: number
+  errors: string[]
+}

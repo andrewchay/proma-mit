@@ -46,6 +46,21 @@ const { registerProjectOwnerTaskIpcHandlers } = await import('../../../main/lib/
 
 const root = resolve(import.meta.dir, '../../../../../..')
 const renderer = join(root, 'apps/electron/src/renderer')
+const fixtureOrigin = 'https://owner-journey.invalid'
+const gameUrl = 'https://owner-game.invalid/'
+const fixtureHtml = '<html><body><div id="root"></div><script src="/entry.js"></script></body></html>'
+
+/** 在 Chromium 内拦截夹具请求，复用真实 IPC 处理器，避免依赖本机监听端口。 */
+async function routeFixture(page: Page, bundleFile: string, handle?: (path: string, request: string | null) => Promise<unknown>) {
+  await page.route(`${fixtureOrigin}/**`, async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/entry.js') return route.fulfill({ path: bundleFile, contentType: 'application/javascript' })
+    if (path === '/') return route.fulfill({ body: fixtureHtml, contentType: 'text/html; charset=utf-8' })
+    if (handle) return route.fulfill({ json: await handle(path, request.postData()) })
+    return route.fulfill({ status: 404 })
+  })
+}
 const browserTest = existsSync(chromium.executablePath()) ? test : test.skip
 const singleProcess = process.env.PROMA_OWNER_BROWSER_SINGLE_PROCESS === '1'
 const launchBrowser = () => chromium.launch({ headless: true, args: singleProcess ? ['--single-process', '--no-zygote'] : [] })
@@ -495,28 +510,26 @@ projectApi.onOwnerManagementChanged=callback=>{let seen=0;const timer=setInterva
 createRoot(document.getElementById('root')).render(<Provider store={createStore()}><ProjectOwnerConversation projectId=${JSON.stringify(project.id)}/></Provider>);
 `)
   const handlers = new Map(ipcHandlers)
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
-    const url = new URL(request.url)
-    if (url.pathname === '/events') return Response.json(changeRevision)
-    if (url.pathname !== '/invoke') return new Response('<html><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } })
-    const body = await request.json() as { name: string; payload?: unknown }
+  const bundleFile = join(directory, `entry-${project.id}.js`)
+  await build({ entryPoints: [entry], outfile: bundleFile, bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
+  const handleFixtureRequest = async (path: string, request: string | null) => {
+    if (path === '/events') return changeRevision
+    if (path !== '/invoke' || !request) throw new Error(`未识别的夹具请求：${path}`)
+    const body = JSON.parse(request) as { name: string; payload?: unknown }
     bridgeCalls.push(body.name)
-    if (body.name === 'listChannels') return Response.json(listChannels())
-    if (body.name === 'listAgentWorkspaces') return Response.json(listAgentWorkspaces())
-    if (body.name === 'getControlledTaskStartPreview') return Response.json(controlledTasks.getControlledTaskStartPreview((body.payload as { taskId: string }).taskId))
-    if (body.name === 'startControlledTask') return Response.json(await controlledTasks.startControlledTask(body.payload))
-    if (body.name === 'createAgentWorkspace') return Response.json(createAgentWorkspace((body.payload as { name: string }).name))
-    if (body.name === 'listProjectWorkspaceBindings') return Response.json(listProjectWorkspaceBindings(project.id))
-    if (body.name === 'bindWorkspaceToProject') return Response.json(bindWorkspaceToProject(project.id, (body.payload as { workspaceId: string }).workspaceId))
-    if (body.name === 'listEmployees') return Response.json(employees.listAgentEmployees().map(employee => ({ ...employee, skills: employee.skills ?? [] })))
-    if (body.name === 'createEmployee') return Response.json({ ...employees.createAgentEmployee((body.payload as { input: Parameters<typeof employees.createAgentEmployee>[0] }).input), skills: [] })
+    if (body.name === 'listChannels') return listChannels()
+    if (body.name === 'listAgentWorkspaces') return listAgentWorkspaces()
+    if (body.name === 'getControlledTaskStartPreview') return controlledTasks.getControlledTaskStartPreview((body.payload as { taskId: string }).taskId)
+    if (body.name === 'startControlledTask') return controlledTasks.startControlledTask(body.payload)
+    if (body.name === 'createAgentWorkspace') return createAgentWorkspace((body.payload as { name: string }).name)
+    if (body.name === 'listProjectWorkspaceBindings') return listProjectWorkspaceBindings(project.id)
+    if (body.name === 'bindWorkspaceToProject') return bindWorkspaceToProject(project.id, (body.payload as { workspaceId: string }).workspaceId)
+    if (body.name === 'listEmployees') return employees.listAgentEmployees().map(employee => ({ ...employee, skills: employee.skills ?? [] }))
+    if (body.name === 'createEmployee') return { ...employees.createAgentEmployee((body.payload as { input: Parameters<typeof employees.createAgentEmployee>[0] }).input), skills: [] }
     const handler = handlers.get(body.name)
-    if (!handler) return Response.json({ ok: false, error: { code: 'failed', message: `未注册生产IPC：${body.name}` } })
-    const value = await handler(undefined, body.payload)
-    return Response.json(value)
-  }, routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, `entry-${project.id}.js`)).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
-  const bundle = await build({ entryPoints: [entry], outfile: join(directory, `entry-${project.id}.js`), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  void bundle
+    if (!handler) return { ok: false, error: { code: 'failed', message: `未注册生产IPC：${body.name}` } }
+    return handler(undefined, body.payload)
+  }
   const browser = journeyBrowser ??= await launchBrowser()
   const context = singleProcess ? undefined : await browser.newContext()
   const page = context ? await context.newPage() : (singleProcessPage ??= await browser.newPage())
@@ -525,12 +538,19 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
   page.on('pageerror', error => errors.push(error.message))
   page.on('crash', () => errors.push('页面进程崩溃'))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-  const debug = async () => JSON.stringify({ calls: calls.slice(windowStart.calls), employeeCalls: employeeCalls.slice(windowStart.employees), url: page.url(), closed: page.isClosed(), body: (await page.locator('body').innerText({ timeout: 500 }).catch(() => '<页面不可读>')).slice(-8000), planState: getProjectOwnerPlanDraft(project.id)?.state, ownerMessages: getOwnerManagementConversation(project.id).messages.slice(-6), errors }, null, 2)
+  const ownerExecutions = () => database.listAgentExecutionsByProject(project.id)
+    .filter(run => run.ownerCommandId).map(({ id, status, error }) => ({ id, status, error }))
+  const debug = async () => JSON.stringify({
+    calls: calls.slice(windowStart.calls), employeeCalls: employeeCalls.slice(windowStart.employees), url: page.url(), closed: page.isClosed(),
+    executions: ownerExecutions(),
+    body: (await page.locator('body').innerText({ timeout: 500 }).catch(() => '<页面不可读>')).slice(-8000),
+    planState: getProjectOwnerPlanDraft(project.id)?.state, ownerMessages: getOwnerManagementConversation(project.id).messages.slice(-6), errors,
+  }, null, 2)
   const runHtml = async (html: string): Promise<{ cellCount: number; tileCount: number; bestScore: string; errors: string[] }> => {
-    const gameServer = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }) })
+    await page.route(gameUrl, route => route.fulfill({ body: html, contentType: 'text/html; charset=utf-8' }))
     const errorStart = errors.length
     try {
-      await page.goto(`http://127.0.0.1:${gameServer.port}`)
+      await page.goto(gameUrl)
       return {
         cellCount: await page.locator('#board .cell').count(),
         tileCount: await page.locator('#board .cell:not(:empty)').count(),
@@ -538,11 +558,12 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
         errors: errors.slice(errorStart),
       }
     } finally {
-      gameServer.stop(true)
+      await page.unroute(gameUrl)
     }
   }
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
+    await routeFixture(page, bundleFile, handleFixtureRequest)
+    await page.goto(fixtureOrigin)
     await page.getByLabel('Owner管理委托').waitFor()
     await page.getByRole('button', { name: '重新核对当前授权', exact: true }).waitFor()
     // 初次预览可能暂时禁用表单；先等待结果，避免输入被异步重渲染打断。
@@ -581,6 +602,8 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
       expect(registered?.enabled).toBe(true)
     }
     for (let attempt = 0; attempt < 400 && !getOwnerManagementConversation(project.id).messages.some(message => message.kind === 'delivery'); attempt++) {
+      const failed = ownerExecutions().find(run => run.status === 'failed' || run.status === 'stale' || run.status === 'cancelled')
+      if (failed) throw new Error(`员工执行提前结束（${failed.status}）：${failed.error ?? '执行记录无原因'}\n${await debug()}`)
       await new Promise(resolve => setTimeout(resolve, 50))
       if (attempt > 0 && attempt % 60 === 0) console.warn(`[真实案例旅程] 等待交付中 attempt=${attempt} calls=${JSON.stringify(calls.slice(windowStart.calls))} employees=${JSON.stringify(employeeCalls.slice(windowStart.employees))}`)
     }
@@ -606,8 +629,8 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     else {
       page.removeAllListeners()
       await page.goto('about:blank', { timeout: 5000 })
+      await page.unroute(`${fixtureOrigin}/**`)
     }
-    server.stop(true)
     stopManagement()
     stopWake()
     stopChanges()
@@ -742,12 +765,12 @@ store.set(ownerDelegationEditorsAtom,new Map([[key,{...getOwnerDelegationEditor(
 createRoot(document.getElementById('root')).render(<Provider store={store}><ProjectOwnerConversation projectId=${JSON.stringify(projectId)}/></Provider>);
 `)
   await build({ entryPoints: [entry], outfile: bundleFile, bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<html><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': async () => new Response(await Bun.file(bundleFile).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
   const browser = await launchBrowser()
   const page = await browser.newPage({ viewport: { width: 1200, height: 1600 } })
   page.setDefaultTimeout(10_000)
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
+    await routeFixture(page, bundleFile)
+    await page.goto(fixtureOrigin)
     await page.getByLabel('执行阻塞').waitFor()
     // 1. 有阻塞项时不能同时显示「暂无待你决定」，否则用户会以为没有待办。
     expect(await page.getByText('暂无待你决定的事项', { exact: false }).count()).toBe(0)
@@ -763,6 +786,5 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Proj
     expect(await evidence.isVisible()).toBe(true)
   } finally {
     await browser.close()
-    server.stop(true)
   }
 }, 60_000)

@@ -2,13 +2,13 @@ import { atom, useAtom } from 'jotai'
 import { useMemo } from 'react'
 import type { OwnerManagementDeliveryReference, OwnerPublication, ProjectOwnerGoalResult } from '@gravitas/shared'
 
-export function OwnerPublicationPanel({ projectId, reference }: { projectId: string; reference: OwnerManagementDeliveryReference }) {
+export function OwnerPublicationPanel({ projectId, reference, initialDestination, initiallyOpen }: { projectId: string; reference: OwnerManagementDeliveryReference; initialDestination?: string; initiallyOpen?: boolean }) {
   const api = window.electronAPI.paa.project
   const panel = useMemo(() => atom({
     destinations: [] as Array<{ id: string; chatId: string }>,
     publications: [] as OwnerPublication[],
-    selected: '', error: '', loading: false, loaded: false,
-  }), [projectId, reference.messageId, reference.artifactHash, reference.stepKey])
+    selected: initialDestination ?? '', error: '', loading: false, loaded: false,
+  }), [projectId, reference.messageId, reference.artifactHash, reference.stepKey, initialDestination])
   const [state, set] = useAtom(panel)
   const active = state.publications.find(publication => publication.destinationId === state.selected)
   async function update(action: () => Promise<void>) {
@@ -29,7 +29,7 @@ export function OwnerPublicationPanel({ projectId, reference }: { projectId: str
     set(previous => ({ ...previous, publications: [publication, ...previous.publications.filter(item => item.id !== publication.id)] }))
   }
   if (!api.listOwnerPublications) return null
-  return <details className="mt-3 rounded-lg border p-3 text-sm" onToggle={event => { if (event.currentTarget.open && !state.loaded && !state.loading) void load() }}>
+  return <details open={initiallyOpen || undefined} className="mt-3 rounded-lg border p-3 text-sm" onToggle={event => { if (event.currentTarget.open && !state.loaded && !state.loading) void load() }}>
     <summary className="cursor-pointer font-medium">发布成果到飞书</summary>
     {state.loading && <p role="status" className="mt-2">正在核对发布记录…</p>}
     {state.error && <p role="alert" className="mt-2 text-xs text-destructive">{state.error}</p>}
