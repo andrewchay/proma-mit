@@ -13,14 +13,15 @@ import { PublishStatusPanel } from './PublishStatusPanel'
 import { AutomationPanel } from './AutomationPanel'
 import { ReportImportPanel } from './ReportImportPanel'
 import { WechatAnalyticsPanel } from './WechatAnalyticsPanel'
-import { AccountsPanel } from './AccountsPanel'
+import { AccountsPanel, newMediaAccountPlatformAtom } from './AccountsPanel'
 import { XiaohongshuHandoffPanel } from './XiaohongshuHandoffPanel'
 import { SeriesPlanPanel } from './SeriesPlanPanel'
 import { DirectorDesignPreview } from './DirectorDesignPreview'
 import { WechatDirectorDraft } from './WechatDirectorDraft'
+import { DouyinWorkbench } from './DouyinWorkbench'
 import { PLATFORM_LABEL } from './labels'
 
-type SubView = 'accounts' | 'content' | 'series' | 'community' | 'listening' | 'import' | 'insights' | 'outbound' | 'publish' | 'automation'
+type SubView = 'accounts' | 'content' | 'douyin' | 'series' | 'community' | 'listening' | 'import' | 'insights' | 'outbound' | 'publish' | 'automation'
 
 const ALL_NEW_MEDIA_CAPABILITIES = ['content-operations', 'community-operations', 'social-listening', 'social-analytics', 'trend-radar', 'controlled-outbound']
 
@@ -76,6 +77,7 @@ export function NewMediaModuleView(): React.ReactElement {
   const setSessionChannels = useSetAtom(agentSessionChannelMapAtom)
   const setSessionModels = useSetAtom(agentSessionModelMapAtom)
   const setSessionDrafts = useSetAtom(agentSessionDraftsAtom)
+  const setAccountPlatform = useSetAtom(newMediaAccountPlatformAtom)
   const { openSession } = useOpenSession()
 
   const actionToFocus = React.useRef<string | null>(null)
@@ -130,7 +132,7 @@ export function NewMediaModuleView(): React.ReactElement {
     setAgentEnabled(!agentEnabled)
   }
 
-  const openDirector = async (): Promise<void> => {
+  const openDirector = async (channel?: 'douyin'): Promise<void> => {
     if (openingDirector) return
     setOpeningDirector(true)
     setDirectorError('')
@@ -145,7 +147,10 @@ export function NewMediaModuleView(): React.ReactElement {
       setAgentSessions(previous => [session, ...previous])
       if (agentChannelId) setSessionChannels(previous => new Map(previous).set(session.id, agentChannelId))
       if (agentModelId) setSessionModels(previous => new Map(previous).set(session.id, agentModelId))
-      setSessionDrafts(previous => new Map(previous).set(session.id, '请作为新媒体总监，先和我确认品牌、目标受众与内容方案，再协调文案和设计。'))
+      const prompt = channel === 'douyin'
+        ? '请作为新媒体总监，先和我确认抖音账号定位、目标受众与内容方案，再制作短视频脚本、发布文案和封面。'
+        : '请作为新媒体总监，先和我确认品牌、目标受众与内容方案，再协调文案和设计。'
+      setSessionDrafts(previous => new Map(previous).set(session.id, prompt))
       openSession('agent', session.id, session.title)
     } catch (error) {
       setDirectorError(error instanceof Error ? error.message : '无法打开新媒体总监')
@@ -243,22 +248,32 @@ export function NewMediaModuleView(): React.ReactElement {
       <header className="flex items-center gap-3 border-b border-border/50 bg-background/80 px-4 py-3 backdrop-blur">
         <ModuleBackButton />
         <div className="font-medium">新媒体运营</div>
-        <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300">仅本地 · 不会真实发布</span>
+        <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300">{subView === 'douyin' ? '在抖音端发布' : '仅本地 · 不会真实发布'}</span>
         <div className="flex-1" />
         <button onClick={() => void toggleAgentCapabilities()} className={cn('rounded-lg px-3 py-1.5 text-xs', agentEnabled ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-foreground/60')}>{agentEnabled ? 'Agent 能力已启用' : '启用 Agent 能力'}</button>
         <button onClick={() => void refresh()} className="rounded-lg p-2 hover:bg-muted" aria-label="刷新"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
       </header>
 
-      <div className="flex gap-1 border-b border-border/40 px-4 py-2">
-        {([['accounts', '账号', UserRound], ['content', '内容与排程', FileText], ['series', '系列方案', Layers], ['community', '互动', MessageCircle], ['listening', '聆听', Radar], ['import', '报表导入', FileSpreadsheet], ['insights', '洞察', BarChart3], ['outbound', '外发审批', ShieldCheck], ['publish', '发布回执', Send], ['automation', '自动化', Bot]] as const).map(([id, label, Icon]) => (
-          <button key={id} onClick={() => setSubView(id)} className={cn('inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm', subView === id ? 'bg-primary text-primary-foreground' : 'text-foreground/60 hover:bg-muted')}>
+      <div className="flex flex-wrap gap-1 border-b border-border/40 px-4 py-2">
+        {([['accounts', '账号', UserRound], ['content', '内容与排程', FileText], ['douyin', '抖音', FileText], ['series', '系列方案', Layers], ['community', '互动', MessageCircle], ['listening', '聆听', Radar], ['import', '报表导入', FileSpreadsheet], ['insights', '洞察', BarChart3], ['outbound', '外发审批', ShieldCheck], ['publish', '发布回执', Send], ['automation', '自动化', Bot]] as const).map(([id, label, Icon]) => (
+          <button key={id} onClick={() => { setSubView(id); if (id === 'douyin') void refresh() }} className={cn('inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm', subView === id ? 'bg-primary text-primary-foreground' : 'text-foreground/60 hover:bg-muted')}>
             <Icon size={14} />{label}
           </button>
         ))}
       </div>
 
       <main className="flex-1 overflow-y-auto p-5">
-        {subView === 'accounts' ? <AccountsPanel /> : subView === 'series' ? <SeriesPlanPanel plans={seriesPlans} onConfirm={async (planId) => { await window.electronAPI.paa.newMedia.seriesPlan.confirm(planId); await refresh() }} /> : subView === 'community' ? <CommunityPanel items={engagements} onRefresh={refresh} /> : subView === 'listening' ? <ListeningPanel queries={queries} mentions={mentions} onRefresh={refresh} /> : subView === 'import' ? <ReportImportPanel onRefresh={refresh} /> : subView === 'insights' ? <InsightsPanel snapshots={snapshots} trends={trends} report={report} onRefresh={refresh} /> : subView === 'content' ? (
+        {subView === 'douyin' ? (
+          <>
+            {directorError && <p role="alert" className="mx-auto mb-3 max-w-4xl text-sm text-destructive">{directorError}</p>}
+            <DouyinWorkbench drafts={drafts} accounts={accounts} revision={designRevision}
+              onDraftSaved={(draft) => setDrafts(previous => {
+                if (previous.some(item => item.id === draft.id)) return previous.map(item => item.id === draft.id ? draft : item)
+                return [draft, ...previous]
+              })}
+              onAccounts={() => { setAccountPlatform('douyin'); setSubView('accounts') }} onDirector={() => openDirector('douyin')} />
+          </>
+        ) : subView === 'accounts' ? <AccountsPanel /> : subView === 'series' ? <SeriesPlanPanel plans={seriesPlans} onConfirm={async (planId) => { await window.electronAPI.paa.newMedia.seriesPlan.confirm(planId); await refresh() }} /> : subView === 'community' ? <CommunityPanel items={engagements} onRefresh={refresh} /> : subView === 'listening' ? <ListeningPanel queries={queries} mentions={mentions} onRefresh={refresh} /> : subView === 'import' ? <ReportImportPanel onRefresh={refresh} /> : subView === 'insights' ? <InsightsPanel snapshots={snapshots} trends={trends} report={report} onRefresh={refresh} /> : subView === 'content' ? (
           <div className="mx-auto max-w-5xl space-y-5">
             <section className="rounded-2xl bg-background p-4 shadow-sm">
               <h2 className="font-medium">与新媒体总监协作</h2>
@@ -300,11 +315,11 @@ export function NewMediaModuleView(): React.ReactElement {
               <div className="mt-3 flex justify-end"><button onClick={() => void createDraft()} className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">生成本地草稿</button></div>
             </section>
             <section className="grid gap-3 md:grid-cols-2">
-              {drafts.map((draft) => <article key={draft.id} className="rounded-2xl bg-background p-4 shadow-sm">
+              {drafts.filter(draft => draft.platformCopies.xiaohongshu || draft.platformCopies['wechat-official-account']).map((draft) => <article key={draft.id} className="rounded-2xl bg-background p-4 shadow-sm">
                 <div className="mb-3 text-xs text-foreground/45">{new Date(draft.createdAt).toLocaleString()}</div>
                 <p className="mb-4 line-clamp-3 text-sm">{draft.sourceText}</p>
                 <div className="space-y-2">
-                  {(Object.keys(PLATFORM_LABEL) as NewMediaPlatform[]).map((platform) => {
+                  {(['xiaohongshu', 'wechat-official-account'] as const).map((platform) => {
                     const copy = draft.platformCopies[platform]
                     if (!copy) return null
                     const handoff = platform === 'xiaohongshu'

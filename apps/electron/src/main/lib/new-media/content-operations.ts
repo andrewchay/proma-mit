@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { appendNewMediaAudit, createNewMediaAuditEntry } from './new-media-audit'
 import { clearNewMediaRecordsForTests, getNewMediaRecord, listNewMediaRecords, putNewMediaRecord } from './new-media-sqlite-store'
 
-export type NewMediaPlatform = 'xiaohongshu' | 'wechat-official-account'
+export type { NewMediaPlatform } from '@gravitas/shared'
 export type PublicationStatus = 'draft' | 'scheduled' | 'pending_approval' | 'published' | 'failed'
 
 // 草稿结构统一来自 shared，避免主进程与渲染进程各存一份而漂移。
 export type { NewMediaContentDraft } from '@gravitas/shared'
-import type { NewMediaContentDraft } from '@gravitas/shared'
+import type { NewMediaContentDraft, NewMediaPlatform } from '@gravitas/shared'
 
 export interface PublicationJob {
   id: string

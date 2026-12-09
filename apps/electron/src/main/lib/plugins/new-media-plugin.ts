@@ -13,6 +13,7 @@ import { executeDirectorConfirm, executeDirectorDelegate } from '../new-media/di
 import { executeSeriesConfirm } from '../new-media/series-plan'
 import { saveDirectorBodyImage, saveDirectorDesign } from '../new-media/director-design'
 import { assertDirectorToolActive } from '../new-media/director-tool-gate'
+import { saveDouyinDraft } from '../new-media/douyin-operations'
 import { executeXiaohongshuDraftTakeover } from '../new-media/xiaohongshu-draft-takeover'
 
 const NEW_MEDIA_SKILLS = ['nm-content-operator', 'nm-community-manager', 'nm-social-listening', 'nm-social-reporting', 'nm-trend-radar', 'nm-controlled-outbound'] as const
@@ -338,7 +339,7 @@ function contentTools(): RuntimeToolDefinition[] {
     },
     {
       name: 'nm_director_plan',
-      description: '创建或列出品牌运营方案。创建后必须先展示给用户并等待用户明确确认；方案渠道使用 xiaohongshu 或其他渠道标识。',
+      description: '创建或列出品牌运营方案。创建后必须先展示给用户并等待用户明确确认；抖音渠道使用 douyin。',
       parameters: { type: 'object', properties: { operation: { type: 'string', enum: ['create', 'list'] }, brand_id: { type: 'string' }, channel: { type: 'string' }, proposal: { type: 'string' } }, required: ['operation', 'brand_id'] },
       execute: async (input, ctx) => {
         const args = (input ?? {}) as Record<string, unknown>
@@ -486,6 +487,36 @@ function contentTools(): RuntimeToolDefinition[] {
           if (!Array.isArray(args.hashtags) || args.hashtags.some(tag => typeof tag !== 'string')) throw new Error('话题标签无效')
           return { toolCallId: '', content: JSON.stringify(await createDirectorXiaohongshuDraft({ planId: String(args.plan_id ?? ''), title: String(args.title ?? ''), body: String(args.body ?? ''), hashtags: args.hashtags as string[] }, () => assertDirectorToolActive(ctx))) }
         } catch (error) { return { toolCallId: '', content: error instanceof Error ? error.message : '保存草稿失败', isError: true } }
+      },
+    },
+    {
+      name: 'nm_director_save_douyin_draft',
+      description: '为已确认的抖音方案保存短视频草稿。拍摄脚本与发布文案分别保存，结果可在新媒体运营的抖音页编辑、交接。',
+      parameters: {
+        type: 'object',
+        properties: {
+          plan_id: { type: 'string' },
+          title: { type: 'string' },
+          caption: { type: 'string', description: '给观众看的发布文案' },
+          script: { type: 'string', description: '给制作人员看的分段脚本（时长、画面、口播、字幕）' },
+          hashtags: HASHTAGS_PARAMETER,
+        },
+        required: ['plan_id', 'title', 'caption', 'script', 'hashtags'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          const { requireId, requireRichText, requireStringArray } = await import('../new-media/new-media-ipc-validation')
+          const draft = await saveDouyinDraft({
+            title: requireRichText(args.title, '标题', 200),
+            caption: requireRichText(args.caption, '发布文案', 5000),
+            script: requireRichText(args.script, '拍摄脚本', 20000),
+            hashtags: requireStringArray(args.hashtags, '话题', { allowEmpty: true }),
+          }, { planId: requireId(args.plan_id, '方案 ID'), beforeWrite: () => assertDirectorToolActive(ctx) })
+          return { toolCallId: '', content: JSON.stringify({ draftId: draft.id, message: '已保存抖音草稿。' }) }
+        } catch (error) {
+          return { toolCallId: '', content: error instanceof Error ? error.message : '保存抖音草稿失败', isError: true }
+        }
       },
     },
     {
@@ -737,6 +768,7 @@ export function newMediaPluginRuntime(): BuiltinPluginRuntime {
     contributePrompts: () => isNewMediaEnabled() ? [
       '新媒体工具的本地草稿、排程与模拟回执不代表已经发布。任何真实外发必须经用户明确确认并取得真实平台回执。',
       ...(hasNewMediaContentCapability() ? [
+        '抖音自媒体运营使用 douyin 渠道。起号方案涵盖受众、账号定位、名称与简介候选、栏目及首批选题。用户确认后委派文案和封面设计，调用 nm_director_save_douyin_draft 保存脚本、发布文案及话题，再用 nm_director_save_design 保存 9:16 封面。请用户在新媒体运营的「抖音」页审核和安排时间，然后在抖音创作者中心上传视频并手动发布，随后登记作品链接和数据。',
         '用户要求新媒体总监时，负责品牌、策略和统筹。使用 nm_director_brand 保存品牌简报，使用 nm_director_plan 保存具体方案并调用 nm_director_confirm_plan 等待用户确认；确认后调用 nm_director_delegate 分别委派 copywriter 和 designer，将文案结果传给设计角色。小红书文案用 nm_director_save_xiaohongshu_copy 保存；公众号文案用 nm_director_save_wechat_copy 保存。再用 nm_director_save_design 保存设计角色生成的 SVG 并渲染 PNG；向用户展示结果，提示在工作台预览和交接。若角色或设计素材不可用须如实说明，不得声称完成发布。',
         '用户明确要求暂存小红书草稿时，先请用户在工作台预览并准备交接，打开官方创作窗口、上传封面并填入文案。接着用 nm_director_xhs_draft_takeover 暂停并交给用户操作，收到工具核对结果后再报告。发布由用户在平台操作。',
       ] : []),

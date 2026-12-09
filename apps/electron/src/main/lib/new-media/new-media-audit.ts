@@ -33,7 +33,7 @@ export const NEW_MEDIA_AUDIT_KIND = 'new-media-audit'
 
 /** 事件字典：domain → 允许的事件名。新增事件必须在此登记。 */
 export const NEW_MEDIA_AUDIT_EVENTS = {
-  account: ['account_created', 'authorization_started', 'connected', 'validation_failed', 'disconnected', 'removed'],
+  account: ['account_created', 'profile_updated', 'authorization_started', 'connected', 'validation_failed', 'disconnected', 'removed'],
   publication: ['publication_scheduled'],
   community: ['engagement_ingested', 'reply_draft_created'],
   governance: ['requested', 'approved', 'rejected', 'simulated', 'executing', 'executed', 'execution_failed', 'execution_reconciled', 'execution_retried', 'automation_triggered', 'automation_failed', 'automation_disabled'],

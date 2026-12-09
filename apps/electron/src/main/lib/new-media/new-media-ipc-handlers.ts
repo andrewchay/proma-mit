@@ -50,9 +50,61 @@ export function registerNewMediaIpcHandlers(): void {
     const v = await nmValidation()
     const text = v.requireRichText(sourceText, 'sourceText', v.NEW_MEDIA_LIMITS.sourceText)
     const list = v.requireStringArray(platforms, 'platforms', { maxItems: 2, maxItemLength: 32 })
-    for (const platform of list) v.requirePlatform(platform)
+    const selected = list.map(v.requireOutboundPlatform)
     const { createContentDraft } = await import('./content-operations')
-    return createContentDraft(text, list as import('@gravitas/shared').NewMediaPlatform[])
+    return createContentDraft(text, selected)
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.SAVE_DOUYIN_DRAFT, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const draft = v.assertPlainObject(input, '抖音草稿')
+    return (await import('./douyin-operations')).saveDouyinDraft({
+      draftId: v.optionalId(draft.draftId, 'draftId'),
+      title: v.requireRichText(draft.title, '标题', 200),
+      caption: v.requireRichText(draft.caption, '发布文案', 5000),
+      script: v.requireRichText(draft.script, '拍摄脚本', 20000),
+      hashtags: v.requireStringArray(draft.hashtags, '话题', { allowEmpty: true }),
+    })
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.LIST_DOUYIN_PUBLICATIONS, async () => (await import('./douyin-operations')).listDouyinPublications())
+  handle(NEW_MEDIA_IPC_CHANNELS.PLAN_DOUYIN_PUBLICATION, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const plan = v.assertPlainObject(input, '抖音发布计划')
+    return (await import('./douyin-operations')).planDouyinPublication({
+      draftId: v.requireId(plan.draftId, 'draftId'),
+      accountId: v.requireId(plan.accountId, 'accountId'),
+      scheduledAt: plan.scheduledAt === undefined ? undefined : v.requireFutureTimestamp(plan.scheduledAt, '计划发布时间'),
+    })
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_PUBLICATION, async (_: unknown, draftId: unknown, accountId: unknown, url: unknown) => {
+    const { requireId } = await nmValidation()
+    return (await import('./douyin-operations')).recordDouyinPublication(requireId(draftId, 'draftId'), requireId(accountId, 'accountId'), url)
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_METRICS, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const data = v.assertPlainObject(input, '抖音作品数据')
+    return (await import('./douyin-operations')).recordDouyinMetrics({
+      draftId: v.requireId(data.draftId, 'draftId'),
+      views: v.requireFiniteNumber(data.views, '播放'),
+      likes: v.requireFiniteNumber(data.likes, '点赞'),
+      comments: v.requireFiniteNumber(data.comments, '评论'),
+      shares: v.requireFiniteNumber(data.shares, '分享'),
+    })
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.EXPORT_DOUYIN_COVER, async (event, draftId: unknown, assetId: unknown) => {
+    const { requireId } = await nmValidation()
+    const id = requireId(draftId, 'draftId')
+    const { readDirectorDesign } = await import('./director-design')
+    const { asset, png } = await readDirectorDesign(requireId(assetId, 'assetId'))
+    const { getDirectorPlan } = await import('./director-workflow')
+    if (asset.draftId !== id || asset.role !== 'cover' || (await getDirectorPlan(asset.planId)).channel !== 'douyin') {
+      throw new Error('封面与当前抖音草稿不匹配')
+    }
+    const owner = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+    const options = { title: '保存抖音封面', defaultPath: '抖音封面.png', filters: [{ name: 'PNG 图片', extensions: ['png'] }] }
+    const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) return false
+    await writeFile(result.filePath, png)
+    return true
   })
   handle(NEW_MEDIA_IPC_CHANNELS.LIST_PUBLICATION_JOBS, async () => {
     const { listPublicationJobs } = await import('./content-operations')
@@ -62,11 +114,11 @@ export function registerNewMediaIpcHandlers(): void {
     const v = await nmValidation()
     const payload = v.assertPlainObject(input, 'input')
     const draftId = v.requireId(payload.draftId, 'draftId')
-    const platform = v.requirePlatform(payload.platform)
+    const platform = v.requireOutboundPlatform(payload.platform)
     const accountId = v.requireId(payload.accountId, 'accountId')
     const scheduledAt = v.requireFutureTimestamp(payload.scheduledAt, 'scheduledAt')
     const { schedulePublication } = await import('./content-operations')
-    return schedulePublication({ draftId, platform: platform as import('@gravitas/shared').NewMediaPlatform, accountId, scheduledAt })
+    return schedulePublication({ draftId, platform, accountId, scheduledAt })
   })
   handle(NEW_MEDIA_IPC_CHANNELS.LIST_ENGAGEMENTS, async () => (await import('./community-listening')).listEngagements())
   handle(NEW_MEDIA_IPC_CHANNELS.INGEST_ENGAGEMENT, async (_: unknown, input: unknown) => {
@@ -109,7 +161,7 @@ export function registerNewMediaIpcHandlers(): void {
     const v = await nmValidation()
     const payload = v.assertPlainObject(input, 'input')
     return (await import('./analytics-trends')).ingestMetricSnapshot({
-      platform: v.requirePlatform(payload.platform) as import('@gravitas/shared').NewMediaPlatform,
+      platform: v.requirePlatform(payload.platform),
       contentId: v.requireId(payload.contentId, 'contentId'),
       capturedAt: v.requireTimestamp(payload.capturedAt, 'capturedAt'),
       impressions: v.requireFiniteNumber(payload.impressions, 'impressions', { min: 0 }),
@@ -152,7 +204,7 @@ export function registerNewMediaIpcHandlers(): void {
     const payload = v.assertPlainObject(input, 'input')
     return (await import('./controlled-actions')).requestControlledAction({
       kind: v.requireEnum(payload.kind, ['publish', 'send-reply'] as const, 'kind'),
-      platform: v.requirePlatform(payload.platform) as import('@gravitas/shared').NewMediaPlatform,
+      platform: v.requireOutboundPlatform(payload.platform),
       targetId: v.requireId(payload.targetId, 'targetId'),
       summary: v.requireString(payload.summary, 'summary', v.NEW_MEDIA_LIMITS.summary),
       // 发布执行器必须靠 accountId 解析凭据；缺了会在执行阶段才失败，因此在这里透传。
@@ -366,7 +418,7 @@ export function registerNewMediaIpcHandlers(): void {
     const cadence = v.assertPlainObject(payload.cadence, 'cadence')
     return (await import('./new-media-automation-scheduler')).createAutomationRule({
       accountId: v.requireId(payload.accountId, 'accountId'),
-      platform: v.requirePlatform(payload.platform) as import('@gravitas/shared').NewMediaPlatform,
+      platform: v.requireOutboundPlatform(payload.platform),
       kind: v.requireEnum(payload.kind, ['publish', 'send-reply'] as const, 'kind'),
       targetId: v.requireId(payload.targetId, 'targetId'),
       summaryTemplate: v.requireString(payload.summaryTemplate, 'summaryTemplate', v.NEW_MEDIA_LIMITS.summary),
@@ -398,8 +450,17 @@ export function registerNewMediaIpcHandlers(): void {
     const v = await nmValidation()
     const payload = v.assertPlainObject(input, 'input')
     return (await import('./new-media-account-service')).createNewMediaAccount({
-      platform: v.requirePlatform(payload.platform) as import('@gravitas/shared').NewMediaPlatform,
+      platform: v.requirePlatform(payload.platform),
       displayName: v.requireString(payload.displayName, 'displayName', v.NEW_MEDIA_LIMITS.shortText),
+      douyinHandle: v.optionalId(payload.douyinHandle, '抖音号'),
+    })
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.UPDATE_DOUYIN_ACCOUNT, async (_: unknown, accountId: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const payload = v.assertPlainObject(input, '抖音账号档案')
+    return (await import('./new-media-account-service')).updateDouyinAccount(v.requireId(accountId, 'accountId'), {
+      displayName: v.requireString(payload.displayName, 'displayName', v.NEW_MEDIA_LIMITS.shortText),
+      douyinHandle: v.optionalId(payload.douyinHandle, '抖音号'),
     })
   })
   handle(NEW_MEDIA_IPC_CHANNELS.BEGIN_ACCOUNT_AUTHORIZATION, async (_: unknown, accountId: unknown) => {

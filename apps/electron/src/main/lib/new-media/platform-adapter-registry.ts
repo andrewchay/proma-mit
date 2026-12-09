@@ -3,6 +3,7 @@ import type { PlatformAdapter } from './platform-adapter'
 import { PlatformAdapterError } from './platform-adapter'
 import { xiaohongshuLocalAdapter } from './adapters/xiaohongshu-local-adapter'
 import { wechatOfficialAccountLocalAdapter } from './adapters/wechat-official-account-local-adapter'
+import { douyinLocalAdapter } from './adapters/douyin-local-adapter'
 
 export class PlatformAdapterRegistry {
   private readonly adapters = new Map<NewMediaPlatform, PlatformAdapter>()
@@ -27,6 +28,7 @@ export function createDefaultPlatformAdapterRegistry(): PlatformAdapterRegistry 
   const registry = new PlatformAdapterRegistry()
   registry.register(xiaohongshuLocalAdapter)
   registry.register(wechatOfficialAccountLocalAdapter)
+  registry.register(douyinLocalAdapter)
   return registry
 }
 
