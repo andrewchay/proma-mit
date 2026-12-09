@@ -1,7 +1,7 @@
 ---
 name: html-creator
 description: "创建、编辑和迭代可预览、可分享的高品质静态 HTML 网页、信息图和网页版演示 deck。适用于把文档、会议纪要、数据或会话素材做成网页，以及「修改这个 HTML」「优化现有页面」「修复页面样式」「给网页加图表」「做个 demo」「可视化一下」「网页版 PPT」「海报页」等请求；不用于纯问答、原型、动画或视频。"
-version: 1.0.1
+version: 1.0.3
 ---
 
 # HTML Creator
@@ -15,6 +15,7 @@ version: 1.0.1
 按需查阅：
 
 - `references/styles/`：仅在下面的风格表选定一个方向后，读取对应的单风格文件。
+- `references/templates/`：选中的风格卡明确链接了 HTML 模板时，以该文件为起点，替换内容并按需删减模块。
 - `references/libraries/`：本次实际使用 Tailwind、Reveal.js、Chart.js、Mermaid 或 MindElixir 时，实施前读取对应库的说明；未使用则无需读取。
 
 选择风格时，直接使用本文件的“风格选择”表，再只读取所选风格对应的一个文件。不要一次读取 `references/styles/` 中的全部文件；用户已给出明确品牌或参考时，可以直接按其约束实现而不套用风格库。
@@ -128,6 +129,7 @@ version: 1.0.1
 | 安静 | 浅色 · 砖橙点缀的经营数据年鉴 | 经营年鉴、年度复盘、数据报告 | [文件](references/styles/web-operating-data-almanac.md) |
 | 安静 | 深色 · 深色信任资质说明 | 专业服务、治理说明、采购预读 | [文件](references/styles/web-trust-evidence-ledger.md) |
 | 安静 | 浅色 · 报告蓝点缀的数据洞察页 | 行业报告、经营分析、研究结论 | [文件](references/styles/web-chinese-data-insight-brief.md) |
+| 安静 | 浅色 · 青绿侧栏研究报告 | 多章节研究综述、实验与工程复盘、带来源和待办的阶段汇总 | [风格与模板](references/styles/web-teal-research-report.md) |
 
 ### 演示 deck
 
