@@ -111,6 +111,7 @@ export * from './project-chain'
 export * from './project-pilot'
 export * from './project-owner'
 export * from './project-owner-management'
+export * from './project-owner-workbench'
 export * from './project-owner-employee-interaction'
 export * from './project-web-change'
 

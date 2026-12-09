@@ -215,6 +215,8 @@ test('Given项目费用跨过两个检查点 When用户在原对话逐一确认 
   const conversationId = management.getOwnerManager(projectId)!.conversationId
   const commandId = f.execution.ownerCommandId
   if (!commandId) throw new Error('测试需要已结算的 Owner 命令')
+  const { readOwnerWorkbenchSnapshot } = await import('./project-owner-workbench')
+  const decisionTitles = () => readOwnerWorkbenchSnapshot(projectId).decisions.map(item => item.title)
   // 模拟已结算费用单次跨过两个检查点。
   store.getProjectDb().prepare("UPDATE project_owner_execution_commands SET state='settled', actual_cost_micros=? WHERE id=?")
     .run(15_000_000, commandId)
@@ -223,6 +225,7 @@ test('Given项目费用跨过两个检查点 When用户在原对话逐一确认 
   expect(check()).toBe(50)
   expect(reserve).toThrow('预算检查点')
   expect(delegation.reportOwnerProjectBudgetCheckpoint(projectId)).toBe(true)
+  expect(decisionTitles()).toContain('确认继续使用预算（50%）')
   const reply = { projectId, conversationId, expectedGoalRevision: 1, content: '可以在原预算内继续。', requestId: randomUUID() }
   const saved = sendOwnerManagementMessage(reply)
   expect(sendOwnerManagementMessage(reply)).toEqual(saved)
@@ -230,9 +233,12 @@ test('Given项目费用跨过两个检查点 When用户在原对话逐一确认 
   expect(reserve).toThrow('预算检查点')
   expect(delegation.reportOwnerProjectBudgetCheckpoint(projectId)).toBe(true)
   expect(getOwnerManagementConversation(projectId).budgetCheckpointMessageIds).toHaveLength(1)
+  expect(decisionTitles()).toContain('确认继续使用预算（75%）')
+  expect(decisionTitles()).not.toContain('确认继续使用预算（50%）')
   sendOwnerManagementMessage({ ...reply, content: '同意在 75% 检查点继续', requestId: randomUUID() })
   expect(check()).toBeUndefined()
   expect(reserve).not.toThrow()
+  expect(decisionTitles()).not.toContain('确认继续使用预算（75%）')
 })
 
 test('Given独立检查确认缺资料而阻塞 When记录回报 Then先在原对话提示暂停并保留质量闭环跟进', async () => {

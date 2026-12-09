@@ -1,9 +1,6 @@
 import { OwnerExternalSourcesPanel } from './OwnerExternalSourcesPanel'
 import { ProjectWebWatchHistory, type ProjectWebWatchRunView } from './ProjectWebWatchHistory'
-import { OwnerConversationUpdates } from './OwnerConversationUpdates'
-import { OwnerProjectStatusList } from './OwnerProjectStatusList'
-import { ownerCommandProgressApiAtom } from '../../atoms/owner-command-progress-atoms'
-import { ownerConversationNavigationAtom } from '../../atoms/project-owner-management-atoms'
+import { ownerConversationNavigationAtom, ownerConversationNoticesAtom } from '../../atoms/project-owner-management-atoms'
 import { ownerTaskListRefreshSignalAtom } from '../../atoms/project-owner-task-atoms'
 import { selectTaskExecution, executionStopMessage } from './project-task-execution-state'
 import type { UserMappingInput } from '@gravitas/shared'
@@ -31,12 +28,18 @@ import { ProjectChainPanel } from './ProjectChainPanel'
 import { ProjectPilotOverview } from './ProjectPilotOverview'
 import { ProjectOwnerHome } from './ProjectOwnerHome'
 import { ProjectDetailsPlacement } from './ProjectDetailsPlacement'
-import { OwnerTodoScanPanel } from './OwnerTodoScanPanel'
+import { OwnerProjectWorkbench, WorkbenchProjectRow, type OpenWorkbenchProject, type WorkbenchTab } from './OwnerProjectWorkbench'
+import { OwnerWorkbenchProjectDetails } from './OwnerWorkbenchProjectDetails'
+import { OwnerPublicationPanel } from './OwnerPublicationPanel'
+import { buildProjectViewModel, type ProjectViewModel, type WorkbenchProject } from './project-owner-workbench-model'
+import { useOwnerWorkbench } from './use-owner-workbench'
+import type { OwnerWorkbenchDecision } from '@gravitas/shared'
 import { CreateProjectTaskDialog } from './CreateProjectTaskDialog'
 import { ControlledTaskStartButton } from './ControlledTaskStartButton'
 import { TaskReviewPanel } from './TaskReviewPanel'
 import { TaskOwnerGoalEntry } from './TaskOwnerGoalEntry'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { ProjectKnowledgePanel } from './ProjectKnowledgePanel'
 import { ProjectWorkspacesPanel } from './ProjectWorkspacesPanel'
 import { KanbanBoard } from './kanban/KanbanBoard'
@@ -308,17 +311,7 @@ function ContactPicker({ value, onChange, placeholder, includeAgents, onMemberSe
 
 // ===== 类型定义（与主进程服务层对应） =====
 
-interface Project {
-  id: string
-  title: string
-  description: string
-  status: 'planning' | 'active' | 'completed' | 'cancelled'
-  archivedAt?: number
-  createdAt: number
-  updatedAt: number
-  /** 列表手动排序权重（主进程返回；旧客户端缺省为 -createdAt） */
-  sortOrder?: number
-}
+type Project = WorkbenchProject
 
 interface SubTask {
   id: string
@@ -508,104 +501,90 @@ async function resolveMemberId(displayName: string): Promise<string | undefined>
 
 export function ProjectView(): React.ReactElement {
   const [projects, setProjects] = useState<Project[]>([])
-  const [selectedProject, setSelectedProject] = useState<Project | null>(null)
-  const [isLoading, _setIsLoading] = useState(false)
-  const ownerNavigation = useAtomValue(ownerConversationNavigationAtom)
-  const navigateToOwner = useSetAtom(ownerConversationNavigationAtom)
-  // 项目状态列表只读调度投影；失败保留错误而不是显示成「正常」。
-  const ownerStatusApi = useAtomValue(ownerCommandProgressApiAtom)
-  const loadOwnerStatus = useCallback((subject: { projectId: string }) => ownerStatusApi.getOwnerAutonomousScheduleStatus(subject), [ownerStatusApi])
+  const [isLoading, setIsLoading] = useState(true)
+  const [projectsError, setProjectsError] = useState('')
+  const [refreshVersion, setRefreshVersion] = useState(0)
+  const selectedAtom = useMemo(() => atom<{
+    project: Project
+    tab: WorkbenchTab
+    decision?: OwnerWorkbenchDecision
+  } | null>(null), [])
+  const [selected, setSelected] = useAtom(selectedAtom)
+  const [ownerNavigation, navigateToOwner] = useAtom(ownerConversationNavigationAtom)
+  const project = projects.find(item => item.id === selected?.project.id) ?? selected?.project
+  const readings = useOwnerWorkbench(projects.filter(item => !item.archivedAt || item.id === project?.id).map(item => item.id)
+    .concat(project && !projects.some(item => item.id === project.id) ? [project.id] : []), refreshVersion)
+  const notices = useAtomValue(ownerConversationNoticesAtom)
+  const rows = useMemo(() => projects.map(item => {
+    const row = buildProjectViewModel(item, readings.get(item.id))
+    const notice = !item.archivedAt ? notices.get(item.id) : undefined
+    return notice ? { ...row, notice, updatedAt: Math.max(row.updatedAt, notice.createdAt) } : row
+  }), [projects, readings, notices])
+  const detailRow = project ? buildProjectViewModel(project, readings.get(project.id)) : undefined
+  const localNavigation = React.useRef<typeof ownerNavigation>(null)
+  const returnFocus = React.useRef<HTMLElement | null>(null)
+  const listRequest = React.useRef(0)
+
+  const openProject: OpenWorkbenchProject = (projectId, tab = 'todos', decision) => {
+    const item = projects.find(candidate => candidate.id === projectId)
+    if (!item) return
+    if (!selected) returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const target = decision?.taskId ? { projectId, taskId: decision.taskId, at: Date.now() } : null
+    localNavigation.current = target
+    navigateToOwner(target)
+    setSelected({ project: item, tab, decision })
+  }
+
   useEffect(() => {
-    if (!ownerNavigation) return
+    if (!ownerNavigation || ownerNavigation === localNavigation.current) return
     let cancelled = false
-    void callProjectAPI<Project | null>('getProject', ownerNavigation.projectId).then(project => {
-      if (!cancelled && project?.id === ownerNavigation.projectId) setSelectedProject(project)
+    void callProjectAPI<Project | null>('getProject', ownerNavigation.projectId).then(item => {
+      if (!cancelled && item?.id === ownerNavigation.projectId) setSelected({ project: item, tab: 'owner' })
     }).catch(cause => console.warn('[Owner对话] 打开项目失败', cause))
     return () => { cancelled = true }
-  }, [ownerNavigation])
-
+  }, [ownerNavigation, setSelected])
 
   const loadProjects = useCallback(async () => {
+    const request = ++listRequest.current
     try {
       const data = await callProjectAPI<Project[]>('listProjects', true)
-      setProjects(data)
-    } catch (err) {
-      console.error('加载项目失败:', err)
+      if (request === listRequest.current) { setProjects(data); setProjectsError('') }
+    } catch (error) {
+      if (request === listRequest.current) setProjectsError(error instanceof Error ? error.message : '项目列表读取失败')
+    } finally {
+      if (request === listRequest.current) setIsLoading(false)
     }
   }, [])
 
-  useEffect(() => {
-    loadProjects()
-  }, [loadProjects])
+  useEffect(() => { void loadProjects(); return () => { listRequest.current += 1 } }, [loadProjects])
+  const refresh = () => { void loadProjects(); setRefreshVersion(version => version + 1) }
+  const close = () => { navigateToOwner(null); setSelected(null) }
 
-  // 返回项目列表
-  if (!selectedProject) {
-    return (
-      <div className="flex flex-col h-full bg-background">
-        <ProjectHeader
-          onRefresh={loadProjects}
-        />
-        <div className="flex-1 overflow-auto p-6">
-          <OwnerTodoScanPanel
-            onOpenTask={(projectId, taskId) => {
-              const project = projects.find((item) => item.id === projectId)
-              if (project) setSelectedProject(project)
-              navigateToOwner({ projectId, taskId, at: Date.now() })
-            }}
-          />
-          <OwnerConversationUpdates projects={projects.filter((project) => !project.archivedAt)} onOpen={(projectId, taskId) => navigateToOwner({ projectId, ...(taskId ? { taskId } : {}), at: Date.now() })} />
-          <OwnerProjectStatusList
-            projects={projects.filter((project) => !project.archivedAt)}
-            loadStatus={loadOwnerStatus}
-            onOpen={(projectId, taskId) => navigateToOwner({ projectId, ...(taskId ? { taskId } : {}), at: Date.now() })}
-          />
-          <ProjectList
-            projects={projects}
-            isLoading={isLoading}
-            onSelectProject={setSelectedProject}
-            onProjectsChange={setProjects}
-          />
-        </div>
-      </div>
-    )
-  }
-
-  // 项目默认页保留 Owner 对话，同时恢复现有任务、看板与项目详情入口。
-  return <ProjectDetail key={selectedProject.id} project={selectedProject} onBack={() => {
-    navigateToOwner(null)
-    setSelectedProject(null)
-  }} onRefresh={loadProjects} />
+  return <div className="flex h-full flex-col bg-background">
+    <header className="flex items-center justify-between gap-3 border-b border-border/60 px-5 py-3">
+      <h1 className="text-xl font-semibold tracking-tight">项目 Owner</h1>
+      <button type="button" onClick={refresh} className="titlebar-no-drag rounded-md border px-3 py-1.5 text-xs hover:bg-muted">刷新</button>
+    </header>
+    <main className="min-h-0 flex-1 overflow-auto px-4 py-4 md:px-6">
+      {projectsError && <p role="alert" className="mb-3 text-sm text-destructive">项目列表读取失败：{projectsError}</p>}
+      <ProjectList projects={projects} rows={rows} isLoading={isLoading || Boolean(projectsError && !projects.length)}
+        onSelectProject={item => openProject(item.id)} onOpenProject={openProject} onProjectsChange={setProjects} />
+    </main>
+    <Sheet open={Boolean(project)} onOpenChange={open => { if (!open) close() }}>
+      {project && selected && <SheetContent aria-describedby={undefined}
+        onCloseAutoFocus={event => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus() } }}
+        className="titlebar-no-drag flex w-[min(100%,48rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
+        <SheetTitle className="sr-only">{project.title} 项目详情</SheetTitle>
+        <ProjectDetail key={project.id} project={project} workbenchRow={detailRow} requestedTab={selected.tab} publication={selected.decision?.publication}
+          onBack={close} onRefresh={refresh} onWorkbenchDecision={decision => {
+            openProject(project.id, decision.destination === 'deliveries' ? 'chain' : 'owner', decision)
+          }} />
+      </SheetContent>}
+    </Sheet>
+  </div>
 }
 
 // ===== 头部 =====
-
-function ProjectHeader({
-  onRefresh,
-}: {
-  onRefresh: () => void
-}): React.ReactElement {
-  return (
-    <div className="flex items-center justify-between px-6 py-4 border-b">
-      <div>
-        <h1 className="text-xl font-semibold">项目 Owner</h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          选择或创建项目，在项目对话中告诉 Owner 目标、约束与资料。
-        </p>
-      </div>
-      <div className="flex items-center gap-2">
-        <button
-          onClick={onRefresh}
-          className="px-3 py-1.5 text-sm border rounded-md hover:bg-muted transition-colors titlebar-no-drag"
-        >
-          刷新
-        </button>
-        <span className="px-2 py-1 text-xs bg-amber-100 text-amber-700 rounded-full">
-          v0.2
-        </span>
-      </div>
-    </div>
-  )
-}
 
 function _MyWorkPanel({ memberId, fallbackUserId }: { memberId?: string; fallbackUserId: string }): React.ReactElement {
   const [items, setItems] = useState<MyWorkItem[]>([])
@@ -708,23 +687,30 @@ export function ProjectList({
   isLoading,
   onSelectProject,
   onProjectsChange,
+  rows = projects.map(project => buildProjectViewModel(project)),
+  onOpenProject,
 }: {
   projects: Project[]
   isLoading: boolean
+  rows?: ProjectViewModel[]
   onSelectProject: (p: Project) => void
-  onProjectsChange: (p: Project[]) => void
+  onOpenProject?: OpenWorkbenchProject
+  onProjectsChange: React.Dispatch<React.SetStateAction<Project[]>>
 }): React.ReactElement {
   const [showCreate, setShowCreate] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [newDesc, setNewDesc] = useState('')
   const [isCreating, setIsCreating] = useState(false)
   const creatingRef = React.useRef(false)
+  const reorderingRef = React.useRef(false)
   /** 新项目的工作空间来源：默认创建 Owner 专用工作区，也可绑定已有工作区 */
   const [workspaceMode, setWorkspaceMode] = useState<'new' | 'existing'>('new')
   const [existingWorkspaceId, setExistingWorkspaceId] = useState('')
   const [workspaceOptions, setWorkspaceOptions] = useState<Array<{ id: string; name: string; rootPath?: string | null }>>([])
-  const [projectFilter, setProjectFilter] = useState<'active' | 'archived' | 'all'>('active')
-  const visibleProjects = projects.filter((project) => projectFilter === 'all' || (projectFilter === 'archived' ? Boolean(project.archivedAt) : !project.archivedAt))
+  const open: OpenWorkbenchProject = onOpenProject ?? (id => {
+    const project = projects.find(item => item.id === id)
+    if (project) onSelectProject(project)
+  })
 
   // 拖拽排序：5px 阈值以下仍算点击（与看板一致），避免卡片上的点击被拖拽吞掉
   const sensors = useSensors(
@@ -733,20 +719,21 @@ export function ProjectList({
 
   const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event
-    if (!over || active.id === over.id) return
+    if (!over || active.id === over.id || reorderingRef.current) return
     const oldIndex = projects.findIndex((p) => p.id === active.id)
     const newIndex = projects.findIndex((p) => p.id === over.id)
     if (oldIndex < 0 || newIndex < 0) return
     const next = arrayMove(projects, oldIndex, newIndex)
-    // 乐观更新，失败回滚并提示（与看板拖拽同一交互约定）
-    onProjectsChange(next)
+    const ids = next.filter(project => !project.archivedAt).map(project => project.id)
+    reorderingRef.current = true
     try {
-      const ok = await callProjectAPI<boolean>('reorderProjects', next.map((p) => p.id))
-      if (!ok) throw new Error('顺序与库内项目不一致')
+      if (!await callProjectAPI<boolean>('reorderProjects', ids)) throw new Error('顺序与库内项目不一致')
+      const order = new Map(ids.map((id, index) => [id, index]))
+      onProjectsChange(current => [...current].sort((left, right) => (order.get(left.id) ?? ids.length) - (order.get(right.id) ?? ids.length)))
     } catch (err) {
-      console.error('项目排序失败:', err)
-      alert('项目排序失败: ' + (err instanceof Error ? err.message : String(err)))
-      onProjectsChange(projects)
+      alert('项目排序失败：' + (err instanceof Error ? err.message : String(err)))
+    } finally {
+      reorderingRef.current = false
     }
   }
 
@@ -782,7 +769,7 @@ export function ProjectList({
       } catch (err) {
         alert(`项目已创建，但工作空间绑定未成功：${err instanceof Error ? err.message : String(err)}\n\n请打开项目「工作区」页签手动绑定或创建；绑定前 Owner 无法写入项目文件。`)
       }
-      onProjectsChange([...projects, project])
+      onProjectsChange(current => current.some(item => item.id === project.id) ? current : [...current, project])
       setNewTitle('')
       setNewDesc('')
       setExistingWorkspaceId('')
@@ -807,8 +794,7 @@ export function ProjectList({
   const handleDelete = async (id: string) => {
     if (!confirm('确定删除此项目？项目内所有任务将被一并删除。')) return
     try {
-      await callProjectAPI<boolean>('deleteProject', id)
-      onProjectsChange(projects.filter((p) => p.id !== id))
+      if (await callProjectAPI<boolean>('deleteProject', id)) onProjectsChange(current => current.filter(item => item.id !== id))
     } catch (err) {
       console.error('删除项目失败:', err)
       alert('删除项目失败: ' + (err instanceof Error ? err.message : String(err)))
@@ -818,26 +804,18 @@ export function ProjectList({
   const handleArchiveToggle = async (project: Project) => {
     try {
       const updated = await callProjectAPI<Project | null>(project.archivedAt ? 'restoreProject' : 'archiveProject', project.id)
-      if (updated) onProjectsChange(projects.map((item) => item.id === updated.id ? updated : item))
+      if (updated) onProjectsChange(current => current.map(item => item.id === updated.id ? updated : item))
     } catch (error) {
       alert(`项目${project.archivedAt ? '恢复' : '归档'}失败：${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h2 className="text-lg font-medium">项目列表 ({visibleProjects.length})</h2><p className="mt-1 text-sm text-muted-foreground">归档会保留项目及其任务；可随时打开查看或恢复。</p></div>
-        <div className="flex items-center gap-1 rounded-lg bg-muted p-1" role="tablist" aria-label="项目归档筛选">
-          {([{ id: 'active', label: '进行中' }, { id: 'archived', label: '已归档' }, { id: 'all', label: '全部' }] as const).map((filter) => <button key={filter.id} type="button" role="tab" aria-selected={projectFilter === filter.id} onClick={() => setProjectFilter(filter.id)} className={`rounded-md px-2.5 py-1 text-xs ${projectFilter === filter.id ? 'bg-background font-medium shadow-sm' : 'text-muted-foreground'}`}>{filter.label}</button>)}
-        </div>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors"
-        >
-          + 新建项目
-        </button>
-      </div>
+    <div className="relative mx-auto w-full max-w-[105rem] space-y-4">
+      {!showCreate && <button type="button" onClick={() => setShowCreate(true)}
+        disabled={isLoading} className="absolute right-0 top-0 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+        + 新建项目
+      </button>}
 
       {showCreate && (
         <fieldset disabled={isCreating} className="min-w-0 p-4 bg-card rounded-lg border space-y-3">
@@ -901,99 +879,29 @@ export function ProjectList({
         </fieldset>
       )}
 
-      {isLoading ? (
-        <div className="text-center py-12 text-muted-foreground">加载中...</div>
-      ) : visibleProjects.length === 0 ? (
-        <div className="text-center py-12 text-muted-foreground">
-          <p>{projectFilter === 'archived' ? '没有归档项目' : '暂无项目'}</p>
-          {projectFilter !== 'archived' && <p className="text-sm mt-2">点击上方「新建项目」开始</p>}
-        </div>
-      ) : projectFilter === 'all' ? (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => void handleDragEnd(e)}>
-          <SortableContext items={visibleProjects.map((p) => p.id)} strategy={rectSortingStrategy}>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {visibleProjects.map((project) => (
-                <SortableProjectCard
-                  key={project.id}
-                  project={project}
-                  onClick={() => onSelectProject(project)}
-                  onDelete={() => handleDelete(project.id)}
-                  onArchiveToggle={() => void handleArchiveToggle(project)}
-                />
-              ))}
-            </div>
+      <OwnerProjectWorkbench rows={rows} isLoading={isLoading} onOpen={open} renderProjects={(visible, layout, sortable) => {
+        const rowProps = (row: ProjectViewModel) => ({
+          row, layout, onOpen: open,
+          onDelete: () => { void handleDelete(row.project.id) },
+          onArchive: () => { void handleArchiveToggle(row.project) },
+        })
+        const grid = layout === 'card' ? 'grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3' : 'rounded-xl bg-card shadow-sm ring-1 ring-border/60'
+        if (!sortable) return <div className={grid}>{visible.map(row => <WorkbenchProjectRow key={row.project.id} {...rowProps(row)} />)}</div>
+        return <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={event => void handleDragEnd(event)}>
+          <SortableContext items={visible.map(row => row.project.id)} strategy={rectSortingStrategy}>
+            <div className={grid}>{visible.map(row => <SortableWorkbenchRow key={row.project.id} {...rowProps(row)} />)}</div>
           </SortableContext>
         </DndContext>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {visibleProjects.map((project) => <ProjectCard key={project.id} project={project} onClick={() => onSelectProject(project)} onDelete={() => handleDelete(project.id)} onArchiveToggle={() => void handleArchiveToggle(project)} />)}
-        </div>
-      )}
+      }} />
     </div>
   )
 }
 
-/** 可排序项目卡片：@dnd-kit 拖拽包装，拖拽中半透明，阈值内点击不受影响 */
-function SortableProjectCard({
-  project,
-  onClick,
-  onDelete,
-  onArchiveToggle,
-}: {
-  project: Project
-  onClick: () => void
-  onDelete: () => void
-  onArchiveToggle: () => void
-}): React.ReactElement {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: project.id,
-  })
-  const style: React.CSSProperties = {
-    transform: CSS.Translate.toString(transform),
-    transition,
-    opacity: isDragging ? 0.4 : 1,
-  }
-  return (
-    <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
-      <ProjectCard project={project} onClick={onClick} onDelete={onDelete} onArchiveToggle={onArchiveToggle} />
-    </div>
-  )
-}
-
-export function ProjectCard({
-  project,
-  onClick,
-  onDelete,
-  onArchiveToggle,
-}: {
-  project: Project
-  onClick: () => void
-  onDelete: () => void
-  onArchiveToggle: () => void
-}): React.ReactElement {
-  return (
-    <div
-      className="p-4 bg-card rounded-lg border shadow-sm hover:shadow-md transition-shadow relative group cursor-pointer"
-      onClick={onClick}
-    >
-      <div className="flex items-start justify-between mb-3">
-        <h3 className="font-medium text-sm hover:text-primary">
-          {project.title}
-        </h3>
-        <div className="flex items-center gap-2">
-          {project.archivedAt && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">已归档</span>}
-          <button type="button" onClick={(e) => { e.stopPropagation(); onArchiveToggle() }} className="text-xs text-muted-foreground hover:text-foreground" aria-label={`${project.archivedAt ? '恢复' : '归档'}项目 ${project.title}`}>{project.archivedAt ? '恢复' : '归档'}</button>
-          <button type="button" onClick={(e) => { e.stopPropagation(); onDelete() }} className="opacity-0 group-hover:opacity-100 text-xs text-red-500 hover:text-red-700 transition-opacity" aria-label={`删除项目 ${project.title}`}>删除</button>
-        </div>
-      </div>
-      <p className="text-sm text-muted-foreground mb-3">{project.description}</p>
-
-      <button type="button" onClick={event => { event.stopPropagation(); onClick() }} className="mb-4 inline-flex items-center rounded-lg bg-primary/10 px-3 py-2 text-sm font-medium text-primary transition-colors hover:bg-primary/15" aria-label={`与 ${project.title} 的 Owner 对话`}>
-        与 Owner 对话
-      </button>
-
-    </div>
-  )
+function SortableWorkbenchRow(props: React.ComponentProps<typeof WorkbenchProjectRow>): React.ReactElement {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: props.row.project.id })
+  return <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.4 : 1 }}>
+    <WorkbenchProjectRow {...props} drag={{ ...attributes, ...listeners }} />
+  </div>
 }
 
 // ===== 高层项目风险徽标（项目/看板 tab 共用） =====
@@ -1057,30 +965,38 @@ function ProjectDetail({
   project,
   onBack,
   onRefresh,
+  workbenchRow,
+  requestedTab,
+  publication,
+  onWorkbenchDecision,
 }: {
   project: Project
   onBack: () => void
   onRefresh: () => void
+  workbenchRow?: ProjectViewModel
+  requestedTab: WorkbenchTab
+  publication?: OwnerWorkbenchDecision['publication']
+  onWorkbenchDecision: (decision: OwnerWorkbenchDecision) => void
 }): React.ReactElement {
   const [detailTab, setDetailTab] = useState<'pilot' | 'tasks' | 'notes' | 'board' | 'gantt' | 'dependencies' | 'activity' | 'risk' | 'brief' | 'chain' | 'knowledge' | 'workspaces' | 'aicost' | 'web-watch' | 'owner-sources'>('pilot')
   const visitedDetailTabs = React.useRef(new Set<string>())
   visitedDetailTabs.current.add(detailTab)
-  const primaryTabAtom = useMemo(() => atom<'owner' | 'chain' | 'pilot'>('owner'), [project.id])
+  const primaryTabAtom = useMemo(() => atom<WorkbenchTab>(requestedTab), [project.id, requestedTab])
   const [primaryTab, setPrimaryTab] = useAtom(primaryTabAtom)
   // 详情区随一级页签直接展示；首次打开后保持挂载，避免看板与表单状态丢失。
   const detailsActive = primaryTab === 'pilot'
   const [detailsHost, setDetailsHost] = useState<HTMLDivElement | null>(null)
-  const [detailsWasOpened, setDetailsWasOpened] = useState(false)
+  const [detailsWasOpened, setDetailsWasOpened] = useState(requestedTab === 'pilot')
   const showOwner = useCallback(() => { setPrimaryTab('owner') }, [setPrimaryTab])
   const showDeliveries = useCallback(() => { setPrimaryTab('chain') }, [setPrimaryTab])
   const [ownerNavigation, navigateToOwner] = useAtom(ownerConversationNavigationAtom)
   const ownerTaskId = ownerNavigation?.projectId === project.id ? ownerNavigation.taskId : undefined
   useEffect(() => {
-    if (ownerNavigation?.projectId === project.id) {
+    if (ownerNavigation?.projectId === project.id && requestedTab !== 'chain') {
       showOwner()
       setDetailTab(ownerNavigation.taskId ? 'tasks' : 'pilot')
     }
-  }, [ownerNavigation, project.id, showOwner])
+  }, [ownerNavigation, project.id, requestedTab, showOwner])
   const [pilotTaskFocus, setPilotTaskFocus] = useState<{ taskId: string; subTaskId?: string } | null>(null)
   // R-P1-01：项目概览无任务/顶部 CTA 打开统一创建入口
   const [showOverviewCreate, setShowOverviewCreate] = useState(false)
@@ -1374,23 +1290,36 @@ function ProjectDetail({
     return map[key] ?? '未知'
   }
 
+  const preview = primaryTab === 'todos' || primaryTab === 'runs' || primaryTab === 'changes' ? primaryTab : undefined
+  const switchTab = (tab: WorkbenchTab) => {
+    if (tab === 'pilot') setDetailsWasOpened(true)
+    setPrimaryTab(tab)
+  }
+
   return (
-    <div className="flex flex-col h-full bg-background">
-      <header className="flex items-center gap-4 border-b px-6 py-4">
-        <button onClick={onBack} className="text-sm text-muted-foreground hover:text-foreground titlebar-no-drag">← 返回</button>
-        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{project.title}</h1>
-        {project.archivedAt && <span className="rounded bg-amber-500/10 px-2 py-1 text-xs text-amber-700">已归档 · 任务保留</span>}
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <header className="flex items-center gap-4 border-b py-3 pl-5 pr-12">
+        <button type="button" onClick={onBack} className="titlebar-no-drag text-sm text-muted-foreground hover:text-foreground">← 返回</button>
+        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{project.title}</h2>
+        {project.archivedAt && <span className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">已归档</span>}
       </header>
-      <main className="flex-1 overflow-auto p-6">
+      <nav role="tablist" aria-label="项目导航" className="flex shrink-0 flex-wrap gap-x-4 border-b border-border/60 px-5 text-sm">
+        {([{ key: 'todos', label: '项目待办' }, { key: 'runs', label: '执行记录' }, { key: 'changes', label: '方案变化' }, { key: 'owner', label: 'Owner 对话' }, { key: 'chain', label: '交付物' }, { key: 'pilot', label: '更多' }] as const).map(item =>
+          <button role="tab" aria-selected={primaryTab === item.key} key={item.key} type="button" className="border-b-2 border-transparent py-2.5 text-muted-foreground hover:text-foreground aria-selected:border-primary aria-selected:font-medium aria-selected:text-foreground" onClick={() => switchTab(item.key)}>{item.label}</button>)}
+      </nav>
+      <main className="min-h-0 flex-1 overflow-auto px-4 py-4 md:px-5">
         <div className="mx-auto w-full max-w-7xl">
-          <div className="mb-3">
-            <nav role="tablist" aria-label="项目导航" className="flex gap-6 border-b border-border/50 text-sm">
-              <button role="tab" aria-selected={primaryTab === 'owner'} type="button" className={primaryTab === 'owner' ? 'border-b-2 border-primary pb-3 font-medium' : 'border-b-2 border-transparent pb-3 text-muted-foreground hover:text-foreground'} onClick={showOwner}>Owner</button>
-              {([{ key: 'chain', label: '成果', open: showDeliveries }, { key: 'pilot', label: '更多', open: () => { setDetailsWasOpened(true); setPrimaryTab('pilot') } }] as const).map(item => <button role="tab" aria-selected={primaryTab === item.key} key={item.key} type="button" className={primaryTab === item.key ? 'border-b-2 border-primary pb-3 font-medium' : 'border-b-2 border-transparent pb-3 text-muted-foreground hover:text-foreground'} onClick={item.open}>{item.label}</button>)}
-            </nav>
-          </div>
-          {primaryTab !== 'pilot' && ownerTaskId && <button type="button" className="px-4 py-2 text-sm text-primary underline" onClick={() => { navigateToOwner(null); showOwner() }}>返回项目 Owner</button>}
-          <ProjectOwnerHome projectId={project.id} taskId={ownerTaskId} showProjectDetails={primaryTab !== 'owner'} projectDetailsKind={primaryTab === 'owner' ? undefined : primaryTab} onProjectDetailsHost={setDetailsHost} onShowOwner={showOwner} onShowDeliveries={showDeliveries} />
+          {preview && <OwnerWorkbenchProjectDetails row={workbenchRow} tab={preview} onDecision={decision => {
+            switchTab(decision.destination === 'deliveries' ? 'chain' : 'owner')
+            onWorkbenchDecision(decision)
+          }} onTask={(taskId, executionParentId) => {
+            setPilotTaskFocus(executionParentId ? { taskId: executionParentId, subTaskId: taskId } : { taskId })
+            setDetailTab('tasks')
+            switchTab('pilot')
+          }} />}
+          {primaryTab === 'chain' && publication && <div className="mb-4"><OwnerPublicationPanel projectId={project.id} reference={publication.reference} initialDestination={publication.destinationId} initiallyOpen /></div>}
+          {!preview && primaryTab !== 'pilot' && ownerTaskId && <button type="button" className="px-4 py-2 text-sm text-primary underline" onClick={() => { navigateToOwner(null); showOwner() }}>返回项目 Owner</button>}
+          {!preview && <ProjectOwnerHome projectId={project.id} taskId={ownerTaskId} showProjectDetails={primaryTab !== 'owner'} projectDetailsKind={primaryTab === 'chain' || primaryTab === 'pilot' ? primaryTab : undefined} onProjectDetailsHost={setDetailsHost} onShowOwner={showOwner} onShowDeliveries={showDeliveries} />}
           <ProjectDetailsPlacement key={project.id} target={detailsHost} visible={detailsActive}>{detailsWasOpened && <div hidden={!detailsActive} className="mt-6 rounded-xl bg-card p-4 shadow-sm">
       {/* 项目操作栏 */}
       <div className="flex flex-wrap items-start justify-between gap-3 px-3 py-3">

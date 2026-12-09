@@ -76,6 +76,11 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
     managementDelegation().deleteOwnerManagerProfile(value.projectId as string, value.expectedRevision as number)
     return null
   }))
+  ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_WORKBENCH, (_, request) => result(() => {
+    const { projectId } = requestFields(request, ['projectId'])
+    const { readOwnerWorkbenchSnapshot } = require('./project-owner-workbench') as typeof import('./project-owner-workbench')
+    return readOwnerWorkbenchSnapshot(projectId as string)
+  }))
   ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT, (_, request) => result(() => {
     const { projectId, detail, deliveryReference, messageId, taskId } = requestFields(request, ['projectId', 'detail', 'deliveryReference', 'messageId', 'taskId'])
     if (taskId !== undefined && ((detail !== 'summary' && detail !== 'history') || typeof taskId !== 'string' || !taskId.trim() || taskId.length > 128)) throw new Error('Owner任务范围无效')

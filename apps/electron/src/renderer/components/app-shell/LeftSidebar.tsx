@@ -170,7 +170,6 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
   const [activeView, setActiveView] = useAtom(activeViewAtom)
   const ownerNotices = useAtomValue(ownerConversationNoticesAtom)
   const navigateToOwner = useSetAtom(ownerConversationNavigationAtom)
-  const latestOwnerNotice = [...ownerNotices].sort((a, b) => b[1].createdAt - a[1].createdAt)[0]
   // 订阅门控（领域包）与开发门禁（dev-gate）叠加：两者都放行才显示。
   const enabledDevModules = useAtomValue(enabledDevModulesAtom)
   const proactiveVisible = isViewVisible('proactive', enabledDevModules)
@@ -1403,7 +1402,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                 <button
                   key={id}
                   onClick={() => {
-                    if (id === 'projects' && latestOwnerNotice) navigateToOwner({ projectId: latestOwnerNotice[0], taskId: latestOwnerNotice[1].taskId, at: Date.now() })
+                    if (id === 'projects' && activeView !== 'projects') navigateToOwner(null)
                     setActiveView(id)
                   }}
                   className={cn(
@@ -1415,7 +1414,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                 >
                   <Icon size={16} className={active ? 'text-primary-foreground' : 'text-foreground/40'} />
                   <span className="flex-1 text-left">{label}</span>
-                  {id === 'projects' && ownerNotices.size > 0 && <span aria-label="Owner 对话有更新，点击打开最近对话" className="h-2 w-2 shrink-0 rounded-full bg-current" />}
+                  {id === 'projects' && ownerNotices.size > 0 && <span aria-label="项目 Owner 有新动态" className="h-2 w-2 shrink-0 rounded-full bg-current" />}
                 </button>
               )
             })}

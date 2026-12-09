@@ -1,9 +1,10 @@
-import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { useAtomValue, useSetAtom } from 'jotai'
 import { useCallback, useEffect, useRef } from 'react'
 import { ownerTodoScanAtom, ownerTodoScanRequestAtom, type OwnerTodoScanItem } from '@/atoms/project-atoms'
 
 interface OwnerTodoScanPanelProps {
-  onOpenTask?: (projectId: string, taskId: string) => void
+  projectId: string
+  onOpenTask: (projectId: string, taskId: string) => void
 }
 
 const SCAN_INTERVAL_MS = 30 * 60 * 1000
@@ -23,8 +24,9 @@ function formatChanges(item: OwnerTodoScanItem): string[] {
   return changes
 }
 
-export function OwnerTodoScanPanel({ onOpenTask }: OwnerTodoScanPanelProps): React.ReactElement {
-  const [scan] = useAtom(ownerTodoScanAtom)
+export function OwnerTodoScanPanel({ projectId, onOpenTask }: OwnerTodoScanPanelProps): React.ReactElement {
+  const scan = useAtomValue(ownerTodoScanAtom)
+  const items = scan.items.filter(item => item.projectId === projectId)
   const requestScan = useSetAtom(ownerTodoScanRequestAtom)
 
   const applySuggestion = async (item: OwnerTodoScanItem) => {
@@ -51,11 +53,10 @@ export function OwnerTodoScanPanel({ onOpenTask }: OwnerTodoScanPanelProps): Rea
     }
   }
 
-  return <section className="mb-5 rounded-xl bg-card p-4 shadow-sm" aria-label="Owner 跨项目待办扫描">
+  return <section className="rounded-xl bg-muted/30 p-4" aria-label="任务安排建议">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 className="text-sm font-semibold">Owner 待办梳理</h2>
-        <p className="mt-1 text-xs text-muted-foreground">主窗口运行期间每 30 分钟扫描仍可推进的项目，显示需要核对的负责人、日期和阻塞。依据本地任务生成，不调用模型。</p>
+        <h2 className="text-sm font-semibold">任务安排建议</h2>
       </div>
       <button type="button" onClick={() => requestScan(Date.now())} disabled={scan.isScanning} className="rounded-md border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50">
         {scan.isScanning ? '扫描中…' : '立即扫描'}
@@ -63,12 +64,12 @@ export function OwnerTodoScanPanel({ onOpenTask }: OwnerTodoScanPanelProps): Rea
     </div>
     {scan.error && <p role="alert" className="mt-3 text-xs text-destructive">扫描失败：{scan.error}</p>}
     {scan.scannedAt && <p className="mt-2 text-xs text-muted-foreground">上次扫描：{new Date(scan.scannedAt).toLocaleString()}</p>}
-    {scan.items.length === 0 ? <p className="mt-3 rounded-lg bg-muted/40 p-4 text-center text-sm text-muted-foreground">{scan.isScanning ? '正在扫描项目待办…' : '当前没有待安排任务'}</p> : <div className="mt-3 max-h-[36rem] space-y-2 overflow-auto pr-1">
-      {scan.items.map((item) => {
+    {items.length === 0 ? <p className="mt-3 rounded-lg bg-muted/40 p-4 text-center text-sm text-muted-foreground">{scan.isScanning ? '正在扫描项目待办…' : '当前没有待安排任务'}</p> : <div className="mt-3 max-h-[36rem] space-y-2 overflow-auto pr-1">
+      {items.map((item) => {
         const changes = formatChanges(item)
         return <article key={`${item.projectId}:${item.taskId}`} className="rounded-lg bg-muted/40 p-3">
-          <button type="button" disabled={!onOpenTask} onClick={() => onOpenTask?.(item.projectId, item.taskId)} className="block w-full text-left disabled:cursor-default">
-            <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{item.projectTitle}</span><span>优先级：{item.priority}</span><span>状态：{item.taskStatusName}</span></span>
+          <button type="button" onClick={() => onOpenTask(item.projectId, item.taskId)} className="block w-full text-left">
+            <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>优先级：{item.priority}</span><span>状态：{item.taskStatusName}</span></span>
             <span className="mt-1 block text-sm font-medium">{item.taskTitle}</span>
             <span className="mt-1 block text-xs text-muted-foreground">当前负责人：{item.currentAssignee?.displayName ?? '未指定'}{item.currentDueDate ? ` · 当前截止：${new Date(item.currentDueDate).toLocaleDateString()}` : ' · 未设置截止日期'}</span>
             {item.dependencies.length > 0 && <span className="mt-1 block text-xs text-muted-foreground">依赖：{item.dependencies.join('、')}</span>}
@@ -77,7 +78,7 @@ export function OwnerTodoScanPanel({ onOpenTask }: OwnerTodoScanPanelProps): Rea
           {item.suggestedAssignee && <p className="mt-2 text-xs text-muted-foreground">建议负责人：{item.suggestedAssignee.displayName}。{item.assigneeReason}</p>}
           {item.suggestedDueDate !== undefined && <p className="mt-1 text-xs text-muted-foreground">建议日期：{new Date(item.suggestedDueDate).toLocaleDateString()}。{item.dueDateReason}</p>}
           {item.suggestedStatus && <p className="mt-1 text-xs text-muted-foreground">建议状态：{item.suggestedStatus.name}。{item.statusReason}</p>}
-          {item.reviewReasons.length > 0 && <div className="mt-2 rounded bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800"><strong>待确认：</strong>{item.reviewReasons.join('；')}</div>}
+          {item.reviewReasons.length > 0 && <div className="mt-2 rounded bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800"><strong>可核对：</strong>{item.reviewReasons.join('；')}</div>}
           {changes.length > 0 && <button type="button" onClick={() => void applySuggestion(item)} className="mt-2 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90">确认并应用建议</button>}
         </article>
       })}

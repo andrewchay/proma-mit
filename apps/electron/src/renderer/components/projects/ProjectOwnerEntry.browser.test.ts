@@ -39,25 +39,27 @@ window.electronAPI.paa.projectWorkspace.bind = async () => ({id:'binding'});
 createRoot(document.getElementById('root')).render(<Provider store={createStore()}><ProjectView/></Provider>);
 `)
   await build({ entryPoints: [entry], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl', '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, 'entry.js')).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
   const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
   const browserErrors: string[] = []
   page.on('pageerror', error => browserErrors.push(error.message))
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
+    await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
+      ? route.fulfill({ path: join(directory, 'entry.js'), contentType: 'application/javascript' })
+      : route.fulfill({ body: '<div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html' }))
+    await page.goto('https://owner-test.invalid/')
     const entryButton = page.getByRole('button', { name: '与 产品定位 的 Owner 对话', exact: true })
     await entryButton.waitFor()
     for (const label of ['我的工作', '看板', '团队', '日程管家', '风险正常', '任务 0/0', '进度']) expect(await page.getByText(label, { exact: true }).count()).toBe(0)
     await entryButton.click()
-    await page.getByRole('heading', { name: '项目 Owner' }).waitFor()
+    await page.getByRole('dialog', { name: '产品定位 项目详情' }).waitFor()
     await page.getByLabel('希望达成的目标').waitFor()
     expect(await page.getByText('项目管理详情（高级）', { exact: true }).count()).toBe(0)
     expect(await page.getByRole('button', { name: '我的工作', exact: true }).count()).toBe(0)
     const nav = page.getByRole('tablist', { name: '项目导航' })
-    expect(await nav.getByRole('tab').allTextContents()).toEqual(['Owner', '成果', '更多'])
-    await nav.getByRole('tab', { name: '成果' }).click()
+    expect(await nav.getByRole('tab').allTextContents()).toEqual(['项目待办', '执行记录', '方案变化', 'Owner 对话', '交付物', '更多'])
+    await nav.getByRole('tab', { name: '交付物' }).click()
     await page.getByText('项目尚无可查看的交付物。', { exact: true }).waitFor()
     expect(await page.getByLabel('希望达成的目标').isVisible()).toBe(false)
     expect(await page.getByRole('button', { name: '交付治理' }).isVisible()).toBe(false)
@@ -72,7 +74,7 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     await page.getByRole('button', { name: '查看证据', exact: true }).click()
     await page.getByText('周五上线', { exact: true }).waitFor()
 
-    await nav.getByRole('tab', { name: 'Owner' }).click()
+    await nav.getByRole('tab', { name: 'Owner 对话' }).click()
     await page.getByLabel('希望达成的目标').waitFor()
     await page.getByRole('button', { name: '← 返回', exact: true }).click()
     await page.getByRole('button', { name: '+ 新建项目', exact: true }).click()
@@ -89,5 +91,5 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     expect(browserErrors).toEqual([])
   } catch (error) {
     throw new Error(`项目页面未达到预期：${browserErrors.join('\n')}\n${await page.locator('body').innerText()}`, { cause: error })
-  } finally { await browser.close(); server.stop(true) }
+  } finally { await browser.close() }
 }, 30000)
