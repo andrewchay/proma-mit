@@ -120,8 +120,8 @@ import {ownerConversationNavigationAtom,ownerConversationNoticesAtom,ownerAttent
 import {activeViewAtom} from ${JSON.stringify(join(renderer, 'atoms/active-view.ts'))};
 import {notificationsEnabledAtom} from ${JSON.stringify(join(renderer, 'atoms/notifications.ts'))};
 const store=createStore();store.set(notificationsEnabledAtom,true);let listener,desktopNotifications=0,reads=0,readGate=null,releaseRead=null,endpointId;const view={manager:{schemaVersion:1,projectId:'p',ownerId:'owner',conversationId:'conversation',revision:1,status:'active',createdAt:1,updatedAt:1},pendingEvents:0,messages:[],questions:[]};
-window.electronAPI={sendSystemNotification:async()=>{desktopNotifications++},onSystemNotificationClicked:()=>()=>{},paa:{project:{listProjects:async()=>[],getOwnerManagement:async()=>{reads++;const snapshot=structuredClone(view);if(readGate){const gate=readGate;readGate=null;await gate}return {ok:true,value:snapshot}},getOwnerAutonomousScheduleStatus:async()=>({ok:true,value:{endpointApproval:endpointId?{validationId:endpointId}:undefined}}),onOwnerManagementChanged:cb=>{listener=cb;return()=>{listener=null}}}}};
-window.fixture={subscribed:()=>Boolean(listener),raceAttention:message=>{view.messages.push(message);listener?.({projectId:'p',messageId:message.id});readGate=new Promise(resolve=>{releaseRead=resolve});void store.set(loadOwnerManagementAtom,'p')},releaseRead:()=>releaseRead?.(),disableNotifications:()=>store.set(notificationsEnabledAtom,false),push:message=>{if(message.id!=='not-persisted')view.messages.push(message);listener?.({projectId:'p',messageId:message.id})},pushInternal:message=>{if(message)view.messages.push(message);listener?.({projectId:'p'})},resetNavigation:()=>{store.set(activeViewAtom,'settings');store.set(ownerConversationNavigationAtom,{projectId:'other',at:Date.now()})},facts:()=>({navigation:store.get(ownerConversationNavigationAtom),activeView:store.get(activeViewAtom),notices:[...store.get(ownerConversationNoticesAtom)],alerts:[...store.get(ownerAttentionAlertsAtom)],desktopNotifications,reads})};
+window.electronAPI={sendSystemNotification:async()=>{desktopNotifications++},onSystemNotificationClicked:()=>()=>{},paa:{project:{listProjects:async()=>[],getOwnerManagement:async({detail})=>{reads++;const snapshot=structuredClone(view);if(detail==='summary'&&readGate){const gate=readGate;readGate=null;await gate}return {ok:true,value:snapshot}},getOwnerAutonomousScheduleStatus:async()=>({ok:true,value:{endpointApproval:endpointId?{validationId:endpointId}:undefined}}),onOwnerManagementChanged:cb=>{listener=cb;return()=>{listener=null}}}}};
+window.fixture={subscribed:()=>Boolean(listener),raceAttention:message=>{view.messages.push(message);readGate=new Promise(resolve=>{releaseRead=resolve});void store.set(loadOwnerManagementAtom,'p');listener?.({projectId:'p',messageId:message.id})},releaseRead:()=>releaseRead?.(),disableNotifications:()=>store.set(notificationsEnabledAtom,false),push:message=>{if(message.id!=='not-persisted')view.messages.push(message);listener?.({projectId:'p',messageId:message.id})},pushInternal:message=>{if(message)view.messages.push(message);listener?.({projectId:'p'})},resetNavigation:()=>{store.set(activeViewAtom,'settings');store.set(ownerConversationNavigationAtom,{projectId:'other',at:Date.now()})},facts:()=>({navigation:store.get(ownerConversationNavigationAtom),activeView:store.get(activeViewAtom),notices:[...store.get(ownerConversationNoticesAtom)],alerts:[...store.get(ownerAttentionAlertsAtom)],desktopNotifications,reads})};
 function Harness(){useGlobalOwnerManagementListeners();return <Toaster/>}createRoot(document.getElementById('root')).render(<Provider store={store}><Harness/></Provider>);
 window.fixture.publishRework=(reports,reviewerCommandId)=>{view.reworkReports=reports;listener?.({projectId:'p',reviewerCommandId})};
 window.fixture.publishEndpoint=(message,active)=>{endpointId=active;window.fixture.push(message)};
@@ -130,12 +130,14 @@ window.fixture.publishEndpoint=(message,active)=>{endpointId=active;window.fixtu
   const browser = await launchBrowser()
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
   page.setDefaultTimeout(5000)
-  await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
-    ? route.fulfill({ path: join(directory, 'progress-entry.js'), contentType: 'application/javascript; charset=utf-8' })
-    : route.fulfill({ body: '<!doctype html><div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html; charset=utf-8' }))
   try {
-    await page.goto('https://owner-test.invalid/')
-    await page.waitForFunction('window.fixture?.subscribed() === true')
+    await page.route('https://owner-test.invalid/', route => route.fulfill({
+      body: '<!doctype html><div id="root"></div>',
+      contentType: 'text/html; charset=utf-8',
+    }))
+    await page.goto('https://owner-test.invalid/', { waitUntil: 'domcontentloaded' })
+    await page.addScriptTag({ path: join(directory, 'progress-entry.js') })
+    await page.waitForFunction('window.fixture?.subscribed() === true', undefined, { polling: 50 })
     const routineProgress = { id: 'routine-1', projectId: 'p', conversationId: 'conversation', eventId: 'event-routine', role: 'assistant', kind: 'management_progress', content: '我正在按授权范围准备团队安排。', createdAt: 1 }
     await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), routineProgress)
     expect(await page.getByRole('button', { name: '打开对话', exact: true }).count()).toBe(0)

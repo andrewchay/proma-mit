@@ -45,10 +45,12 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
   const browserErrors: string[] = []
   page.on('pageerror', error => browserErrors.push(error.message))
   try {
-    await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
-      ? route.fulfill({ path: join(directory, 'entry.js'), contentType: 'application/javascript' })
-      : route.fulfill({ body: '<div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html' }))
-    await page.goto('https://owner-test.invalid/')
+    await page.route('https://owner-test.invalid/', route => route.fulfill({
+      body: '<!doctype html><div id="root"></div>',
+      contentType: 'text/html; charset=utf-8',
+    }))
+    await page.goto('https://owner-test.invalid/', { waitUntil: 'domcontentloaded' })
+    await page.addScriptTag({ path: join(directory, 'entry.js') })
     const entryButton = page.getByRole('button', { name: '与 产品定位 的 Owner 对话', exact: true })
     await entryButton.waitFor()
     for (const label of ['我的工作', '看板', '团队', '日程管家', '风险正常', '任务 0/0', '进度']) expect(await page.getByText(label, { exact: true }).count()).toBe(0)
