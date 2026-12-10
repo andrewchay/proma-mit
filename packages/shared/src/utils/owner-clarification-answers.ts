@@ -1,13 +1,25 @@
+import type { ProjectOwnerClarificationQuestion } from '../types/project-owner-management'
+
 export interface OwnerClarificationQuestionInput {
   key: string
   question: string
+  reasonType?: ProjectOwnerClarificationQuestion['reasonType']
+  options?: readonly string[]
 }
 export type OwnerClarificationAnswerResult =
   | { ok: true; constraints: string[] }
-  | { ok: false; reason: 'invalid' | 'incomplete' | 'too_long' | 'too_many' | 'goal_unavailable' | 'source_stale' }
+  | { ok: false; reason: 'invalid' | 'incomplete' | 'source_required' | 'too_long' | 'too_many' | 'goal_unavailable' | 'source_stale' }
 const MAX_CONSTRAINTS = 32
 const MAX_CONSTRAINT_LENGTH = 2000
 const ANSWER_PREFIX = 'Owner澄清答复'
+const SOURCE_INPUT_OPTION = /^(?:我(?:会|将|可以)?(?:在下一条消息|稍后|之后)?\s*)?(?:粘贴|上传|提供|发送|贴上|附上|补充|描述)[^：:\n。]{0,40}(?:标题|摘要|原文|正文|段落|笔记|资料|内容|编号|链接|研究方向|文件|附件|截图)[^：:\n。]{0,24}。?$/u
+const DEFERRED_SOURCE_ANSWER = /^(?:我(?:会|将)?(?:在)?(?:下一条消息|稍后|之后|等会儿)|稍后|下一条消息)\s*(?:再)?(?:粘贴|上传|提供|发送|贴上|附上|补充|描述)[^：:\n。]{0,90}。?$/u
+
+/** 旧模型有时用选项罗列提交资料的方式；这些选项只提示用户如何填写。 */
+export function ownerClarificationHasSourceInputOptions(question: OwnerClarificationQuestionInput): boolean {
+  return question.reasonType === 'missing_information' && !!question.options?.length
+    && question.options.every(option => SOURCE_INPUT_OPTION.test(option))
+}
 
 /** 纯转换：只返回可由用户审阅的Goal约束草案，不写IPC或数据库。 */
 export function applyOwnerClarificationAnswers(
@@ -29,6 +41,8 @@ export function applyOwnerClarificationAnswers(
     const rawAnswer = answers[item.key]
     if (typeof rawAnswer !== 'string' || !rawAnswer.trim()) return { ok: false, reason: 'incomplete' }
     const answer = rawAnswer.trim().replace(/\s+/g, ' ')
+    if (item.reasonType === 'missing_information' && (DEFERRED_SOURCE_ANSWER.test(answer)
+      || (ownerClarificationHasSourceInputOptions(item) && SOURCE_INPUT_OPTION.test(answer)))) return { ok: false, reason: 'source_required' }
     const prefix = `${ANSWER_PREFIX}（${item.question.trim()}）：`
     const constraint = `${prefix}${answer}`
     if (constraint.length > MAX_CONSTRAINT_LENGTH) return { ok: false, reason: 'too_long' }

@@ -208,3 +208,40 @@ test('Given旧版完整对话回应因字段别名被持久拒绝 When新版本�
   expect(store.getProjectDb().prepare('SELECT COUNT(*) AS count FROM project_owner_planning_run_recoveries WHERE execution_id=?').get(run.executionId)).toEqual({ count: 1 })
   expect(store.listAgentExecutionsByEntity('task', link.planningTaskId)).toHaveLength(1)
 })
+
+test.each([false, true])('Given 历史对话澄清因对象选项被拒 When 重启核对来源（已变化=%s） Then 只从仍有效的原回执恢复问题', async changed => {
+  const { reconcileOwnerManagement } = await import('./project-owner-management-loop')
+  const { getOwnerManagementConversation } = await import('./project-owner-management-questions')
+  const f = prepared(), manager = management.getOwnerManager(f.project.id)!
+  const message = sendOwnerManagementMessage({ projectId: f.project.id, conversationId: manager.conversationId,
+    requestId: randomUUID(), expectedGoalRevision: 1, content: '请说明成果还缺什么。' })
+  const link = service.prepareOwnerPlanning(f.project.id, { ...request(f.project.id), conversationMessageId: message.id })
+  const run = accepted({ ...f, link })
+  const response = {
+    schemaVersion: 1, kind: 'needs_clarification',
+    binding: { projectId: f.project.id, goalVersion: link.goalVersion, contextFingerprint: link.contextFingerprint },
+    reason: '缺少作为分析依据的原始资料',
+    questions: [{ key: 'source', reasonType: 'missing_information', question: '请补充原始资料', why: '验收需要核对原文',
+      options: [{ label: '粘贴资料正文', recommended: true }, { label: '提供资料链接' }], recommended: '粘贴资料正文' }],
+  }
+  const result = { ...run.result, result: JSON.stringify(response), owner_planning_usage: { ...run.result.owner_planning_usage, inputTokens: 30 } }
+  const outcome = runService.recordOwnerPlanningRun(run.executionId, 'ai-sdk', result)!
+  expect(outcome.state).toBe('needs_clarification')
+
+  // 模拟旧版写回的失败结论，可信回执保持原样。
+  const failed = { executionId: run.executionId, receiptId: outcome.receiptId, state: 'failed',
+    detail: 'Owner规划澄清选项必须是字符串', protocolRejected: true }
+  const payload = JSON.stringify({ ...failed, integrityHash: hash(failed) })
+  store.getProjectDb().prepare('UPDATE project_owner_planning_run_outcomes SET payload=? WHERE execution_id=?').run(payload, run.executionId)
+  store.updateAgentExecution(run.executionId, { status: 'failed' })
+  if (changed) saveProjectOwnerGoalDraft(f.project.id, 1, { objective: '替换为不同目标' })
+
+  for (let i = 0; i < 3; i++) reconcileOwnerManagement(f.project.id)
+  const questions = getOwnerManagementConversation(f.project.id).questions
+  if (changed) expect(questions).toHaveLength(0)
+  else expect(questions).toMatchObject([{ state: 'open', questions: [{ options: ['粘贴资料正文', '提供资料链接'] }] }])
+  expect(runService.getOwnerPlanningRunOutcome(run.executionId)?.state).toBe(changed ? 'failed' : 'needs_clarification')
+  expect(runService.getOwnerPlanningRunReceipt(outcome.receiptId)).toMatchObject({ responseText: result.result, cost: { source: 'unknown', usd: null } })
+  expect(store.getProjectDb().prepare('SELECT payload FROM project_owner_planning_run_outcomes WHERE execution_id=?').get(run.executionId)).toEqual({ payload })
+  expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(1)
+})

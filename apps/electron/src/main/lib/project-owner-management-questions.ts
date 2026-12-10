@@ -130,6 +130,13 @@ export function projectOwnerManagementRunResult(projectId: string, executionId: 
   // 这里只按冻结关联/资料回落消息，不授予新发送；新请求仍由严格来源解析把关。
   const snapshot = readOwnerPlanningSnapshot(receipt.planningTaskId, { allowUnknownPromptForHistory: true })
   if (!snapshot || snapshot.link.projectId !== projectId) throw new Error('Owner问题缺少冻结来源')
+  if (!snapshot.link.conversationMessageId) {
+    const state = outcome.state === 'proposed' ? 'completed' : outcome.state === 'needs_clarification' ? 'waiting' : 'failed'
+    appendOwnerManagementTrace({
+      eventId: `${eventId}:planning-result`, projectId, taskId: snapshot.link.targetTaskId, phase: 'planning_run', state,
+      createdAt: receipt.capturedAt, detailCode: state === 'completed' ? 'result_ready' : 'decision_required',
+    })
+  }
   const timer = snapshot.context.conversation?.scheduledFollowUp
   const goalCurrent = getProjectOwnerGoalDraft(projectId, snapshot.link.targetTaskId)?.revision === snapshot.link.goalRevision
   if (timer) {
@@ -298,6 +305,7 @@ export function answerOwnerManagementQuestion(raw: unknown): ProjectOwnerGoalDra
     const current = getProjectOwnerGoalDraft(input.projectId, question.taskId)
     if (!current || current.revision !== question.goalRevision) throw new Error('Owner目标已变化，不能套用旧问题答复')
     const applied = applyOwnerClarificationAnswers(current.goal.constraints, question.questions, answers)
+    if (!applied.ok && applied.reason === 'source_required') throw new Error('请填写实际资料，例如正文、要点或可访问的链接。')
     if (!applied.ok) throw new Error('答复无法完整写入目标：请核对问题是否重复，并精简长度和约束数量')
     result = saveProjectOwnerGoalDraft(input.projectId, current.revision, { objective: current.goal.objective, constraints: applied.constraints, acceptanceCriteria: current.goal.acceptanceCriteria, ...(current.goal.codeSourceAccess ? { codeSourceAccess: current.goal.codeSourceAccess } : {}) }, question.taskId, { recordManagementMessage: false })
     const saved: AnswerReceipt = { questionId: question.id, projectId: input.projectId, requestId: input.requestId, answers, goal: result }

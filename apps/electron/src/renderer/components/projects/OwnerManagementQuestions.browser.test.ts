@@ -21,7 +21,7 @@ import {activeViewAtom} from ${JSON.stringify(join(renderer, 'atoms/active-view.
 import {notificationsEnabledAtom} from ${JSON.stringify(join(renderer, 'atoms/notifications.ts'))};
 const store=createStore();store.set(notificationsEnabledAtom,true);
 let listener,requests=[];const goal={schemaVersion:1,revision:2,state:'draft',actor:'local-user',savedAt:2,goal:{projectId:'p',goalVersion:2,objective:'产品定位',constraints:['受众为现有用户'],acceptanceCriteria:[]}};
-const view={manager:{schemaVersion:1,projectId:'p',ownerId:'owner',conversationId:'conversation',revision:1,status:'active',createdAt:1,updatedAt:1},pendingEvents:0,messages:[{id:'message',projectId:'p',conversationId:'conversation',eventId:'e',role:'assistant',kind:'clarification',questionId:'q',content:'需要确认受众',createdAt:1}],questions:[{id:'q',projectId:'p',conversationId:'conversation',executionId:'run',receiptId:'receipt',planningTaskId:'planning',goalRevision:1,contextFingerprint:'f'.repeat(64),reason:'受众决定方案取舍',state:'open',questions:[{key:'audience',reasonType:'missing_information',question:'主要服务谁？',why:'决定定位范围',options:['新用户','现有用户'],recommended:'现有用户'}]}]};
+const view={manager:{schemaVersion:1,projectId:'p',ownerId:'owner',conversationId:'conversation',revision:1,status:'active',createdAt:1,updatedAt:1},pendingEvents:0,messages:[{id:'message',projectId:'p',conversationId:'conversation',eventId:'e',role:'assistant',kind:'clarification',questionId:'q',content:'需要确认受众',createdAt:1}],questions:[{id:'q',projectId:'p',conversationId:'conversation',executionId:'run',receiptId:'receipt',planningTaskId:'planning',goalRevision:1,contextFingerprint:'f'.repeat(64),reason:'受众决定方案取舍',state:'open',questions:[{key:'audience',reasonType:'missing_information',question:'主要服务谁？',why:'决定定位范围',options:['新用户','现有用户'],recommended:'现有用户'},{key:'source',reasonType:'missing_information',question:'请补充基点论文。',why:'分析需要原文',options:['我会在下一条消息粘贴论文标题与摘要','提供论文链接']}]}]};
 window.electronAPI={sendSystemNotification:async()=>{},onSystemNotificationClicked:()=>()=>{},paa:{project:{
 listProjects:async()=>[{id:'p'}],getOwnerManagement:async()=>({ok:true,value:structuredClone(view)}),onOwnerManagementChanged:cb=>{listener=cb;return()=>{listener=null}},
 answerOwnerManagementQuestion:async input=>{requests.push(input);view.questions[0].state='answered';if(requests.length===1)throw Error('回包丢失，输入已保留');return {ok:true,value:goal}},
@@ -50,12 +50,19 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Harn
     expect(await page.evaluate<string>('window.fixture.facts().activeView')).toBe('projects')
     await page.getByRole('radio', { name: '现有用户', exact: true }).check()
     expect(await page.getByLabel('主要服务谁？', { exact: true }).inputValue()).toBe('现有用户')
+    const sourceField = page.getByLabel('请补充基点论文。', { exact: true })
+    const submit = page.getByRole('button', { name: '答复，让 Owner 继续', exact: true })
+    expect(await page.getByRole('radio').count()).toBe(2)
+    expect(await sourceField.getAttribute('placeholder')).toBe('填写实际资料正文、要点或可访问的链接')
+    expect(await submit.isDisabled()).toBe(true)
+    await sourceField.fill('标题：协作模型的分布外泛化。摘要：我们比较三种协作策略。')
     await page.getByRole('button', { name: '答复，让 Owner 继续', exact: true }).click()
     await page.getByRole('alert').filter({ hasText: '回包丢失' }).waitFor()
     expect(await page.getByLabel('主要服务谁？', { exact: true }).inputValue()).toBe('现有用户')
     await page.getByRole('button', { name: '答复，让 Owner 继续', exact: true }).click()
     await page.waitForFunction('window.fixture.facts().requests.length===2 && !document.querySelector("form")')
     expect(await page.evaluate<boolean>('window.fixture.facts().requests[0].requestId===window.fixture.facts().requests[1].requestId')).toBe(true)
+    expect(await page.evaluate<string>('window.fixture.facts().requests[1].answers.source')).toContain('协作模型的分布外泛化')
     expect(await page.locator('body').evaluate(element => element.scrollWidth <= window.innerWidth)).toBe(true)
     expect(errors).toEqual([])
   } finally { await browser.close() }
@@ -123,16 +130,11 @@ window.fixture.publishEndpoint=(message,active)=>{endpointId=active;window.fixtu
   const browser = await launchBrowser()
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
   page.setDefaultTimeout(5000)
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0,
-    fetch: () => new Response('<!doctype html><div id="root"></div><script src="/entry.js"></script>', {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
-    }),
-    routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, 'progress-entry.js')).arrayBuffer(), {
-      headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
-    }) },
-  })
+  await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
+    ? route.fulfill({ path: join(directory, 'progress-entry.js'), contentType: 'application/javascript; charset=utf-8' })
+    : route.fulfill({ body: '<!doctype html><div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html; charset=utf-8' }))
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
+    await page.goto('https://owner-test.invalid/')
     await page.waitForFunction('window.fixture?.subscribed() === true')
     const routineProgress = { id: 'routine-1', projectId: 'p', conversationId: 'conversation', eventId: 'event-routine', role: 'assistant', kind: 'management_progress', content: '我正在按授权范围准备团队安排。', createdAt: 1 }
     await page.evaluate(message => (window as unknown as { fixture: { push: (value: unknown) => void } }).fixture.push(message), routineProgress)
@@ -201,5 +203,5 @@ window.fixture.publishEndpoint=(message,active)=>{endpointId=active;window.fixtu
     await page.evaluate(value => (window as unknown as { fixture: { publishEndpoint: (value: unknown, active: string) => void } }).fixture.publishEndpoint(value, 'b'), secondEndpoint)
     await endpointNotice.nth(1).waitFor()
     expect(await page.evaluate<string>('window.fixture.facts().notices[0][1].messageId')).toBe('endpoint-b')
-  } finally { server.stop(true); await browser.close() }
+  } finally { await browser.close() }
 }, 30000)

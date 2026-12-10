@@ -25,7 +25,7 @@ const { getOwnerAutonomousScheduleStatus } = await import('./project-owner-auton
 beforeAll(async () => { await store.initProjectDb() })
 afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
 const tick = () => new Promise<void>(resolve => queueMicrotask(resolve))
-function fixture(taskScoped = false, rawResponse?: string) {
+function fixture(taskScoped = false, rawResponse?: string | ((response: Record<string, unknown>) => unknown)) {
   const project = store.createProject({ title: '必要协商', description: '' })
   const workspace = createAgentWorkspace(`问题-${randomUUID()}`)
   bindWorkspaceToProject(project.id, workspace.id)
@@ -43,7 +43,7 @@ function fixture(taskScoped = false, rawResponse?: string) {
   const admission = { link_id: link.id, execution_id: executionId, session_id: sessionId, request_hash: 'a'.repeat(64), source_snapshot: JSON.stringify(readOwnerPlanningSnapshot(link.planningTaskId)!.context), admitted_at: Date.now() }
   store.getProjectDb().prepare('INSERT INTO project_owner_planning_admissions (link_id, execution_id, session_id, request_hash, source_snapshot, admitted_at, integrity_hash) VALUES (?, ?, ?, ?, ?, ?, ?)').run(admission.link_id, executionId, sessionId, admission.request_hash, admission.source_snapshot, admission.admitted_at, ownerPlanningAdmissionHash(admission))
   const response = { schemaVersion: 1, kind: 'needs_clarification', projectId: project.id, ...(taskId ? { taskId } : {}), goalVersion: 1, contextFingerprint: context.fingerprint, reason: '受众决定方案取舍', questions: [{ key: 'audience', reasonType: 'missing_information', question: '主要服务谁？', why: '决定定位范围', options: ['新用户', '现有用户'], recommended: '现有用户' }] }
-  const result = { type: 'result' as const, subtype: 'success' as const, session_id: sessionId, finish_reason: 'stop' as const, result: rawResponse ?? JSON.stringify(response), usage: { input_tokens: 0, output_tokens: 0 } }
+  const result = { type: 'result' as const, subtype: 'success' as const, session_id: sessionId, finish_reason: 'stop' as const, result: typeof rawResponse === 'string' ? rawResponse : JSON.stringify(rawResponse?.(response) ?? response), usage: { input_tokens: 0, output_tokens: 0 } }
   recordOwnerPlanningRun(executionId, 'ai-sdk', result)
   return { project, taskId, executionId, result, context, link }
 }
@@ -102,6 +102,31 @@ test('Given 原问题有效 When 答复并重复提交 Then 同事务保存约�
     expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(1)
     expect(store.getTask(next!.planningTaskId!)?.status).toBe('paused')
   } finally { stop() }
+})
+
+test('Given 问题需要原始资料 When 只选择下一条补资料 Then 保留未答状态直到提交实际资料', () => {
+  const promise = '我会在下一条消息粘贴论文标题与摘要'
+  const f = fixture(false, response => ({
+    ...response,
+    questions: [
+      { key: 'source', reasonType: 'missing_information', question: '请补充待分析论文的标题和摘要。', why: '检索需要论文基点',
+        options: [promise, '我会粘贴论文完整笔记内容', '我描述论文的研究方向即可'], recommended: promise },
+      { key: 'audience', reasonType: 'missing_information', question: '主要服务谁？', why: '决定定位范围',
+        options: ['新用户', '现有用户'] },
+    ],
+  }))
+  reconcileOwnerManagement(f.project.id)
+  const input = questionInput(f)
+  const answers = { ...input.answers, source: promise }
+  expect(() => answerOwnerManagementQuestion({ ...input, answers })).toThrow('请填写实际资料')
+  expect(getProjectOwnerGoalDraft(f.project.id)?.revision).toBe(1)
+  expect(getOwnerManagementConversation(f.project.id).questions[0]?.state).toBe('open')
+  expect(store.listTasks(f.project.id)).toHaveLength(1)
+  expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(1)
+  const source = '标题：协作模型的分布外泛化。摘要：我们比较三种协作策略在新环境中的表现。'
+  const saved = answerOwnerManagementQuestion({ ...input, answers: { ...answers, source } })
+  expect(saved.goal.constraints).toContain(`Owner澄清答复（请补充待分析论文的标题和摘要。）：${source}`)
+  expect(getOwnerManagementConversation(f.project.id).questions[0]?.state).toBe('answered')
 })
 
 test('Given 来源已漂移或项目不匹配 When 套用旧答复 Then 拒绝且不改变目标或创建新准备', () => {

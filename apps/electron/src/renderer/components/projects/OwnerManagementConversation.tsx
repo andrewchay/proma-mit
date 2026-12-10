@@ -2,7 +2,7 @@ import { OwnerReworkReplayPanel } from './OwnerReworkReplayPanel'
 import { OwnerPublicationPanel } from './OwnerPublicationPanel'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { ownerDeliveryValidationBlocker, type OwnerManagementDeliveryReference } from '@gravitas/shared'
+import { ownerDeliveryValidationBlocker, type OwnerManagementDeliveryReference, type OwnerManagementTraceEntry } from '@gravitas/shared'
 import { confirmOwnerTeamWorkspaceAccessAtom, editOwnerMessageAtom, getOwnerManagementEditor, getOwnerMessageComposer, loadOwnerManagementAtom, ownerAttentionAlertKey, ownerAttentionAlertsAtom, ownerConversationNavigationAtom, ownerManagementEditorsAtom, ownerMessageComposersAtom, ownerTeamWorkspaceApprovalStatesAtom, sendOwnerMessageAtom } from '../../atoms/project-owner-management-atoms'
 import { getOwnerDelegationEditor, ownerDelegationEditorsAtom } from '../../atoms/owner-management-delegation-atoms'
 import { getOwnerPlanEditor, loadOwnerPlanAtom, loadOwnerPlanHistoryAtom, ownerPlanEditorsAtom } from '../../atoms/project-owner-plan-atoms'
@@ -61,7 +61,14 @@ function ownerFacingMessage(content: string): string {
     return [`独立检查：${verdict}`, result.summary, ...criteria].join('\n')
   } catch { return content }
 }
-function ownerTraceStatus(entry: NonNullable<import('@gravitas/shared').OwnerManagementView['trace']>[number]): string {
+function ownerTraceStatus(entry: OwnerManagementTraceEntry): string {
+  if (entry.phase === 'planning_run') {
+    if (entry.state === 'queued') return '规划请求已排队。'
+    if (entry.state === 'started') return '正在根据项目目标制定方案。'
+    if (entry.state === 'completed') return '本轮规划已完成。'
+    if (entry.state === 'waiting') return '规划需要你补充信息或作出决定。'
+    return '本轮规划需要核对。'
+  }
   if (entry.phase === 'owner_response') return entry.state === 'queued' ? '补充或进展已排队，等待 Owner 回复。' : entry.state === 'started' ? 'Owner 正在处理你的补充或最新项目进展。' : entry.state === 'completed' ? 'Owner 已完成本轮对话跟进。' : entry.state === 'waiting' ? 'Owner 的回复需要你决定下一步。' : 'Owner 对话跟进需要核对。'
   if (entry.phase === 'assignment_preparation') return entry.state === 'blocked' ? '团队核对发现阻塞，安排未启动。' : entry.state === 'completed' ? '团队能力核对已完成。' : '正在核对项目团队能力。'
   if (entry.phase === 'assignment_run') return entry.state === 'queued' ? '安排请求已排队，等待运行开始。' : entry.state === 'started' ? '正在生成内部团队安排。' : entry.state === 'completed' ? '内部安排已生成，正在核对下一步。' : entry.state === 'waiting' ? '安排结果需要你决定。' : '安排请求未能形成可用结果，需要核对。'
@@ -267,14 +274,19 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const allTraces = editor.view?.trace ?? []
   const assignmentRunIndex = allTraces.findLastIndex(entry => entry.phase === 'assignment_run' && (taskId === undefined || entry.taskId === taskId))
   const latestAssignmentRun = assignmentRunIndex >= 0 ? allTraces[assignmentRunIndex] : undefined
-  const assignmentSuperseded = latestAssignmentRun && (allTraces.slice(assignmentRunIndex + 1).some(entry => ['execution_start', 'executor', 'reviewer', 'owner_quality', 'owner_response'].includes(entry.phase))
+  const assignmentSuperseded = latestAssignmentRun && (allTraces.slice(assignmentRunIndex + 1).some(entry => entry.createdAt >= latestAssignmentRun.createdAt
+    && ['planning_run', 'execution_start', 'executor', 'reviewer', 'owner_quality', 'owner_response'].includes(entry.phase))
     || finishedAt >= latestAssignmentRun.createdAt)
   const assignmentTrace = assignmentSuperseded ? undefined : latestAssignmentRun
   const assignmentActive = assignmentTrace && ['queued', 'started'].includes(assignmentTrace.state)
-  const latestTraceByPhase = new Map(allTraces.map(entry => [entry.phase, entry]))
+  const latestTraceByPhase = new Map<OwnerManagementTraceEntry['phase'], OwnerManagementTraceEntry>()
+  for (const entry of allTraces) {
+    const previous = latestTraceByPhase.get(entry.phase)
+    if (!previous || previous.createdAt <= entry.createdAt) latestTraceByPhase.set(entry.phase, entry)
+  }
   const deliveryTimes = messages.filter(message => message.kind === 'delivery').map(message => message.createdAt)
-  const phases = ['assignment_preparation', 'assignment_run', 'execution_start', 'executor', 'reviewer', 'owner_quality', 'owner_response']
-  const hasActiveTrace = [...latestTraceByPhase.entries()].some(([phase, entry]) => {
+  const phases = ['planning_run', 'assignment_preparation', 'assignment_run', 'execution_start', 'executor', 'reviewer', 'owner_quality', 'owner_response']
+  const activeTraces = [...latestTraceByPhase.entries()].filter(([phase, entry]) => {
     if (entry.state !== 'queued' && entry.state !== 'started') return false
     const phaseIndex = phases.indexOf(phase)
     const supersededByLaterPhase = [...latestTraceByPhase.entries()].some(([laterPhase, laterEntry]) => phases.indexOf(laterPhase) > phaseIndex && laterEntry.createdAt >= entry.createdAt)
@@ -386,8 +398,11 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const evidenceBlocker = evidenceRisk?.blocker
   const evidenceAlertKey = evidenceRisk ? JSON.stringify([projectId, taskId ?? null, evidenceRisk.reference, evidenceBlocker]) : ''
   const acceptanceHistory = (acceptanceChain?.events ?? []).filter(event => (event.action === 'accept' || event.action === 'reject') && !messages.some(message => message.chainReview?.draftId === event.entityId && message.chainReview.version === event.version && message.chainReview.choice === event.action) && [...(acceptanceChain?.draftHistory ?? []), ...(acceptanceChain?.drafts ?? [])].some(draft => draft.id === event.entityId && draft.version === event.version && (!taskId || draft.taskId === taskId) && usage.commands.some(command => command.taskId === draft.taskId && command.executionId === draft.executionId)))
-  const ownerProcessing = (composer.sending || hasActiveTrace) && !waitingForUser
+  const ownerProcessing = (composer.sending || activeTraces.length > 0) && !waitingForUser
     && editor.view?.manager?.status !== 'paused' && delegation.view?.state !== 'stale' && delegation.view?.state !== 'attention'
+  const planningTrace = activeTraces.find(([phase]) => phase === 'planning_run')?.[1]
+  const processingDetail = assignmentActive ? ownerTraceStatus(assignmentTrace)
+    : planningTrace ? ownerTraceStatus(planningTrace) : undefined
   // 普通对话不再落占位回复；当最新消息仍在等待 Owner 回应或回应运行在进行中时，像普通聊天一样显示正在处理。
   const lastTimelineEntry = timeline.at(-1)
   const lastTimelineMessage = lastTimelineEntry?.kind === 'message' ? lastTimelineEntry.message : undefined
@@ -485,7 +500,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
       detail: resourceSchedule?.reason, action: '查看工作记录', target: 'owner-project-progress' },
     { active: currentSchedule?.nextAction === 'await_owner_quality', title: '成果等待 Owner 验收',
       detail: '独立评审已返回，成果仍待 Owner 核对。', action: '查看工作记录', target: 'owner-project-progress' },
-    { active: ownerProcessing, title: 'Owner 正在处理项目工作', detail: assignmentActive && assignmentTrace ? ownerTraceStatus(assignmentTrace) : undefined },
+    { active: ownerProcessing, title: 'Owner 正在处理项目工作', detail: processingDetail },
     { active: completedDelivery, title: '本轮成果已交付' },
     { active: currentSchedule?.state === 'ready' || currentSchedule?.state === 'running', title: queued ? '工作已进入队列，等待启动' : '等待 Owner 安排下一步',
       action: '查看工作记录', target: 'owner-project-progress' },
@@ -721,7 +736,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           {(assignmentTrace || ownerProcessing) && <div className="mt-3 rounded-xl bg-primary/5 px-4 py-3 text-sm" role="status" aria-label="Owner组织进度">
           <div className="flex items-center gap-2">
             {ownerProcessing && <span className="sidebar-breathe-dot sidebar-breathe-running size-2 flex-shrink-0 bg-current text-blue-500" aria-label="Owner正在处理" />}
-            <p>{assignmentTrace ? ownerTraceStatus(assignmentTrace) : '正在处理对话消息'}</p>
+            <p>{processingDetail ?? (assignmentTrace ? ownerTraceStatus(assignmentTrace) : '正在处理对话消息')}</p>
           </div>
           {assignmentActive && !waitingForUser && <p className="mt-1 text-xs text-muted-foreground">{elapsedLabel(clock - assignmentTrace.createdAt)}；这类安排没有可靠的固定预计时长。{clock - assignmentTrace.createdAt >= ORGANIZATION_STALL_HINT_MS ? '暂时还没有新进展；Owner会继续检查处理状态，你不必重复发送。收到结果或需要你决定的事项时，我会在这里更新。' : ''}</p>}
           </div>}

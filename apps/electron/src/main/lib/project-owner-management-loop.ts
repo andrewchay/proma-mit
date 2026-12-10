@@ -5,7 +5,7 @@ import { findOwnerFollowupFuse, hasUnstartedOwnerConversation, preparePendingOwn
 import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
 import { prepareOwnerManagementAssignment, projectOwnerManagementAssignmentResult, queueOwnerAssignmentProtocolRetry, isRecoverableOwnerAssignmentRejection } from './project-owner-management-assignment'
 import { getOwnerInitialPlanningRecoveryCutoff, getPendingOwnerInitialPlanningRecovery, getOwnerManagementClaim, getOwnerManagementDelegation, hasAccountedOwnerManagementRun, hasActiveOwnerManagementRequest, renewExpiredOwnerManagementDelegation, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
-import type { OwnerManagementEvent } from '@gravitas/shared'
+import type { OwnerManagementEvent, OwnerManagementTracePhase } from '@gravitas/shared'
 import { prepareOwnerUnchangedAnswer, projectOwnerManagementRunResult } from './project-owner-management-questions'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { confirmProjectOwnerPlanDraftForOwner, getCurrentBoundRevisionRetrySource, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, matchesCurrentBoundRevisionRetry, ownerPlanNeedsDeliveryScopeConfirmation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
@@ -23,6 +23,11 @@ import { ensureOwnerDefaultTeam } from './project-owner-default-team'
 import { OWNER_MISSING_OBJECTIVE_TRACE } from './project-owner-criteria-trace'
 
 let requestActiveOwnerManagementRescan: (() => void) | null = null
+
+function ownerRunPhase(link: { purpose?: string; conversationMessageId?: string }): OwnerManagementTracePhase {
+  if (link.purpose === 'owner_execution_assignment') return 'assignment_run'
+  return link.conversationMessageId ? 'owner_response' : 'planning_run'
+}
 
 /** 系统唤醒后立即重新扫描项目，补偿休眠期间未触发的定时器与状态事件。 */
 export function rescanOwnerManagementProjects(): void {
@@ -679,7 +684,7 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
             appendOwnerManagementTrace({
               eventId: `owner-run:${link.planningTaskId}:running`, projectId,
               ...(link.targetTaskId ? { taskId: link.targetTaskId } : {}),
-              phase: link.conversationMessageId ? 'owner_response' : 'assignment_run', state: 'started',
+              phase: ownerRunPhase(link), state: 'started',
               createdAt: Date.now(), detailCode: 'provider_pending',
             })
           }
@@ -795,7 +800,7 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
           if (getOwnerPlanningRunOutcome(started.executionId)) break
           if (!['queued', 'running', 'completed'].includes(started.status)) throw new Error('管理运行尚未成功启动，请核对已有记录')
           const responseRun = Boolean(subject.conversationMessageId)
-          appendOwnerManagementTrace({ eventId: `owner-run:${link.planning_task_id}:${started.status}`, projectId, ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), phase: responseRun ? 'owner_response' : 'assignment_run', state: started.status === 'queued' ? 'queued' : started.status === 'completed' ? 'completed' : 'started', createdAt: Date.now(), detailCode: started.status === 'completed' ? 'result_ready' : 'provider_pending' })
+          appendOwnerManagementTrace({ eventId: `owner-run:${link.planning_task_id}:${started.status}`, projectId, ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), phase: ownerRunPhase(subject), state: started.status === 'queued' ? 'queued' : started.status === 'completed' ? 'completed' : 'started', createdAt: Date.now(), detailCode: started.status === 'completed' ? 'result_ready' : 'provider_pending' })
           // 对话回应的启动不再回写占位消息，排队与进行状态由 owner_response trace 和界面指示呈现。
           if (!responseRun) {
             appendOwnerManagementMessage({ projectId, eventId: `delegation-start:${view.delegation!.id}:${link.planning_task_id}`, role: 'assistant', kind: 'management_progress', ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), planningTaskId: link.planning_task_id, content: started.status === 'queued' ? '已在你确认的管理额度内排队，等待可用运行位置。' : started.status === 'completed' ? '本次管理请求已完成，正在整理方案或需要与你商量的问题。' : '已在你确认的管理额度内启动规划。我会继续整理方案，有需要决定的问题会在这里与你商量。' })
@@ -803,7 +808,7 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
         } catch (cause) {
           // 旧Link来源被替代不是项目级故障，不能阻断新的授权和对话链接。
           if (cause instanceof OwnerPlanningSourceChangedError) {
-            appendOwnerManagementTrace({ eventId: `owner-source-stale:${link.planning_task_id}`, projectId, ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), phase: subject.purpose === 'owner_execution_assignment' ? 'assignment_run' : 'owner_response', state: 'blocked', createdAt: Date.now(), detailCode: 'authorization_changed' })
+            appendOwnerManagementTrace({ eventId: `owner-source-stale:${link.planning_task_id}`, projectId, ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), phase: ownerRunPhase(subject), state: 'blocked', createdAt: Date.now(), detailCode: 'authorization_changed' })
             continue
           }
           console.warn('[Owner管理] 委托调用需要核对', cause)
