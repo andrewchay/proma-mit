@@ -11,8 +11,8 @@ export async function runXiaohongshuDraftEditor(
   origin: string,
   path: string,
   copy: XiaohongshuEditorCopy,
-  action: 'fill' | 'verify',
-): Promise<'filled' | 'verified' | 'mismatch' | 'occupied' | 'editor_unavailable' | 'check_manually'> {
+  action: 'fill' | 'verify' | 'check-blank',
+): Promise<'filled' | 'verified' | 'mismatch' | 'occupied' | 'editor_unavailable' | 'check_manually' | 'blank'> {
   const initialUrl = location.href
   const url = new URL(initialUrl)
   if (url.origin !== origin || url.pathname !== path || url.searchParams.get('target') !== 'image') return 'editor_unavailable'
@@ -23,6 +23,10 @@ export async function runXiaohongshuDraftEditor(
   const bodies = document.querySelectorAll<HTMLElement>('[role="textbox"][contenteditable="true"]')
   const title = titles[0]
   const body = bodies[0]
+  if (action === 'check-blank') {
+    if (titles.length > 1 || bodies.length > 1 || title?.value.trim() || body?.innerText.trim()) return 'occupied'
+    return 'blank'
+  }
   if (titles.length !== 1 || bodies.length !== 1 || !title || !body || title.disabled || title.readOnly ||
     title.getClientRects().length === 0 || body.getClientRects().length === 0) return 'editor_unavailable'
 

@@ -2303,6 +2303,25 @@ export interface ElectronAPI {
 
     // --- 新媒体运营本地工作台 ---
     newMedia: {
+      editorial: {
+        createTopic: (input: import('@gravitas/shared').EditorialTopicInput) => Promise<import('@gravitas/shared').EditorialTopic>
+        listTopics: () => Promise<import('@gravitas/shared').EditorialTopic[]>
+        startProduction: (topicId: string) => Promise<boolean>
+        getTopic: (topicId: string) => Promise<import('@gravitas/shared').EditorialTopicView>
+        review: (input: import('@gravitas/shared').EditorialReviewInput) => Promise<import('@gravitas/shared').EditorialReview>
+        generateImage: (input: import('@gravitas/shared').EditorialImageInput) => Promise<void>
+        generateVideo: (input: import('@gravitas/shared').EditorialCopyReference, engine: 'seedance' | 'minimax-h3', shot?: import('@gravitas/shared').EditorialVideoShotRevision) => Promise<void>
+        assetUrl: (input: import('@gravitas/shared').EditorialCopyReference, assetId: string) => Promise<string>
+        exportVideo: (input: import('@gravitas/shared').EditorialCopyReference) => Promise<boolean>
+        publishWechat: (input: import('@gravitas/shared').EditorialPublishInput & { confirmed: true }) => Promise<void>
+        refreshWechat: (topicId: string) => Promise<void>
+        publishDouyin: (input: import('@gravitas/shared').EditorialPublishInput & { confirmed: true }) => Promise<void>
+        reconcileDouyin: (topicId: string, itemId: string) => Promise<void>
+        importDouyinAuthorization: (accountId: string) => Promise<boolean>
+        refreshFeedback: (topicId: string) => Promise<void>
+        prepareXiaohongshu: (input: import('@gravitas/shared').EditorialPublishInput & { fill?: boolean }) => Promise<void>
+        recordXiaohongshu: (input: import('@gravitas/shared').EditorialXhsFeedbackInput) => Promise<void>
+      }
       douyin: {
         saveDraft: (input: import('@gravitas/shared').DouyinDraftInput) => Promise<import('@gravitas/shared').NewMediaContentDraft>
         listPublications: () => Promise<import('@gravitas/shared').DouyinPublication[]>
@@ -5283,6 +5302,25 @@ const electronAPI: ElectronAPI = {
         confirmWechatNotCreated: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CONFIRM_DIRECTOR_WECHAT_NOT_CREATED, input),
         listPublicationJobs: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_PUBLICATION_JOBS),
         schedulePublication: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SCHEDULE_PUBLICATION, input),
+      },
+      editorial: {
+        createTopic: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CREATE_EDITORIAL_TOPIC, input),
+        listTopics: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_TOPICS),
+        startProduction: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.START_EDITORIAL_PRODUCTION, topicId),
+        getTopic: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_TOPIC, topicId),
+        review: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REVIEW_EDITORIAL_COPY, input),
+        generateImage: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_IMAGE, input),
+        generateVideo: (input, engine, shot) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, input, engine, shot),
+        assetUrl: (input, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_ASSET_URL, input, assetId),
+        exportVideo: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, input),
+        publishWechat: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_WECHAT, input),
+        refreshWechat: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REFRESH_EDITORIAL_WECHAT, topicId),
+        publishDouyin: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_DOUYIN, input),
+        reconcileDouyin: (topicId, itemId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.RECONCILE_EDITORIAL_DOUYIN, topicId, itemId),
+        importDouyinAuthorization: (accountId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.IMPORT_EDITORIAL_DOUYIN_AUTH, accountId),
+        refreshFeedback: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REFRESH_EDITORIAL_FEEDBACK, topicId),
+        prepareXiaohongshu: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_EDITORIAL_XHS, input),
+        recordXiaohongshu: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.RECORD_EDITORIAL_XHS_FEEDBACK, input),
       },
       douyin: {
         saveDraft: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SAVE_DOUYIN_DRAFT, input),

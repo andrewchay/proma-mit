@@ -26,7 +26,7 @@ export function DirectorDesignPreview({ draftId, revision, onPrepare }: { draftI
     finally { setPreparing(false) }
   }
   return <div className="mt-3">
-    {preview && <><img src={preview.dataUrl} alt="待审核的封面设计" className="max-h-96 rounded-lg object-contain" /><p className="mt-1 text-xs text-foreground/50">封面预览；交付包包含 PNG 和可编辑 SVG。</p></>}
+    {preview && <><img src={preview.dataUrl} alt="待审核的封面设计" className="max-h-96 rounded-lg object-contain" /><p className="mt-1 text-xs text-foreground/50">封面预览，交接包包含当前封面。</p></>}
     {!loading && !error && !preview && <p className="text-xs text-amber-700 dark:text-amber-300">尚无封面，交接后需在发布端补充。</p>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     <button disabled={loading || preparing || Boolean(error)} onClick={() => void prepare()} className="mt-2 text-xs text-primary hover:underline disabled:opacity-50">{loading ? '正在读取封面…' : preparing ? '正在准备…' : '准备官方发布交接'}</button>

@@ -697,6 +697,13 @@ async function bootstrap(): Promise<void> {
   // 启动所有已注册的 Bridge（飞书/钉钉/微信等）
   await safeAwait('startAllBridges', () => startAllBridges())
 
+  if (APP_AUTOMATIC_SIDE_EFFECTS) {
+    safeRun('startEditorialFeedbackMonitor', async () => {
+      const { startEditorialFeedbackMonitor } = await import('./lib/new-media/editorial-wechat')
+      startEditorialFeedbackMonitor()
+    })
+  }
+
   // 启动 Workflow 调度器并恢复待处理副作用
   safeRun('startWorkflowScheduler', () => {
     import('./lib/workflow-scheduler').then((m) => m.startWorkflowScheduler())

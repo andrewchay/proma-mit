@@ -1,7 +1,7 @@
 import { BrowserWindow } from 'electron'
 import { getXiaohongshuBrowserDraft, readXiaohongshuHandoffCover, recordXiaohongshuDraftReadback, requireHandoffAccountId, LEGACY_XHS_ACCOUNT_ID } from './xiaohongshu-handoff'
 import { runXiaohongshuDraftEditor, XHS_CREATOR_ORIGIN, XHS_IMAGE_EDITOR_PATH } from './xiaohongshu-draft-editor'
-import { uploadCoverToWindow, writeCoverTempFile } from './xiaohongshu-cover-upload'
+import { uploadCoverToWindow, uploadImagesToXiaohongshuWindow, writeCoverTempFile } from './xiaohongshu-cover-upload'
 
 const EDITOR_URL = `${XHS_CREATOR_ORIGIN}${XHS_IMAGE_EDITOR_PATH}?target=image`
 
@@ -12,6 +12,7 @@ export interface ActiveDraftWindow {
 }
 
 const activeByAccount = new Map<string, ActiveDraftWindow>()
+const editorialUploaded = new WeakMap<BrowserWindow, string>()
 
 /**
  * 账号对应的 Electron session partition。
@@ -145,4 +146,33 @@ export async function uploadXiaohongshuCover(handoffId: string): Promise<void> {
   const coverPath = writeCoverTempFile(png, handoffId)
   if (window.isDestroyed()) throw new Error('创作窗口已关闭，请重新打开。')
   await uploadCoverToWindow(window, coverPath)
+}
+
+export async function fillXiaohongshuEditorialDraft(handoffId: string, images: Buffer[], assertCurrent: () => Promise<void>): Promise<void> {
+  const window = assertActive(handoffId)
+  if (editorialUploaded.get(window) !== handoffId) {
+    await assertCurrent()
+    const url = window.webContents.getURL()
+    const args = JSON.stringify([XHS_CREATOR_ORIGIN, XHS_IMAGE_EDITOR_PATH, { title: '', body: '' }, 'check-blank'])
+    const result: unknown = await window.webContents.executeJavaScriptInIsolatedWorld(1001, [
+      { code: `(${runXiaohongshuDraftEditor.toString()})(...${args})` },
+    ], true)
+    if (result !== 'blank' || window.webContents.getURL() !== url) throw new Error('请在这个账号的官方创作页打开空白图文')
+    await assertCurrent()
+    const paths = images.map((image, index) => writeCoverTempFile(image, handoffId + '-' + index))
+    await uploadImagesToXiaohongshuWindow(window, paths)
+    editorialUploaded.set(window, handoffId)
+  }
+  // 上传后编辑器才出现。窗口切换和版本变更均会停止后续填写。
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await assertCurrent()
+    if (window !== assertActive(handoffId)) throw new Error('创作窗口已切换')
+    try {
+      await operateXiaohongshuDraftBrowser(handoffId, 'fill')
+      return
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith('未找到图文编辑字段') || attempt === 5) throw error
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+  }
 }

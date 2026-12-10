@@ -38,6 +38,7 @@ export function isCoverUploadPage(url: string): boolean {
   return parsed.origin === 'https://creator.xiaohongshu.com'
     && parsed.pathname === PUBLISH_PATH
     && parsed.searchParams.get('target') === 'image'
+    && !parsed.searchParams.has('useDraft')
 }
 
 /** CDP 命令的超时。页面主线程卡住时 sendCommand 可能永不 settle。 */
@@ -112,8 +113,15 @@ function findFileInputSelector(candidates: string[]): string | null {
  * 失败时抛错并带上可操作的提示——静默失败比报错更糟，用户会以为传上去了。
  */
 export async function uploadCoverToWindow(window: BrowserWindow, coverPath: string): Promise<void> {
-  assertCoverPath(coverPath)
-  assertCoverFileUsable(coverPath)
+  return uploadImagesToXiaohongshuWindow(window, [coverPath])
+}
+
+export async function uploadImagesToXiaohongshuWindow(window: BrowserWindow, imagePaths: string[]): Promise<void> {
+  if (!imagePaths.length) throw new Error('没有可上传的图片')
+  for (const path of imagePaths) {
+    assertCoverPath(path)
+    assertCoverFileUsable(path)
+  }
 
   // URL 守卫必须在 attach 之前：兜底选择器会匹配页面上任意 file input，
   // 停在头像页也会「成功」，把封面传错地方。
@@ -159,7 +167,8 @@ export async function uploadCoverToWindow(window: BrowserWindow, coverPath: stri
     }), 'DOM.querySelector') as { nodeId: number }
     if (!nodeId) throw new Error(describeCdpFailure('no_file_input'))
 
-    await withTimeout(debuggerClient.sendCommand('DOM.setFileInputFiles', { nodeId, files: [coverPath] }), 'DOM.setFileInputFiles')
+    if (!isCoverUploadPage(window.webContents.getURL())) throw new Error('创作页已切换，请重新打开图文发布页')
+    await withTimeout(debuggerClient.sendCommand('DOM.setFileInputFiles', { nodeId, files: imagePaths }), 'DOM.setFileInputFiles')
   } catch (error) {
     // 已知错误（带中文提示的）原样抛；CDP 的英文原始错误翻译成可操作的话。
     if (error instanceof Error && /[一-龥]/.test(error.message)) throw error

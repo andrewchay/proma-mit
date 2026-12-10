@@ -80,6 +80,7 @@ export async function generateFrames(
       try {
         const res = await fetch(`${apiRoot}/api/v1/tools/gpt-image-2/generate`, {
           method: 'POST',
+          signal: AbortSignal.timeout(180_000),
           headers: {
             'Authorization': `Bearer ${config.apiKey}`,
             'Content-Type': 'application/json',
@@ -117,7 +118,7 @@ export async function generateFrames(
         }
 
         // 下载图片并保存
-        const imgRes = await fetch(imageUrl)
+        const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(30_000) })
         if (!imgRes.ok) throw new Error(`下载首帧失败 HTTP ${imgRes.status}`)
         const buf = Buffer.from(await imgRes.arrayBuffer())
         const ext = extname(new URL(imageUrl).pathname) || '.png'

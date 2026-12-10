@@ -23,19 +23,27 @@ import {
   type Storyboard,
   type FrameGeneratorConfig,
 } from './video'
+import { decryptApiKey, listChannels } from '../channel-manager'
 import { resolveVideoEngineConfig } from './video/video-credential-resolver'
 
 /** Proma Cloud（首帧图 GPT Image 2）默认 API 根地址 */
 const PROMA_CLOUD_DEFAULT_BASE_URL = 'https://api.proma.cool'
 
-/** 解析首帧图生成器凭据；未配置 PROMA_CLOUD_API_KEY 时返回 undefined（image_to_video 镜头降级文生视频） */
-function resolveFrameGeneratorConfig(): FrameGeneratorConfig | undefined {
-  const apiKey = process.env.PROMA_CLOUD_API_KEY?.trim()
-  if (!apiKey) return undefined
-  return {
-    apiKey,
-    baseUrl: process.env.PROMA_CLOUD_BASE_URL?.trim() || PROMA_CLOUD_DEFAULT_BASE_URL,
+export function resolveFrameGeneratorConfig(): FrameGeneratorConfig | undefined {
+  const environmentKey = process.env.PROMA_CLOUD_API_KEY?.trim()
+  if (environmentKey) {
+    return { apiKey: environmentKey, baseUrl: process.env.PROMA_CLOUD_BASE_URL?.trim() || PROMA_CLOUD_DEFAULT_BASE_URL }
   }
+  for (const channel of listChannels()) {
+    if (!channel.enabled || URL.parse(channel.baseUrl)?.origin !== PROMA_CLOUD_DEFAULT_BASE_URL) continue
+    try {
+      const apiKey = decryptApiKey(channel.id)
+      if (apiKey.trim()) return { apiKey, baseUrl: PROMA_CLOUD_DEFAULT_BASE_URL }
+    } catch {
+      // 该渠道的凭据不可用时，继续检查其余已启用的 Proma Cloud 渠道。
+    }
+  }
+  return undefined
 }
 
 // ============================================================
