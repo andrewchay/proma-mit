@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -13,6 +14,7 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }))
 test('Given 1、10、30 个项目 When 切换视图和筛选并打开项目 Then 同一工作台保留项目和决策上下文', async () => {
   const script = join(directory, 'portfolio.js')
   const entry = join(directory, 'portfolio.tsx')
+  const stylesheet = join(directory, 'style.css')
   writeFileSync(entry, `
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {ProjectView} from ${JSON.stringify(join(renderer, 'components/projects/ProjectView.tsx'))};
@@ -44,20 +46,40 @@ const api={
   archiveProject:async id=>Object.assign(projects.find(project=>project.id===id),{archivedAt:stamp}),
   restoreProject:async id=>Object.assign(projects.find(project=>project.id===id),{archivedAt:undefined}),
 };
-window.electronAPI={paa:{project:api}};
+window.electronAPI={listChannels:async()=>[],listAgentWorkspaces:async()=>[],paa:{project:{
+  ...api,getOwnerGoalDraft:async()=>({ok:true,value:null}),
+  getOwnerRuntimeBinding:async()=>({ok:true,value:null}),
+  getOwnerManagementDelegation:async()=>({ok:true,value:{delegation:null,state:'none',usedRequests:0,reservedCostMicros:0}})
+},projectWorkspace:{listByProject:async()=>[]},agentEmployees:{list:async()=>[]}}};
 window.fixture={peak:()=>peak,readCount:()=>reads.size};
-createRoot(document.getElementById('root')).render(<ProjectView/>);
+createRoot(document.getElementById('root')).render(<>
+  <div id="workbench-shell" className="relative z-[60] h-screen"><ProjectView/></div>
+  <div id="shell-resize-handle" className="absolute inset-y-0 left-0 z-[70] w-2"/>
+</>);
 `)
   await build({ entryPoints: [entry], outfile: script, bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl', '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, logLevel: 'silent' })
+  const inputCss = join(directory, 'input.css')
+  writeFileSync(inputCss, '@tailwind base; @tailwind utilities;')
+  execFileSync(process.execPath, [
+    join(root, 'node_modules/tailwindcss/lib/cli.js'), '-i', inputCss, '-o', stylesheet,
+    '-c', join(root, 'apps/electron/tailwind.config.js'), '--content',
+    [entry, join(renderer, 'components/projects/*.tsx'), join(renderer, 'components/ui/sheet.tsx')].join(','),
+  ], { cwd: root, stdio: 'pipe' })
   const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   try {
     page.setDefaultTimeout(5000)
-    await page.route('https://owner-workbench.invalid/**', route => route.request().url().endsWith('/portfolio.js')
-      ? route.fulfill({ path: script, contentType: 'application/javascript' })
-      : route.fulfill({ body: '<div id="root"></div><script src="/portfolio.js"></script>', contentType: 'text/html' }))
+    await page.route('https://owner-workbench.invalid/**', route => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/portfolio.js') return route.fulfill({ path: script, contentType: 'application/javascript' })
+      if (path === '/style.css') return route.fulfill({ path: stylesheet, contentType: 'text/css' })
+      return route.fulfill({
+        body: '<!doctype html><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/portfolio.js"></script>',
+        contentType: 'text/html',
+      })
+    })
     for (const count of [1, 10, 30]) {
       await page.goto(`https://owner-workbench.invalid/?count=${count}`)
       const list = page.getByRole('region', { name: '我的项目', exact: true })
@@ -76,11 +98,30 @@ createRoot(document.getElementById('root')).render(<ProjectView/>);
       expect(await first.innerText()).toContain('50%')
       await first.getByRole('button', { name: '项目 1', exact: true }).click()
       const details = page.getByRole('dialog', { name: '项目 1 项目详情' })
+      // 无障碍树可以读到被工作台覆盖的抽屉，因此需检查实际绘制层级。
+      const panelLayers = await details.evaluate(dialog => {
+        const layer = (element: Element) => Number(getComputedStyle(element).zIndex)
+        return {
+          content: layer(dialog),
+          overlay: layer(dialog.previousElementSibling!),
+          shell: layer(document.getElementById('workbench-shell')!),
+          resizeHandle: layer(document.getElementById('shell-resize-handle')!),
+        }
+      })
+      const highestShellLayer = Math.max(panelLayers.shell, panelLayers.resizeHandle)
+      expect(panelLayers.overlay).toBeGreaterThan(highestShellLayer)
+      expect(panelLayers.content).toBeGreaterThanOrEqual(panelLayers.overlay)
       await details.getByRole('heading', { name: 'Owner 执行待办' }).waitFor()
       await details.getByRole('button', { name: /人员业务任务/ }).waitFor()
       await details.getByRole('tab', { name: '方案变化' }).click()
       await details.getByText('调整研究路径').waitFor()
       await page.keyboard.press('Escape')
+      await details.waitFor({ state: 'hidden' })
+      await first.getByRole('button', { name: '与 项目 1 的 Owner 对话', exact: true }).click()
+      const goal = details.getByRole('textbox', { name: '希望达成的目标' })
+      await goal.click()
+      expect(await goal.evaluate(element => document.activeElement === element)).toBe(true)
+      await details.getByRole('button', { name: 'Close', exact: true }).click()
       await details.waitFor({ state: 'hidden' })
       if (count > 1) {
         const status = page.getByLabel('项目状态筛选')
