@@ -4,6 +4,11 @@ import { resolvePiApi, resolvePiBaseUrl, resolvePiMaxTokens, resolvePiProviderId
 describe('pi-model-registry', () => {
   test('maps Proma providers to Pi API families', () => {
     expect(resolvePiApi('openai')).toBe('openai-completions')
+    expect(resolvePiApi('openai-responses')).toBe('openai-responses')
+    expect(resolvePiApi('xai')).toBe('openai-completions')
+    for (const provider of ['openrouter', 'siliconflow', 'ollama', 'lm-studio'] as const) {
+      expect(resolvePiApi(provider)).toBe('openai-completions')
+    }
     expect(resolvePiApi('deepseek-openai')).toBe('openai-completions')
     expect(resolvePiApi('zhipu')).toBe('openai-completions')
     expect(resolvePiApi('google')).toBe('google-generative-ai')

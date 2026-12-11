@@ -31,6 +31,10 @@ export type ProviderType =
   | 'qwen-token-plan'
   | 'xiaomi'
   | 'xai'
+  | 'openrouter'
+  | 'siliconflow'
+  | 'ollama'
+  | 'lm-studio'
   | 'github-copilot'
   | 'openai-codex'
   | 'custom'
@@ -60,6 +64,10 @@ export const PROVIDER_DEFAULT_URLS: Record<ProviderType, string> = {
   'qwen-token-plan': 'https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic/v1/messages',
   xiaomi: 'https://api.xiaomimimo.com/anthropic',
   xai: 'https://api.x.ai/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+  siliconflow: 'https://api.siliconflow.cn/v1',
+  ollama: 'http://127.0.0.1:11434/v1',
+  'lm-studio': 'http://127.0.0.1:1234/v1',
   'github-copilot': '',
   'openai-codex': '',
   custom: '',
@@ -89,9 +97,26 @@ export const PROVIDER_LABELS: Record<ProviderType, string> = {
   'qwen-token-plan': '通义千问 Token Plan',
   xiaomi: '小米 MiMo',
   xai: 'xAI (Grok)',
+  openrouter: 'OpenRouter',
+  siliconflow: '硅基流动',
+  ollama: 'Ollama',
+  'lm-studio': 'LM Studio',
   'github-copilot': 'GitHub Copilot 订阅',
   'openai-codex': 'ChatGPT 订阅 (Codex)',
   custom: 'OpenAI 兼容格式',
+}
+
+/** 本机 Ollama 与 LM Studio 可免密连接。 */
+export function allowsKeylessChannel(provider: ProviderType, baseUrl: string): boolean {
+  if (provider !== 'ollama' && provider !== 'lm-studio') return false
+  try {
+    const url = new URL(baseUrl.trim())
+    return (url.protocol === 'http:' || url.protocol === 'https:')
+      && !url.username && !url.password
+      && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -242,6 +267,15 @@ export interface AgentProviderRuntimeCapability {
   supportsStreamUsage: boolean
   /** 是否已完成 Agent runtime 合约验证 */
   verifiedForAgentRuntime: boolean
+}
+
+const OPENAI_COMPATIBLE_RUNTIME: AgentProviderRuntimeCapability = {
+  protocol: 'openai-chat',
+  runtimes: ['proma', 'pi', 'ai-sdk'],
+  supportsToolCalling: true,
+  supportsImages: true,
+  supportsStreamUsage: false,
+  verifiedForAgentRuntime: false,
 }
 
 /** 各供应商在 Agent runtime 下的能力矩阵 */
@@ -476,14 +510,11 @@ export const AGENT_PROVIDER_RUNTIME_CAPABILITIES: Record<ProviderType, AgentProv
     supportsStreamUsage: true,
     verifiedForAgentRuntime: false,
   },
-  custom: {
-    protocol: 'openai-chat',
-    runtimes: ['proma', 'pi', 'ai-sdk'],
-    supportsToolCalling: true,
-    supportsImages: true,
-    supportsStreamUsage: false,
-    verifiedForAgentRuntime: false,
-  },
+  openrouter: OPENAI_COMPATIBLE_RUNTIME,
+  siliconflow: OPENAI_COMPATIBLE_RUNTIME,
+  ollama: OPENAI_COMPATIBLE_RUNTIME,
+  'lm-studio': OPENAI_COMPATIBLE_RUNTIME,
+  custom: OPENAI_COMPATIBLE_RUNTIME,
 }
 
 /**
@@ -616,7 +647,7 @@ export interface ChannelUpdateInput {
   name?: string
   provider?: ProviderType
   baseUrl?: string
-  /** 明文 API Key，为空字符串表示不更新 */
+  /** 明文 API Key，省略则保留。空字符串仅用于清除本机免密渠道的密钥。 */
   apiKey?: string
   models?: ChannelModel[]
   enabled?: boolean

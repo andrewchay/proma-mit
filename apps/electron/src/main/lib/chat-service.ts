@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { WebContents } from 'electron'
-import { CHAT_IPC_CHANNELS } from '@gravitas/shared'
+import { allowsKeylessChannel, CHAT_IPC_CHANNELS } from '@gravitas/shared'
 import type { ChatSendInput, ChatMessage, GenerateTitleInput, FileAttachment, ChatToolActivity, ProviderType } from '@gravitas/shared'
 import {
   getAdapter,
@@ -344,7 +344,7 @@ export async function sendMessage(
         ? systemPromptAppend
         : systemMessage
 
-    const proxyUrl = await getEffectiveProxyUrl()
+    const proxyUrl = allowsKeylessChannel(channel.provider, channel.baseUrl) ? undefined : await getEffectiveProxyUrl()
     const fetchFn = getFetchFn(proxyUrl)
 
     // 9. 工具续接循环
@@ -824,7 +824,7 @@ export async function generateTitle(input: GenerateTitleInput): Promise<string |
       prompt: TITLE_PROMPT + userMessage,
     })
 
-    const proxyUrl = await getEffectiveProxyUrl()
+    const proxyUrl = allowsKeylessChannel(channel.provider, channel.baseUrl) ? undefined : await getEffectiveProxyUrl()
     const fetchFn = getFetchFn(proxyUrl)
     const title = await fetchTitle(request, adapter, fetchFn)
     if (!title) {

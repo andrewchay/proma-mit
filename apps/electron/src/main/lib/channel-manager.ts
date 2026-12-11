@@ -24,7 +24,7 @@ import type {
   ChannelPlanQuotaResult,
   ChannelPlanQuotaWindow,
 } from '@gravitas/shared'
-import { PROVIDER_DEFAULT_URLS, normalizeProviderType } from '@gravitas/shared'
+import { allowsKeylessChannel, PROVIDER_DEFAULT_URLS, normalizeProviderType } from '@gravitas/shared'
 import {
   isGithubCopilotCredentialExpired,
   parseGithubCopilotCredentials,
@@ -258,7 +258,7 @@ export function createChannel(input: ChannelCreateInput): Channel {
  * 更新渠道
  *
  * @param id 渠道 ID
- * @param input 更新数据（apiKey 为明文，空字符串表示不更新）
+ * @param input 更新数据（明文空字符串仅用于清除本机免密渠道的密钥）
  * @returns 更新后的渠道
  */
 export function updateChannel(id: string, input: ChannelUpdateInput): Channel {
@@ -271,13 +271,16 @@ export function updateChannel(id: string, input: ChannelUpdateInput): Channel {
   }
 
   const existing = config.channels[index]!
+  const provider = input.provider ?? existing.provider
+  const baseUrl = input.baseUrl ?? existing.baseUrl
+  const apiKey = input.apiKey || (allowsKeylessChannel(provider, baseUrl) ? input.apiKey?.trim() : undefined)
 
   const updated: Channel = {
     ...existing,
     name: input.name ?? existing.name,
-    provider: input.provider ?? existing.provider,
-    baseUrl: input.baseUrl ?? existing.baseUrl,
-    apiKey: input.apiKey ? encryptApiKey(input.apiKey) : existing.apiKey,
+    provider,
+    baseUrl,
+    apiKey: apiKey !== undefined ? encryptApiKey(apiKey) : existing.apiKey,
     models: (input.models ?? existing.models).map((model) => {
       if ((input.provider !== undefined && input.provider !== existing.provider)
         || (input.baseUrl !== undefined && input.baseUrl !== existing.baseUrl)) {
@@ -364,43 +367,8 @@ export async function testChannel(channelId: string): Promise<ChannelTestResult>
     return { success: false, message: '渠道不存在' }
   }
 
-  const apiKey = decryptKey(channel.apiKey)
-  const proxyUrl = await getEffectiveProxyUrl()
-
   try {
-    switch (channel.provider) {
-      case 'minimax-video':
-        return await testMiniMaxVideoCredential(channel.baseUrl, apiKey, proxyUrl)
-      case 'anthropic':
-      case 'deepseek':
-      case 'kimi-api':
-      case 'kimi-coding':
-      case 'zhipu-coding':
-      case 'zhipu-coding-team':
-      case 'minimax':
-      case 'ark-coding-plan':
-      case 'qwen-anthropic':
-      case 'qwen-token-plan':
-      case 'xiaomi':
-        return await testAnthropicCompatible(channel.baseUrl, apiKey, proxyUrl, channel.provider)
-      case 'openai':
-      case 'openai-responses':
-      case 'deepseek-openai':
-      case 'zhipu':
-      case 'doubao':
-      case 'qwen':
-      case 'xai':
-      case 'custom':
-        return await testOpenAICompatible(channel.baseUrl, apiKey, proxyUrl)
-      case 'github-copilot':
-        return testGithubCopilotCredential(apiKey)
-      case 'openai-codex':
-        return testCodexCredential(apiKey)
-      case 'google':
-        return await testGoogle(channel.baseUrl, apiKey, proxyUrl)
-      default:
-        return { success: false, message: `不支持的供应商: ${channel.provider}。你可能过去使用的是 Proma 商业版，请重新下载商业版覆盖安装，当前版本为开源版本。` }
-    }
+    return await testChannelDirect({ provider: channel.provider, baseUrl: channel.baseUrl, apiKey: decryptKey(channel.apiKey) })
   } catch (error) {
     const message = error instanceof Error ? error.message : '未知错误'
     return { success: false, message: `连接测试失败: ${message}` }
@@ -522,13 +490,11 @@ async function testOpenAICompatible(baseUrl: string, apiKey: string, proxyUrl?: 
 
   const response = await fetchFn(`${url}/models`, {
     method: 'GET',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
+    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
   })
 
   if (response.ok) {
-    return { success: true, message: '连接成功' }
+    return { success: true, message: '模型列表可访问' }
   }
 
   if (response.status === 401) {
@@ -571,7 +537,7 @@ async function testGoogle(baseUrl: string, apiKey: string, proxyUrl?: string): P
  * 适用于创建/编辑渠道时用户在保存前先验证连接。
  */
 export async function testChannelDirect(input: FetchModelsInput): Promise<ChannelTestResult> {
-  const proxyUrl = await getEffectiveProxyUrl()
+  const proxyUrl = allowsKeylessChannel(input.provider, input.baseUrl) ? undefined : await getEffectiveProxyUrl()
 
   try {
     switch (input.provider) {
@@ -596,6 +562,10 @@ export async function testChannelDirect(input: FetchModelsInput): Promise<Channe
       case 'doubao':
       case 'qwen':
       case 'xai':
+      case 'openrouter':
+      case 'siliconflow':
+      case 'ollama':
+      case 'lm-studio':
       case 'custom':
         return await testOpenAICompatible(input.baseUrl, input.apiKey, proxyUrl)
       case 'github-copilot':
@@ -760,7 +730,7 @@ export async function fetchModels(input: FetchModelsInput): Promise<FetchModelsR
 }
 
 async function fetchProviderModels(input: FetchModelsInput): Promise<FetchModelsResult> {
-  const proxyUrl = await getEffectiveProxyUrl()
+  const proxyUrl = allowsKeylessChannel(input.provider, input.baseUrl) ? undefined : await getEffectiveProxyUrl()
 
   try {
     // 订阅制端点优先走预设清单（无公开 /models API）
@@ -791,6 +761,10 @@ async function fetchProviderModels(input: FetchModelsInput): Promise<FetchModels
       case 'doubao':
       case 'qwen':
       case 'xai':
+      case 'openrouter':
+      case 'siliconflow':
+      case 'ollama':
+      case 'lm-studio':
       case 'custom':
         return await fetchOpenAICompatibleModels(input.baseUrl, input.apiKey, proxyUrl)
       case 'github-copilot': {
@@ -943,9 +917,7 @@ async function fetchOpenAICompatibleModels(baseUrl: string, apiKey: string, prox
 
   const response = await fetchFn(`${url}/models`, {
     method: 'GET',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
+    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
   })
 
   if (response.status === 401) {

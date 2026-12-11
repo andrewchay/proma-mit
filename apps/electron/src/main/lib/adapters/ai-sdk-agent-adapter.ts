@@ -20,7 +20,7 @@ import type {
   SDKMessage,
   SDKUserMessageInput,
 } from '@gravitas/shared'
-import { getAgentProviderProtocol, isAgentCompatibleProvider, resolveAgentRuntimeBaseUrl } from '@gravitas/shared'
+import { allowsKeylessChannel, getAgentProviderProtocol, isAgentCompatibleProvider, resolveAgentRuntimeBaseUrl } from '@gravitas/shared'
 import { createCoreTools, GOAL_CHECKPOINT_TOOL_NAME } from '../agent-runtime/tool-registry'
 import { compactSessionNow, maybeAutoCompact } from '../agent-runtime/context-compaction'
 import {
@@ -117,7 +117,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
       prompt,
       model,
       provider,
-      apiKey,
+      apiKey = '',
       baseUrl,
       cwd,
       abortSignal,
@@ -131,7 +131,8 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
       requestedOperation,
     } = input
 
-    if (!provider || !apiKey || !baseUrl || !cwd || !model) {
+    const local = !!provider && allowsKeylessChannel(provider, baseUrl ?? '')
+    if (!provider || (!apiKey && !local) || !baseUrl || !cwd || !model) {
       throw new Error('AI SDK Runtime 需要 provider、apiKey、baseUrl、model、cwd')
     }
 
@@ -184,7 +185,8 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
     this.activeSessions.set(sessionId, activeSession)
     let mcpRelease: (() => void) | undefined
     try {
-      const controlledFetch = createControlledProviderFetch(sessionId, () => ({ runtime: 'ai-sdk', cwd, modelId: model, permissionMode: activeSession.state.permissionMode }), pilotRuntime?.fetch ?? getFetchFn(await getEffectiveProxyUrl()))
+      const baseFetch = getFetchFn(local ? undefined : await getEffectiveProxyUrl(), { omitAuthorization: local && !apiKey })
+      const controlledFetch = createControlledProviderFetch(sessionId, () => ({ runtime: 'ai-sdk', cwd, modelId: model, permissionMode: activeSession.state.permissionMode }), pilotRuntime?.fetch ?? baseFetch)
       const requestFetch = controlledFetch ?? pilotRuntime?.fetch
       if (owner && !controlledFetch) throw new Error('Owner规划缺少受控模型出口')
       if (owner) {

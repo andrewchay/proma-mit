@@ -32,6 +32,7 @@ import { suggestChannelName } from './channel-name'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
+  allowsKeylessChannel,
   PROVIDER_DEFAULT_URLS,
   PROVIDER_LABELS,
   isAgentCompatibleProvider,
@@ -72,14 +73,48 @@ interface ChannelFormProps {
   onCancel: () => void
 }
 
-/** 所有可选供应商 */
-const PROVIDER_OPTIONS: ProviderType[] = ['anthropic', 'openai', 'openai-responses', 'deepseek', 'deepseek-openai', 'google', 'kimi-api', 'kimi-coding', 'zhipu', 'zhipu-coding', 'zhipu-coding-team', 'minimax', 'minimax-video', 'doubao', 'ark-coding-plan', 'qwen', 'qwen-anthropic', 'qwen-token-plan', 'xiaomi', 'xai', 'github-copilot', 'openai-codex', 'custom']
+/** 供应商入口与接入方式；选项值沿用渠道持久化的 provider。 */
+const PROVIDER_GROUPS = [
+  { label: 'Anthropic', providers: ['anthropic'] },
+  { label: 'OpenAI', providers: ['openai', 'openai-responses', 'openai-codex'] },
+  { label: 'DeepSeek', providers: ['deepseek', 'deepseek-openai'] },
+  { label: 'Google Gemini', providers: ['google'] },
+  { label: 'Kimi', providers: ['kimi-api', 'kimi-coding'] },
+  { label: '智谱 AI', providers: ['zhipu', 'zhipu-coding', 'zhipu-coding-team'] },
+  { label: 'MiniMax', providers: ['minimax', 'minimax-video'] },
+  { label: '火山方舟（豆包）', providers: ['doubao', 'ark-coding-plan'] },
+  { label: '通义千问', providers: ['qwen', 'qwen-anthropic', 'qwen-token-plan'] },
+  { label: '小米 MiMo', providers: ['xiaomi'] },
+  { label: 'xAI (Grok)', providers: ['xai'] },
+  { label: 'GitHub Copilot 订阅', providers: ['github-copilot'] },
+  { label: 'OpenRouter', providers: ['openrouter'] },
+  { label: '硅基流动', providers: ['siliconflow'] },
+  { label: 'Ollama（本地）', providers: ['ollama'] },
+  { label: 'LM Studio（本地）', providers: ['lm-studio'] },
+  { label: '自定义 OpenAI 兼容渠道', providers: ['custom'] },
+] satisfies { label: string; providers: [ProviderType, ...ProviderType[]] }[]
 
-/** 供应商选项（用于 SettingsSelect） */
-const PROVIDER_SELECT_OPTIONS = PROVIDER_OPTIONS.map((p) => ({
-  value: p,
-  label: PROVIDER_LABELS[p],
-}))
+const PROVIDER_SELECT_OPTIONS = PROVIDER_GROUPS.map(({ label, providers }) => ({ value: providers[0], label }))
+
+const ACCESS_LABELS: Partial<Record<ProviderType, string>> = {
+  openai: 'API Key · Chat Completions',
+  'openai-responses': 'API Key · Responses',
+  'openai-codex': 'ChatGPT 订阅（Codex）',
+  deepseek: 'Anthropic 兼容协议',
+  'deepseek-openai': 'OpenAI 兼容协议',
+  'kimi-api': 'API Key · Anthropic 协议',
+  'kimi-coding': 'Coding Plan',
+  zhipu: '按量 API',
+  'zhipu-coding': 'Coding Plan（个人版）',
+  'zhipu-coding-team': 'Coding Plan（团队版）',
+  minimax: '语言模型 · API 与编程包',
+  'minimax-video': '视频生成 · H3 按量 API',
+  doubao: '按量 API',
+  'ark-coding-plan': 'Agent Plan',
+  qwen: '按量 API · OpenAI 协议',
+  'qwen-anthropic': '按量 API · Anthropic 协议',
+  'qwen-token-plan': 'Token Plan',
+}
 
 /** 各供应商的 Chat 端点路径，用于 Base URL 预览 */
 const PROVIDER_CHAT_PATHS: Record<ProviderType, string> = {
@@ -103,6 +138,10 @@ const PROVIDER_CHAT_PATHS: Record<ProviderType, string> = {
   'qwen-token-plan': '/messages',
   xiaomi: '/messages',
   xai: '/chat/completions',
+  openrouter: '/chat/completions',
+  siliconflow: '/chat/completions',
+  ollama: '/chat/completions',
+  'lm-studio': '/chat/completions',
   'github-copilot': '(OAuth 订阅)',
   'openai-codex': '(OAuth 订阅)',
   custom: '/chat/completions',
@@ -116,11 +155,12 @@ const PROVIDER_CHAT_PATHS: Record<ProviderType, string> = {
 function buildPreviewUrl(baseUrl: string, provider: ProviderType): string {
   let trimmed = baseUrl.trim().replace(/\/+$/, '')
 
-    // MiniMax 视频 V2：baseUrl 填裸域（api.minimax.cn），API 位于 /v2/video_generation
-    if (provider === 'minimax-video') {
-      const bare = trimmed.replace(/\/(v\d+|anthropic)$/, '')
-      return `${bare}/v2/video_generation`
-    }
+  // MiniMax 视频 V2：baseUrl 填裸域（api.minimax.cn），API 位于 /v2/video_generation。
+  if (provider === 'minimax-video') {
+    const bare = trimmed.replace(/\/(v\d+|anthropic)$/, '')
+    return `${bare}/v2/video_generation`
+  }
+  if (provider === 'qwen-token-plan' && trimmed.endsWith('/messages')) return trimmed
   if (provider === 'anthropic' || provider === 'deepseek' || provider === 'kimi-api' || provider === 'kimi-coding' || provider === 'minimax') {
     // 去除用户误填的 /messages 后缀，与 normalizeAnthropicBaseUrl 保持一致
     trimmed = trimmed.replace(/\/messages$/, '')
@@ -187,6 +227,9 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
   const [apiKeyLoaded, setApiKeyLoaded] = React.useState(false)
   const [apiKeyLoadFailed, setApiKeyLoadFailed] = React.useState(false)
   const [showExitDialog, setShowExitDialog] = React.useState(false)
+  const providerGroup = PROVIDER_GROUPS.find(({ providers }) => providers.some((value) => value === provider))
+  const keyOptional = allowsKeylessChannel(provider, baseUrl)
+  const hasCredentials = !!apiKey.trim() || (keyOptional && (!isEdit || (apiKeyLoaded && !apiKeyLoadFailed)))
 
   const setChannelFormDirty = useSetAtom(channelFormDirtyAtom)
   const lastAgentEligibleRef = React.useRef(channel ? isAgentEligibleChannel(channel) : false)
@@ -229,7 +272,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
         name: currentName,
         provider: currentProvider,
         baseUrl: currentBaseUrl,
-        apiKey: currentApiKey || undefined,
+        apiKey: currentApiKey.trim() || (!apiKeyLoadFailed && allowsKeylessChannel(currentProvider, currentBaseUrl) ? '' : undefined),
         models: currentModels,
         enabled: currentEnabled,
       })
@@ -243,7 +286,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
       console.error('[模型配置表单] auto-save 失败:', error)
       toast.error('自动保存失败，请检查后手动重试', { id: 'auto-save-error' })
     }
-  }, [isEdit, channel, onAgentEligibilityChange])
+  }, [isEdit, channel, apiKeyLoadFailed, onAgentEligibilityChange])
 
   /** 触发防抖 auto-save */
   const scheduleAutoSave = React.useCallback((
@@ -288,6 +331,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
   // 切换供应商时自动更新 Base URL，Anthropic 兼容渠道自动添加预设模型
   const handleProviderChange = (newProvider: string): void => {
     const p = newProvider as ProviderType
+    if (p === provider) return
     setProvider(p)
     setModels((previous) => previous.map(({ contextWindow, contextWindowSource, contextWindowEndpoint, ...model }) => model))
     setBaseUrl(PROVIDER_DEFAULT_URLS[p])
@@ -349,7 +393,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
 
   /** 从供应商 API 拉取可用模型列表 */
   const handleFetchModels = async (): Promise<void> => {
-    if (!apiKey.trim() || !baseUrl.trim()) return
+    if (!hasCredentials || !baseUrl.trim()) return
 
     setFetchingModels(true)
     setFetchResult(null)
@@ -358,7 +402,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
       const result = await window.electronAPI.fetchModels({
         provider,
         baseUrl,
-        apiKey,
+        apiKey: apiKey.trim(),
       })
 
       setFetchResult(result)
@@ -391,7 +435,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
    * 取消保存，使 Proactive 继续读取旧密文并在解密阶段失败。
    */
   const handleTest = async (): Promise<void> => {
-    if (!apiKey.trim() || !baseUrl.trim()) return
+    if (!hasCredentials || !baseUrl.trim()) return
 
     setTesting(true)
     setTestResult(null)
@@ -400,7 +444,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
       const result = await window.electronAPI.testChannelDirect({
         provider,
         baseUrl,
-        apiKey,
+        apiKey: apiKey.trim(),
       })
       setTestResult(result)
       if (result.success && isEdit && channel) {
@@ -409,7 +453,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
           name,
           provider,
           baseUrl,
-          apiKey,
+          apiKey: apiKey.trim(),
           models,
           enabled,
         })
@@ -418,7 +462,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
           lastAgentEligibleRef.current = eligible
           await onAgentEligibilityChange?.(savedChannel, eligible)
         }
-        toast.success('测试成功，API Key 已重新加密保存')
+        toast.success('测试成功，渠道配置已保存')
       }
     } catch (error) {
       console.error('[模型配置表单] 测试或保存失败:', error)
@@ -506,7 +550,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
 
   /** 执行创建渠道 */
   const doCreate = React.useCallback(async (): Promise<Channel | null> => {
-    if (!name.trim() || !apiKey.trim()) return null
+    if (!name.trim() || !hasCredentials) return null
 
     setSaving(true)
     try {
@@ -514,7 +558,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
         name,
         provider,
         baseUrl,
-        apiKey,
+        apiKey: apiKey.trim(),
         models,
         enabled,
       }
@@ -531,7 +575,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
     } finally {
       setSaving(false)
     }
-  }, [name, provider, baseUrl, apiKey, models, enabled, onAgentEligibilityChange])
+  }, [name, provider, baseUrl, apiKey, hasCredentials, models, enabled, onAgentEligibilityChange])
 
   /** 创建渠道（仅新建模式） */
   const handleCreate = async (): Promise<void> => {
@@ -628,7 +672,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
           <Button
             size="sm"
             onClick={handleCreate}
-            disabled={saving || !name.trim() || !apiKey.trim()}
+            disabled={saving || !name.trim() || !hasCredentials}
           >
             {saving && <Loader2 size={14} className="animate-spin" />}
             <span>创建</span>
@@ -651,11 +695,19 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
           />
           <SettingsSelect
             label="供应商类型"
-            value={provider}
+            value={providerGroup?.providers[0] ?? provider}
             onValueChange={handleProviderChange}
             options={PROVIDER_SELECT_OPTIONS}
             placeholder="选择供应商"
           />
+          {providerGroup && providerGroup.providers.length > 1 && (
+            <SettingsSelect
+              label="接入方式"
+              value={provider}
+              onValueChange={handleProviderChange}
+              options={providerGroup.providers.map((value) => ({ value, label: ACCESS_LABELS[value] ?? PROVIDER_LABELS[value] }))}
+            />
+          )}
           <SettingsInput
             label="Base URL"
             value={baseUrl}
@@ -693,7 +745,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
                   size="sm"
                   type="button"
                   onClick={handleTest}
-                  disabled={testing || !apiKey.trim() || !baseUrl.trim()}
+                  disabled={testing || !hasCredentials || !baseUrl.trim()}
                   className="h-7 text-xs"
                 >
                   {testing ? (
@@ -725,8 +777,8 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
                 type={showApiKey ? 'text' : 'password'}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder={isEdit ? '留空则不更新' : '输入 API Key'}
-                required={!isEdit}
+                placeholder={keyOptional ? '本地服务未启用认证时可留空' : isEdit ? '留空则不更新' : '输入 API Key'}
+                required={!isEdit && !keyOptional}
                 className="pr-10"
               />
               <button
@@ -831,7 +883,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
             size="sm"
             type="button"
             onClick={handleFetchModels}
-            disabled={fetchingModels || !apiKey.trim() || !baseUrl.trim()}
+            disabled={fetchingModels || !hasCredentials || !baseUrl.trim()}
             className="h-7 text-xs"
           >
             {fetchingModels ? (
@@ -976,7 +1028,7 @@ export function ChannelForm({ channel, onSaved, onAgentEligibilityChange, onCanc
             <AlertDialogCancel onClick={handleDiscard}>放弃编辑</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleSaveAndClose}
-              disabled={saving || !name.trim() || !apiKey.trim()}
+              disabled={saving || !name.trim() || !hasCredentials}
             >
               {saving ? <><Loader2 size={14} className="animate-spin" /> 保存中...</> : '保存并关闭'}
             </AlertDialogAction>

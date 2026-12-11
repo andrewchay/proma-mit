@@ -19,7 +19,42 @@ await mock.module('electron', () => ({
   shell: { openExternal: async () => undefined },
 }))
 
-const { fetchModels } = await import('./channel-manager')
+const { createChannel, decryptApiKey, fetchModels, testChannel, testChannelDirect, updateChannel } = await import('./channel-manager')
+
+test('聚合渠道使用 Bearer，本机渠道可留空密钥并持久化设置', async () => {
+  const originalFetch = globalThis.fetch
+  const requests: { url: string; authorization: string | null }[] = []
+  globalThis.fetch = (async (request: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    requests.push({ url: String(request), authorization: new Headers(init?.headers).get('authorization') })
+    return Response.json({ data: [{ id: 'example-model' }] })
+  }) as typeof fetch
+  try {
+    for (const [provider, baseUrl, apiKey] of [
+      ['openrouter', 'https://openrouter.ai/api/v1', 'router-key'],
+      ['siliconflow', 'https://api.siliconflow.cn/v1', 'siliconflow-key'],
+      ['ollama', 'http://127.0.0.1:11434/v1', ''],
+      ['lm-studio', 'http://localhost:1234/v1', ''],
+    ] as const) {
+      const input = { provider, baseUrl, apiKey }
+      expect(await testChannelDirect(input)).toEqual({ success: true, message: '模型列表可访问' })
+      const discovered = await fetchModels(input)
+      expect(discovered.success).toBe(true)
+      expect(discovered.models[0]?.id).toBe('example-model')
+      const expectedRequest = { url: `${baseUrl}/models`, authorization: apiKey ? `Bearer ${apiKey}` : null }
+      expect(requests.splice(0)).toEqual([expectedRequest, expectedRequest])
+    }
+
+    const saved = createChannel({ provider: 'lm-studio', baseUrl: 'http://localhost:1234/v1', name: '本地 LM Studio', apiKey: 'old-key', models: [], enabled: true })
+    expect(decryptApiKey(saved.id)).toBe('old-key')
+    const updated = updateChannel(saved.id, { apiKey: '' })
+    expect(updated.id).toBe(saved.id)
+    expect(decryptApiKey(updated.id)).toBe('')
+    expect((await testChannel(updated.id)).success).toBe(true)
+    expect(requests.splice(0)).toEqual([{ url: 'http://localhost:1234/v1/models', authorization: null }])
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
 
 /**
  * 动态模型发现行为测试：

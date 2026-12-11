@@ -34,6 +34,10 @@ export function inferReasoningTransport(provider: ProviderType | undefined): Rea
     case 'doubao':
     case 'qwen':
     case 'xai':
+    case 'openrouter':
+    case 'siliconflow':
+    case 'ollama':
+    case 'lm-studio':
     case 'custom':
       return provider === 'openai-responses' ? 'openai-responses' : 'openai-completions'
     case 'google':
