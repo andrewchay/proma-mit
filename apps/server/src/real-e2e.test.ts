@@ -27,8 +27,12 @@ const matrix: readonly RealCase[] = [
   { provider: 'zhipu-coding-team', apiKeyEnv: 'PROMA_AI_SDK_ZHIPU_CODING_TEAM_API_KEY', modelEnv: 'PROMA_AI_SDK_ZHIPU_CODING_TEAM_MODEL', model: 'glm-5.3', baseUrlEnv: 'PROMA_AI_SDK_ZHIPU_CODING_TEAM_BASE_URL', baseUrl: PROVIDER_DEFAULT_URLS['zhipu-coding-team'] },
   { provider: 'xai', apiKeyEnv: 'PROMA_AI_SDK_XAI_API_KEY', fallbackApiKeyEnv: 'XAI_API_KEY', modelEnv: 'PROMA_AI_SDK_XAI_MODEL', model: 'grok-3-mini', baseUrlEnv: 'PROMA_AI_SDK_XAI_BASE_URL', baseUrl: PROVIDER_DEFAULT_URLS.xai },
   { provider: 'xiaomi', apiKeyEnv: 'PROMA_AI_SDK_XIAOMI_API_KEY', modelEnv: 'PROMA_AI_SDK_XIAOMI_MODEL', model: 'mimo-v2.5-flash', baseUrlEnv: 'PROMA_AI_SDK_XIAOMI_BASE_URL', baseUrl: PROVIDER_DEFAULT_URLS.xiaomi },
+  { provider: 'openrouter', apiKeyEnv: 'PROMA_AI_SDK_OPENROUTER_API_KEY', modelEnv: 'PROMA_AI_SDK_OPENROUTER_MODEL', model: '', baseUrlEnv: 'PROMA_AI_SDK_OPENROUTER_BASE_URL', baseUrl: PROVIDER_DEFAULT_URLS.openrouter },
+  { provider: 'siliconflow', apiKeyEnv: 'PROMA_AI_SDK_SILICONFLOW_API_KEY', modelEnv: 'PROMA_AI_SDK_SILICONFLOW_MODEL', model: '', baseUrlEnv: 'PROMA_AI_SDK_SILICONFLOW_BASE_URL', baseUrl: PROVIDER_DEFAULT_URLS.siliconflow },
+  { provider: 'ollama', apiKeyEnv: 'PROMA_AI_SDK_OLLAMA_API_KEY', modelEnv: 'PROMA_AI_SDK_OLLAMA_MODEL', model: '', baseUrlEnv: 'PROMA_AI_SDK_OLLAMA_BASE_URL', baseUrl: PROVIDER_DEFAULT_URLS.ollama },
+  { provider: 'lm-studio', apiKeyEnv: 'PROMA_AI_SDK_LM_STUDIO_API_KEY', modelEnv: 'PROMA_AI_SDK_LM_STUDIO_MODEL', model: '', baseUrlEnv: 'PROMA_AI_SDK_LM_STUDIO_BASE_URL', baseUrl: PROVIDER_DEFAULT_URLS['lm-studio'] },
 ]
-const cases = matrix.map((entry) => ({ ...entry, apiKey: process.env[entry.apiKeyEnv] ?? (entry.fallbackApiKeyEnv ? process.env[entry.fallbackApiKeyEnv] : undefined), model: process.env[entry.modelEnv] ?? entry.model, baseUrl: process.env[entry.baseUrlEnv] ?? entry.baseUrl })).filter((entry): entry is RealCase & { apiKey: string } => Boolean(entry.apiKey))
+const cases = matrix.map((entry) => ({ ...entry, apiKey: process.env[entry.apiKeyEnv] ?? (entry.fallbackApiKeyEnv ? process.env[entry.fallbackApiKeyEnv] : undefined), model: process.env[entry.modelEnv] ?? entry.model, baseUrl: process.env[entry.baseUrlEnv] ?? entry.baseUrl })).filter((entry): entry is RealCase & { apiKey: string } => Boolean(entry.apiKey && entry.model && entry.baseUrl))
 const canRun = process.env.PROMA_WEB_REAL_E2E === '1' && Boolean(databaseUrl && redisUrl && cases.length)
 
 test('服务端真实 Provider 矩阵覆盖所有 AI SDK 兼容 Provider', () => {
