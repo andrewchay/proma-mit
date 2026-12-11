@@ -25,13 +25,17 @@ decideOwnerConversationChange:async input=>{calls.push(input);const item=changes
 store.set(ownerGoalEditorsAtom,new Map([[JSON.stringify(['p',null]),{...getOwnerGoalEditor(new Map(),{projectId:'p'}),loaded:true,snapshot:goal}]]));window.understandingFixture={facts:()=>({goal,calls,applied,sendCount})};createRoot(document.getElementById('root')).render(<Provider store={store}><OwnerManagementConversation projectId="p"><p>当前项目</p></OwnerManagementConversation></Provider>);
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } }), routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, 'entry.js')).arrayBuffer(), { headers: { 'Content-Type': 'application/javascript; charset=utf-8' } }) } })
   const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] }), page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   page.setDefaultTimeout(5000)
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
-    await page.getByText('选择一个选项或填写你的想法，确认后 Owner 才会继续。', { exact: true }).waitFor()
+    await page.route('https://owner-test.invalid/', route => route.fulfill({
+      body: '<!doctype html><div id="root"></div>',
+      contentType: 'text/html; charset=utf-8',
+    }))
+    await page.goto('https://owner-test.invalid/', { waitUntil: 'domcontentloaded' })
+    await page.addScriptTag({ path: join(directory, 'entry.js') })
+    await page.getByRole('heading', { name: '有件事需要和你确认' }).waitFor()
     // 讨论面板默认收起（1280px 窄容器下也要显式展开），先打开再断言输入框可见。
     await page.getByRole('button', { name: '与 Owner 讨论', exact: true }).click()
     expect(await page.locator('[contenteditable="true"][aria-label="给项目 Owner 的消息"]:visible').count()).toBe(1)
@@ -57,5 +61,5 @@ store.set(ownerGoalEditorsAtom,new Map([[JSON.stringify(['p',null]),{...getOwner
     await page.waitForFunction('window.understandingFixture.facts().goal.revision===3')
     expect(await page.evaluate<string>('window.understandingFixture.facts().goal.goal.objective')).toBe('客户定位建议')
     expect(errors).toEqual([])
-  } finally { await browser.close(); server.stop(true) }
+  } finally { await browser.close() }
 }, 30000)

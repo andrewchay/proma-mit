@@ -537,6 +537,24 @@ test('澄清数量/重复问题/无原因/未知授权字段/不属于选项的�
   }
 })
 
+test('Given 模型将澄清选项写成带建议标记的标签 When 校验完整响应 Then 保留可用选项与建议', async () => {
+  const protocol = await import('./project-owner-planning-protocol')
+  const c = context()
+  const question = {
+    key: 'source', reasonType: 'missing_information', question: '请补充待分析的原始资料', why: '分析依赖原文',
+    options: [{ label: '粘贴资料正文', recommended: true }, { label: '提供资料链接' }],
+    recommended: '粘贴资料正文',
+  }
+  const response = { schemaVersion: 1, kind: 'needs_clarification', projectId: 'p', goalVersion: 1,
+    contextFingerprint: c.fingerprint, reason: '未收到原始资料', questions: [question] }
+  expect(protocol.parseProjectOwnerPlanningResponse(response, c)).toMatchObject({
+    kind: 'needs_clarification', questions: [{ options: ['粘贴资料正文', '提供资料链接'], recommended: '粘贴资料正文' }],
+  })
+  expect(() => protocol.parseProjectOwnerPlanningResponse({
+    ...response, questions: [{ ...question, recommended: '提供资料链接' }],
+  }, c)).toThrow('Owner澄清建议与选项标记不一致')
+})
+
 test('澄清选项非字符串/空白/超长分别给出可读的失败原因', async () => {
   const protocol = await import('./project-owner-planning-protocol')
   const c = context()

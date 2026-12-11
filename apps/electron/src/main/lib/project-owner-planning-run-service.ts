@@ -109,8 +109,9 @@ export function isRetryableOwnerBoundRevisionReceipt(outcome: OwnerPlanningRunOu
     || (outcome.protocolRejected === true && outcome.detail === '成果反馈影响评估 必须是 JSON 对象'
       && hasCompleteRejectedOwnerPlanReceipt(outcome, receipt))
 }
-function isRecoverableOwnerInitialClarification(outcome: OwnerPlanningRunOutcome, receipt: OwnerPlanningRunReceipt): boolean {
-  return outcome.protocolRejected === true && outcome.detail === 'Owner规划澄清建议必须是字符串'
+function isRecoverableOwnerClarification(outcome: OwnerPlanningRunOutcome, receipt: OwnerPlanningRunReceipt, initial: boolean): boolean {
+  return outcome.protocolRejected === true && (outcome.detail === 'Owner规划澄清选项必须是字符串'
+    || (initial && outcome.detail === 'Owner规划澄清建议必须是字符串'))
     && hasCompleteRejectedOwnerPlanReceipt(outcome, receipt)
 }
 function finite(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0 }
@@ -276,7 +277,7 @@ export function recoverInitialOwnerPlanningResponse(executionId: string): boolea
   const original = readStoredOwnerPlanningRunOutcome(executionId)
   const receipt = original && getOwnerPlanningRunReceipt(original.receiptId)
   if (!original || !receipt) return false
-  const clarificationFailure = isRecoverableOwnerInitialClarification(original, receipt)
+  const clarificationFailure = isRecoverableOwnerClarification(original, receipt, true)
   const initialFailure = isRecoverableOwnerInitialPlanReceipt(original, receipt)
   const revisionFailure = isRecoverableOwnerBoundRevisionReceipt(original, receipt)
   const conversationFailure = isRecoverableOwnerConversationPlanReceipt(original, receipt)
@@ -284,7 +285,7 @@ export function recoverInitialOwnerPlanningResponse(executionId: string): boolea
   const frozen = readOwnerPlanningSnapshot(receipt.planningTaskId, { allowUnknownPromptForHistory: true })
   if (!frozen || frozen.link.id !== receipt.linkId) return false
   const initial = frozen.link.planRevision === 0 && !frozen.link.conversationMessageId
-  const recoverClarification = initial && clarificationFailure
+  const recoverClarification = isRecoverableOwnerClarification(original, receipt, initial)
   const recoverRevision = revisionFailure && frozen.link.planRevision >= 1 && Boolean(frozen.link.conversationMessageId)
     && frozen.context.conversation?.deliveryFeedbackBindingVersion === 1 && Boolean(frozen.context.conversation.deliveryFeedback)
   const recoverConversation = conversationFailure && Boolean(frozen.link.conversationMessageId) && frozen.context.conversation?.currentPlan?.state === 'confirmed'
@@ -294,7 +295,7 @@ export function recoverInitialOwnerPlanningResponse(executionId: string): boolea
   try {
     response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
     if (response.kind !== (recoverClarification ? 'needs_clarification' : 'plan_proposal')) return false
-    if (initial && !resolveOwnerPlanningTask(receipt.planningTaskId, true)) return false
+    if ((initial || recoverClarification) && !resolveOwnerPlanningTask(receipt.planningTaskId, true)) return false
   } catch { return false }
   const db = store.getProjectDb()
   let applied = false
@@ -339,10 +340,11 @@ export function getOwnerPlanningRunOutcome(executionId: string): OwnerPlanningRu
       || hash(body) !== row.integrity_hash || row.integrity_hash !== integrityHash || !['replied', 'proposed', 'needs_clarification'].includes(recovered.recoveredOutcome.state)
       || recovered.recoveredOutcome.executionId !== executionId || recovered.recoveredOutcome.receiptId !== receipt.id) throw new Error('旧回应恢复记录完整性无效')
     if (recovered.recoveredOutcome.state === 'needs_clarification') {
-      if (!isRecoverableOwnerInitialClarification(original, receipt) || frozen.link.planRevision !== 0 || frozen.link.conversationMessageId) throw new Error('首轮澄清恢复来源不符')
+      const initial = frozen.link.planRevision === 0 && !frozen.link.conversationMessageId
+      if (!isRecoverableOwnerClarification(original, receipt, initial)) throw new Error('澄清恢复来源不符')
       const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
       const expected: OwnerPlanningRunOutcome = { executionId, receiptId: receipt.id, state: 'needs_clarification', detail: response.kind === 'needs_clarification' ? response.reason : '', clarification: response.kind === 'needs_clarification' ? response : undefined }
-      if (response.kind !== 'needs_clarification' || hash(expected) !== hash(recovered.recoveredOutcome)) throw new Error('首轮澄清恢复记录与原回执不一致')
+      if (response.kind !== 'needs_clarification' || hash(expected) !== hash(recovered.recoveredOutcome)) throw new Error('澄清恢复记录与原回执不一致')
       return recovered.recoveredOutcome
     }
     if (recovered.recoveredOutcome.state === 'proposed' && receipt.purpose === 'owner_planning') {

@@ -49,7 +49,7 @@ function OwnerClarificationAnswers({ subject, executionId, linkId, clarification
   const questions = clarification.questions
   const canApply = goal.loaded && !!goal.snapshot && !goal.loading && !goal.saving && !goal.conflict && !goal.requiresReview
     && questions.every(question => Boolean(answers[question.key]?.trim()))
-  const answerLabels: Record<Extract<OwnerClarificationAnswerResult, { ok: false }>['reason'], string> = { invalid: '澄清问题无效，不能写入目标草案。', incomplete: '请先回答全部必要问题。', too_long: '单条答复超过目标约束长度，请缩短后再试。', too_many: '目标约束已达上限；请先合并或删除草案中的约束。', goal_unavailable: '目标尚未加载或正在冲突处理中，请先核对最新目标。', source_stale: '提问对应的目标、计划或规划来源已变化；刷新后重新检查，不会应用旧答复。' }
+  const answerLabels: Record<Extract<OwnerClarificationAnswerResult, { ok: false }>['reason'], string> = { invalid: '澄清问题无效，不能写入目标草案。', incomplete: '请先回答全部必要问题。', source_required: '请填写实际资料，例如正文、要点或可访问的链接。', too_long: '单条答复超过目标约束长度，请缩短后再试。', too_many: '目标约束已达上限；请先合并或删除草案中的约束。', goal_unavailable: '目标尚未加载或正在冲突处理中，请先核对最新目标。', source_stale: '提问对应的目标、计划或规划来源已变化；刷新后重新检查，不会应用旧答复。' }
   const apply = () => {
     const result = applyAnswersToGoal({ subject, executionId, linkId, questions, answers })
     if (!result.ok) { setError(answerLabels[result.reason]); setApplied(false); return }

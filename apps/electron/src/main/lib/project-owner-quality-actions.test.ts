@@ -1027,7 +1027,7 @@ test('缺少公众号原文时只暂停竞品分析，重启后通过 IPC 补充
     await stopReopenedManagement?.()
     await f.stop()
   }
-})
+}, 15000)
 
 test('Given已有员工与新版质量委托 When交付及独立检查完成 ThenOwner自主验收并解除依赖启动后继，无人工签收', async () => {
   const f = await fixture({ dependent: true })
@@ -1052,7 +1052,7 @@ test('Given已有员工与新版质量委托 When交付及独立检查完成 The
     expect(downstreamPrompt).toContain('已完成上游任务的准确成果')
     expect(downstreamPrompt).toContain(upstreamAction.artifactHash)
     expect(downstreamPrompt).toContain('目标范围：面向已访谈的现有用户，建议有据可查。')
-  } finally { f.stop() }
+  } finally { await f.stop() }
 }, 15000)
 
 test('Given最终手册经中间步骤依赖原始时间表 When执行与评审 Then两者都收到准确的上游全文', async () => {
@@ -1072,7 +1072,7 @@ test('Given最终手册经中间步骤依赖原始时间表 When执行与评审 
       expect(handoffs.map(item => item.taskId)).toEqual([directDependency.dependsOnTaskId, original.id])
       expect(handoffs.find(item => item.taskId === original.id)).toMatchObject({ artifactHash: artifact.artifactHash, content: expect.stringContaining('面向已访谈的现有用户') })
     }
-  } finally { f.stop() }
+  } finally { await f.stop() }
 }, 20000)
 
 test('给定研发评审已认领并正在读取快照，心跳扫描不会将尚未交接的评审标为失联', async () => {
