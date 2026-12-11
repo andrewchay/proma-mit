@@ -30,9 +30,14 @@ export function createProxyFetch(proxyUrl: string): typeof globalThis.fetch {
  *
  * 如果 proxyUrl 有值则返回代理 fetch，否则返回全局 fetch。
  */
-export function getFetchFn(proxyUrl?: string): typeof globalThis.fetch {
-  if (proxyUrl?.trim()) {
-    return createProxyFetch(proxyUrl.trim())
-  }
-  return fetch
+export function getFetchFn(proxyUrl?: string, options?: { omitAuthorization: boolean }): typeof globalThis.fetch {
+  const baseFetch = proxyUrl?.trim() ? createProxyFetch(proxyUrl.trim()) : fetch
+  if (!options?.omitAuthorization) return baseFetch
+
+  const withoutAuthorization: typeof fetch = Object.assign((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+    headers.delete('authorization')
+    return baseFetch(input, { ...init, headers })
+  }, { preconnect: baseFetch.preconnect })
+  return withoutAuthorization
 }

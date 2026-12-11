@@ -15,6 +15,7 @@ import { assertControlledPermissionChange, createControlledProviderFetch, guardC
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { getFetchFn } from '../proxy-fetch'
 import { Type } from 'typebox'
+import { allowsKeylessChannel } from '@gravitas/shared'
 import type { AgentEvent, AgentProviderAdapter, AgentQueryInput, AgentThinkingLevel, McpServerEntry, PromaPermissionMode, RuntimeSpanSink, SDKMessage, SDKUserMessageInput, SendQueuedMessageOptions } from '@gravitas/shared'
 import type { AssistantMessage as PiAssistantMessage } from '@earendil-works/pi-ai'
 import type { AgentSession, AgentSessionEvent, ToolDefinition } from '@earendil-works/pi-coding-agent'
@@ -283,13 +284,14 @@ export class PiAgentAdapter implements AgentProviderAdapter {
 
   private async *querySession(input: PiAgentQueryOptions, startController: AbortController, resources: PiQueryResources): AsyncIterable<SDKMessage> {
     assertNoOwnerBusinessSession(input.sessionId)
-    const { sessionId, prompt, provider, apiKey, baseUrl, model, cwd, systemPrompt, historyMessages, currentUserMessage, attachments, permissionMode, canUseTool, toolContextOverrides, mcpServers, workspaceSlug, workspaceId, workspaceSkillsDir, onMcpAuthRequired, onAgentEvent, triggeredBy, isDelegationSession, thinkingLevel, requestedOperation, abortSignal, runtimeBudgetLimitUsd } = input
+    const { sessionId, prompt, provider, apiKey = '', baseUrl, model, cwd, systemPrompt, historyMessages, currentUserMessage, attachments, permissionMode, canUseTool, toolContextOverrides, mcpServers, workspaceSlug, workspaceId, workspaceSkillsDir, onMcpAuthRequired, onAgentEvent, triggeredBy, isDelegationSession, thinkingLevel, requestedOperation, abortSignal, runtimeBudgetLimitUsd } = input
     // P01/P03：策略 required 保证不满足时在调用 Provider 前拒绝（fail-closed）。
     assertRuntimePolicy('pi')
     if (runtimeBudgetLimitUsd !== undefined && (!Number.isFinite(runtimeBudgetLimitUsd) || runtimeBudgetLimitUsd <= 0)) {
       throw new Error('Pi 调用级费用阈值无效')
     }
-    if (!provider || !apiKey || (!baseUrl && provider !== 'openai-codex') || !model || !cwd) {
+    const local = !!provider && allowsKeylessChannel(provider, baseUrl ?? '')
+    if (!provider || (!apiKey && !local) || (!baseUrl && provider !== 'openai-codex') || !model || !cwd) {
       throw new Error('Pi Runtime 需要 provider、apiKey、baseUrl、model、cwd')
     }
 
@@ -316,7 +318,8 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     const ownerCommand = hasOwnerCommandExecutionSession(sessionId)
     const requestGated = runtimeBudgetLimitUsd !== undefined || ownerCommand
     const actualProvider = () => ({ runtime: 'pi' as const, cwd, modelId: model, permissionMode: input.getPermissionMode?.() ?? permissionMode ?? 'safe' })
-    const controlledFetch = createControlledProviderFetch(sessionId, actualProvider, getFetchFn(await getEffectiveProxyUrl()))
+    const baseFetch = getFetchFn(local ? undefined : await getEffectiveProxyUrl(), { omitAuthorization: local && !apiKey })
+    const controlledFetch = createControlledProviderFetch(sessionId, actualProvider, baseFetch)
 
     if (requestedOperation === 'compact') {
       if (provider === 'openai-codex') throw new Error('ChatGPT 订阅渠道暂不支持独立压缩。请继续当前对话，或切换到支持压缩的 API 渠道后再试。')

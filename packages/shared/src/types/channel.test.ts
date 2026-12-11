@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   AGENT_COMPATIBLE_PROVIDERS,
+  allowsKeylessChannel,
   getAgentCompatibleProviders,
   getAgentProviderProtocol,
   isAgentCompatibleProvider,
@@ -26,12 +27,16 @@ describe('Agent provider runtime capabilities', () => {
       'google',
       'kimi-api',
       'kimi-coding',
+      'lm-studio',
       'minimax',
+      'ollama',
       'openai',
       'openai-responses',
+      'openrouter',
       'qwen',
       'qwen-anthropic',
       'qwen-token-plan',
+      'siliconflow',
       'xai',
       'xiaomi',
       'zhipu',
@@ -52,13 +57,17 @@ describe('Agent provider runtime capabilities', () => {
       'google',
       'kimi-api',
       'kimi-coding',
+      'lm-studio',
       'minimax',
+      'ollama',
       'openai',
       'openai-codex',
       'openai-responses',
+      'openrouter',
       'qwen',
       'qwen-anthropic',
       'qwen-token-plan',
+      'siliconflow',
       'xai',
       'xiaomi',
       'zhipu',
@@ -75,11 +84,15 @@ describe('Agent provider runtime capabilities', () => {
       'google',
       'kimi-api',
       'kimi-coding',
+      'lm-studio',
+      'ollama',
       'openai',
       'openai-responses',
+      'openrouter',
       'qwen',
       'qwen-anthropic',
       'qwen-token-plan',
+      'siliconflow',
       'xai',
       'xiaomi',
       'zhipu',
@@ -90,6 +103,16 @@ describe('Agent provider runtime capabilities', () => {
 
   test('旧 AGENT_COMPATIBLE_PROVIDERS 常量等价于 Claude runtime provider 集合', () => {
     expect([...AGENT_COMPATIBLE_PROVIDERS].sort()).toEqual(getAgentCompatibleProviders('claude').sort())
+  })
+
+  test('仅 Ollama 和 LM Studio 的本机回环地址允许留空密钥', () => {
+    expect(allowsKeylessChannel('ollama', 'http://127.0.0.1:11434/v1')).toBe(true)
+    expect(allowsKeylessChannel('lm-studio', 'http://localhost:1234/v1')).toBe(true)
+    expect(allowsKeylessChannel('lm-studio', 'http://[::1]:1234/v1')).toBe(true)
+    expect(allowsKeylessChannel('openrouter', 'http://localhost:11434/v1')).toBe(false)
+    for (const url of ['http://localhost.example.com/v1', 'http://192.168.0.10/v1', 'http://u:p@localhost/v1', 'file:///tmp/test', '']) {
+      expect(allowsKeylessChannel('ollama', url)).toBe(false)
+    }
   })
 
   test('DeepSeek 在 Claude 和 Proma runtime 下使用不同协议', () => {

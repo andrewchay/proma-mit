@@ -13,6 +13,7 @@ import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
  */
 
 import { resolveChannelContextWindow } from '../model-context-capability'
+import { allowsKeylessChannel } from '@gravitas/shared'
 import type {
   AgentProviderAdapter,
   AgentQueryInput,
@@ -230,7 +231,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       model,
       provider,
       adapterProvider,
-      apiKey,
+      apiKey = '',
       baseUrl,
       cwd,
       abortSignal,
@@ -255,7 +256,8 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
     } = input
 
     if (systemPromptMode === 'direct' && !disableTools) throw new Error('直接系统提示仅适用于禁用工具的任务')
-    if (!provider || !apiKey || !baseUrl || !cwd) {
+    const local = !!provider && allowsKeylessChannel(provider, baseUrl ?? '')
+    if (!provider || (!apiKey && !local) || !baseUrl || !cwd) {
       throw new Error('Provider-Agnostic Runtime 需要 provider、apiKey、baseUrl、cwd')
     }
 
@@ -281,7 +283,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
 
     let mcpRelease: (() => void) | undefined
     try {
-      const baseFetch = getFetchFn(await getEffectiveProxyUrl())
+      const baseFetch = getFetchFn(local ? undefined : await getEffectiveProxyUrl())
       assertNoOwnerBusinessSession(sessionId)
       const ownerFetch = ((...args: Parameters<typeof globalThis.fetch>) => {
         assertNoOwnerBusinessSession(sessionId)

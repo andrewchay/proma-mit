@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { Api, Model } from '@earendil-works/pi-ai'
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { ProviderType } from '@gravitas/shared'
-import { PROVIDER_DEFAULT_URLS } from '@gravitas/shared'
+import { allowsKeylessChannel, getAgentProviderProtocol, PROVIDER_DEFAULT_URLS } from '@gravitas/shared'
 import { getConfigDir } from '../config-paths'
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { loadPiCodingAgent } from './pi-sdk-loader'
@@ -52,16 +52,12 @@ interface PiProviderConfigInput {
 }
 
 export function resolvePiApi(provider: ProviderType): Api {
-  if (provider === 'google') return 'google-generative-ai'
-  if (
-    provider === 'openai' ||
-    provider === 'deepseek-openai' ||
-    provider === 'zhipu' ||
-    provider === 'doubao' ||
-    provider === 'qwen' ||
-    provider === 'custom'
-  ) {
-    return 'openai-completions'
+  if (provider === 'openai-responses') return 'openai-responses'
+  if (provider === 'openai-codex') return 'openai-codex-responses'
+  switch (getAgentProviderProtocol(provider, 'pi')) {
+    case 'google-generative': return 'google-generative-ai'
+    case 'openai-chat': return 'openai-completions'
+    case 'anthropic-messages': return 'anthropic-messages'
   }
   return 'anthropic-messages'
 }
@@ -175,10 +171,13 @@ export async function registerPiModelFromChannel(input: PiModelRegistrationInput
   const providerId = resolvePiProviderId(input.provider, input.sessionId)
   const api = resolvePiApi(input.provider)
   const baseUrl = resolvePiBaseUrl(input.provider, input.baseUrl)
+  const local = allowsKeylessChannel(input.provider, baseUrl)
+  // Pi SDK 的 Chat Completions 客户端要求非空字符串，本机免密连接使用占位值。
+  const apiKey = input.apiKey || (local ? 'local' : '')
   const { ModelRuntime } = await loadPiCodingAgent()
 
   // Pi 模型请求跟随 Proma 代理设置（Pi SDK 支持通过 env 传递代理变量）
-  const proxyUrl = await getEffectiveProxyUrl()
+  const proxyUrl = local ? undefined : await getEffectiveProxyUrl()
   const proxyEnv = proxyUrl?.trim()
     ? { HTTPS_PROXY: proxyUrl.trim(), HTTP_PROXY: proxyUrl.trim() }
     : undefined
@@ -194,13 +193,13 @@ export async function registerPiModelFromChannel(input: PiModelRegistrationInput
     name: `Proma ${input.provider}`,
     baseUrl,
     api,
-    apiKey: input.apiKey,
+    apiKey,
     authHeader: shouldUsePiAuthHeader(input.provider),
     models: [buildPiModelConfig(input, api, baseUrl, await resolvePiModelCost(input.provider, baseUrl, input.modelId), capability.contextWindow)],
   }
 
   modelRuntime.registerProvider(providerId, config)
-  await modelRuntime.setRuntimeApiKey(providerId, input.apiKey)
+  await modelRuntime.setRuntimeApiKey(providerId, apiKey)
 
   const model = modelRuntime.getModel(providerId, input.modelId)
   if (!model) {

@@ -1,7 +1,8 @@
 /**
  * AI SDK Runtime 真实 API smoke 测试。
  *
- * 默认不请求外网；只有设置对应 provider 的 API Key 环境变量时才会运行该 provider。
+ * 默认不请求网络；设置 PROMA_AI_SDK_REAL_API=1 后运行配置完整的模型。
+ * Ollama / LM Studio 的本机端点可留空 API Key，需显式指定模型。
  * 2026-07-20 已手动验证通过：DeepSeek、Google、Kimi Coding Plan、Zhipu、Qwen。
  * 用法示例：
  *   PROMA_AI_SDK_REAL_API=1 PROMA_AI_SDK_OPENAI_API_KEY=... bun test apps/electron/src/main/lib/adapters/ai-sdk-agent-adapter.real.test.ts
@@ -10,7 +11,7 @@
 import { describe, expect, mock, test } from 'bun:test'
 import { buildElectronMock } from '../testing/electron-mock'
 import type { AgentEvent, ProviderType, SDKMessage, SDKResultMessage } from '@gravitas/shared'
-import { getAgentCompatibleProviders, PROVIDER_DEFAULT_URLS } from '@gravitas/shared'
+import { allowsKeylessChannel, getAgentCompatibleProviders, PROVIDER_DEFAULT_URLS } from '@gravitas/shared'
 
 
 mock.module('electron', () => buildElectronMock())
@@ -204,6 +205,38 @@ const AI_SDK_SMOKE_MATRIX: readonly AISDKSmokeProviderCase[] = [
     defaultBaseUrl: PROVIDER_DEFAULT_URLS.xiaomi,
   },
   {
+    provider: 'openrouter',
+    apiKeyEnv: 'PROMA_AI_SDK_OPENROUTER_API_KEY',
+    modelEnv: 'PROMA_AI_SDK_OPENROUTER_MODEL',
+    defaultModel: '',
+    baseUrlEnv: 'PROMA_AI_SDK_OPENROUTER_BASE_URL',
+    defaultBaseUrl: PROVIDER_DEFAULT_URLS.openrouter,
+  },
+  {
+    provider: 'siliconflow',
+    apiKeyEnv: 'PROMA_AI_SDK_SILICONFLOW_API_KEY',
+    modelEnv: 'PROMA_AI_SDK_SILICONFLOW_MODEL',
+    defaultModel: '',
+    baseUrlEnv: 'PROMA_AI_SDK_SILICONFLOW_BASE_URL',
+    defaultBaseUrl: PROVIDER_DEFAULT_URLS.siliconflow,
+  },
+  {
+    provider: 'ollama',
+    apiKeyEnv: 'PROMA_AI_SDK_OLLAMA_API_KEY',
+    modelEnv: 'PROMA_AI_SDK_OLLAMA_MODEL',
+    defaultModel: '',
+    baseUrlEnv: 'PROMA_AI_SDK_OLLAMA_BASE_URL',
+    defaultBaseUrl: PROVIDER_DEFAULT_URLS.ollama,
+  },
+  {
+    provider: 'lm-studio',
+    apiKeyEnv: 'PROMA_AI_SDK_LM_STUDIO_API_KEY',
+    modelEnv: 'PROMA_AI_SDK_LM_STUDIO_MODEL',
+    defaultModel: '',
+    baseUrlEnv: 'PROMA_AI_SDK_LM_STUDIO_BASE_URL',
+    defaultBaseUrl: PROVIDER_DEFAULT_URLS['lm-studio'],
+  },
+  {
     provider: 'custom',
     apiKeyEnv: 'PROMA_AI_SDK_CUSTOM_API_KEY',
     modelEnv: 'PROMA_AI_SDK_CUSTOM_MODEL',
@@ -218,12 +251,10 @@ function getEnvValue(primary: string, fallback?: string): string | undefined {
 }
 
 function resolveActiveCase(entry: AISDKSmokeProviderCase): ActiveAISDKSmokeProviderCase | undefined {
-  const apiKey = getEnvValue(entry.apiKeyEnv, entry.fallbackApiKeyEnv)
-  if (!apiKey) return undefined
-
+  const apiKey = getEnvValue(entry.apiKeyEnv, entry.fallbackApiKeyEnv) ?? ''
   const model = process.env[entry.modelEnv] ?? entry.defaultModel
   const baseUrl = process.env[entry.baseUrlEnv] ?? entry.defaultBaseUrl
-  if (!model || !baseUrl) return undefined
+  if (!model || !baseUrl || (!apiKey && !allowsKeylessChannel(entry.provider, baseUrl))) return undefined
 
   return { ...entry, apiKey, model, baseUrl }
 }

@@ -1,7 +1,8 @@
 /**
  * Pi Runtime 真实 API smoke 测试。
  *
- * 默认不请求外网；只有设置 PROMA_PI_REAL_API=1 和对应 provider 的 API Key 环境变量时才会运行。
+ * 默认不请求网络；设置 PROMA_PI_REAL_API=1 后运行配置完整的模型。
+ * Ollama / LM Studio 的本机端点可留空 API Key，需显式指定模型。
  * 为了减少重复配置，默认复用 PROMA_AI_SDK_* 环境变量。
  * 2026-07-20 已手动验证通过：DeepSeek、Google、Kimi Coding Plan、Zhipu、Qwen。
  * 用法示例：
@@ -14,7 +15,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ProviderType, SDKMessage } from '@gravitas/shared'
-import { getAgentCompatibleProviders, PROVIDER_DEFAULT_URLS } from '@gravitas/shared'
+import { allowsKeylessChannel, getAgentCompatibleProviders, PROVIDER_DEFAULT_URLS } from '@gravitas/shared'
 
 const tempConfigDir = mkdtempSync(join(tmpdir(), 'proma-pi-real-config-'))
 process.env.PROMA_TEST_CONFIG_DIR = tempConfigDir
@@ -236,6 +237,38 @@ const PI_SMOKE_MATRIX: readonly PiSmokeProviderCase[] = [
     defaultBaseUrl: PROVIDER_DEFAULT_URLS['openai-codex'],
   },
   {
+    provider: 'openrouter',
+    apiKeyEnv: 'PROMA_AI_SDK_OPENROUTER_API_KEY',
+    modelEnv: 'PROMA_PI_OPENROUTER_MODEL',
+    defaultModel: '',
+    baseUrlEnv: 'PROMA_PI_OPENROUTER_BASE_URL',
+    defaultBaseUrl: PROVIDER_DEFAULT_URLS.openrouter,
+  },
+  {
+    provider: 'siliconflow',
+    apiKeyEnv: 'PROMA_AI_SDK_SILICONFLOW_API_KEY',
+    modelEnv: 'PROMA_PI_SILICONFLOW_MODEL',
+    defaultModel: '',
+    baseUrlEnv: 'PROMA_PI_SILICONFLOW_BASE_URL',
+    defaultBaseUrl: PROVIDER_DEFAULT_URLS.siliconflow,
+  },
+  {
+    provider: 'ollama',
+    apiKeyEnv: 'PROMA_AI_SDK_OLLAMA_API_KEY',
+    modelEnv: 'PROMA_PI_OLLAMA_MODEL',
+    defaultModel: '',
+    baseUrlEnv: 'PROMA_PI_OLLAMA_BASE_URL',
+    defaultBaseUrl: PROVIDER_DEFAULT_URLS.ollama,
+  },
+  {
+    provider: 'lm-studio',
+    apiKeyEnv: 'PROMA_AI_SDK_LM_STUDIO_API_KEY',
+    modelEnv: 'PROMA_PI_LM_STUDIO_MODEL',
+    defaultModel: '',
+    baseUrlEnv: 'PROMA_PI_LM_STUDIO_BASE_URL',
+    defaultBaseUrl: PROVIDER_DEFAULT_URLS['lm-studio'],
+  },
+  {
     provider: 'custom',
     apiKeyEnv: 'PROMA_AI_SDK_CUSTOM_API_KEY',
     modelEnv: 'PROMA_AI_SDK_CUSTOM_MODEL',
@@ -250,12 +283,10 @@ function getEnvValue(primary: string, fallback?: string): string | undefined {
 }
 
 function resolveActiveCase(entry: PiSmokeProviderCase): ActivePiSmokeProviderCase | undefined {
-  const apiKey = getEnvValue(entry.apiKeyEnv, entry.fallbackApiKeyEnv)
-  if (!apiKey) return undefined
-
+  const apiKey = getEnvValue(entry.apiKeyEnv, entry.fallbackApiKeyEnv) ?? ''
   const model = process.env[entry.modelEnv] ?? entry.defaultModel
   const baseUrl = process.env[entry.baseUrlEnv] ?? entry.defaultBaseUrl
-  if (!model || !baseUrl) return undefined
+  if (!model || !baseUrl || (!apiKey && !allowsKeylessChannel(entry.provider, baseUrl))) return undefined
 
   return { ...entry, apiKey, model, baseUrl }
 }

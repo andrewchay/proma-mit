@@ -263,7 +263,7 @@ export class OpenAIAdapter implements ProviderAdapter {
     return {
       url: `${url}/chat/completions`,
       headers: {
-        'Authorization': `Bearer ${input.apiKey}`,
+        ...(input.apiKey ? { Authorization: `Bearer ${input.apiKey}` } : {}),
         'content-type': 'application/json',
       },
       body: JSON.stringify(bodyObj),
@@ -348,7 +348,7 @@ export class OpenAIAdapter implements ProviderAdapter {
     return {
       url: `${url}/chat/completions`,
       headers: {
-        'Authorization': `Bearer ${input.apiKey}`,
+        ...(input.apiKey ? { Authorization: `Bearer ${input.apiKey}` } : {}),
         'content-type': 'application/json',
       },
       body: JSON.stringify({
