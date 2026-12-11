@@ -9,7 +9,7 @@
 import type { OpenDialogOptions, WebContents } from 'electron'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { NEW_MEDIA_IPC_CHANNELS } from '@gravitas/shared'
-import { writeFile } from 'node:fs/promises'
+import { copyFile, readFile, stat, writeFile } from 'node:fs/promises'
 import { withNewMediaIpcValidation } from './new-media-ipc-validation'
 
 export function registerNewMediaIpcHandlers(): void {
@@ -37,6 +37,163 @@ export function registerNewMediaIpcHandlers(): void {
   const handle = (channel: string, listener: (event: { sender: WebContents }, ...args: never[]) => Promise<unknown>): void => {
     ipcMain.handle(channel, (event, ...args) => withNewMediaIpcValidation(() => listener(event, ...(args as never[]))))
   }
+
+  const editorialReference = async (input: Record<string, unknown>) => {
+    const v = await nmValidation()
+    return {
+      topicId: v.requireId(input.topicId, '选题'),
+      platform: v.requirePlatform(input.platform),
+      fingerprint: v.requireId(input.fingerprint, '成稿版本'),
+    }
+  }
+  handle(NEW_MEDIA_IPC_CHANNELS.CREATE_EDITORIAL_TOPIC, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const topic = v.assertPlainObject(input, '选题')
+    return (await import('./editorial-topics')).createEditorialTopic({
+      title: v.requireRichText(topic.title, '选题', 200), brief: v.requireRichText(topic.brief, '创作简报', 10000),
+      autoProduce: topic.autoProduce === true,
+    })
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_TOPICS, async () => (await import('./editorial-topics')).listEditorialTopics())
+  handle(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_TOPIC, async (_: unknown, topicId: unknown) => {
+    const { requireId } = await nmValidation()
+    return (await import('./editorial-topics')).getEditorialTopicView(requireId(topicId, '选题'))
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.START_EDITORIAL_PRODUCTION, async (_: unknown, topicId: unknown) => {
+    const { requireId } = await nmValidation()
+    return (await import('./editorial-production')).startEditorialProduction(requireId(topicId, '选题'), 'user')
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.REVIEW_EDITORIAL_COPY, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const review = v.assertPlainObject(input, '审稿')
+    return (await import('./editorial-topics')).reviewEditorialCopy({
+      ...await editorialReference(review),
+      verdict: v.requireEnum(review.verdict, ['approved', 'changes-requested'] as const, '审稿结论'),
+      note: review.note === undefined ? undefined : v.requireRichText(review.note, '修改意见', 3000),
+    })
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_IMAGE, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const image = v.assertPlainObject(input, '生图')
+    const index = image.illustrationIndex === undefined ? undefined : v.requireFiniteNumber(image.illustrationIndex, '配图序号', { min: 1, max: 6 })
+    if (index !== undefined && !Number.isInteger(index)) throw new Error('配图序号须为整数')
+    await (await import('./editorial-media')).generateEditorialImage({
+      ...await editorialReference(image),
+      prompt: v.requireRichText(image.prompt, '画面描述', 3000),
+      slot: v.requireEnum(image.slot, ['cover', 'illustration'] as const, '图片用途'),
+      illustrationIndex: index,
+    })
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, async (_: unknown, input: unknown, engine: unknown, shot: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, '成片'))
+    let revision: import('@gravitas/shared').EditorialVideoShotRevision | undefined
+    if (shot !== undefined) {
+      const part = v.assertPlainObject(shot, '单镜头重做')
+      const index = v.requireFiniteNumber(part.index, '镜头序号', { min: 0, max: 2 })
+      if (!Number.isInteger(index)) throw new Error('镜头序号须为整数')
+      revision = {
+        index,
+        visual: part.visual === undefined ? undefined : v.requireRichText(part.visual, '新画面', 1500),
+        subtitle: part.subtitle === undefined ? undefined : v.requireRichText(part.subtitle, '新字幕', 60),
+      }
+    }
+    await (await import('./editorial-media')).generateEditorialVideo(
+      reference, v.requireEnum(engine, ['seedance', 'minimax-h3'] as const, '视频渠道'), revision,
+    )
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_ASSET_URL, async (_: unknown, input: unknown, assetId: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, '素材'))
+    return (await import('./editorial-media')).getEditorialAssetUrl(reference, v.requireId(assetId, '素材'))
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, async (event, input: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, '成片'))
+    const { requireEditorialVideoPath } = await import('./editorial-media')
+    await requireEditorialVideoPath(reference)
+    const owner = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+    const options = { title: '导出抖音成片', defaultPath: '抖音成片.mp4', filters: [{ name: 'MP4 视频', extensions: ['mp4'] }] }
+    const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) return false
+    const path = await requireEditorialVideoPath(reference)
+    await copyFile(path, result.filePath)
+    return true
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_WECHAT, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const publish = v.assertPlainObject(input, '确认发布')
+    if (publish.confirmed !== true) throw new Error('请确认发布到指定公众号')
+    await (await import('./editorial-wechat')).publishEditorialWechat({
+      ...await editorialReference(publish), accountId: v.requireId(publish.accountId, '发布账号'),
+    })
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.REFRESH_EDITORIAL_WECHAT, async (_: unknown, topicId: unknown) => {
+    const { requireId } = await nmValidation()
+    await (await import('./editorial-wechat')).refreshEditorialWechat(requireId(topicId, '选题'))
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_DOUYIN, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const publish = v.assertPlainObject(input, '确认发布')
+    if (publish.confirmed !== true) throw new Error('请确认发布到指定抖音账号')
+    await (await import('./editorial-douyin')).publishEditorialDouyin({
+      ...await editorialReference(publish), accountId: v.requireId(publish.accountId, '发布账号'),
+    })
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.RECONCILE_EDITORIAL_DOUYIN, async (_: unknown, topicId: unknown, itemId: unknown) => {
+    const v = await nmValidation()
+    await (await import('./editorial-douyin')).reconcileEditorialDouyin(
+      v.requireId(topicId, '选题'), v.requireRichText(itemId, '抖音作品 ID', 2048),
+    )
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.REFRESH_EDITORIAL_FEEDBACK, async (_: unknown, topicId: unknown) => {
+    const { requireId } = await nmValidation()
+    const id = requireId(topicId, '选题')
+    const [{ refreshEditorialWechat }, { refreshEditorialDouyin }] = await Promise.all([import('./editorial-wechat'), import('./editorial-douyin')])
+    await Promise.all([refreshEditorialWechat(id), refreshEditorialDouyin(id)])
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.IMPORT_EDITORIAL_DOUYIN_AUTH, async (event, input: unknown) => {
+    const v = await nmValidation()
+    const accountId = v.requireId(input, '抖音账号')
+    const options: OpenDialogOptions = { title: '选择抖音开放平台授权文件', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] }
+    const owner = event.sender ? BrowserWindow.fromWebContents(event.sender) : undefined
+    const selection = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+    const path = selection.filePaths[0]
+    if (selection.canceled || !path) return false
+    if ((await stat(path)).size > 8192) throw new Error('授权文件过大')
+    let raw: unknown
+    try { raw = JSON.parse(await readFile(path, 'utf8')) }
+    catch { throw new Error('无法解析抖音授权 JSON 文件') }
+    const data = v.assertPlainObject(raw, '抖音授权')
+    const { importDouyinAuthorization } = await import('./new-media-account-service')
+    await importDouyinAuthorization(accountId, v.requireId(data.client_key, 'client_key'), v.requireRichText(data.refresh_token, 'refresh_token', 2048))
+    return true
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_EDITORIAL_XHS, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const data = v.assertPlainObject(input, '小红书发布准备')
+    await (await import('./editorial-xiaohongshu')).prepareEditorialXiaohongshu({
+      ...await editorialReference(data), accountId: v.requireId(data.accountId, '发布账号'),
+    }, data.fill === true)
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.RECORD_EDITORIAL_XHS_FEEDBACK, async (_: unknown, input: unknown) => {
+    const v = await nmValidation()
+    const data = v.assertPlainObject(input, '小红书回执')
+    const args = v.assertPlainObject(data.metrics, '作品指标')
+    const metrics: Record<string, number> = {}
+    for (const key of ['view_count', 'like_count', 'comment_count', 'collect_count', 'share_count']) {
+      const value = args[key]
+      if (value === undefined) continue
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('作品指标需为非负整数')
+      metrics[key] = value
+    }
+    if (!Array.isArray(data.commentTexts) || data.commentTexts.length > 60) throw new Error('每次最多输入 60 条评论')
+    await (await import('./editorial-xiaohongshu')).recordEditorialXiaohongshu({
+      ...await editorialReference(data), accountId: v.requireId(data.accountId, '发布账号'),
+      url: v.requireRichText(data.url, '作品链接', 2048), metrics,
+      commentTexts: data.commentTexts.map(value => v.requireRichText(value, '评论', 1000)),
+    })
+  })
 
   handle(NEW_MEDIA_IPC_CHANNELS.LIST_DRAFTS, async () => {
     const { listContentDrafts } = await import('./content-operations')

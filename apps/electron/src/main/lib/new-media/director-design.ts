@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { WechatBodyImage } from '@gravitas/shared'
+import type { NewMediaContentDraft, WechatBodyImage } from '@gravitas/shared'
 import { getNewMediaDir } from '../config-paths'
-import { getNewMediaRecord, listNewMediaRecords, putNewMediaRecord } from './new-media-sqlite-store'
+import { getNewMediaRecord, listNewMediaRecords, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
 import { getDirectorPlan } from './director-workflow'
 import { renderDirectorSvg, validateDirectorSvg } from './director-design-renderer'
 import { withDirectorDraftLock } from './director-draft-lock'
@@ -28,7 +28,7 @@ interface DirectorDesignAsset {
   /** 正文配图序号，对应正文里的 nm-img:N；cover 无此字段。 */
   bodyIndex?: number
   pngSha256: string
-  svgSha256: string
+  svgSha256?: string
   createdAt: number
 }
 
@@ -91,10 +91,7 @@ async function saveDirectorDesignLocked(
   const plan = await getDirectorPlan(draft.directorPlanId)
   if (plan.status !== 'confirmed' || !['xiaohongshu', 'wechat-official-account', 'douyin'].includes(plan.channel)) throw new Error('请先确认对应渠道方案')
   if (target.role === 'body' && plan.channel !== 'wechat-official-account') throw new Error('只有公众号草稿支持正文配图')
-  const handoffs = await listNewMediaRecords<{ draftId: string }>('xiaohongshu-handoff')
-  if (handoffs.some(handoff => handoff.draftId === draftId)) throw new Error('草稿已准备交接；修改设计请新建草稿')
-  const syncs = await listNewMediaRecords<{ draftId: string }>('wechat-director-sync')
-  if (syncs.some(sync => sync.draftId === draftId)) throw new Error('草稿已开始同步；修改设计请新建草稿')
+  await assertDraftAssetsEditable(draftId)
   validateDirectorSvg(svg)
   const dimensions = dimensionsFor(plan, target.role)
   const png = dimensions ? await render(svg, dimensions) : await render(svg)
@@ -134,6 +131,62 @@ async function saveDirectorDesignLocked(
     if (!recordWriteAttempted && wroteSvg) rmSync(assetPath(id, 'svg'), { force: true })
     throw error
   }
+}
+
+async function assertDraftAssetsEditable(draftId: string): Promise<void> {
+  const handoffs = await listNewMediaRecords<{ draftId: string }>('xiaohongshu-handoff')
+  if (handoffs.some(handoff => handoff.draftId === draftId)) throw new Error('草稿已准备交接；修改设计请新建草稿')
+  const syncs = await listNewMediaRecords<{ draftId: string }>('wechat-director-sync')
+  if (syncs.some(sync => sync.draftId === draftId)) throw new Error('草稿已开始同步；修改设计请新建草稿')
+}
+
+export async function saveDirectorRasterImage(
+  draftId: string,
+  target: { role: DirectorDesignRole; bodyIndex?: number; alt?: string },
+  png: Buffer,
+  assertCurrent: () => Promise<void>,
+): Promise<DirectorDesignAsset> {
+  return withDirectorDraftLock(draftId, async () => {
+    await assertCurrent()
+    const draft = await getNewMediaRecord<NewMediaContentDraft>('content-draft', draftId)
+    if (!draft?.directorPlanId) throw new Error('该草稿不属于总监方案')
+    const plan = await getDirectorPlan(draft.directorPlanId)
+    if (plan.status !== 'confirmed') throw new Error('制作方案未确认')
+    await assertDraftAssetsEditable(draftId)
+    if (!png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || png.length > 10_000_000) {
+      throw new Error('配图必须是有效的 PNG，且小于 10 MB')
+    }
+    const bodyIndex = target.bodyIndex
+    const current = bodyIndex === undefined
+      ? await getLatestDirectorDesign(draftId)
+      : await getLatestDirectorBodyImage(draftId, bodyIndex)
+    const id = randomUUID()
+    const asset: DirectorDesignAsset = {
+      id, draftId, planId: plan.id, role: target.role, bodyIndex,
+      version: (current?.version ?? 0) + 1, pngSha256: sha256(png), createdAt: Date.now(),
+    }
+    const records: Array<{ kind: string; value: { id: string } }> = [{ kind: ASSET_KIND, value: asset }]
+    const wechatCopy = draft.platformCopies['wechat-official-account']
+    if (bodyIndex !== undefined && wechatCopy) {
+      const image: WechatBodyImage = {
+        index: bodyIndex, source: 'generated', alt: target.alt ?? '',
+        localPath: assetPath(id, 'png'), generatedByModel: 'gpt-image-2',
+      }
+      const placeholder = '![]' + '(nm-img:' + bodyIndex + ')'
+      const body = wechatCopy.body.includes('(nm-img:' + bodyIndex + ')')
+        ? wechatCopy.body : wechatCopy.body + '\n\n' + placeholder
+      const updated: NewMediaContentDraft = {
+        ...draft,
+        platformCopies: { ...draft.platformCopies, 'wechat-official-account': { ...wechatCopy, body } },
+        bodyImages: [...(draft.bodyImages ?? []).filter(item => item.index !== bodyIndex), image].sort((left, right) => left.index - right.index),
+      }
+      records.push({ kind: 'content-draft', value: updated })
+    }
+    mkdirSync(join(getNewMediaDir(), 'director-assets'), { recursive: true })
+    writeFileSync(assetPath(id, 'png'), png, { flag: 'wx', mode: 0o600 })
+    await putNewMediaRecords(records)
+    return asset
+  })
 }
 
 /** 最新封面。旧记录没有 role 字段，按封面处理以保持向后兼容。 */
@@ -177,8 +230,8 @@ export async function readDirectorDesign(assetId: string): Promise<{ asset: Dire
   const asset = await getNewMediaRecord<DirectorDesignAsset>(ASSET_KIND, assetId)
   if (!asset) throw new Error('设计素材不存在')
   const png = readFileSync(assetPath(asset.id, 'png'))
-  const svg = readFileSync(assetPath(asset.id, 'svg'))
-  if (sha256(png) !== asset.pngSha256 || sha256(svg) !== asset.svgSha256) throw new Error('设计素材已变更或损坏，请重新制作')
+  const svg = asset.svgSha256 ? readFileSync(assetPath(asset.id, 'svg')) : Buffer.alloc(0)
+  if (sha256(png) !== asset.pngSha256 || (asset.svgSha256 && sha256(svg) !== asset.svgSha256)) throw new Error('设计素材已变更或损坏，请重新制作')
   return { asset, png, svg }
 }
 

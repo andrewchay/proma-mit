@@ -96,6 +96,7 @@ export const WECHAT_PUBLISH_ERROR_CODES: Record<number, { code: string; message:
 
 interface PublishPayload {
   publish_id?: string | number
+  msg_data_id?: string | number
   publish_status?: number
   article_id?: string
   article_detail?: { count?: number; item?: Array<{ idx?: number; article_url?: string }> }
@@ -266,6 +267,7 @@ export async function submitWechatPublish(
       draftId: input.draftId,
       platformMediaId: draft.platformMediaId,
       publishId,
+      msgDataId: /^\d+$/.test(String(payload.msg_data_id ?? '')) ? String(payload.msg_data_id) : undefined,
       // 提交成功只代表受理，必须先经过 publishing。
       status: 'publishing',
       submittedAt: now,

@@ -29,6 +29,8 @@ class SyncRevokedBeforeRequest extends WechatDraftPreflightError {}
 interface SyncDependencies {
   upload?: typeof ensureWechatMedia
   createDraft?: typeof createWechatDraft
+  assertCurrentDraft?: () => Promise<void>
+  openComments?: boolean
 }
 
 /**
@@ -45,6 +47,7 @@ function toWechatHtml(text: string): string {
 /** 由用户确认预览后显式同步；网络结果不明时保留开始记录，不自动重试。 */
 export async function syncDirectorWechatDraft(input: { draftId: string; accountId: string; assetId: string }, dependencies: SyncDependencies = {}): Promise<WechatDraftRecord> {
   return withWechatAccountLock(input.accountId, () => withDirectorDraftLock(input.draftId, async () => {
+    await dependencies.assertCurrentDraft?.()
     const draft = await getNewMediaRecord<NewMediaContentDraft>('content-draft', input.draftId)
     const copy = draft?.platformCopies['wechat-official-account']
     if (!draft?.directorPlanId || !copy) throw new Error('草稿不属于公众号总监方案')
@@ -80,6 +83,7 @@ export async function syncDirectorWechatDraft(input: { draftId: string; accountI
       title: copy.title,
       content: toWechatHtml(resolveImagePlaceholders(copy.body, bodyImageUrls)),
       thumbMediaId: 'pending',
+      ...(dependencies.openComments ? { needOpenComment: true } : {}),
     }
     const draftCheck = precheckWechatDraftArticles([article])
     if (!draftCheck.ok) throw new Error(`草稿预检未通过：${draftCheck.problems.join('；')}`)
@@ -104,7 +108,7 @@ export async function syncDirectorWechatDraft(input: { draftId: string; accountI
         type: 'image',
         mode: 'permanent',
         // 封面由设计角色生成，必须登记 AIGC 来源，否则发布时被 provenance 阻断。
-        provenance: { kind: 'generated', model: 'director-designer', promptRef: `director-design:${asset.id}`, labelApplied: true },
+        provenance: { kind: 'generated', model: asset.svgSha256 ? 'director-designer' : 'gpt-image-2', promptRef: `director-design:${asset.id}`, labelApplied: Boolean(asset.svgSha256) },
         dependencies: { beforeRequest: () => { if (isWechatAccountRevoking(account.id)) throw new SyncRevokedBeforeRequest() } },
       })
       if (!uploaded.asset.currentMediaId) throw new Error('封面上传未返回素材 ID，请到公众号后台核对')

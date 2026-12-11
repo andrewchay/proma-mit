@@ -1089,6 +1089,23 @@ export interface MemberSyncAllResult {
 
 export const NEW_MEDIA_IPC_CHANNELS = {
   LIST_DRAFTS: 'new-media:list-drafts',
+  CREATE_EDITORIAL_TOPIC: 'new-media:create-editorial-topic',
+  LIST_EDITORIAL_TOPICS: 'new-media:list-editorial-topics',
+  GET_EDITORIAL_TOPIC: 'new-media:get-editorial-topic',
+  START_EDITORIAL_PRODUCTION: 'new-media:start-editorial-production',
+  REVIEW_EDITORIAL_COPY: 'new-media:review-editorial-copy',
+  GENERATE_EDITORIAL_IMAGE: 'new-media:generate-editorial-image',
+  GENERATE_EDITORIAL_VIDEO: 'new-media:generate-editorial-video',
+  GET_EDITORIAL_ASSET_URL: 'new-media:get-editorial-asset-url',
+  EXPORT_EDITORIAL_VIDEO: 'new-media:export-editorial-video',
+  PUBLISH_EDITORIAL_WECHAT: 'new-media:publish-editorial-wechat',
+  REFRESH_EDITORIAL_WECHAT: 'new-media:refresh-editorial-wechat',
+  PUBLISH_EDITORIAL_DOUYIN: 'new-media:publish-editorial-douyin',
+  RECONCILE_EDITORIAL_DOUYIN: 'new-media:reconcile-editorial-douyin',
+  IMPORT_EDITORIAL_DOUYIN_AUTH: 'new-media:import-editorial-douyin-auth',
+  REFRESH_EDITORIAL_FEEDBACK: 'new-media:refresh-editorial-feedback',
+  RECORD_EDITORIAL_XHS_FEEDBACK: 'new-media:record-editorial-xhs-feedback',
+  PREPARE_EDITORIAL_XHS: 'new-media:prepare-editorial-xhs',
   CREATE_DRAFT: 'new-media:create-draft',
   SAVE_DOUYIN_DRAFT: 'new-media:save-douyin-draft',
   LIST_DOUYIN_PUBLICATIONS: 'new-media:list-douyin-publications',
@@ -1342,6 +1359,8 @@ export interface WechatPublishRecord {
   platformMediaId: string
   /** 平台返回的 publish_id；提交成功即保存，用于后续查询与对账。 */
   publishId?: string
+  /** 发布提交返回，支持独立于文章短链匹配留言与数据。 */
+  msgDataId?: string
   status: WechatPublishStatus
   /** 平台原始 publish_status 数值，保留以便核对映射是否准确。 */
   platformStatus?: number
@@ -1686,6 +1705,132 @@ export interface NewMediaContentDraft {
   /** 公众号正文图片清单；正文里以 nm-img:N 占位，同步时替换为平台 URL。 */
   bodyImages?: WechatBodyImage[]
   createdAt: number
+}
+
+export interface EditorialTopic {
+  id: string
+  title: string
+  brief: string
+  autoProduce?: boolean
+  planIds: Record<NewMediaPlatform, string>
+  createdAt: number
+}
+
+export interface EditorialTopicInput {
+  title: string
+  brief: string
+  autoProduce?: boolean
+}
+
+export interface EditorialCopyReference {
+  topicId: string
+  platform: NewMediaPlatform
+  fingerprint: string
+}
+
+export interface EditorialReview {
+  fingerprint: string
+  verdict: 'approved' | 'changes-requested'
+  note?: string
+  reviewedAt: number
+}
+
+export interface EditorialPublication {
+  accountId: string
+  draftId: string
+  fingerprint: string
+  actionId?: string
+  status: 'preparing' | 'submitted' | 'published' | 'failed'
+  message?: string
+  url?: string
+  updatedAt: number
+  report?: { capturedAt: number; metrics: Record<string, number> }
+  lastFeedbackError?: string
+  needsReconciliation?: boolean
+}
+
+export interface EditorialFeedbackComment {
+  id: string
+  text: string
+  createdAt?: number
+}
+
+export interface EditorialFeedbackSnapshot {
+  id: string
+  platform: NewMediaPlatform
+  capturedAt: number
+  source: 'platform' | 'creator-input'
+  metricDate?: string
+  metrics: Record<string, number>
+  comments: EditorialFeedbackComment[]
+  metricError?: string
+  commentError?: string
+}
+
+export interface EditorialRecap {
+  observations: string[]
+  nextActions: string[]
+}
+
+export interface EditorialXhsFeedbackInput extends EditorialCopyReference {
+  accountId: string
+  url: string
+  metrics: Record<string, number>
+  commentTexts: string[]
+}
+
+export interface EditorialCopy {
+  platform: NewMediaPlatform
+  draftId?: string
+  title?: string
+  body?: string
+  hashtags?: string[]
+  script?: string
+  coverAssetId?: string
+  illustrationAssetIds: string[]
+  videoAssetId?: string
+  videoShotCount?: number
+  hasStoryboard: boolean
+  fingerprint?: string
+  review?: EditorialReview
+  publication?: EditorialPublication
+  feedback?: EditorialFeedbackSnapshot
+  missing: string[]
+}
+
+export interface EditorialProduction {
+  status: 'running' | 'ready' | 'needs-attention' | 'interrupted'
+  message: string
+  errors: string[]
+  updatedAt: number
+}
+
+export interface EditorialTopicView {
+  topic: EditorialTopic
+  copies: EditorialCopy[]
+  production?: EditorialProduction
+  recap?: EditorialRecap
+}
+
+export interface EditorialImageInput extends EditorialCopyReference {
+  prompt: string
+  slot: 'cover' | 'illustration'
+  illustrationIndex?: number
+}
+
+export interface EditorialVideoShotRevision {
+  index: number
+  visual?: string
+  subtitle?: string
+}
+
+export interface EditorialReviewInput extends EditorialCopyReference {
+  verdict: EditorialReview['verdict']
+  note?: string
+}
+
+export interface EditorialPublishInput extends EditorialCopyReference {
+  accountId: string
 }
 
 export interface DouyinDraftInput {

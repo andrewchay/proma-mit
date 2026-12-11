@@ -84,7 +84,7 @@ export function isWechatCommentSyncEnabled(account: NewMediaConnectedAccount): b
   if (account.platform !== 'wechat-official-account') return false
   if (account.status !== 'connected') return false
   if (!account.credentialRef) return false
-  return account.capabilities.readEngagements || (account.wechatDirect?.grantedScopes.includes('comment') ?? false)
+  return account.capabilities.readEngagements || (account.wechatDirect?.grantedScopes?.includes('comment') ?? false)
 }
 
 function commentRecordId(accountId: string, msgDataId: string, articleIndex: number, userCommentId: string): string {

@@ -18,6 +18,7 @@ import {
 } from './adapters/wechat-direct-account-service'
 import type { WechatTokenDependencies } from './adapters/wechat-direct-token-service'
 import type { AuthorizationMaterial } from './platform-adapter'
+import { hasDouyinVideoScope, refreshDouyinGrant } from './adapters/douyin-open-api'
 import { PlatformAdapterError } from './platform-adapter'
 import { getPlatformAdapterRegistry } from './platform-adapter-registry'
 import {
@@ -108,6 +109,35 @@ export async function updateDouyinAccount(accountId: string, input: { displayNam
 
 export async function getNewMediaAccount(accountId: string): Promise<NewMediaConnectedAccount | undefined> {
   return getNewMediaRecord(ACCOUNT_KIND, accountId)
+}
+
+export async function importDouyinAuthorization(accountId: string, clientKey: string, refreshToken: string): Promise<void> {
+  await withWechatAccountLock(accountId, async () => {
+    const account = await requireAccount(accountId)
+    if (account.platform !== 'douyin') throw new Error('该账号不是抖音账号')
+    if (getNewMediaCredentialProtection() !== 'encrypted') throw new Error('请开启系统安全存储后再连接抖音')
+    const { openId, material } = await refreshDouyinGrant(clientKey, refreshToken)
+    if (account.externalAccountId && account.externalAccountId !== openId) throw new Error('此档案已绑定另一个抖音账号')
+    const scopes = material.scopes ?? []
+    const now = Date.now()
+    const credentialRef = randomUUID()
+    saveNewMediaAccountSecret(credentialRef, material, { requireEncryption: true })
+    try {
+      await withAudit<NewMediaConnectedAccount>({
+        ...account, credentialRef, externalAccountId: openId, status: 'connected', authorizationMethod: 'oauth2',
+        credentialProtection: 'encrypted', grantedScopes: scopes, expiresAt: material.expiresAt, updatedAt: now,
+        authorizedAt: now, lastValidatedAt: now, errorCode: undefined,
+        capabilities: {
+          ...account.capabilities, publish: hasDouyinVideoScope(scopes, 'create'),
+          readMetrics: hasDouyinVideoScope(scopes, 'data'), readEngagements: scopes.includes('item.comment'),
+        },
+      }, accountAudit(accountId, 'connected', 'local-user', '已校验并加密保存抖音开放平台授权。'))
+    } catch (error) {
+      removeNewMediaAccountSecret(credentialRef)
+      throw error
+    }
+    if (account.credentialRef) removeNewMediaAccountSecret(account.credentialRef)
+  })
 }
 
 export async function beginNewMediaAccountAuthorization(accountId: string): Promise<NewMediaAuthorizationStart> {

@@ -11,7 +11,7 @@ import type { NewMediaAuditEntry } from './new-media-audit'
 import { appendNewMediaAudit, createNewMediaAuditEntry, listNewMediaAudit } from './new-media-audit'
 import { getNewMediaRecord, listNewMediaRecords } from './new-media-sqlite-store'
 import { getNewMediaAccount } from './new-media-account-service'
-import { getLatestDirectorDesign, readDirectorDesign } from './director-design'
+import { getLatestDirectorDesign, readDirectorDesign, listDirectorBodyImages } from './director-design'
 import { withDirectorDraftLock } from './director-draft-lock'
 import { getDirectorPlan } from './director-workflow'
 import type { XiaohongshuEditorCopy } from './xiaohongshu-draft-editor'
@@ -167,13 +167,16 @@ export async function buildXiaohongshuHandoffPackage(handoffId: string): Promise
   const content = [copy.title, '', copy.body, '', copy.hashtags.join(' ')].join('\n').trimEnd() + '\n'
   const design = handoff.designAssetId ? await readDirectorDesign(handoff.designAssetId) : undefined
   if (design && design.asset.draftId !== draft.id) throw new Error('设计素材与草稿不匹配')
+  const illustrations = await Promise.all((await listDirectorBodyImages(draft.id)).map(async asset => ({
+    name: 'image-' + asset.bodyIndex + '.png', png: (await readDirectorDesign(asset.id)).png,
+  })))
   const manifest = {
     schemaVersion: 1,
     platform: 'xiaohongshu',
     draftId: draft.id,
     handoffId: handoff.id,
     generatedAt: new Date().toISOString(),
-    files: ['content.txt', 'content.json', 'README.md', ...(design ? ['cover.png', 'cover.svg'] : [])],
+    files: ['content.txt', 'content.json', 'README.md', ...(design ? ['cover.png'] : []), ...(design?.svg.length ? ['cover.svg'] : []), ...illustrations.map(item => item.name)],
     warnings: handoff.warnings,
     publicationSemantics: '该文件仅表示本地发布交接，不代表内容已在小红书发布。',
   }
@@ -182,7 +185,7 @@ export async function buildXiaohongshuHandoffPackage(handoffId: string): Promise
     '',
     '1. 打开小红书官方 App 或创作后台。',
     '2. 复制 `content.txt` 中的标题、正文和标签。',
-    design ? '3. 检查 cover.png 封面、素材授权及平台标识要求；cover.svg 是可编辑源文件。' : '3. 补充并核验封面、图片或视频素材。',
+    design ? '3. 检查封面、配图、素材授权及平台标识要求。' : '3. 补充并核验封面、图片或视频素材。',
     '4. 由账号操作者检查后手动确认发布。',
     '',
     '本交付包不会登录账号、调用私有接口或自动发布。',
@@ -192,7 +195,9 @@ export async function buildXiaohongshuHandoffPackage(handoffId: string): Promise
   zip.addFile('content.json', Buffer.from(JSON.stringify({ title: copy.title, body: copy.body, hashtags: copy.hashtags }, null, 2), 'utf-8'))
   zip.addFile('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2), 'utf-8'))
   zip.addFile('README.md', Buffer.from(readme, 'utf-8'))
-  if (design) { zip.addFile('cover.png', design.png); zip.addFile('cover.svg', design.svg) }
+  if (design) zip.addFile('cover.png', design.png)
+  if (design?.svg.length) zip.addFile('cover.svg', design.svg)
+  for (const item of illustrations) zip.addFile(item.name, item.png)
   return zip.toBuffer()
 }
 

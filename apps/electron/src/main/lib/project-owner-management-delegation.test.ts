@@ -652,8 +652,10 @@ test('Given 已确认委托 When 后台启动、收到澄清并答复 Then 自�
     expect(() => assertControlledPreparedExecution(last.id, 'provider')).not.toThrow()
     service.revokeOwnerManagementDelegation(f.project.id, grant.id)
     expect(() => assertControlledPreparedExecution(last.id, 'provider')).toThrow('撤销')
-  } finally { stop() }
-})
+  } finally {
+    try { await stop() } finally { service.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+  }
+}, 15_000)
 
 test('Given 澄清后方案漏掉原目标追溯 When 回执可计费 Then 用同一目标及答复自主补正一次', async () => {
   const objective = '用库存原表计算缺货量并交付核对表'

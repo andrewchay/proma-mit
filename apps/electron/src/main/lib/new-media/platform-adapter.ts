@@ -9,6 +9,7 @@ import type {
 export interface AuthorizationMaterial {
   accessToken: string
   refreshToken?: string
+  clientKey?: string
   clientSecret?: string
   expiresAt?: number
   scopes?: string[]

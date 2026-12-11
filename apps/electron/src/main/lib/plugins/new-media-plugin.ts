@@ -490,6 +490,43 @@ function contentTools(): RuntimeToolDefinition[] {
       },
     },
     {
+      name: 'nm_director_start_editorial_production',
+      description: '在三平台文案和抖音分镜都已保存后开始生成图片和成片。仅在用户创建选题时允许自动制作才会启动。任务进展在选题工作台显示，本工具不发布。',
+      parameters: { type: 'object', properties: { topic_id: { type: 'string' } }, required: ['topic_id'] },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        const { requireId } = await import('../new-media/new-media-ipc-validation')
+        const { startEditorialProduction } = await import('../new-media/editorial-production')
+        assertDirectorToolActive(ctx)
+        const started = await startEditorialProduction(requireId(args.topic_id, '选题'), 'director')
+        return { toolCallId: '', content: started ? '素材制作已开始，请在选题工作台查看进展。' : '该选题未开启自动制作，或已有制作记录。' }
+      },
+    },
+    {
+      name: 'nm_director_save_editorial_storyboard',
+      description: '为选题当前的抖音草稿保存可用于生成成片的分镜。shots_json 是含 seconds、visual、subtitle 和 narration 的数组 JSON，每个镜头 5–10 秒，最多 3 镜。',
+      parameters: {
+        type: 'object',
+        properties: { topic_id: { type: 'string' }, draft_id: { type: 'string' }, shots_json: { type: 'string' } },
+        required: ['topic_id', 'draft_id', 'shots_json'],
+      },
+      execute: async (input, ctx) => {
+        const args = (input ?? {}) as Record<string, unknown>
+        try {
+          const { requireId, requireRichText } = await import('../new-media/new-media-ipc-validation')
+          const { saveEditorialStoryboard } = await import('../new-media/editorial-media')
+          const shots: unknown = JSON.parse(requireRichText(args.shots_json, '分镜 JSON', 7000))
+          await saveEditorialStoryboard(
+            requireId(args.topic_id, '选题'), requireId(args.draft_id, '草稿'), shots,
+            () => assertDirectorToolActive(ctx),
+          )
+          return { toolCallId: '', content: '已保存抖音分镜。可回到选题工作台生成竖屏带字幕成片。' }
+        } catch (error) {
+          return { toolCallId: '', content: error instanceof Error ? error.message : '保存选题分镜失败', isError: true }
+        }
+      },
+    },
+    {
       name: 'nm_director_save_douyin_draft',
       description: '为已确认的抖音方案保存短视频草稿。拍摄脚本与发布文案分别保存，结果可在新媒体运营的抖音页编辑、交接。',
       parameters: {

@@ -50,7 +50,7 @@ const DIRECTOR_TOOL_NAMES = new Set([
   'nm_director_brand', 'nm_director_plan', 'nm_director_confirm_plan',
   'nm_director_xhs_draft_takeover',
   'nm_director_delegate', 'nm_director_list_role_results', 'nm_director_save_xiaohongshu_copy', 'nm_director_save_wechat_copy',
-  'nm_director_save_douyin_draft', 'nm_director_save_design',
+  'nm_director_save_douyin_draft', 'nm_director_save_editorial_storyboard', 'nm_director_start_editorial_production', 'nm_director_save_design',
 ])
 
 /** Pi runtime 的渐进能力开关。只有显式开启的能力才会注册到 Pi。 */
