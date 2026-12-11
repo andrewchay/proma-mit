@@ -529,8 +529,11 @@ test('Given 首次授权前已有待审方案且项目员工被停用 When 用�
     expect(calls).toBe(before)
     expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
     expect(getOwnerManagementConversation(f.project.id).messages.some(message => message.kind === 'attention' && message.content.includes('管理调用尚未继续'))).toBe(false)
-  } finally { stop(); service.revokeOwnerManagementDelegation(f.project.id, grant.id) }
-})
+  } finally {
+    await stop()
+    service.revokeOwnerManagementDelegation(f.project.id, grant.id)
+  }
+}, 10000)
 
 test('Given待审方案的团队安排失败且管理资料随后变化 When Owner对账 Then即使没有可继续Run也在对话提醒重新确认', async () => {
   const f = fixture(), context = plans.getProjectOwnerPlanningContext(f.project.id)

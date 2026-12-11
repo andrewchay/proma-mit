@@ -14,6 +14,19 @@ const files = [...new Set(listing.stdout.toString().split('\0'))]
   .filter((path) => selectors.length === 0 || selectors.some((selector) => path.includes(selector)))
   .sort()
 if (!files.length) throw new Error('没有匹配的测试文件')
+const testProcessTimeoutMs = 4 * 60 * 1000
+const disabledEmployeeScenario = 'Given 首次授权前已有待审方案且项目员工被停用'
+const fileBatches: Record<string, string[]> = {
+  'apps/electron/src/main/lib/project-owner-management-delegation.test.ts': [
+    `^${disabledEmployeeScenario}`,
+    `^(?!${disabledEmployeeScenario})`,
+  ],
+  'apps/electron/src/renderer/atoms/owner-delivery-flow.integration.test.ts': [
+    '^Given真实任务服务与旧手动',
+    '^Given真实任务服务与Owner自主',
+    '^(?!Given真实任务服务与(?:旧手动|Owner自主))',
+  ],
+}
 let failures = 0
 for (const path of files) {
   // Owner 集成测试会累积数据及后台调度；互补筛选保证每项只运行一次，
@@ -28,14 +41,18 @@ for (const path of files) {
         return match[1]!.split('%s').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')
       })
       if (new Set(names).size !== names.length) throw new Error('质量测试名称重复，无法安全分组')
-      const groups = Array.from({ length: Math.ceil(names.length / 8) }, (_, index) => `^(?:${names.slice(index * 8, index * 8 + 8).join('|')})$`)
+      // 重启持久库和多级交付链各用独立进程，隔离已退出用例的异步调度和历史数据。
+      const isolated = names.filter(name => /缺少公众号原文时只暂停竞品分析|最终手册经中间步骤依赖原始时间表/.test(name))
+      const remaining = names.filter(name => !isolated.includes(name))
+      const groups = isolated.map(name => `^${name}$`)
+      for (let start = 0; start < remaining.length; start += 8) {
+        groups.push(`^(?:${remaining.slice(start, start + 8).join('|')})$`)
+      }
       // 动态生成的测试名称无法从静态声明中提取，补集确保它们也会执行。
       groups.push(`^(?!(?:${names.join('|')})$).+$`)
       return groups
     })()
-    : path === 'apps/electron/src/renderer/atoms/owner-delivery-flow.integration.test.ts'
-      ? ['^Given真实任务服务与旧手动', '^Given真实任务服务与Owner自主', '^(?!Given真实任务服务与(?:旧手动|Owner自主))']
-      : [null]
+    : fileBatches[path] ?? [null]
   let fileFailed = false
   for (const pattern of patterns) {
     const directory = mkdtempSync(join(tmpdir(), 'gravitas-test-'))
@@ -49,7 +66,15 @@ for (const path of files) {
         env: { ...process.env, PROMA_TEST_CONFIG_DIR: directory },
         stdout: 'inherit', stderr: 'inherit',
       })
-      if (await child.exited !== 0) fileFailed = true
+      const watchdog = setTimeout(() => {
+        const batch = pattern ? `（筛选：${pattern}）` : ''
+        console.error(`测试进程超过 ${testProcessTimeoutMs / 1000} 秒，已终止：${path}${batch}`)
+        child.kill('SIGKILL')
+      }, testProcessTimeoutMs)
+      watchdog.unref()
+      try {
+        if (await child.exited !== 0) fileFailed = true
+      } finally { clearTimeout(watchdog) }
     } finally { rmSync(directory, { recursive: true, force: true }) }
   }
   if (fileFailed) failures++

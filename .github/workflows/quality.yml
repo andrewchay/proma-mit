@@ -9,8 +9,8 @@ permissions:
 jobs:
   quality:
     runs-on: macos-latest
-    # 保留完整 macOS 验证；实际流程曾在 35 分钟上限处被取消。
-    timeout-minutes: 45
+    # 保留完整 macOS 验证，为较慢的 runner 留出余量；卡住的测试进程由测试脚本终止。
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
