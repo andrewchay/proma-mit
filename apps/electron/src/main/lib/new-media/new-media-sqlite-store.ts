@@ -43,6 +43,13 @@ export type NewMediaRecordDomain =
 export const NEW_MEDIA_KIND_REGISTRY: readonly NewMediaKindDefinition[] = [
   { kind: 'content-draft', domain: 'content', description: '内容草稿' },
   { kind: 'director-brand', domain: 'content', description: '新媒体品牌简报' },
+  { kind: 'editorial-production', domain: 'media', description: '选题批量素材制作的状态' },
+  { kind: 'editorial-topic', domain: 'content', description: '多平台内容选题' },
+  { kind: 'editorial-review', domain: 'governance', description: '按成稿版本绑定的审稿结论' },
+  { kind: 'editorial-storyboard', domain: 'content', description: '抖音成片分镜' },
+  { kind: 'editorial-video', domain: 'media', description: '选题的短视频成片' },
+  { kind: 'editorial-publication', domain: 'handoff', description: '选题的发布与反馈' },
+  { kind: 'editorial-feedback', domain: 'handoff', description: '按平台作品保存的反馈快照' },
   { kind: 'director-plan', domain: 'content', description: '新媒体总监方案' },
   { kind: 'series-plan', domain: 'content', description: '小红书系列组稿方案' },
   { kind: 'director-role-result', domain: 'content', description: '新媒体角色交付' },

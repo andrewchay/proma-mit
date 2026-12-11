@@ -2,10 +2,10 @@ import * as React from 'react'
 import { Bot, FileText, FileSpreadsheet, ShieldCheck, RefreshCw, MessageCircle, Radar, BarChart3, Send, UserRound, Layers } from 'lucide-react'
 import { ModuleBackButton } from '@/components/app-shell/ModuleBackButton'
 import { cn } from '@/lib/utils'
-import { useAtomValue, useSetAtom } from 'jotai'
-import { agentChannelIdAtom, agentModelIdAtom, agentSessionsAtom, agentSessionChannelMapAtom, agentSessionModelMapAtom, agentSessionDraftsAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
+import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { agentChannelIdAtom, agentModelIdAtom, agentSessionsAtom, agentSessionChannelMapAtom, agentSessionModelMapAtom, agentSessionDraftsAtom, agentPendingPromptAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { useOpenSession } from '@/hooks/useOpenSession'
-import type { NewMediaConnectedAccount, NewMediaContentDraft, NewMediaControlledAction, NewMediaEngagementItem, NewMediaListeningQuery, NewMediaMention, NewMediaMetricSnapshot, NewMediaPlatform, NewMediaPublicationJob, NewMediaSocialReport, NewMediaTrendItem, SeriesPlan, XiaohongshuHandoff } from '@gravitas/shared'
+import type { EditorialTopic, NewMediaConnectedAccount, NewMediaContentDraft, NewMediaControlledAction, NewMediaEngagementItem, NewMediaListeningQuery, NewMediaMention, NewMediaMetricSnapshot, NewMediaPlatform, NewMediaPublicationJob, NewMediaSocialReport, NewMediaTrendItem, SeriesPlan, XiaohongshuHandoff } from '@gravitas/shared'
 import { CommunityPanel } from './CommunityPanel'
 import { ListeningPanel } from './ListeningPanel'
 import { InsightsPanel } from './InsightsPanel'
@@ -18,10 +18,13 @@ import { XiaohongshuHandoffPanel } from './XiaohongshuHandoffPanel'
 import { SeriesPlanPanel } from './SeriesPlanPanel'
 import { DirectorDesignPreview } from './DirectorDesignPreview'
 import { WechatDirectorDraft } from './WechatDirectorDraft'
+import { EditorialWorkbench } from './EditorialWorkbench'
 import { DouyinWorkbench } from './DouyinWorkbench'
 import { PLATFORM_LABEL } from './labels'
 
-type SubView = 'accounts' | 'content' | 'douyin' | 'series' | 'community' | 'listening' | 'import' | 'insights' | 'outbound' | 'publish' | 'automation'
+type SubView = 'editorial' | 'accounts' | 'content' | 'douyin' | 'series' | 'community' | 'listening' | 'import' | 'insights' | 'outbound' | 'publish' | 'automation'
+
+const newMediaSubViewAtom = atom<SubView>('content')
 
 const ALL_NEW_MEDIA_CAPABILITIES = ['content-operations', 'community-operations', 'social-listening', 'social-analytics', 'trend-radar', 'controlled-outbound']
 
@@ -47,7 +50,7 @@ function needsAction(action: NewMediaControlledAction): boolean {
 }
 
 export function NewMediaModuleView(): React.ReactElement {
-  const [subView, setSubView] = React.useState<SubView>('content')
+  const [subView, setSubView] = useAtom(newMediaSubViewAtom)
   const [drafts, setDrafts] = React.useState<NewMediaContentDraft[]>([])
   const [jobs, setJobs] = React.useState<NewMediaPublicationJob[]>([])
   const [actions, setActions] = React.useState<NewMediaControlledAction[]>([])
@@ -77,6 +80,7 @@ export function NewMediaModuleView(): React.ReactElement {
   const setSessionChannels = useSetAtom(agentSessionChannelMapAtom)
   const setSessionModels = useSetAtom(agentSessionModelMapAtom)
   const setSessionDrafts = useSetAtom(agentSessionDraftsAtom)
+  const setPendingPrompt = useSetAtom(agentPendingPromptAtom)
   const setAccountPlatform = useSetAtom(newMediaAccountPlatformAtom)
   const { openSession } = useOpenSession()
 
@@ -132,7 +136,7 @@ export function NewMediaModuleView(): React.ReactElement {
     setAgentEnabled(!agentEnabled)
   }
 
-  const openDirector = async (channel?: 'douyin'): Promise<void> => {
+  const openDirector = async (request?: 'douyin' | { topic: EditorialTopic; revise?: { platform: NewMediaPlatform; note: string } }): Promise<void> => {
     if (openingDirector) return
     setOpeningDirector(true)
     setDirectorError('')
@@ -147,10 +151,23 @@ export function NewMediaModuleView(): React.ReactElement {
       setAgentSessions(previous => [session, ...previous])
       if (agentChannelId) setSessionChannels(previous => new Map(previous).set(session.id, agentChannelId))
       if (agentModelId) setSessionModels(previous => new Map(previous).set(session.id, agentModelId))
-      const prompt = channel === 'douyin'
+      const prompt = request === 'douyin'
         ? '请作为新媒体总监，先和我确认抖音账号定位、目标受众与内容方案，再制作短视频脚本、发布文案和封面。'
         : '请作为新媒体总监，先和我确认品牌、目标受众与内容方案，再协调文案和设计。'
-      setSessionDrafts(previous => new Map(previous).set(session.id, prompt))
+      if (request && typeof request === 'object') {
+        const { topic, revise } = request
+        const production = [
+          '请作为新媒体总监，使用选题工作台中已经确认的制作简报及以下渠道方案 ID。用渠道对应的 nm_director_save_* 工具实际保存到工作台。',
+          '使用原创表达。按渠道写作并核对事实，缺少依据时标明待核查。不要发布。',
+          '公众号正文用 Markdown 撰写，正文配图稍后由工作台插入。小红书制作图文笔记。抖音制作可拍摄的脚本，保存后用 nm_director_save_editorial_storyboard 提交 1–3 个结构化视觉与字幕镜头。',
+          revise ? '只修改指定渠道的稿件，使用该渠道的方案 ID 保存新稿。' : '为三个渠道保存稿件并返回各自的草稿 ID。',
+          !revise && topic.autoProduce ? '全部文案和分镜实际保存成功后，调用 nm_director_start_editorial_production 开始生成图片和视频。' : '把稿件交回选题工作台供我审核。',
+          JSON.stringify({ topicId: topic.id, title: topic.title, brief: topic.brief, planIds: topic.planIds, revise }),
+        ].join('\n')
+        setPendingPrompt({ sessionId: session.id, message: production })
+      } else {
+        setSessionDrafts(previous => new Map(previous).set(session.id, prompt))
+      }
       openSession('agent', session.id, session.title)
     } catch (error) {
       setDirectorError(error instanceof Error ? error.message : '无法打开新媒体总监')
@@ -248,22 +265,29 @@ export function NewMediaModuleView(): React.ReactElement {
       <header className="flex items-center gap-3 border-b border-border/50 bg-background/80 px-4 py-3 backdrop-blur">
         <ModuleBackButton />
         <div className="font-medium">新媒体运营</div>
-        <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300">{subView === 'douyin' ? '在抖音端发布' : '仅本地 · 不会真实发布'}</span>
+        <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300">{subView === 'editorial' ? '审定后发布' : subView === 'douyin' ? '在抖音端发布' : '各渠道独立授权'}</span>
         <div className="flex-1" />
         <button onClick={() => void toggleAgentCapabilities()} className={cn('rounded-lg px-3 py-1.5 text-xs', agentEnabled ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-foreground/60')}>{agentEnabled ? 'Agent 能力已启用' : '启用 Agent 能力'}</button>
         <button onClick={() => void refresh()} className="rounded-lg p-2 hover:bg-muted" aria-label="刷新"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
       </header>
 
       <div className="flex flex-wrap gap-1 border-b border-border/40 px-4 py-2">
-        {([['accounts', '账号', UserRound], ['content', '内容与排程', FileText], ['douyin', '抖音', FileText], ['series', '系列方案', Layers], ['community', '互动', MessageCircle], ['listening', '聆听', Radar], ['import', '报表导入', FileSpreadsheet], ['insights', '洞察', BarChart3], ['outbound', '外发审批', ShieldCheck], ['publish', '发布回执', Send], ['automation', '自动化', Bot]] as const).map(([id, label, Icon]) => (
-          <button key={id} onClick={() => { setSubView(id); if (id === 'douyin') void refresh() }} className={cn('inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm', subView === id ? 'bg-primary text-primary-foreground' : 'text-foreground/60 hover:bg-muted')}>
+        {([['editorial', '选题工作台', Layers], ['accounts', '账号', UserRound], ['content', '内容与排程', FileText], ['douyin', '抖音', FileText], ['series', '系列方案', Layers], ['community', '互动', MessageCircle], ['listening', '聆听', Radar], ['import', '报表导入', FileSpreadsheet], ['insights', '洞察', BarChart3], ['outbound', '外发审批', ShieldCheck], ['publish', '发布回执', Send], ['automation', '自动化', Bot]] as const).map(([id, label, Icon]) => (
+          <button key={id} onClick={() => { setSubView(id); if (id === 'douyin' || id === 'editorial') void refresh() }} className={cn('inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm', subView === id ? 'bg-primary text-primary-foreground' : 'text-foreground/60 hover:bg-muted')}>
             <Icon size={14} />{label}
           </button>
         ))}
       </div>
 
       <main className="flex-1 overflow-y-auto p-5">
-        {subView === 'douyin' ? (
+        {subView === 'editorial' ? (
+          <>
+            {directorError && <p role="alert" className="mx-auto mb-3 max-w-4xl text-sm text-destructive">{directorError}</p>}
+            <EditorialWorkbench accounts={accounts} openingDirector={openingDirector}
+              onDirector={(topic, revise) => openDirector({ topic, revise })}
+              onHandoff={(platform) => { setSubView(platform === 'douyin' ? 'douyin' : 'content'); void refresh() }} />
+          </>
+        ) : subView === 'douyin' ? (
           <>
             {directorError && <p role="alert" className="mx-auto mb-3 max-w-4xl text-sm text-destructive">{directorError}</p>}
             <DouyinWorkbench drafts={drafts} accounts={accounts} revision={designRevision}

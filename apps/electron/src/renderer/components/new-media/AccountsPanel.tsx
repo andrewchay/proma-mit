@@ -63,6 +63,18 @@ export function AccountsPanel(): React.ReactElement {
     await refresh()
   }
 
+  const importDouyinAuthorization = async (accountId: string): Promise<void> => {
+    try {
+      const imported = await window.electronAPI.paa.newMedia.editorial.importDouyinAuthorization(accountId)
+      if (imported) {
+        setNotice('抖音已连接。可用能力以账号实际授权为准。')
+        await refresh()
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '抖音授权导入失败')
+    }
+  }
+
   const showAudit = async (accountId: string): Promise<void> => {
     const entries = await window.electronAPI.paa.newMedia.accounts.audit(accountId)
     setAudit((current) => ({ ...current, [accountId]: entries }))
@@ -101,8 +113,8 @@ export function AccountsPanel(): React.ReactElement {
 
     <section className="grid gap-3 md:grid-cols-2">
       {accounts.map((account) => <article key={account.id} className="rounded-2xl bg-background p-4 shadow-sm">
-        <div className="flex items-start justify-between gap-3"><div><div className="font-medium">{account.displayName}</div><div className="mt-1 text-xs text-foreground/45">{PLATFORM_LABEL[account.platform]}{account.douyinHandle && ` · ${account.douyinHandle}`}</div></div><span className="rounded-full bg-muted px-2 py-1 text-xs">{account.platform === 'douyin' ? '本地档案' : STATUS_LABEL[account.status]}</span></div>
-        {account.platform !== 'douyin' && <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-foreground/60">
+        <div className="flex items-start justify-between gap-3"><div><div className="font-medium">{account.displayName}</div><div className="mt-1 text-xs text-foreground/45">{PLATFORM_LABEL[account.platform]}{account.douyinHandle && ` · ${account.douyinHandle}`}</div></div><span className="rounded-full bg-muted px-2 py-1 text-xs">{account.platform === 'douyin' && account.status !== 'connected' ? '本地档案' : STATUS_LABEL[account.status]}</span></div>
+        {(account.platform !== 'douyin' || account.status === 'connected') && <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-foreground/60">
           <span>本地草稿：{account.capabilities.localDraft ? '可用' : '不可用'}</span><span>真实发布：{account.capabilities.publish ? '可用' : '未开放'}</span>
           <span>互动读取：{account.capabilities.readEngagements ? '可用' : '未开放'}</span><span>凭据保护：{account.credentialProtection === 'none' ? '无凭据' : account.credentialProtection}</span>
         </div>}
@@ -125,7 +137,11 @@ export function AccountsPanel(): React.ReactElement {
         <div className="mt-4 flex justify-end gap-2">
           <button onClick={() => void showAudit(account.id)} className="rounded-lg px-3 py-1.5 text-xs hover:bg-muted">查看审计</button>
           {account.platform === 'douyin' ? (
-            <button onClick={() => void window.electronAPI.openExternal(DOUYIN_CREATOR_CENTER_URL).catch(() => setNotice('无法打开抖音创作者中心。'))} className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary">打开抖音创作者中心</button>
+            <>
+              <button title="从抖音开放平台授权流程取得含 client_key、refresh_token 的 JSON 文件" onClick={() => void importDouyinAuthorization(account.id)} className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary">导入抖音开放平台授权</button>
+              {account.status === 'connected' && <button onClick={async () => { await window.electronAPI.paa.newMedia.accounts.disconnect(account.id); await refresh() }} className="rounded-lg bg-muted px-3 py-1.5 text-xs">断开授权</button>}
+              <button onClick={() => void window.electronAPI.openExternal(DOUYIN_CREATOR_CENTER_URL).catch(() => setNotice('无法打开抖音创作者中心。'))} className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary">打开抖音创作者中心</button>
+            </>
           ) : account.status === 'connected' || account.credentialProtection !== 'none' ? <button onClick={async () => { await window.electronAPI.paa.newMedia.accounts.disconnect(account.id); await refresh() }} className="rounded-lg bg-destructive/10 px-3 py-1.5 text-xs text-destructive">断开</button> : <button onClick={() => void beginAuthorization(account)} className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary">开始授权</button>}
         </div>
         {audit[account.id] && <div className="mt-3 space-y-1 border-t border-border/40 pt-3">{(audit[account.id] ?? []).map((entry) => <div key={entry.id} className="text-xs text-foreground/55">{new Date(entry.createdAt).toLocaleString()} · {entry.detail}</div>)}</div>}
