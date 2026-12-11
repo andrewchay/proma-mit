@@ -18,10 +18,11 @@
  */
 
 import * as React from 'react'
-import Markdown, { defaultUrlTransform } from 'react-markdown'
+import Markdown, { defaultUrlTransform, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
+import { toast } from 'sonner'
 import { ChevronDown, ChevronUp, Paperclip, FileText, Sparkles, Server, Download, MessageSquareText, Bot } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -34,7 +35,8 @@ import {
 } from '@/components/ui/tooltip'
 import { LoadingIndicator } from '@/components/ui/loading-indicator'
 import { CodeBlock, MermaidBlock } from '@gravitas/ui'
-import { FilePathChip, isAbsoluteFilePath, isRelativeFilePath } from './file-path-chip'
+import { FilePathChip, isAbsoluteFilePath, isRelativeFilePath, useMessageFileScope } from './file-path-chip'
+import { getMessageFilePath } from './message-file-links'
 import type { HTMLAttributes, ComponentProps, ReactNode } from 'react'
 import type { FileAttachment } from '@gravitas/shared'
 
@@ -359,17 +361,6 @@ export function remarkPreserveBreaks() {
 /** remark 插件函数签名 */
 export type RemarkPluginFn = () => (tree: MdastParent) => void
 
-/**
- * 附加 basePaths 上下文 — 用于把"附加目录候选"穿透到 MarkdownInlineCode 而不必逐层透传 props。
- * AgentMessages 在顶层用 BasePathsProvider 包裹，FilePathChip 渲染时会自动取到。
- */
-const BasePathsContext = React.createContext<string[] | undefined>(undefined)
-
-/** 提供附加目录候选给所有内嵌的 MessageResponse */
-export function BasePathsProvider({ basePaths, children }: { basePaths?: string[]; children: React.ReactNode }): React.ReactElement {
-  return <BasePathsContext.Provider value={basePaths}>{children}</BasePathsContext.Provider>
-}
-
 interface MessageResponseProps {
   /** Markdown 内容 */
   children: string
@@ -386,9 +377,9 @@ interface MessageResponseProps {
 const REMARK_PLUGINS = [remarkGfm, remarkMath]
 const REHYPE_PLUGINS = [rehypeKatex]
 
-/** 允许 mention:// 协议通过 URL 清洗（react-markdown 默认只放行 http/https） */
-function mentionUrlTransform(url: string): string {
-  if (url.startsWith('mention://')) return url
+/** 本地文件仅在 href 中放行，交给 FilePathChip 和主进程的文件访问检查。 */
+function messageUrlTransform(url: string, key: string): string {
+  if (key === 'href' && (url.startsWith('mention://') || getMessageFilePath(url))) return url
   return defaultUrlTransform(url)
 }
 
@@ -401,25 +392,35 @@ const MENTION_URL_RE = /^mention:\/\/(file|skill|mcp|session)\/(.+)$/
 const MarkdownLink = React.memo(function MarkdownLink({
   href,
   children: linkChildren,
+  node: _node,
+  basePath,
+  basePaths,
   ...linkProps
-}: React.AnchorHTMLAttributes<HTMLAnchorElement>): React.ReactElement {
+}: React.AnchorHTMLAttributes<HTMLAnchorElement> & ExtraProps & { basePath?: string; basePaths?: string[] }): React.ReactElement {
   // mention:// 协议 → 渲染为 MentionChip
   if (href) {
     const mentionMatch = MENTION_URL_RE.exec(href)
     if (mentionMatch) {
+      const mentionedPath = mentionMatch[1] === 'file' && getMessageFilePath(mentionMatch[2] ?? '')
+      if (mentionedPath) return <FilePathChip filePath={mentionedPath} basePath={basePath} basePaths={basePaths} readOnly exactPath />
       return <MentionChip type={mentionMatch[1] as MentionType} value={mentionMatch[2] ?? ''} />
+    }
+    const filePath = getMessageFilePath(href)
+    if (filePath) {
+      return <FilePathChip filePath={filePath} basePath={basePath} basePaths={basePaths} label={extractText(linkChildren)} readOnly exactPath />
     }
   }
 
+  if (!href || !/^https?:\/\//i.test(href)) return <span>{linkChildren}</span>
+  const webUrl = URL.parse(href)?.href
+  if (!webUrl) return <span>{linkChildren}</span>
   return (
     <a
       {...linkProps}
-      href={href}
+      href={webUrl}
       onClick={(e) => {
         e.preventDefault()
-        if (href && (href.startsWith('http://') || href.startsWith('https://'))) {
-          window.electronAPI.openExternal(href)
-        }
+        void window.electronAPI.openExternal(webUrl).catch(() => toast.error('无法打开网页链接'))
       }}
       title={href}
     >
@@ -468,30 +469,15 @@ const MarkdownInlineCode = React.memo(function MarkdownInlineCode({
   basePaths,
   ...codeProps
 }: React.HTMLAttributes<HTMLElement> & { basePath?: string; basePaths?: string[] }): React.ReactElement {
-  // 兜底：从 context 读附加 basePaths（避免穿透 SDKMessageRenderer / ContentBlock 等中间层）
-  const ctxBasePaths = React.useContext(BasePathsContext)
+  const scope = useMessageFileScope(basePath, basePaths)
   if (codeClassName) {
     return <code className={codeClassName} {...codeProps}>{codeChildren}</code>
   }
 
   const text = typeof codeChildren === 'string' ? codeChildren : ''
 
-  if (text) {
-    // 合并 basePath（主 cwd）+ basePaths（props 或 context 提供的附加目录）作为候选
-    const merged: string[] = []
-    if (basePath) merged.push(basePath)
-    const allExtra = basePaths || ctxBasePaths
-    if (allExtra) {
-      for (const p of allExtra) {
-        if (p && !merged.includes(p)) merged.push(p)
-      }
-    }
-    if (isAbsoluteFilePath(text)) {
-      return <FilePathChip filePath={text.trim()} basePaths={merged.length > 0 ? merged : undefined} />
-    }
-    if (merged.length > 0 && isRelativeFilePath(text)) {
-      return <FilePathChip filePath={text.trim()} basePaths={merged} />
-    }
+  if (isAbsoluteFilePath(text) || (scope.basePaths?.length && isRelativeFilePath(text))) {
+    return <FilePathChip filePath={text.trim()} basePath={basePath} basePaths={basePaths} />
   }
 
   return (
@@ -515,7 +501,9 @@ export const MessageResponse = React.memo(
 
     // 稳定引用的 components 对象，避免 react-markdown 每帧重建组件映射
     const components = React.useMemo(() => ({
-      a: MarkdownLink,
+      a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
+        <MarkdownLink {...props} basePath={basePath} basePaths={basePaths} />
+      ),
       pre: MarkdownPre,
       code: (props: React.HTMLAttributes<HTMLElement>) => (
         <MarkdownInlineCode {...props} basePath={basePath} basePaths={basePaths} />
@@ -535,7 +523,7 @@ export const MessageResponse = React.memo(
         <Markdown
           remarkPlugins={mergedRemarkPlugins}
           rehypePlugins={REHYPE_PLUGINS}
-          urlTransform={mentionUrlTransform}
+          urlTransform={messageUrlTransform}
           components={components}
         >
           {children}

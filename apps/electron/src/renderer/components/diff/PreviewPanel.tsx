@@ -49,6 +49,7 @@ export function PreviewPanel({ sessionId, onClose }: PreviewPanelProps): React.R
       gitRoot: currentFile.gitRoot,
       previewOnly: currentFile.previewOnly,
       readOnly: currentFile.readOnly,
+      exactPath: currentFile.exactPath,
       basePaths: currentFile.basePaths,
       title: currentFile.filePath.split('/').pop(),
     }).catch((err) => {
@@ -110,6 +111,7 @@ export function PreviewPanel({ sessionId, onClose }: PreviewPanelProps): React.R
             gitRoot={currentFile.gitRoot}
             previewOnly={currentFile.previewOnly}
             readOnly={currentFile.readOnly}
+            exactPath={currentFile.exactPath}
             basePaths={currentFile.basePaths}
             onEmptyDiff={handleClosePanel}
           />

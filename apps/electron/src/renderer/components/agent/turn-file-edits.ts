@@ -12,8 +12,13 @@ import type {
   SDKToolUseBlock,
   SDKToolResultBlock,
 } from '@gravitas/shared'
+import { collectMessageFilePaths } from '../ai-elements/message-file-links'
 
-const MUTATING_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const MUTATING_TOOLS = new Map([
+  ['Edit', 'Edit'], ['edit', 'Edit'],
+  ['Write', 'Write'], ['write', 'Write'],
+  ['MultiEdit', 'MultiEdit'], ['NotebookEdit', 'NotebookEdit'],
+])
 
 /** 一次编辑操作（old → new 片段） */
 export interface FileEditOp {
@@ -66,7 +71,7 @@ function extractOps(toolName: string, input: Record<string, unknown>): FileEditO
  *
  * 已失败的工具调用（tool_result is_error）被排除，与 TurnFileChangesSummary 原语义一致。
  */
-export function collectFileChanges(turnMessages: SDKMessage[]): FileChangeEntry[] {
+export function collectFileChanges(turnMessages: SDKMessage[], basePath?: string): FileChangeEntry[] {
   // 先标记失败的 tool_use_id
   const failed = new Set<string>()
   for (const msg of turnMessages) {
@@ -81,27 +86,42 @@ export function collectFileChanges(turnMessages: SDKMessage[]): FileChangeEntry[
   }
 
   const byPath = new Map<string, FileChangeEntry>()
+  const referencedPaths = new Set<string>()
+  const pathKey = (path: string): string => {
+    const normalized = path.replaceAll('\\', '/').replace(/^\.\//, '')
+    if (!basePath || normalized.startsWith('/') || /^[a-z]:\//i.test(normalized)) return normalized
+    return `${basePath.replaceAll('\\', '/').replace(/\/$/, '')}/${normalized}`
+  }
   for (const msg of turnMessages) {
     if (msg.type !== 'assistant') continue
     const blocks = (msg as SDKAssistantMessage).message?.content
     if (!Array.isArray(blocks)) continue
     for (const block of blocks) {
+      if (block.type === 'text' && typeof block.text === 'string') {
+        for (const path of collectMessageFilePaths(block.text)) referencedPaths.add(path)
+      }
       if (block.type !== 'tool_use') continue
       const tu = block as SDKToolUseBlock
-      if (!MUTATING_TOOLS.has(tu.name)) continue
+      const toolName = MUTATING_TOOLS.get(tu.name)
+      if (!toolName) continue
       if (failed.has(tu.id)) continue
 
       const input = tu.input as Record<string, unknown>
-      const filePath = getFilePath(tu.name, input)
+      const filePath = getFilePath(toolName, input)
       if (!filePath) continue
 
-      const existing = byPath.get(filePath)
+      const key = pathKey(filePath)
+      const existing = byPath.get(key)
       if (existing) {
-        existing.ops.push(...extractOps(tu.name, input))
+        existing.ops.push(...extractOps(toolName, input))
       } else {
-        byPath.set(filePath, { path: filePath, ops: extractOps(tu.name, input) })
+        byPath.set(key, { path: filePath, ops: extractOps(toolName, input) })
       }
     }
+  }
+  for (const path of referencedPaths) {
+    const key = pathKey(path)
+    if (!byPath.has(key)) byPath.set(key, { path, ops: [] })
   }
   return [...byPath.values()]
 }

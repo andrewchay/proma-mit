@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { collectFileChanges } from './turn-file-edits'
 import type { SDKMessage, SDKAssistantMessage, SDKUserMessage } from '@gravitas/shared'
+import { AgentMessages } from './AgentMessages'
+import { TooltipProvider } from '@/components/ui/tooltip'
 
 function assistantWithToolUses(...toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>): SDKAssistantMessage {
   return {
@@ -76,5 +80,35 @@ describe('Turn 级文件改动收集', () => {
       assistantWithToolUses({ id: 't1', name: 'Read', input: { file_path: '/a.ts' } }),
     ] as SDKMessage[]
     expect(collectFileChanges(messages)).toEqual([])
+  })
+
+  test('Given 本轮包含旧版写工具和脚本产物链接 When 汇总 Then 两者都可从回复底部访问且同一文件不重复', () => {
+    const messages = [
+      assistantWithToolUses({ id: 'w1', name: 'write', input: { path: './brief.md' } }),
+      userWithToolResults({ toolUseId: 'w1', isError: false }),
+      {
+        type: 'assistant',
+        message: { content: [{ type: 'text', text: '[简报](/workspace/brief.md) 和 [报告](<file:///workspace/研究 报告.pdf>)' }] },
+      } as SDKMessage,
+    ]
+    expect(collectFileChanges(messages, '/workspace')).toEqual([
+      { path: './brief.md', ops: [] },
+      { path: '/workspace/研究 报告.pdf', ops: [] },
+    ])
+  })
+
+  test('Given 最终消息还在实时缓存中 When 流式结束 Then 立即显示回复底部文件入口', () => {
+    const liveMessages = [{
+      type: 'assistant', uuid: 'finished-assistant',
+      message: { content: [{ type: 'text', text: '[打开分析报告](/workspace/generated.pdf)' }] },
+    } as SDKMessage]
+    const render = (streaming: boolean) => renderToStaticMarkup(createElement(
+      TooltipProvider, null, createElement(AgentMessages, {
+        sessionId: 'collaboration-child', sessionPath: '/workspace', liveMessages, streaming,
+      }),
+    ))
+    expect(render(true)).toContain('>打开分析报告<')
+    expect(render(true)).not.toContain('>generated.pdf<')
+    expect(render(false)).toContain('>generated.pdf<')
   })
 })

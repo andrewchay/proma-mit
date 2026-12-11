@@ -2,7 +2,7 @@
  * MCP OAuth Token 安全存储
  *
  * 使用 runtime secret codec 对 token 进行加密后持久化到工作区目录。
- * 每个工作区一个加密文件，按服务器名索引。
+ * 每个工作区一个加密文件，按服务器名和配置指纹索引。
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -10,6 +10,7 @@ import { dirname } from 'node:path'
 import { getAgentWorkspacePath } from '../config-paths'
 import { safeParseJSON } from '../safe-json'
 import { getRuntimeSecretCodec } from './runtime-secret-codec'
+import type { OAuthClientInformation } from '@modelcontextprotocol/sdk/shared/auth.js'
 
 /** 持久化的 OAuth Token 结构 */
 export interface McpOAuthTokens {
@@ -18,6 +19,7 @@ export interface McpOAuthTokens {
   /** 过期时间（秒级 Unix 时间戳） */
   expiresAt?: number
   scope?: string
+  clientInformation?: OAuthClientInformation
 }
 
 function getStorePath(workspaceSlug: string): string {
@@ -59,11 +61,28 @@ export async function saveMcpOAuthTokens(workspaceSlug: string, tokens: Record<s
   }
 }
 
-/** 删除指定服务器的 token */
-export async function removeMcpOAuthTokens(workspaceSlug: string, serverName: string): Promise<void> {
-  const tokens = await loadMcpOAuthTokens(workspaceSlug)
-  if (serverName in tokens) {
-    delete tokens[serverName]
-    await saveMcpOAuthTokens(workspaceSlug, tokens)
+const workspaceWrites = new Map<string, Promise<void>>()
+
+/** 同一工作区的不同 MCP 可以同时完成 OAuth，串行更新共享凭证文件。 */
+export async function updateMcpOAuthToken(workspaceSlug: string, serverName: string, token?: McpOAuthTokens): Promise<void> {
+  const previous = workspaceWrites.get(workspaceSlug) ?? Promise.resolve()
+  const write = previous.catch(() => undefined).then(async () => {
+    const tokens = await loadMcpOAuthTokens(workspaceSlug)
+    if (token) {
+      await saveMcpOAuthTokens(workspaceSlug, { ...tokens, [serverName]: token })
+    } else if (Object.hasOwn(tokens, serverName)) {
+      delete tokens[serverName]
+      await saveMcpOAuthTokens(workspaceSlug, tokens)
+    }
+  })
+  workspaceWrites.set(workspaceSlug, write)
+  try {
+    await write
+  } finally {
+    if (workspaceWrites.get(workspaceSlug) === write) workspaceWrites.delete(workspaceSlug)
   }
+}
+
+export async function removeMcpOAuthTokens(workspaceSlug: string, serverName: string): Promise<void> {
+  await updateMcpOAuthToken(workspaceSlug, serverName)
 }

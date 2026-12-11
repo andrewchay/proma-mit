@@ -2,7 +2,7 @@ import { afterAll, describe, expect, mock, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentGoalCheckpoint, AgentQueryInput, AgentProviderAdapter, AgentRuntime, SDKMessage } from '@gravitas/shared'
+import type { AgentGoalCheckpoint, AgentQueryInput, AgentProviderAdapter, AgentRuntime, AgentStreamPayload, SDKMessage } from '@gravitas/shared'
 import type { ProviderAgnosticAgentQueryOptions } from './adapters/provider-agnostic-agent-adapter'
 import type { PiAgentQueryOptions } from './adapters/pi-agent-adapter'
 import { buildElectronMock } from './testing/electron-mock'
@@ -17,7 +17,7 @@ const { AgentOrchestrator } = await import('./agent-orchestrator')
 const { AgentEventBus } = await import('./agent-event-bus')
 const { createElectronRuntimeServices } = await import('./agent-runtime/runtime-services')
 const { createChannel } = await import('./channel-manager')
-const { createAgentSession } = await import('./agent-session-manager')
+const { createAgentSession, getAgentSessionSDKMessages } = await import('./agent-session-manager')
 const { createAgentWorkspace } = await import('./agent-workspace-manager')
 const { GoalCoordinator } = await import('./goal-runtime/goal-coordinator')
 const { ElectronGoalStore } = await import('./goal-runtime/goal-store')
@@ -68,7 +68,7 @@ function fixture(runtime: Extract<AgentRuntime, 'ai-sdk' | 'pi'> = 'ai-sdk') {
     return { ...run, onPrepared: async (request) => { await run.onPrepared(request); afterPrepared?.() } }
   })
   const input = { sessionId: session.id, workspaceId: workspace.id, channelId: channel.id, modelId: 'fixture-model', agentRuntime: runtime, userMessage: '', startedAt: 123 }
-  return { c, o, goal, entries, input, captures: () => captures, setAfterPrepared: (hook: () => void) => { afterPrepared = hook } }
+  return { c, o, goal, entries, input, bus, captures: () => captures, setAfterPrepared: (hook: () => void) => { afterPrepared = hook } }
 }
 
 async function entry(w: ReturnType<typeof fixture>, index: number) {
@@ -256,4 +256,22 @@ describe('真实Orchestrator Goal闭包边界（离线adapter）', () => {
     expect(w.c.get(w.goal.id)?.status).toBe('active')
     expect(w.c.get(w.goal.id)?.activeRunId).toBeUndefined()
   })
+})
+
+test('Given 协作任务从后台启动 When 模型仍在运行 Then 用户任务已通过统一流发送并持久化', async () => {
+  const w = fixture('pi')
+  const events: AgentStreamPayload[] = []
+  w.bus.on((sessionId, payload) => { if (sessionId === w.input.sessionId) events.push(payload) })
+  const input = { ...w.input, userMessage: '执行子任务', triggeredBy: 'delegation' as const }
+  const running = w.o.sendMessage(input, callbacks)
+  const pending = await entry(w, 0)
+  try {
+    const sent = events.find((event) => event.kind === 'sdk_message' && event.message.type === 'user')
+    expect(sent).toMatchObject({ runStartedAt: input.startedAt, message: { message: { content: [{ type: 'text', text: input.userMessage }] } } })
+    if (sent?.kind !== 'sdk_message') throw new Error('未收到子会话用户消息')
+    expect(getAgentSessionSDKMessages(input.sessionId)[0]).toEqual(sent.message)
+  } finally {
+    pending.release()
+    await running
+  }
 })

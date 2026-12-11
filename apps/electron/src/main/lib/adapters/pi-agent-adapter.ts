@@ -64,7 +64,7 @@ export interface PiAgentQueryOptions extends AgentQueryInput {
   workspaceSkillsDir?: string
   /** 用户通过命令菜单/引用面板显式选择的 Skill slug 列表；优先于 prompt 内 /skill:xxx 提取 */
   skillMentions?: string[]
-  onMcpAuthRequired?: (payload: { workspaceSlug: string; serverName: string }) => void
+  onMcpAuthRequired?: (payload: import('../agent-runtime/mcp-client').McpAuthRequiredPayload) => void
   /** Pi 原生运行状态投影到现有 Agent UI。 */
   onAgentEvent?: (event: AgentEvent) => void
   /** 本次发送的触发来源：用户 / 定时任务 / 协作子会话 */

@@ -28,7 +28,7 @@
     },
     "apps/electron": {
       "name": "@gravitas/electron",
-      "version": "0.14.111",
+      "version": "0.14.116",
       "dependencies": {
         "@a2ui/react": "0.17.0",
         "@a2ui/web_core": "0.17.0",
@@ -269,7 +269,7 @@
     },
     "packages/shared": {
       "name": "@gravitas/shared",
-      "version": "0.2.203",
+      "version": "0.2.205",
       "devDependencies": {
         "typescript": "^5.0.0",
       },

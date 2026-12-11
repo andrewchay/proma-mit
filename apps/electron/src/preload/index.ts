@@ -1052,8 +1052,10 @@ export interface ElectronAPI {
   /** 保存工作区 MCP 配置 */
   saveWorkspaceMcpConfig: (workspaceSlug: string, config: WorkspaceMcpConfig) => Promise<void>
 
-  /** 测试 MCP 服务器连接 */
+  /** 本地检查 MCP 配置 */
   testMcpServer: (name: string, entry: import('@gravitas/shared').McpServerEntry) => Promise<{ success: boolean; message: string }>
+
+  connectMcpServer: (workspaceSlug: string, name: string) => Promise<import('@gravitas/shared').McpConnectionResult>
 
   /** 获取工作区 Skill 列表（含活跃和不活跃） */
   getWorkspaceSkills: (workspaceSlug: string) => Promise<SkillMeta[]>
@@ -1148,7 +1150,7 @@ export interface ElectronAPI {
   onAgentTitleUpdated: (callback: (data: { sessionId: string; title: string }) => void) => () => void
 
   /** 订阅 MCP OAuth 授权完成事件 */
-  onMcpAuthResolved: (callback: (data: { workspaceSlug: string; serverName: string }) => void) => () => void
+  onMcpAuthResolved: (callback: (data: import('@gravitas/shared').McpAuthResolution) => void) => () => void
 
   // ===== Agent 权限系统 =====
 
@@ -3824,6 +3826,10 @@ const electronAPI: ElectronAPI = {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.TEST_MCP_SERVER, name, entry) as Promise<{ success: boolean; message: string }>
   },
 
+  connectMcpServer: (workspaceSlug: string, name: string) => {
+    return ipcRenderer.invoke(AGENT_IPC_CHANNELS.CONNECT_MCP_SERVER, workspaceSlug, name)
+  },
+
   getWorkspaceSkills: (workspaceSlug: string) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.GET_SKILLS, workspaceSlug)
   },
@@ -4000,8 +4006,8 @@ const electronAPI: ElectronAPI = {
   },
 
   // MCP OAuth 授权完成通知
-  onMcpAuthResolved: (callback: (data: { workspaceSlug: string; serverName: string }) => void) => {
-    const listener = (_: unknown, data: { workspaceSlug: string; serverName: string }): void => callback(data)
+  onMcpAuthResolved: (callback: (data: import('@gravitas/shared').McpAuthResolution) => void) => {
+    const listener = (_: unknown, data: import('@gravitas/shared').McpAuthResolution): void => callback(data)
     ipcRenderer.on(AGENT_IPC_CHANNELS.MCP_AUTH_RESOLVED, listener)
     return () => { ipcRenderer.removeListener(AGENT_IPC_CHANNELS.MCP_AUTH_RESOLVED, listener) }
   },

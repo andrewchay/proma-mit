@@ -5,49 +5,76 @@
  * 支持 authorization_code 与 client_credentials 两种 grant type。
  *
  * - token 通过 mcp-oauth-store 加密持久化。
- * - authorization_code 模式会调用系统浏览器打开授权页，并通过 proma-mit://mcp-auth
- *   DeepLink 回调完成授权码交换。
+ * - authorization_code 模式将授权链接交给设置或会话界面。
  * - client_credentials 模式无用户交互，直接换取 access token。
  *
  * 通过动态导入 electron，避免在测试环境静态引入 electron 导致模块解析失败。
  */
 
-import { randomBytes, randomUUID } from 'node:crypto'
-import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { discoverOAuthServerInfo, type OAuthClientProvider, type OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js'
 import type {
   OAuthClientInformation,
   OAuthClientMetadata,
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js'
-import type { McpServerAuthConfig } from '@gravitas/shared'
-import { loadMcpOAuthTokens, saveMcpOAuthTokens, type McpOAuthTokens } from './mcp-oauth-store'
+import type { McpServerAuthConfig, McpServerEntry } from '@gravitas/shared'
+import { loadMcpOAuthTokens, updateMcpOAuthToken } from './mcp-oauth-store'
 import { APP_DEEP_LINK_PROTOCOL, APP_DISPLAY_NAME } from '../app-identity'
 
 export interface McpOAuthProviderOptions {
   workspaceSlug: string
   serverName: string
   auth: McpServerAuthConfig
-  /** 自定义打开授权页的方式，默认使用 electron.shell.openExternal */
-  openExternal?: (url: string) => void | Promise<void>
+  serverUrl?: string
+  configKey?: string
+}
+
+export function createMcpOAuthProvider(workspaceSlug: string, serverName: string, entry: McpServerEntry): McpOAuthProvider | undefined {
+  if (entry.type === 'stdio' || !entry.url) return undefined
+  let auth = entry.auth
+  if (!auth || auth.type === 'none') {
+    if (Object.keys(entry.headers ?? {}).some((name) => /^(authorization|proxy-authorization)$/i.test(name))) return undefined
+    auth = { type: 'oauthAuthorizationCode' }
+  }
+  if (auth.type === 'bearer') return undefined
+  const identity = [entry.type, entry.url, Object.entries(auth).sort(([a], [b]) => a.localeCompare(b))]
+  const configKey = createHash('sha256').update(JSON.stringify(identity)).digest('hex')
+  return new McpOAuthProvider({ workspaceSlug, serverName, auth, configKey, serverUrl: entry.url })
 }
 
 export class McpOAuthProvider implements OAuthClientProvider {
   private readonly stateValue: string
   private codeVerifierValue: string
+  private registeredClient?: OAuthClientInformation
+  private discovery?: OAuthDiscoveryState
+  authorizationUrl?: string
 
   constructor(private readonly options: McpOAuthProviderOptions) {
     this.stateValue = randomUUID()
     this.codeVerifierValue = generateCodeVerifier()
   }
 
+  get configKey(): string | undefined {
+    return this.options.configKey
+  }
+
   get redirectUrl(): string | URL | undefined {
+    if (this.options.auth.type === 'oauthClientCredentials') return undefined
+    if (this.options.auth.redirectUri) {
+      const url = new URL(this.options.auth.redirectUri)
+      if (url.protocol !== `${APP_DEEP_LINK_PROTOCOL}:` || url.hostname !== 'mcp-auth') {
+        throw new Error(`此版本的 MCP 回调地址须使用 ${APP_DEEP_LINK_PROTOCOL}://mcp-auth`)
+      }
+      return this.options.auth.redirectUri
+    }
     // 使用应用专属自定义协议回调，URL 中携带 workspace/server 便于主进程路由
     return `${APP_DEEP_LINK_PROTOCOL}://mcp-auth?workspace=${encodeURIComponent(this.options.workspaceSlug)}&server=${encodeURIComponent(this.options.serverName)}`
   }
 
   get clientMetadata(): OAuthClientMetadata {
     return {
-      redirect_uris: [String(this.redirectUrl)],
+      redirect_uris: this.redirectUrl ? [String(this.redirectUrl)] : [],
       grant_types: this.grantTypes(),
       token_endpoint_auth_method: this.options.auth.clientSecret ? 'client_secret_basic' : 'none',
       client_name: APP_DISPLAY_NAME,
@@ -55,8 +82,8 @@ export class McpOAuthProvider implements OAuthClientProvider {
     }
   }
 
-  clientInformation(): OAuthClientInformation | undefined {
-    if (!this.options.auth.clientId) return undefined
+  async clientInformation(): Promise<OAuthClientInformation | undefined> {
+    if (!this.options.auth.clientId) return this.registeredClient ?? (await this.storedToken())?.clientInformation
     const info: OAuthClientInformation = { client_id: this.options.auth.clientId }
     if (this.options.auth.clientSecret) {
       info.client_secret = this.options.auth.clientSecret
@@ -64,11 +91,66 @@ export class McpOAuthProvider implements OAuthClientProvider {
     return info
   }
 
+  saveClientInformation(client: OAuthClientInformation): void {
+    this.registeredClient = client
+  }
+
+  async discoveryState(): Promise<OAuthDiscoveryState | undefined> {
+    if (this.discovery) return this.discovery
+    const { authorizationEndpoint, tokenEndpoint, resourceMetadataUrl } = this.options.auth
+    if (!this.options.serverUrl || (!authorizationEndpoint && !tokenEndpoint && !resourceMetadataUrl)) return undefined
+    const complete = tokenEndpoint && (authorizationEndpoint || this.options.auth.type === 'oauthClientCredentials')
+    if (complete && !resourceMetadataUrl) {
+      const issuer = new URL(tokenEndpoint).origin
+      return {
+        authorizationServerUrl: issuer,
+        authorizationServerMetadata: {
+          issuer,
+          authorization_endpoint: authorizationEndpoint ?? tokenEndpoint,
+          token_endpoint: tokenEndpoint,
+          response_types_supported: ['code'],
+          code_challenge_methods_supported: ['S256'],
+        },
+      }
+    }
+    const timeout = AbortSignal.timeout(12_000)
+    const discovered = await discoverOAuthServerInfo(this.options.serverUrl, {
+      resourceMetadataUrl: resourceMetadataUrl ? new URL(resourceMetadataUrl) : undefined,
+      fetchFn: (input, init) => fetch(input, {
+        ...init,
+        signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+      }),
+    })
+    if (discovered.authorizationServerMetadata) {
+      const metadata = discovered.authorizationServerMetadata
+      discovered.authorizationServerMetadata = {
+        ...metadata,
+        authorization_endpoint: authorizationEndpoint ?? metadata.authorization_endpoint,
+        token_endpoint: tokenEndpoint ?? metadata.token_endpoint,
+      }
+    }
+    return { ...discovered, resourceMetadataUrl }
+  }
+
+  saveDiscoveryState(state: OAuthDiscoveryState): void {
+    this.discovery = state
+  }
+
+  private async storedToken() {
+    const all = await loadMcpOAuthTokens(this.options.workspaceSlug)
+    return Object.hasOwn(all, this.storageKey) ? all[this.storageKey] : undefined
+  }
+
+  private get storageKey(): string {
+    const { serverName, configKey } = this.options
+    return configKey ? `${serverName}:${configKey}` : serverName
+  }
+
   async tokens(): Promise<OAuthTokens | undefined> {
-    const stored = (await loadMcpOAuthTokens(this.options.workspaceSlug))[this.options.serverName]
+    const stored = await this.storedToken()
     if (!stored) return undefined
     const nowSeconds = Math.floor(Date.now() / 1000)
-    const expiresIn = stored.expiresAt && stored.expiresAt > nowSeconds ? stored.expiresAt - nowSeconds : undefined
+    const expiresIn = stored.expiresAt === undefined ? undefined : Math.max(0, stored.expiresAt - nowSeconds)
     return {
       access_token: stored.accessToken,
       token_type: 'Bearer',
@@ -79,27 +161,23 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   async saveTokens(tokens: OAuthTokens): Promise<void> {
-    const all = await loadMcpOAuthTokens(this.options.workspaceSlug)
     const expiresIn = typeof tokens.expires_in === 'number' ? tokens.expires_in : undefined
-    const stored: McpOAuthTokens = {
+    const previous = await this.storedToken()
+    await updateMcpOAuthToken(this.options.workspaceSlug, this.storageKey, {
       accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token,
+      refreshToken: tokens.refresh_token ?? previous?.refreshToken,
       expiresAt: expiresIn ? Math.floor(Date.now() / 1000) + expiresIn : undefined,
       scope: tokens.scope,
-    }
-    all[this.options.serverName] = stored
-    await saveMcpOAuthTokens(this.options.workspaceSlug, all)
+      clientInformation: this.registeredClient ?? previous?.clientInformation,
+    })
     console.log(`[MCP OAuth] token 已保存: ${this.options.workspaceSlug}/${this.options.serverName}`)
   }
 
-  async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
-    console.log(`[MCP OAuth] 打开授权页: ${authorizationUrl.toString()}`)
-    if (this.options.openExternal) {
-      await this.options.openExternal(authorizationUrl.toString())
-      return
+  redirectToAuthorization(authorizationUrl: URL): void {
+    if (authorizationUrl.protocol !== 'https:' && authorizationUrl.protocol !== 'http:') {
+      throw new Error('MCP OAuth 授权页必须使用 HTTP(S)')
     }
-    const { shell } = await import('electron')
-    await shell.openExternal(authorizationUrl.toString())
+    this.authorizationUrl = authorizationUrl.toString()
   }
 
   async saveCodeVerifier(codeVerifier: string): Promise<void> {
@@ -110,11 +188,11 @@ export class McpOAuthProvider implements OAuthClientProvider {
     return this.codeVerifierValue
   }
 
-  state(): string | Promise<string> {
+  state(): string {
     return this.stateValue
   }
 
-  prepareTokenRequest(scope?: string): URLSearchParams | undefined | Promise<URLSearchParams | undefined> | undefined {
+  prepareTokenRequest(scope?: string): URLSearchParams | undefined {
     if (this.options.auth.type === 'oauthClientCredentials') {
       const params = new URLSearchParams()
       params.set('grant_type', 'client_credentials')

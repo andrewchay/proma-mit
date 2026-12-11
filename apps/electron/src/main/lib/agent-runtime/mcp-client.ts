@@ -6,11 +6,11 @@
  * 命名空间化，避免不同服务器之间重名。
  */
 
-import type { McpServerEntry } from '@gravitas/shared'
+import type { McpConnectionResult, McpServerEntry } from '@gravitas/shared'
 import type { ToolResult } from '@gravitas/core'
 import type { RuntimeToolDefinition, ToolContext } from './types'
-import { McpOAuthProvider } from './mcp-oauth-provider'
-import { registerPendingMcpOAuth } from './mcp-oauth-pending'
+import { createMcpOAuthProvider, type McpOAuthProvider } from './mcp-oauth-provider'
+import { getPendingMcpOAuth, registerPendingMcpOAuth } from './mcp-oauth-pending'
 import { readTransportPid, snapshotProcessTree, type ReapEvidence } from './mcp-process-reaper'
 import { describeMcpToolFailure } from './mcp-tool-outcome'
 import {
@@ -34,6 +34,43 @@ export interface McpToolResult extends ToolResult {}
 export interface McpAuthRequiredPayload {
   workspaceSlug: string
   serverName: string
+  authorizationUrl?: string
+}
+
+export function buildMcpRequestHeaders(entry: McpServerEntry, oauthToken?: string): Record<string, string> {
+  const headers = { ...entry.headers }
+  const token = entry.auth?.type === 'bearer' ? entry.auth.bearerToken : oauthToken
+  if (token) {
+    for (const name of Object.keys(headers)) {
+      if (name.toLowerCase() === 'authorization') delete headers[name]
+    }
+    headers.Authorization = `Bearer ${token}`
+  }
+  return headers
+}
+
+/** 设置页只对指定的远端 MCP 做初始化探测，不调用工具。 */
+export async function connectRemoteMcpServer(workspaceSlug: string, name: string, entry: McpServerEntry, cwd: string): Promise<McpConnectionResult> {
+  const { validateMcpServer } = await import('../mcp-validator')
+  const validation = await validateMcpServer(name, entry)
+  if (!validation.valid) return { status: 'failed', message: validation.reason ?? 'MCP 配置有误' }
+  let authorizationUrl: string | undefined
+  let connectionError: string | undefined
+  const manager = new McpClientManager({ [name]: { ...entry, enabled: true } }, cwd, {
+    workspaceSlug,
+    abortSignal: AbortSignal.timeout(12_000),
+    requestTimeoutMs: 12_000,
+    onMcpAuthRequired: (payload) => { authorizationUrl = payload.authorizationUrl },
+    onConnectionError: (message) => { connectionError = message },
+  })
+  try {
+    await manager.connectAll()
+    if (manager.isConnected) return { status: 'connected' }
+    if (authorizationUrl) return { status: 'authorization_required', authorizationUrl }
+    return { status: 'failed', message: connectionError ?? '未能连接 MCP 服务器' }
+  } finally {
+    await manager.disconnect()
+  }
 }
 
 /** 把回收证据翻译成日志里能看懂的一句话。 */
@@ -58,8 +95,10 @@ export class McpClientManager {
     private readonly cwd: string,
     private readonly options?: {
       abortSignal?: AbortSignal
+      requestTimeoutMs?: number
       workspaceSlug?: string
       onMcpAuthRequired?: (payload: McpAuthRequiredPayload) => void
+      onConnectionError?: (message: string) => void
       /** 是否在 session abort 时自动断开连接（跨 session 缓存时应设为 false） */
       disconnectOnAbort?: boolean
     },
@@ -89,35 +128,40 @@ export class McpClientManager {
     for (const [name, entry] of entries) {
       if (this.abortSignal?.aborted) break
       let transport: import('@modelcontextprotocol/sdk/shared/transport.js').Transport | undefined
-      const authProvider = entry.type === 'sse' || entry.type === 'http' ? this.createAuthProvider(name, entry) : undefined
+      const workspaceSlug = this.options?.workspaceSlug
+      const authProvider = workspaceSlug ? createMcpOAuthProvider(workspaceSlug, name, entry) : undefined
+      const configKey = authProvider?.configKey
+      const pending = authProvider && workspaceSlug ? getPendingMcpOAuth(workspaceSlug, name) : undefined
+      if (workspaceSlug && configKey && pending?.authorizationUrl && pending.configKey === configKey) {
+        this.options?.onMcpAuthRequired?.({ workspaceSlug, serverName: name, authorizationUrl: pending.authorizationUrl })
+        continue
+      }
       try {
         transport = await this.createTransport(name, entry, authProvider)
         const client = new Client(
           { name: `proma-runtime-${sanitizeMcpToolName(name)}`, version: '0.1.0' },
           { capabilities: {} },
         )
-        await client.connect(transport)
+        await client.connect(transport, { signal: this.abortSignal })
+        this.abortSignal?.throwIfAborted()
         this.servers.push({ name, client, transport })
         console.log(`[MCP 客户端] 已连接服务器: ${name}`)
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        if (err instanceof Error && err.name === 'UnauthorizedError') {
-          console.warn(`[MCP 客户端] 服务器 ${name} 需要 OAuth 授权:`, message)
-          if (transport && 'finishAuth' in transport && typeof transport.finishAuth === 'function') {
-            const finishTransport = transport
-            const expectedState = authProvider ? await authProvider.state() : ''
-            registerPendingMcpOAuth(
-              this.options?.workspaceSlug ?? '',
-              name,
-              expectedState,
-              async (code: string) => {
-                await (finishTransport as unknown as { finishAuth: (code: string) => Promise<void> }).finishAuth(code)
-              },
-            )
+        await transport?.close().catch(() => undefined)
+        const authorizationUrl = authProvider?.authorizationUrl
+        if (authorizationUrl && workspaceSlug && configKey && transport && 'finishAuth' in transport && typeof transport.finishAuth === 'function') {
+          const active = getPendingMcpOAuth(workspaceSlug, name)
+          if (active?.configKey === configKey && active.authorizationUrl) {
+            this.options?.onMcpAuthRequired?.({ workspaceSlug, serverName: name, authorizationUrl: active.authorizationUrl })
+            continue
           }
-          this.options?.onMcpAuthRequired?.({ workspaceSlug: this.options?.workspaceSlug ?? '', serverName: name })
+          const finishAuth = transport.finishAuth.bind(transport) as (code: string) => Promise<void>
+          registerPendingMcpOAuth(workspaceSlug, name, authProvider.state(), finishAuth, { authorizationUrl, configKey })
+          this.options?.onMcpAuthRequired?.({ workspaceSlug, serverName: name, authorizationUrl })
           continue
         }
+        this.options?.onConnectionError?.(message)
         console.error(`[MCP 客户端] 连接服务器 ${name} 失败:`, message)
       }
     }
@@ -346,13 +390,32 @@ export class McpClientManager {
       })
     }
 
+    const headers = buildMcpRequestHeaders(entry)
+    // SDK 将 requestInit 用于 OAuth discovery。配置头仅发送给 MCP 服务本身。
+    const request = (url: URL) => (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const target = new URL(input instanceof Request ? input.url : input)
+      const merged = new Headers(input instanceof Request ? input.headers : undefined)
+      new Headers(init?.headers).forEach((value, name) => merged.set(name, value))
+      const isSseMessage = entry.type === 'sse' && target.origin === url.origin
+        && init?.method === 'POST' && merged.get('content-type') === 'application/json'
+        && typeof init.body === 'string' && init.body.includes('"jsonrpc":"2.0"')
+      const isMcpRequest = target.href === url.href || isSseMessage
+      if (isMcpRequest) {
+        for (const [name, value] of Object.entries(headers)) merged.set(name, value)
+      }
+      const signals = [init?.signal, isMcpRequest ? this.abortSignal : undefined,
+        this.options?.requestTimeoutMs ? AbortSignal.timeout(this.options.requestTimeoutMs) : undefined]
+        .filter((signal): signal is AbortSignal => Boolean(signal))
+      return fetch(input, { ...init, headers: merged, ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) })
+    }
+
     if (entry.type === 'sse') {
       if (!entry.url) throw new Error(`MCP 服务器 ${name} 缺少 url`)
       const { SSEClientTransport } = await import('@modelcontextprotocol/sdk/client/sse.js')
       const url = new URL(entry.url)
       return new SSEClientTransport(url, {
-        authProvider: authProvider ?? this.createAuthProvider(name, entry),
-        requestInit: { headers: this.buildHeaders(entry) },
+        authProvider,
+        fetch: request(url),
       })
     }
 
@@ -361,36 +424,12 @@ export class McpClientManager {
       const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js')
       const url = new URL(entry.url)
       return new StreamableHTTPClientTransport(url, {
-        authProvider: authProvider ?? this.createAuthProvider(name, entry),
-        requestInit: { headers: this.buildHeaders(entry) },
+        authProvider,
+        fetch: request(url),
       })
     }
 
     throw new Error(`不支持的 MCP 传输类型: ${(entry as { type: string }).type}`)
-  }
-
-  /** 为 http/sse 传输创建 OAuth provider */
-  private createAuthProvider(name: string, entry: McpServerEntry): McpOAuthProvider | undefined {
-    if (!this.options?.workspaceSlug) return undefined
-    const auth = entry.auth
-    if (!auth) return undefined
-    if (auth.type === 'oauthAuthorizationCode' || auth.type === 'oauthClientCredentials') {
-      return new McpOAuthProvider({
-        workspaceSlug: this.options.workspaceSlug,
-        serverName: name,
-        auth,
-      })
-    }
-    return undefined
-  }
-
-  /** 构建请求头，支持静态 Bearer Token */
-  private buildHeaders(entry: McpServerEntry): Record<string, string> {
-    const headers: Record<string, string> = { ...(entry.headers ?? {}) }
-    if (entry.auth?.type === 'bearer' && entry.auth.bearerToken) {
-      headers['Authorization'] = `Bearer ${entry.auth.bearerToken}`
-    }
-    return headers
   }
 
   /** 将 MCP 工具结果序列化为文本 */

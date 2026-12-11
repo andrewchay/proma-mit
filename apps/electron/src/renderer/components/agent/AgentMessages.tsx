@@ -14,8 +14,8 @@ import {
   MessageHeader,
   MessageContent,
   MessageResponse,
-  BasePathsProvider,
 } from '@/components/ai-elements/message'
+import { MessageFileScopeProvider } from '@/components/ai-elements/file-path-chip'
 import {
   Conversation,
   ConversationContent,
@@ -472,6 +472,10 @@ function AgentRunningIndicator({ startedAt }: { startedAt?: number }): React.Rea
 }
 
 export const AgentMessages = React.memo(function AgentMessages({ readOnly = false, sessionId, sessionModelId, messagesLoaded, persistedSDKMessages, streaming, streamState, liveMessages, sessionPath, attachedDirs, stoppedByUser, onRetry, onRetryInNewSession, onFork, onRewind, onCompact }: AgentMessagesProps): React.ReactElement {
+  const fileBasePaths = React.useMemo(
+    () => [sessionPath, ...(attachedDirs ?? [])].filter((path): path is string => Boolean(path)),
+    [sessionPath, attachedDirs],
+  )
   const userProfile = useAtomValue(userProfileAtom)
   const channels = useAtomValue(channelsAtom)
   /** 淡入控制：切换会话时先隐藏，等布局完成后再显示。 */
@@ -607,11 +611,11 @@ export const AgentMessages = React.memo(function AgentMessages({ readOnly = fals
     const dedupedLive = dedupeByUuid(live)
     const persistedWithKeys = persisted.map(stampStableKey)
     const liveWithKeys = dedupedLive.map(stampStableKey)
-    if (streaming || liveWithKeys.length === 0 || persistedWithKeys.length === 0) {
+    if (liveWithKeys.length === 0 || persistedWithKeys.length === 0) {
       return [...persistedWithKeys, ...liveWithKeys]
     }
 
-    // 流式结束后的刷新中，持久化消息尾部可能已经包含 live 序列。
+    // 运行中打开子会话或结束后刷新时，持久化尾部可能已经包含实时序列。
     // 只替换有序尾部重叠，避免按内容全局去重误删历史中的相同问答。
     let overlap = Math.min(persistedWithKeys.length, liveWithKeys.length)
     for (; overlap > 0; overlap--) {
@@ -632,7 +636,7 @@ export const AgentMessages = React.memo(function AgentMessages({ readOnly = fals
       ...persistedWithKeys.slice(0, persistedWithKeys.length - overlap),
       ...liveWithKeys,
     ]
-  }, [persistedSDKMessages, liveMessages, streaming])
+  }, [persistedSDKMessages, liveMessages])
   const hasContent = allSDKMessages.length > 0
 
   // 压缩流程进行中时抑制 AgentRunningIndicator；任一后端终止态都会立即清除。
@@ -736,7 +740,7 @@ export const AgentMessages = React.memo(function AgentMessages({ readOnly = fals
   const hasLiveAssistantContent = allGroups.some((g) => g.type === 'assistant-turn' && liveGroupSet.has(g))
 
   return (
-    <BasePathsProvider basePaths={attachedDirs}>
+    <MessageFileScopeProvider sessionId={sessionId} basePaths={fileBasePaths}>
     <Conversation resize={ready && !transitioning && !isRenderingHistory ? 'smooth' : 'instant'} className={ready ? (skipFadeIn ? 'opacity-100' : 'opacity-100 transition-opacity duration-200') : 'opacity-0'}>
       <ScrollPositionManager id={sessionId} ready={ready} />
       <PreserveHistoryScroll key={sessionId} start={allGroups.length - visibleGroups.length} />
@@ -773,7 +777,7 @@ export const AgentMessages = React.memo(function AgentMessages({ readOnly = fals
                   onRetry={shouldDisableActions ? undefined : onRetry}
                   onRetryInNewSession={shouldDisableActions ? undefined : onRetryInNewSession}
                   onCompact={shouldDisableActions ? undefined : onCompact}
-                  isStreaming={isLive || undefined}
+                  isStreaming={(streaming && isLive) || undefined}
                   stoppedByUser={isLastAssistantTurn || undefined}
                   sessionModelId={sessionModelId}
                 />
@@ -826,6 +830,6 @@ export const AgentMessages = React.memo(function AgentMessages({ readOnly = fals
         <StickyUserMessage userMessages={allUserMessagesData} />
       )}
     </Conversation>
-    </BasePathsProvider>
+    </MessageFileScopeProvider>
   )
 })

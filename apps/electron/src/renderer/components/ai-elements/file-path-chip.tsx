@@ -12,8 +12,8 @@ import { AppWindow, Compass, Copy, FileText, FolderSearch } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { FileTypeIcon } from '@/components/file-browser/FileTypeIcon'
-import { previewFileMapAtom, previewPanelOpenMapAtom } from '@/atoms/preview-atoms'
-import { currentAgentSessionIdAtom, revealRightWorkspacePreviewAtom } from '@/atoms/agent-atoms'
+import { openMessageFilePreviewAtom } from '@/atoms/preview-atoms'
+import { currentAgentSessionIdAtom } from '@/atoms/agent-atoms'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -25,10 +25,24 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 
-/** 文件存在性缓存（模块级共享，避免重复 IPC）。key = filePath + basePaths */
-const fileExistsCache = new Map<string, boolean>()
-function existsCacheKey(filePath: string, bases: string[]): string {
-  return `${filePath}\0${bases.join('\0')}`
+interface MessageFileScope {
+  sessionId?: string
+  basePaths?: string[]
+}
+
+const MessageFileScopeContext = React.createContext<MessageFileScope>({})
+
+export function MessageFileScopeProvider({ sessionId, basePaths, children }: MessageFileScope & { children: React.ReactNode }): React.ReactElement {
+  const value = React.useMemo(() => ({ sessionId, basePaths }), [sessionId, basePaths])
+  return <MessageFileScopeContext.Provider value={value}>{children}</MessageFileScopeContext.Provider>
+}
+
+export function useMessageFileScope(basePath?: string, basePaths?: string[]): MessageFileScope {
+  const scope = React.useContext(MessageFileScopeContext)
+  return React.useMemo(() => {
+    const paths = [...new Set([basePath, ...(basePaths ?? []), ...(scope.basePaths ?? [])].filter((path): path is string => Boolean(path)))]
+    return { sessionId: scope.sessionId, basePaths: paths.length ? paths : undefined }
+  }, [scope, basePath, basePaths])
 }
 
 /** 图片扩展名 */
@@ -55,14 +69,14 @@ const CODE_EXTS = new Set([
   'diff', 'patch',
 ])
 /** 文档扩展名 */
-const DOC_EXTS = new Set(['pdf', 'docx'])
+const DOC_EXTS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'ipynb'])
 
 /** 所有可预览的扩展名集合（用于相对路径检测） */
 const ALL_PREVIEWABLE_EXTS = new Set([...IMAGE_EXTS, ...VIDEO_EXTS, ...CODE_EXTS, ...DOC_EXTS])
 
 /** 从路径提取文件名 */
 function getFileName(filePath: string): string {
-  const parts = filePath.split('/')
+  const parts = filePath.split(/[\\/]/)
   return parts[parts.length - 1] || filePath
 }
 
@@ -92,33 +106,31 @@ interface FilePathChipProps {
   basePath?: string
   /** 多个候选基础目录（如主 cwd + 附加目录），点击时由主进程依次解析 */
   basePaths?: string[]
+  label?: string
+  readOnly?: boolean
+  exactPath?: boolean
   className?: string
 }
 
 /** 文件路径芯片 — 可点击，触发文件预览 */
-export function FilePathChip({ filePath, basePath, basePaths, className }: FilePathChipProps): React.ReactElement {
+export function FilePathChip({ filePath, basePath, basePaths, label, readOnly, exactPath, className }: FilePathChipProps): React.ReactElement {
   const trimmedPath = filePath.trim()
   const { path: cleanPath, suffix: lineColSuffix } = stripLineCol(trimmedPath)
 
   const filename = getFileName(cleanPath)
 
-  const isAbsolute = cleanPath.startsWith('/') || /^[A-Z]:\\/.test(cleanPath)
+  const isAbsolute = cleanPath.startsWith('/') || /^[a-z]:[\\/]/i.test(cleanPath)
 
-  const chipRef = React.useRef<HTMLButtonElement>(null)
-  const [fileStatus, setFileStatus] = React.useState<'idle' | 'resolved' | 'broken'>('idle')
+  const [failedPath, setFailedPath] = React.useState<string | null>(null)
+  const isBroken = failedPath === cleanPath
   const store = useStore()
 
-  // 候选基础目录列表：优先使用 basePaths；否则退化到 basePath 单值
-  const candidateBases = React.useMemo<string[]>(() => {
-    if (basePaths && basePaths.length > 0) return basePaths.filter(Boolean)
-    if (basePath) return [basePath]
-    return []
-  }, [basePath, basePaths])
+  const { sessionId: ownerSessionId, basePaths: candidateBases } = useMessageFileScope(basePath, basePaths)
 
   // 用于 title 提示：绝对路径直接展示；相对路径优先匹配首段对应的 base 目录
   const displayPath = React.useMemo(() => {
     if (isAbsolute) return trimmedPath
-    if (candidateBases.length > 0) {
+    if (candidateBases?.length) {
       const firstSegment = cleanPath.split('/')[0]
       if (firstSegment) {
         for (const base of candidateBases) {
@@ -137,89 +149,46 @@ export function FilePathChip({ filePath, basePath, basePaths, className }: FileP
     return trimmedPath
   }, [trimmedPath, cleanPath, isAbsolute, candidateBases])
 
-  // IntersectionObserver 懒检查文件是否存在
-  React.useEffect(() => {
-    const el = chipRef.current
-    if (!el) return
-
-    const key = existsCacheKey(cleanPath, candidateBases)
-    if (fileExistsCache.has(key)) {
-      setFileStatus(fileExistsCache.get(key) ? 'resolved' : 'broken')
-      return
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries[0]?.isIntersecting) return
-        observer.disconnect()
-        const bases = candidateBases.length > 0 ? candidateBases : undefined
-        const sessionId = store.get(currentAgentSessionIdAtom)
-        window.electronAPI.resolveFilePath(cleanPath, { sessionId: sessionId ?? undefined, candidateBasePaths: bases })
-          .then((resolved) => {
-            const exists = resolved !== null
-            fileExistsCache.set(key, exists)
-            setFileStatus(exists ? 'resolved' : 'broken')
-          })
-          .catch(() => { /* IPC 失败不标记 */ })
-      },
-      { threshold: 0 },
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [cleanPath, candidateBases, store])
-
-  const handleClick = React.useCallback(() => {
-    const sessionId = store.get(currentAgentSessionIdAtom)
-    if (!sessionId) return
-
-    store.set(previewFileMapAtom, (prev) => {
-      const m = new Map(prev)
-      m.set(sessionId, {
-        filePath: cleanPath,
-        previewOnly: true,
-        basePaths: candidateBases.length > 0 ? candidateBases : undefined,
-      })
-      return m
-    })
-    store.set(previewPanelOpenMapAtom, (prev) => {
-      const m = new Map(prev)
-      m.set(sessionId, true)
-      return m
-    })
-    store.set(revealRightWorkspacePreviewAtom, sessionId)
-  }, [store, cleanPath, candidateBases])
+  const handleClick = React.useCallback(async () => {
+    const opened = await store.set(openMessageFilePreviewAtom, { sessionId: ownerSessionId, filePath: cleanPath, readOnly, basePaths: candidateBases, exactPath })
+      .catch(() => false)
+    if (opened === undefined) return
+    setFailedPath(opened ? null : cleanPath)
+    if (!opened) toast.error('文件不存在、无法读取或超出当前会话的可访问范围')
+  }, [store, cleanPath, candidateBases, ownerSessionId, readOnly, exactPath])
 
   /**
    * 将相对路径解析为已授权的绝对路径。文件工具调用会话中的相对路径不能直接交给系统 Shell，
    * 必须携带当前会话和候选目录，让主进程完成同一套范围校验。
    */
   const resolveFileForSystemAction = React.useCallback(async (): Promise<{ resolvedPath: string; content: string } | null> => {
-    const sessionId = store.get(currentAgentSessionIdAtom)
+    const sessionId = ownerSessionId ?? store.get(currentAgentSessionIdAtom)
     const result = await window.electronAPI.resolveAndReadFile(cleanPath, {
       sessionId: sessionId ?? undefined,
-      candidateBasePaths: candidateBases.length > 0 ? candidateBases : undefined,
+      candidateBasePaths: candidateBases,
+      exactPath,
     })
     if (!result) {
       toast.error('文件不存在、无法读取或不在当前工作区范围内')
       return null
     }
     return result
-  }, [store, cleanPath, candidateBases])
+  }, [store, cleanPath, candidateBases, ownerSessionId, exactPath])
 
   const openFile = React.useCallback(async (appName?: string): Promise<void> => {
     const file = await resolveFileForSystemAction()
     if (!file) return
-    const sessionId = store.get(currentAgentSessionIdAtom)
+    const sessionId = ownerSessionId ?? store.get(currentAgentSessionIdAtom)
     try {
       await window.electronAPI.systemOpenFile(file.resolvedPath, appName, {
         sessionId: sessionId ?? undefined,
-        candidateBasePaths: candidateBases.length > 0 ? candidateBases : undefined,
+        candidateBasePaths: candidateBases,
       })
     } catch (error) {
       console.error('[FilePathChip] 用系统应用打开文件失败:', error)
       toast.error('打开文件失败')
     }
-  }, [resolveFileForSystemAction, store, candidateBases])
+  }, [resolveFileForSystemAction, store, candidateBases, ownerSessionId])
 
   const copyPath = React.useCallback(async (): Promise<void> => {
     const file = await resolveFileForSystemAction()
@@ -248,17 +217,17 @@ export function FilePathChip({ filePath, basePath, basePaths, className }: FileP
   const revealInFinder = React.useCallback(async (): Promise<void> => {
     const file = await resolveFileForSystemAction()
     if (!file) return
-    const sessionId = store.get(currentAgentSessionIdAtom)
+    const sessionId = ownerSessionId ?? store.get(currentAgentSessionIdAtom)
     try {
       await window.electronAPI.showAttachedInFolder(file.resolvedPath, {
         sessionId: sessionId ?? undefined,
-        candidateBasePaths: candidateBases.length > 0 ? candidateBases : undefined,
+        candidateBasePaths: candidateBases,
       })
     } catch (error) {
       console.error('[FilePathChip] 在文件夹中显示失败:', error)
       toast.error('无法在文件夹中显示')
     }
-  }, [resolveFileForSystemAction, store, candidateBases])
+  }, [resolveFileForSystemAction, store, candidateBases, ownerSessionId])
 
   const [editors, setEditors] = React.useState<import('@gravitas/shared').EditorApp[]>([])
   const [editorsLoaded, setEditorsLoaded] = React.useState(false)
@@ -286,22 +255,21 @@ export function FilePathChip({ filePath, basePath, basePaths, className }: FileP
 
   const chip = (
     <button
-      ref={chipRef}
       type="button"
       onClick={handleClick}
-      title={fileStatus === 'broken' ? `文件不存在: ${displayPath}` : displayPath}
+      title={isBroken ? `文件暂时无法打开：${displayPath}` : displayPath}
       className={cn(
         'inline-flex items-center gap-1 rounded px-1.5 py-[2px] text-[12px] font-medium leading-[1.6]',
         'cursor-pointer transition-colors duration-150',
         'align-baseline not-prose',
-        fileStatus === 'broken'
+        isBroken
           ? 'opacity-50 border border-dashed border-muted-foreground/30 text-muted-foreground hover:opacity-70 hover:bg-muted/20'
           : 'bg-primary/10 text-primary hover:bg-primary/20',
         className
       )}
     >
       <FileTypeIcon name={filename} isDirectory={false} size={14} />
-      <span className="truncate max-w-[240px]">{filename}{lineColSuffix}</span>
+      <span className="truncate max-w-[240px]">{label || `${filename}${lineColSuffix}`}</span>
     </button>
   )
 
@@ -379,7 +347,7 @@ export function isAbsoluteFilePath(text: string): boolean {
   }
 
   // Windows 绝对路径
-  if (/^[A-Z]:\\/.test(clean)) return true
+  if (/^[a-z]:[\\/]/i.test(clean)) return true
 
   return false
 }

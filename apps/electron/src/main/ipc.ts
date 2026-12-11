@@ -503,6 +503,7 @@ function normalizeFileAccessOptions(value?: FileAccessOptions | string[]): FileA
   return {
     sessionId: typeof value.sessionId === 'string' ? value.sessionId : undefined,
     workspaceSlug: typeof value.workspaceSlug === 'string' ? value.workspaceSlug : undefined,
+    exactPath: value.exactPath === true,
     candidateBasePaths: Array.isArray(value.candidateBasePaths)
       ? value.candidateBasePaths.filter((p): p is string => typeof p === 'string' && p.length > 0)
       : undefined,
@@ -511,7 +512,17 @@ function normalizeFileAccessOptions(value?: FileAccessOptions | string[]): FileA
 
 function getAllowedCandidateBasePaths(options?: FileAccessOptions): string[] | undefined {
   const allowed = options?.candidateBasePaths?.filter((p) => isPathAllowed(p, options)) ?? []
-  return allowed.length > 0 ? allowed : undefined
+  if (allowed.length) return allowed
+  if (!options?.exactPath || !options.sessionId) return undefined
+  const workspaceId = getAgentSessionMeta(options.sessionId)?.workspaceId
+  const workspace = workspaceId ? getAgentWorkspace(workspaceId) : undefined
+  if (!workspace) return undefined
+  try {
+    const cwd = getAgentWorkspaceCwd(workspace, options.sessionId)
+    return isPathAllowed(cwd, options) ? [cwd] : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function ensurePathAllowed(filePath: string, options?: FileAccessOptions): boolean {
@@ -2138,6 +2149,21 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   )
 
+  ipcMain.handle(
+    AGENT_IPC_CHANNELS.CONNECT_MCP_SERVER,
+    async (_, workspaceSlug: string, name: string): Promise<import('@gravitas/shared').McpConnectionResult> => {
+      const workspace = listAgentWorkspaces().find((item) => item.slug === workspaceSlug)
+      if (!workspace) return { status: 'failed', message: '找不到 MCP 所属的工作区' }
+      const servers = getWorkspaceMcpConfig(workspaceSlug).servers
+      const entry = Object.hasOwn(servers, name) ? servers[name] : undefined
+      if (!entry || (entry.type !== 'http' && entry.type !== 'sse')) {
+        return { status: 'failed', message: '请先保存 HTTP 或 SSE 服务器的配置' }
+      }
+      const { connectRemoteMcpServer } = await import('./lib/agent-runtime/mcp-client')
+      return connectRemoteMcpServer(workspaceSlug, name, entry, workspace.rootPath ?? app.getPath('userData'))
+    }
+  )
+
   // 获取工作区 Skill 列表（含活跃和不活跃，设置页 UI 用）
   ipcMain.handle(
     AGENT_IPC_CHANNELS.GET_SKILLS,
@@ -3317,12 +3343,12 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       const { resolveAndReadFile, resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
       const allowedBasePaths = getAllowedCandidateBasePaths(options)
-      const resolved = resolveFilePath(filePath, allowedBasePaths)
+      const resolved = resolveFilePath(filePath, allowedBasePaths, options?.exactPath)
       if (!resolved || !isPathAllowed(resolved, options)) {
         console.warn('[IPC] file:resolve-and-read 拒绝越界路径:', resolved ?? filePath)
         return null
       }
-      const result = resolveAndReadFile(resolved)
+      const result = resolveAndReadFile(resolved, undefined, true)
       return result
     }
   )
@@ -3336,7 +3362,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       const { resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
       const allowedBasePaths = getAllowedCandidateBasePaths(options)
-      const resolved = resolveFilePath(filePath, allowedBasePaths)
+      const resolved = resolveFilePath(filePath, allowedBasePaths, options?.exactPath)
       if (!resolved || !isPathAllowed(resolved, options)) {
         console.warn('[IPC] file:write-text 拒绝越界路径:', resolved ?? filePath)
         return false
@@ -3352,12 +3378,12 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     async (_, filePath: string, access?: FileAccessOptions | string[]): Promise<ResolvedFileUrl | null> => {
       const { resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
-      const result = resolveFilePath(filePath, getAllowedCandidateBasePaths(options))
+      const result = resolveFilePath(filePath, getAllowedCandidateBasePaths(options), options?.exactPath)
       if (result && !isPathAllowed(result, options)) {
         console.warn('[IPC] file:resolve-path 拒绝越界路径:', result)
         return null
       }
-      return result ? { url: registerPromaFilePath(result) } : null
+      return result ? { url: registerPromaFilePath(result), resolvedPath: result } : null
     }
   )
 
@@ -3371,7 +3397,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       const { basename } = await import('node:path')
       const { resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
-      const resolved = resolveFilePath(filePath, getAllowedCandidateBasePaths(options))
+      const resolved = resolveFilePath(filePath, getAllowedCandidateBasePaths(options), options?.exactPath)
       if (!resolved || !isPathAllowed(resolved, options)) {
         console.warn('[IPC] file:resolve-html-preview-path 拒绝越界路径:', resolved ?? filePath)
         return null
@@ -3401,12 +3427,12 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       const { preparePdfPreview, resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
       const allowedBasePaths = getAllowedCandidateBasePaths(options)
-      const resolved = resolveFilePath(filePath, allowedBasePaths)
+      const resolved = resolveFilePath(filePath, allowedBasePaths, options?.exactPath)
       if (!resolved || !isPathAllowed(resolved, options)) {
         console.warn('[IPC] file:prepare-pdf-preview 拒绝越界路径:', resolved ?? filePath)
         return null
       }
-      const result = await preparePdfPreview(resolved)
+      const result = await preparePdfPreview(resolved, undefined, true)
       return result ? { tmpHtmlUrl: result.tmpHtmlUrl } : null
     }
   )
@@ -3418,12 +3444,12 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       const { convertDocxToHtml, resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
       const allowedBasePaths = getAllowedCandidateBasePaths(options)
-      const resolved = resolveFilePath(filePath, allowedBasePaths)
+      const resolved = resolveFilePath(filePath, allowedBasePaths, options?.exactPath)
       if (!resolved || !isPathAllowed(resolved, options)) {
         console.warn('[IPC] file:docx-to-html 拒绝越界路径:', resolved ?? filePath)
         return null
       }
-      const result = await convertDocxToHtml(resolved)
+      const result = await convertDocxToHtml(resolved, undefined, true)
       return result
     }
   )
@@ -3435,12 +3461,12 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       const { convertOfficeToHtml, resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
       const allowedBasePaths = getAllowedCandidateBasePaths(options)
-      const resolved = resolveFilePath(filePath, allowedBasePaths)
+      const resolved = resolveFilePath(filePath, allowedBasePaths, options?.exactPath)
       if (!resolved || !isPathAllowed(resolved, options)) {
         console.warn('[IPC] file:office-to-html 拒绝越界路径:', resolved ?? filePath)
         return null
       }
-      return convertOfficeToHtml(resolved)
+      return convertOfficeToHtml(resolved, undefined, true)
     }
   )
 
@@ -3451,7 +3477,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       const { readFileSync, statSync } = await import('node:fs')
       const { resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
-      const resolved = resolveFilePath(filePath, getAllowedCandidateBasePaths(options))
+      const resolved = resolveFilePath(filePath, getAllowedCandidateBasePaths(options), options?.exactPath)
       if (!resolved || !isPathAllowed(resolved, options)) return null
       const st = statSync(resolved)
       if (maxSize && st.size > maxSize) return null

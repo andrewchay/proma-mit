@@ -65,7 +65,7 @@ export interface AISDKAgentQueryOptions extends AgentQueryInput {
   /** 工作区 slug，用于 MCP OAuth token 隔离 */
   workspaceSlug?: string
   /** MCP OAuth 需要用户授权时回调 */
-  onMcpAuthRequired?: (payload: { workspaceSlug: string; serverName: string }) => void
+  onMcpAuthRequired?: (payload: import('../agent-runtime/mcp-client').McpAuthRequiredPayload) => void
   /** 进入 Plan 模式通知回调 */
   onEnterPlanMode?: () => void
   /** 退出 Plan 模式审批回调 */

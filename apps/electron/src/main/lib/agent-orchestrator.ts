@@ -714,9 +714,13 @@ export class AgentOrchestrator {
           message: { content: [{ type: 'text', text: userMessage }] },
           parent_tool_use_id: null,
           uuid: userMessageUuid,
+          _createdAt: Date.now(),
           _attachments: attachments,
         } as unknown as SDKMessage
         runtimeServices.sessions.appendMessages(sessionId, [userSDKMsg])
+        if (triggeredBy === 'delegation') {
+          runtimeServices.events.emit(sessionId, { kind: 'sdk_message', message: userSDKMsg, runStartedAt: startedAt })
+        }
       }
 
       // 创建权限检查回调，复用 AgentPermissionService 的 auto/ask/safe 逻辑
@@ -790,10 +794,10 @@ export class AgentOrchestrator {
         workspaceSlug,
         skillMentions,
         requestedOperation,
-        onMcpAuthRequired: ({ workspaceSlug: ws, serverName }: { workspaceSlug: string; serverName: string }) => {
+        onMcpAuthRequired: (request) => {
           runtimeServices.events.emit(sessionId, {
             kind: 'proma_event',
-            event: { type: 'mcp_auth_required', workspaceSlug: ws, serverName },
+            event: { type: 'mcp_auth_required', ...request },
           } as AgentStreamPayload)
         },
         canUseTool: async (toolName: string, input: Record<string, unknown>, signal: AbortSignal) => {
@@ -1051,6 +1055,9 @@ export class AgentOrchestrator {
         } as unknown as SDKMessage
         currentUserMessage = userSDKMsg
         appendSDKMessages(sessionId, [userSDKMsg])
+        if (triggeredBy === 'delegation') {
+          this.eventBus.emit(sessionId, { kind: 'sdk_message', message: userSDKMsg, runStartedAt: startedAt })
+        }
       }
 
       let currentPiPermissionMode = permissionMode ?? PROMA_DEFAULT_PERMISSION_MODE
@@ -1146,8 +1153,8 @@ export class AgentOrchestrator {
         workspaceSkillsDir: workspaceSlug ? getWorkspaceSkillsDir(workspaceSlug) : undefined,
         skillMentions,
         requestedOperation,
-        onMcpAuthRequired: ({ workspaceSlug: ws, serverName }) => {
-          this.eventBus.emit(sessionId, { kind: 'proma_event', event: { type: 'mcp_auth_required', workspaceSlug: ws, serverName } } as AgentStreamPayload)
+        onMcpAuthRequired: (request) => {
+          this.eventBus.emit(sessionId, { kind: 'proma_event', event: { type: 'mcp_auth_required', ...request } } as AgentStreamPayload)
         },
         onAgentEvent: (event) => {
           this.eventBus.emit(sessionId, { kind: 'agent_event', event } as AgentStreamPayload)
@@ -1584,10 +1591,10 @@ export class AgentOrchestrator {
   /**
    * 构建工作区 MCP 服务器配置
    */
-  private buildMcpServers(
+  private async buildMcpServers(
     workspaceSlug: string | undefined,
     allowedServerNames?: readonly string[],
-  ): Record<string, Record<string, unknown>> {
+  ): Promise<Record<string, Record<string, unknown>>> {
     const mcpServers: Record<string, Record<string, unknown>> = {}
     if (!workspaceSlug) return mcpServers
 
@@ -1613,10 +1620,14 @@ export class AgentOrchestrator {
           startup_timeout_sec: entry.timeout ?? 30,
         }
       } else if ((entry.type === 'http' || entry.type === 'sse') && entry.url) {
+        const { createMcpOAuthProvider } = await import('./agent-runtime/mcp-oauth-provider')
+        const { buildMcpRequestHeaders } = await import('./agent-runtime/mcp-client')
+        const oauth = await createMcpOAuthProvider(workspaceSlug, name, entry)?.tokens()
+        const headers = buildMcpRequestHeaders(entry, oauth?.expires_in === 0 ? undefined : oauth?.access_token)
         mcpServers[name] = {
           type: entry.type,
           url: entry.url,
-          ...(entry.headers && Object.keys(entry.headers).length > 0 && { headers: entry.headers }),
+          ...(Object.keys(headers).length > 0 && { headers }),
           required: false,
         }
       }
@@ -2545,8 +2556,12 @@ export class AgentOrchestrator {
       parent_tool_use_id: null,
       _createdAt: Date.now(),
       _attachments: attachments,
+      ...(triggeredBy === 'delegation' ? { uuid: randomUUID() } : {}),
     } as unknown as SDKMessage
     appendSDKMessages(sessionId, [userSDKMsg])
+    if (triggeredBy === 'delegation') {
+      this.eventBus.emit(sessionId, { kind: 'sdk_message', message: userSDKMsg, runStartedAt: input.startedAt })
+    }
 
     // 6. 状态初始化
     const accumulatedMessages: SDKMessage[] = []
@@ -2698,7 +2713,7 @@ export class AgentOrchestrator {
       const workflowMcpNames = workflowCapabilityPolicy
         ? (workflowCapabilityPolicy.mcpServers ?? []).map((server) => server.name)
         : undefined
-      const mcpServers = this.buildMcpServers(workspaceSlug, workflowMcpNames)
+      const mcpServers = await this.buildMcpServers(workspaceSlug, workflowMcpNames)
       await this.injectMemoryTools(sdk, mcpServers)
       await this.injectLocalContextTools(sdk, mcpServers, workspaceSlug)
       await this.injectNanoBananaTools(sdk, mcpServers, sessionId, agentCwd)

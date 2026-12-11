@@ -29,7 +29,6 @@ import {
   mergeLiveMessage,
   liveMessagesMapAtom,
   agentSessionModelMapAtom,
-  agentModelIdAtom,
   agentPermissionModeMapAtom,
   stoppedByUserSessionsAtom,
   agentPlanModeSessionsAtom,
@@ -487,7 +486,8 @@ export function useGlobalAgentListeners(): void {
 
         // 如果收到未知会话的事件（跨工作区场景），立即刷新会话列表
         const knownSessions = store.get(agentSessionsAtom)
-        if (!knownSessions.some((s) => s.id === sessionId)) {
+        const session = knownSessions.find((s) => s.id === sessionId)
+        if (!session) {
           window.electronAPI.listAgentSessions()
             .then((sessions) => store.set(agentSessionsAtom, sessions))
             .catch(console.error)
@@ -495,6 +495,25 @@ export function useGlobalAgentListeners(): void {
 
         // Phase 2: 直接累积 SDKMessage 到 liveMessagesMapAtom（跳过 replay 消息，避免与持久化消息重复）
         if (payload.kind === 'sdk_message') {
+          const { runStartedAt } = payload
+          if (runStartedAt !== undefined) {
+            const current = store.get(agentStreamingStatesAtom).get(sessionId)
+            if (current?.startedAt !== undefined && current.startedAt > runStartedAt) return
+            store.set(agentStreamingStatesAtom, (previous) => new Map(previous).set(sessionId, {
+              running: true,
+              content: '',
+              toolActivities: [],
+              model: session?.modelId,
+              startedAt: runStartedAt,
+              inputTokens: current?.inputTokens,
+              contextWindow: current?.contextWindow,
+            }))
+            store.set(workingDoneSessionIdsAtom, (previous) => {
+              const next = new Set(previous)
+              next.delete(sessionId)
+              return next
+            })
+          }
           const msgRecord = payload.message as Record<string, unknown>
           // prompt_suggestion 不是对话转录消息，不能进入 liveMessages（会被错误渲染到最后一条助手消息中）
           // 它通过下方 legacyEvents 分支写入 agentPromptSuggestionsAtom，显示在输入框上方
@@ -510,13 +529,12 @@ export function useGlobalAgentListeners(): void {
             // 为 assistant 消息注入渠道 modelId，确保流式期间就绑定正确模型
             if (msgRecord.type === 'assistant' && !msgRecord._channelModelId) {
               const sessionModelMap = store.get(agentSessionModelMapAtom)
-              const defaultModelId = store.get(agentModelIdAtom)
-              msgRecord._channelModelId = sessionModelMap.get(sessionId) ?? defaultModelId ?? undefined
+              msgRecord._channelModelId = sessionModelMap.get(sessionId) ?? session?.modelId ?? undefined
             }
 
             store.set(liveMessagesMapAtom, (prev) => {
               const map = new Map(prev)
-              const current = map.get(sessionId) ?? []
+              const current = runStartedAt !== undefined ? [] : map.get(sessionId) ?? []
               map.set(sessionId, mergeLiveMessage(current, payload.message))
               return map
             })
@@ -528,10 +546,8 @@ export function useGlobalAgentListeners(): void {
           const evt = payload.event
           store.set(allPendingMcpOAuthRequestsAtom, (prev) => {
             const map = new Map(prev)
-            const current = map.get(sessionId) ?? []
-            if (!current.some((r) => r.workspaceSlug === evt.workspaceSlug && r.serverName === evt.serverName)) {
-              map.set(sessionId, [...current, { workspaceSlug: evt.workspaceSlug, serverName: evt.serverName, authorizationUrl: evt.authorizationUrl }])
-            }
+            const current = (map.get(sessionId) ?? []).filter((r) => r.workspaceSlug !== evt.workspaceSlug || r.serverName !== evt.serverName)
+            map.set(sessionId, [...current, { workspaceSlug: evt.workspaceSlug, serverName: evt.serverName, authorizationUrl: evt.authorizationUrl }])
             return map
           })
           sendBlockingNotification(
@@ -1041,7 +1057,8 @@ export function useGlobalAgentListeners(): void {
     })
 
     // ===== 5. MCP OAuth 授权完成 =====
-    const cleanupMcpAuthResolved = window.electronAPI.onMcpAuthResolved?.((data: { workspaceSlug: string; serverName: string }) => {
+    const cleanupMcpAuthResolved = window.electronAPI.onMcpAuthResolved?.((data) => {
+      if (data.error) toast.error(data.error)
       store.set(allPendingMcpOAuthRequestsAtom, (prev) => {
         let changed = false
         const next = new Map<string, import('@/atoms/agent-atoms').McpOAuthRequest[]>()
