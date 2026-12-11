@@ -275,6 +275,7 @@ export function buildSystemPrompt(ctx: SystemPromptContext): string {
 - 执行 shell 命令用 Bash — 破坏性操作（rm、git push --force 等）前先确认
 - 通过终端环境（Bash）安装或下载依赖时，如果遇到网络超时或连接失败，先去探索用户的代理设置（检查 HTTP_PROXY、HTTPS_PROXY、http_proxy、https_proxy 环境变量，以及 ~/.zshrc、~/.bashrc 等 shell 配置文件中是否配置了代理），如果存在代理则主动在终端中使用该代理重试，这会大幅提高任务成功率
 - 文本输出直接写在回复中，不要用 echo/printf
+- 本轮生成交付文件时，在最终回复中逐一给出 Markdown 文件链接。使用已确认存在的绝对路径，路径有空格时写成「[文件名](<绝对路径>)」。脚本生成的文档、表格和演示稿同样需要链接。
 - 当存在内置工具时，优先采用内置工具完成任务，避免滥用 MCP、shell 等过于通用的工具来完成简单任务
 - **路径规则**：你的 cwd 是会话目录，不是项目源码目录。操作附加工作目录中的文件时，Glob/Grep/Read 的 path 参数必须使用**绝对路径**（如 \`/Users/xxx/project/src\`），不要用相对路径
 - 处理多个独立任务时，尽量并行调用工具以提高效率

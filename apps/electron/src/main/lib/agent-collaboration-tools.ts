@@ -6,6 +6,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { normalizeAgentRuntime } from '@gravitas/shared'
 import type {
   AgentDelegationRole,
   AgentDelegationStatus,
@@ -724,10 +725,11 @@ function startDelegation(
   const title = normalizeTitle(args.title, `协作：${task}`)
   const goal = truncateText(task, DELEGATION_GOAL_CHAR_LIMIT)
   const parentPermissionMode = getCurrentParentPermissionMode(parent, ctx.permissionMode)
+  const agentRuntime = normalizeAgentRuntime(ctx.agentRuntime ?? parent?.agentRuntime)
   const permissionMode = resolveDelegationPermissionMode(
     parentPermissionMode,
     args.permissionMode,
-    ctx.agentRuntime ?? parent?.agentRuntime,
+    agentRuntime,
   )
   const effectiveModelId = args.modelId !== undefined
     ? assertEnabledModelForChannel({
@@ -746,7 +748,7 @@ function startDelegation(
 
   const { completion, resolveCompletion } = createDelegationCompletion()
 
-  const child = createAgentSession(title, ctx.channelId, ctx.workspaceId, effectiveModelId, parent?.agentRuntime ?? 'claude')
+  const child = createAgentSession(title, ctx.channelId, ctx.workspaceId, effectiveModelId, agentRuntime)
   const rootSessionId = parent?.rootSessionId ?? parent?.id ?? ctx.sessionId
   updateAgentSessionMeta(child.id, {
     parentSessionId: ctx.sessionId,
@@ -792,6 +794,7 @@ function startDelegation(
       userMessage: prompt,
       channelId: ctx.channelId,
       modelId: effectiveModelId,
+      agentRuntime,
       workspaceId: ctx.workspaceId,
       permissionModeOverride: permissionMode,
       triggeredBy: 'delegation',

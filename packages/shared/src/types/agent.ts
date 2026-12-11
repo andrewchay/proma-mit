@@ -648,7 +648,7 @@ export type AgentDelegationStatus = 'running' | 'completed' | 'failed' | 'cancel
 
 /** IPC 传输的统一 payload（替代 AgentEvent） */
 export type AgentStreamPayload =
-  | { kind: 'sdk_message'; message: SDKMessage }
+  | { kind: 'sdk_message'; message: SDKMessage; runStartedAt?: number }
   | { kind: 'agent_event'; event: AgentEvent }
   | { kind: 'proma_event'; event: PromaEvent }
   | { kind: 'queue_state'; event: AgentQueueStateEvent }
@@ -1265,6 +1265,17 @@ export interface McpServerEntry {
 /** 工作区 MCP 配置文件 */
 export interface WorkspaceMcpConfig {
   servers: Record<string, McpServerEntry>
+}
+
+export type McpConnectionResult =
+  | { status: 'connected' }
+  | { status: 'authorization_required'; authorizationUrl: string }
+  | { status: 'failed'; message: string }
+
+export interface McpAuthResolution {
+  workspaceSlug: string
+  serverName: string
+  error?: string
 }
 
 // ===== Skill 元数据 =====
@@ -2225,6 +2236,7 @@ export const AGENT_IPC_CHANNELS = {
   SAVE_MCP_CONFIG: 'agent:save-mcp-config',
   /** 测试 MCP 服务器连接 */
   TEST_MCP_SERVER: 'agent:test-mcp-server',
+  CONNECT_MCP_SERVER: 'agent:connect-mcp-server',
   /** 获取工作区 Skill 列表 */
   GET_SKILLS: 'agent:get-skills',
   /** 获取工作区 Skills 目录绝对路径 */

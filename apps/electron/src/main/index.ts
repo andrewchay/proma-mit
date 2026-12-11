@@ -140,7 +140,7 @@ import { seedBundledWorkflowTemplates, seedDefaultSkills, seedDefaultAgents, see
 import { syncMarketingSkillsForAllWorkspaces } from './lib/marketing-skills-sync'
 import { upgradeDefaultSkillsInWorkspaces } from './lib/agent-workspace-manager'
 import { stopAllAgents, killOrphanedClaudeSubprocesses } from './lib/agent-service'
-import { takePendingMcpOAuth } from './lib/agent-runtime/mcp-oauth-pending'
+import { completeMcpOAuthCallback } from './lib/agent-runtime/mcp-oauth-pending'
 import { stopAllGenerations } from './lib/chat-service'
 import { initAutoUpdater, cleanupUpdater } from './lib/updater/auto-updater'
 import { rescanProjectRoots, startWorkspaceWatcher, stopWorkspaceWatcher } from './lib/workspace-watcher'
@@ -173,36 +173,12 @@ function handleMigrationFileOpen(filePath: string): void {
   }
 }
 
-/** 处理 MCP OAuth 授权码回调（proma-mit://mcp-auth?workspace=&server=&code=&state=） */
+/** 处理当前版本的 MCP OAuth 回调。 */
 async function handleMcpOAuthCallback(callbackUrl: string): Promise<void> {
-  try {
-    const url = new URL(callbackUrl)
-    const workspaceSlug = url.searchParams.get('workspace')
-    const serverName = url.searchParams.get('server')
-    const code = url.searchParams.get('code')
-    const state = url.searchParams.get('state')
-    if (!workspaceSlug || !serverName || !code) {
-      console.warn('[MCP OAuth DeepLink] 缺少必要参数:', callbackUrl)
-      return
-    }
-
-    const pending = takePendingMcpOAuth(workspaceSlug, serverName)
-    if (!pending) {
-      console.warn(`[MCP OAuth DeepLink] 未找到 pending 授权会话: ${workspaceSlug}/${serverName}`)
-      return
-    }
-
-    if (pending.expectedState && pending.expectedState !== state) {
-      console.warn(`[MCP OAuth DeepLink] state 校验失败: ${workspaceSlug}/${serverName}`)
-      return
-    }
-
-    console.log(`[MCP OAuth DeepLink] 完成授权: ${workspaceSlug}/${serverName}`)
-    await pending.finishAuth(code)
-    getMainWindow()?.webContents.send(AGENT_IPC_CHANNELS.MCP_AUTH_RESOLVED, { workspaceSlug, serverName })
-  } catch (error) {
-    console.error('[MCP OAuth DeepLink] 处理回调失败:', error)
-  }
+  const result = await completeMcpOAuthCallback(callbackUrl, APP_DEEP_LINK_PROTOCOL)
+  if (!result) return
+  showAndFocusMainWindow()
+  getMainWindow()?.webContents.send(AGENT_IPC_CHANNELS.MCP_AUTH_RESOLVED, result)
 }
 
 // ===== Bridge 注册（新增 Bridge 只需在此添加一个 registerBridge 调用） =====

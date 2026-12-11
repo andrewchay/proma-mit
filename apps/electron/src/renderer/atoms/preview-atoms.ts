@@ -6,7 +6,7 @@
 
 import { atom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
-import { currentAgentSessionIdAtom } from './agent-atoms'
+import { agentSessionPathMapAtom, currentAgentSessionIdAtom, revealRightWorkspacePreviewAtom } from './agent-atoms'
 
 // ===== 类型定义 =====
 
@@ -21,6 +21,7 @@ export interface PreviewFile {
   readOnly?: boolean
   /** 候选基础目录（用于相对路径解析） */
   basePaths?: string[]
+  exactPath?: boolean
 }
 
 // ===== Atoms =====
@@ -33,6 +34,35 @@ export const previewUsesRightWorkspaceAtom = atom(true)
 
 /** 每会话当前预览的文件（null 时显示 DiffChangesList） */
 export const previewFileMapAtom = atom<Map<string, PreviewFile | null>>(new Map())
+const messagePreviewRequestsAtom = atom(new Map<string, symbol>())
+
+/** 对话里的文件入口按消息所属会话打开，并复用右侧工作区的预览状态。 */
+export const openMessageFilePreviewAtom = atom(null, async (
+  get,
+  set,
+  request: Pick<PreviewFile, 'filePath' | 'basePaths' | 'readOnly' | 'exactPath'> & { sessionId?: string },
+): Promise<boolean | undefined> => {
+  const { sessionId = get(currentAgentSessionIdAtom), filePath, basePaths, readOnly, exactPath } = request
+  if (!sessionId) return false
+  const token = Symbol()
+  set(messagePreviewRequestsAtom, (previous) => new Map(previous).set(sessionId, token))
+  const resolved = await window.electronAPI.resolveFilePath(filePath, { sessionId, candidateBasePaths: basePaths, exactPath }).catch(() => null)
+  const requests = new Map(get(messagePreviewRequestsAtom))
+  if (requests.get(sessionId) !== token) return undefined
+  requests.delete(sessionId)
+  set(messagePreviewRequestsAtom, requests)
+  if (!resolved) return false
+  const targetPath = exactPath ? resolved.resolvedPath ?? filePath : filePath
+  if (get(currentAgentSessionIdAtom) !== sessionId) {
+    const slash = Math.max(targetPath.lastIndexOf('/'), targetPath.lastIndexOf('\\'))
+    const dirPath = get(agentSessionPathMapAtom).get(sessionId) || basePaths?.[0] || targetPath.slice(0, slash + 1)
+    return Boolean(await window.electronAPI.openDetachedPreview({ sessionId, filePath: targetPath, dirPath, previewOnly: true, readOnly, basePaths, exactPath }))
+  }
+  set(previewFileMapAtom, (previous) => new Map(previous).set(sessionId, { filePath: targetPath, previewOnly: true, readOnly, basePaths, exactPath }))
+  set(previewPanelOpenMapAtom, (previous) => new Map(previous).set(sessionId, true))
+  set(revealRightWorkspacePreviewAtom, sessionId)
+  return true
+})
 
 /** 分栏比例（对话占比），持久化 */
 export const previewSplitRatioAtom = atomWithStorage<number>('proma-preview-split-ratio', 0.5)

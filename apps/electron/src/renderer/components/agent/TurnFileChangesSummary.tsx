@@ -2,7 +2,7 @@
  * TurnFileChangesSummary — Turn 底部文件改动汇总
  *
  * 在 AssistantTurnRenderer 的 MessageActions 之上展示本轮所有修改类工具调用
- * （Edit / Write / MultiEdit / NotebookEdit）所触及的文件。
+ * （Edit / Write / MultiEdit / NotebookEdit）所触及的文件及助手给出的本地文件链接。
  *
  * 交互约定（与对话流中的文件入口保持一致）：
  * - 点击文件 chip：在右侧预览面板打开该文件的完整内容（previewOnly + readOnly）；
@@ -16,13 +16,13 @@
 import * as React from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronDown, ChevronUp, FileDiff } from 'lucide-react'
+import { toast } from 'sonner'
 import type { SDKMessage } from '@gravitas/shared'
 import { FileDiff as PierreFileDiff } from '@pierre/diffs/react'
 import { parseDiffFromFile, type FileContents, type FileDiffMetadata } from '@pierre/diffs'
-import { FilePathChip } from '@/components/ai-elements/file-path-chip'
+import { FilePathChip, useMessageFileScope } from '@/components/ai-elements/file-path-chip'
 import { resolvedThemeAtom } from '@/atoms/theme'
-import { previewFileMapAtom, previewPanelOpenMapAtom } from '@/atoms/preview-atoms'
-import { currentAgentSessionIdAtom, revealRightWorkspacePreviewAtom } from '@/atoms/agent-atoms'
+import { openMessageFilePreviewAtom } from '@/atoms/preview-atoms'
 import { cn } from '@/lib/utils'
 import { collectFileChanges, type FileChangeEntry } from './turn-file-edits'
 import { buildPierreDiffOptions } from './tool-result-renderers/edit-result'
@@ -89,35 +89,16 @@ export function TurnFileChangesSummary({
   basePath,
   sessionId: sessionIdProp,
 }: TurnFileChangesSummaryProps): React.ReactElement | null {
-  const changes = React.useMemo(() => collectFileChanges(turnMessages), [turnMessages])
+  const changes = React.useMemo(() => collectFileChanges(turnMessages, basePath), [turnMessages, basePath])
   const [expandedPath, setExpandedPath] = React.useState<string | null>(null)
 
-  const activeSessionId = useAtomValue(currentAgentSessionIdAtom)
-  const sessionId = sessionIdProp ?? activeSessionId
-  const setPreviewFile = useSetAtom(previewFileMapAtom)
-  const setPreviewOpen = useSetAtom(previewPanelOpenMapAtom)
-  const revealRightWorkspacePreview = useSetAtom(revealRightWorkspacePreviewAtom)
+  const scope = useMessageFileScope(basePath)
+  const openPreview = useSetAtom(openMessageFilePreviewAtom)
 
   if (changes.length === 0) return null
 
   const toggle = (path: string): void => {
     setExpandedPath((prev) => (prev === path ? null : path))
-  }
-
-  /** 与 PreviewOpenButton 同一套语义：在右侧预览面板打开完整文件内容 */
-  const openPreview = (path: string): void => {
-    if (!sessionId) return
-    setPreviewFile((prev) => {
-      const next = new Map(prev)
-      next.set(sessionId, { filePath: path, previewOnly: true, readOnly: true })
-      return next
-    })
-    setPreviewOpen((prev) => {
-      const next = new Map(prev)
-      next.set(sessionId, true)
-      return next
-    })
-    revealRightWorkspacePreview(sessionId)
   }
 
   const handleChipClick = (path: string) => (event: React.MouseEvent<HTMLButtonElement>): void => {
@@ -126,7 +107,9 @@ export function TurnFileChangesSummary({
       toggle(path)
       return
     }
-    openPreview(path)
+    void openPreview({ ...scope, sessionId: sessionIdProp ?? scope.sessionId, filePath: path, readOnly: true, exactPath: true })
+      .catch(() => false)
+      .then((opened) => { if (opened === false) toast.error('文件不存在、无法读取或超出当前会话的可访问范围') })
   }
 
   return (
@@ -137,7 +120,7 @@ export function TurnFileChangesSummary({
             const expandable = change.ops.length > 0
             if (!expandable) {
               // 整文件写入（Write / NotebookEdit）无片段可对比，保持原有文件预览
-              return <FilePathChip key={change.path} filePath={change.path} basePath={basePath} />
+              return <FilePathChip key={change.path} filePath={change.path} basePath={basePath} readOnly exactPath />
             }
             const expanded = expandedPath === change.path
             return (

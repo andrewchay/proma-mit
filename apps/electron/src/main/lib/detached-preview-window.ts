@@ -26,6 +26,7 @@ function makeSignature(input: DetachedPreviewWindowInput): string {
     gitRoot: input.gitRoot,
     previewOnly: input.previewOnly === true,
     readOnly: input.readOnly === true,
+    exactPath: input.exactPath === true,
     basePaths: input.basePaths ?? [],
   })
 }

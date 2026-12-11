@@ -29,7 +29,7 @@ interface McpServerFormProps {
   server: EditingServer | null
   /** 当前工作区 slug */
   workspaceSlug: string
-  onSaved: () => void
+  onSaved: (name: string, entry: McpServerEntry) => void
   onCancel: () => void
 }
 
@@ -265,7 +265,7 @@ export function McpServerForm({ server, workspaceSlug, onSaved, onCancel }: McpS
         },
       }
       await window.electronAPI.saveWorkspaceMcpConfig(workspaceSlug, newConfig)
-      onSaved()
+      onSaved(serverName, entry)
     } catch (error) {
       console.error('[MCP 表单] 保存失败:', error)
     } finally {
@@ -502,10 +502,10 @@ export function McpServerForm({ server, workspaceSlug, onSaved, onCancel }: McpS
                     label="Redirect URI"
                     value={oauthRedirectUri}
                     onChange={setOauthRedirectUri}
-                    placeholder={`默认: proma-mit://mcp-auth?workspace=${workspaceSlug}&server=${name}`}
+                    placeholder="留空使用 Gravitas 默认回调地址"
                   />
                   <div className="text-xs text-muted-foreground">
-                    授权码模式会打开系统浏览器完成授权，回调地址建议使用 proma-mit://mcp-auth
+                    预注册客户端可填写当前版本的回调地址。正式版用 gravitas://mcp-auth，开发版用 gravitas-dev://mcp-auth。
                   </div>
                 </div>
               )}
@@ -520,7 +520,7 @@ export function McpServerForm({ server, workspaceSlug, onSaved, onCancel }: McpS
                 <div className="text-xs text-muted-foreground mt-0.5">
                   {!canTest()
                     ? `填写服务器名称和${transportType === 'stdio' ? '启动命令' : '服务器 URL'}后即可检查`
-                    : '检查命令或 URL 格式，实际连接由 Agent 会话建立'}
+                    : transportType === 'stdio' ? '检查启动命令' : '检查 URL 格式，保存后可连接并授权'}
                 </div>
               </div>
               <Button

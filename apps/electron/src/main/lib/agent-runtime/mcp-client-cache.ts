@@ -26,7 +26,7 @@ const TTL_MS = 5 * 60 * 1000
 function hashConfigs(configs: Record<string, McpServerEntry>): string {
   // 按名称排序后序列化，保证相同配置得到相同指纹
   const entries = Object.entries(configs).sort(([a], [b]) => a.localeCompare(b))
-  return JSON.stringify(entries, Object.keys(configs).sort())
+  return JSON.stringify(entries)
 }
 
 function makeKey(workspaceSlug: string): string {
@@ -81,12 +81,20 @@ export async function acquireMcpClientManager(
     cache.delete(key)
   }
 
+  let incomplete = false
   const manager = new McpClientManager(configs, cwd, {
     workspaceSlug,
-    onMcpAuthRequired: options.onMcpAuthRequired,
+    onMcpAuthRequired: (payload) => {
+      incomplete = true
+      options.onMcpAuthRequired?.(payload)
+    },
+    onConnectionError: () => { incomplete = true },
     disconnectOnAbort: false,
   })
   await manager.connectAll()
+  if (incomplete || !manager.isConnected) {
+    return { manager, release: () => { void manager.disconnect().catch(() => undefined) } }
+  }
 
   const entry: CachedEntry = {
     workspaceSlug,

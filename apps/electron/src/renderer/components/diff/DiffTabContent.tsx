@@ -184,13 +184,14 @@ interface DiffTabContentProps {
   readOnly?: boolean
   /** 候选基础目录（previewOnly 模式下用于路径解析） */
   basePaths?: string[]
+  exactPath?: boolean
   /** diff 模式下检测到内容为空（无差异）时回调，用于自动关闭预览面板 */
   onEmptyDiff?: () => void
   /** 隐藏顶部路径/工具栏；独立预览窗口自身已提供标题栏时使用 */
   hideHeader?: boolean
 }
 
-export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewOnly, readOnly, basePaths, onEmptyDiff, hideHeader }: DiffTabContentProps): React.ReactElement {
+export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewOnly, readOnly, basePaths, exactPath, onEmptyDiff, hideHeader }: DiffTabContentProps): React.ReactElement {
   const [viewMode, setViewMode] = useAtom(agentDiffViewModeAtom)
   const [oldContent, setOldContent] = React.useState('')
   const [newContent, setNewContent] = React.useState('')
@@ -391,13 +392,15 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
   const fileAccess = React.useMemo(() => ({
     sessionId,
     candidateBasePaths: basePaths,
-  }), [sessionId, basePaths])
+    exactPath,
+  }), [sessionId, basePaths, exactPath])
 
   const contentCacheScope = React.useMemo(() => JSON.stringify({
     dirPath,
     gitRoot: gitRoot ?? '',
     basePaths: basePaths ?? [],
-  }), [basePaths, dirPath, gitRoot])
+    exactPath: exactPath === true,
+  }), [basePaths, dirPath, gitRoot, exactPath])
 
   const getContentCacheKey = React.useCallback((mode: 'preview' | 'diff', version: number) => (
     `${sessionId}:${mode}:${filePath}@v${version}:${contentCacheScope}`

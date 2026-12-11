@@ -55,7 +55,7 @@ describe('协作子会话停止真实性', () => {
     })
     const project = store.createProject({ title: '协作停止项目', description: '' })
     const workspace = createAgentWorkspace('协作停止工作区')
-    const parent = createAgentSession('父会话', channel.id, workspace.id, 'model', 'pi')
+    const parent = createAgentSession('父会话', channel.id, workspace.id, 'model', 'claude')
     updateAgentSessionMeta(parent.id, { projectId: project.id })
     const created = createCollaborationDelegations(
       { sessionId: parent.id, channelId: channel.id, workspaceId: workspace.id, modelId: 'model', agentRuntime: 'pi', permissionMode: 'plan' },
@@ -63,6 +63,8 @@ describe('协作子会话停止真实性', () => {
     )
     expect(created.failures).toEqual([])
     const delegation = created.delegations[0]!
+    expect(activeRun?.input).toMatchObject({ sessionId: delegation.childSessionId, agentRuntime: 'pi', modelId: 'model' })
+    expect(getAgentSessionMeta(delegation.childSessionId)?.agentRuntime).toBe('pi')
 
     expect(stopDelegation(parent.id, delegation.delegationId)).toMatchObject({
       stopped: false,

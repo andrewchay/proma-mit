@@ -162,7 +162,7 @@ export function buildAgentSystemPrompt(
   const pluginPrompts = collectContributingPrompts()
   const pluginSection = pluginPrompts.length ? `\n\n${pluginPrompts.join('\n\n')}` : ''
   const computerUseSection = computerUseToolsAvailable() ? `\n\n${COMPUTER_USE_GUIDE}` : ''
-  return `${base}\n\n${WEB_AND_MEMORY_GUIDE}${computerUseSection}\n\n${TRAFFIC_LIGHT_GUIDE}${skillsSection}${pluginSection}\n\n当前工作目录：${cwd}\n你可以使用工具来完成任务。需要调用工具时，请使用函数调用格式。`
+  return `${base}\n\n${WEB_AND_MEMORY_GUIDE}${computerUseSection}\n\n${TRAFFIC_LIGHT_GUIDE}${skillsSection}${pluginSection}\n\n当前工作目录：${cwd}\n本轮生成交付文件时，在最终回复中逐一给出 Markdown 文件链接，使用已确认存在的绝对路径。含空格的路径用尖括号包住。\n你可以使用工具来完成任务。需要调用工具时，请使用函数调用格式。`
 }
 
 /**

@@ -8,7 +8,7 @@
  */
 
 import * as React from 'react'
-import { useAtomValue, useSetAtom } from 'jotai'
+import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Plus, Plug, Pencil, Trash2, Sparkles, FolderOpen, MessageSquare, ShieldCheck, ChevronDown, ChevronRight, Brain, ImagePlus, Search, RefreshCw, Save, X, Store, Power, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
 import Markdown from 'react-markdown'
@@ -35,6 +35,7 @@ import { chatToolsAtom } from '@/atoms/chat-tool-atoms'
 import type { McpServerEntry, SkillMeta, SkillMarketplaceItem, OtherWorkspaceSkillsGroup, WorkspaceMcpConfig } from '@gravitas/shared'
 import { SettingsSection, SettingsCard, SettingsRow } from './primitives'
 import { McpServerForm } from './McpServerForm'
+import { McpConnectionDialog } from './McpConnectionDialog'
 import { SkillFilesPanel } from './SkillFilesPanel'
 import { TeamSkillDirectoryPanel } from './TeamSkillDirectoryPanel'
 import { TeamProfilePanel } from './TeamProfilePanel'
@@ -144,6 +145,8 @@ export function AgentSettings(): React.ReactElement {
   const [activeTab, setActiveTab] = React.useState('skills')
   const [viewMode, setViewMode] = React.useState<ViewMode>('list')
   const [editingServer, setEditingServer] = React.useState<EditingServer | null>(null)
+  const connectionTargetAtom = React.useMemo(() => atom<{ workspaceSlug: string; name: string } | null>(null), [])
+  const [mcpConnectionTarget, setMcpConnectionTarget] = useAtom(connectionTargetAtom)
 
   // Data
   const [mcpConfig, setMcpConfig] = React.useState<WorkspaceMcpConfig>({ servers: {} })
@@ -428,12 +431,17 @@ ${skillList}
     bumpCapabilitiesVersion((v) => v + 1)
   }
 
-  const handleFormSaved = (): void => {
+  const handleFormSaved = (name: string, entry: McpServerEntry): void => {
     setViewMode('list')
     setEditingServer(null)
     setActiveTab('mcp')
     loadData()
     bumpCapabilitiesVersion((v) => v + 1)
+    const hasStaticCredentials = entry.auth?.type === 'bearer'
+      || Object.keys(entry.headers ?? {}).some((header) => header.toLowerCase() === 'authorization')
+    if (entry.type !== 'stdio' && !hasStaticCredentials) {
+      setMcpConnectionTarget({ workspaceSlug, name })
+    }
   }
 
   const handleFormCancel = (): void => {
@@ -639,6 +647,7 @@ ${skillList}
                     onEdit={() => { setEditingServer({ name, entry }); setViewMode('edit') }}
                     onDelete={() => handleDeleteMcp(name)}
                     onToggle={() => handleToggleMcp(name)}
+                    onConnect={entry.type === 'stdio' ? undefined : () => setMcpConnectionTarget({ workspaceSlug, name })}
                   />
                 ))}
               </SettingsCard>
@@ -667,6 +676,9 @@ ${skillList}
         </TabsContent>
       </Tabs>
 
+      {mcpConnectionTarget?.workspaceSlug === workspaceSlug && (
+        <McpConnectionDialog key={mcpConnectionTarget.name} workspaceSlug={workspaceSlug} name={mcpConnectionTarget.name} onClose={() => setMcpConnectionTarget(null)} />
+      )}
       <SkillMarketplaceDialog
         open={showMarketplaceDialog}
         onOpenChange={setShowMarketplaceDialog}
@@ -699,9 +711,10 @@ interface McpServerRowProps {
   onEdit: () => void
   onDelete: () => void
   onToggle: () => void
+  onConnect?: () => void
 }
 
-function McpServerRow({ name, entry, onEdit, onDelete, onToggle }: McpServerRowProps): React.ReactElement {
+function McpServerRow({ name, entry, onEdit, onDelete, onToggle, onConnect }: McpServerRowProps): React.ReactElement {
   const isBuiltin = entry.isBuiltin === true
   const connection = entry.lastTestResult
   const connectionLabel = connection ? (connection.success ? '上次配置检查通过' : '上次配置检查失败') : '未检查配置'
@@ -723,6 +736,7 @@ function McpServerRow({ name, entry, onEdit, onDelete, onToggle }: McpServerRowP
           {TRANSPORT_LABELS[entry.type] ?? entry.type}
         </span>
         <span className="text-xs text-muted-foreground">{entry.enabled ? '已启用' : '已停用'} · {connectionLabel}</span>
+        {onConnect && <Button type="button" variant="ghost" size="sm" onClick={onConnect}>连接 / 授权</Button>}
         <button onClick={onEdit} className="inline-flex items-center gap-1 rounded-md p-1.5 text-xs hover:bg-muted/50" aria-label={`检查 ${name} 的连接设置`}>
           <Pencil size={14} aria-hidden="true" />
           检查配置

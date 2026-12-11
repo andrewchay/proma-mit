@@ -96,10 +96,10 @@ function searchFileInDir(dir: string, targetName: string, maxDepth = 8): string 
  * - 绝对路径：直接 resolve，不存在时 fallback 搜索
  * - 相对路径：依次尝试 basePaths，返回第一个存在的；都不存在则 fallback 搜索
  */
-function resolveTargetPath(filePath: string, basePaths?: string[]): string {
+function resolveTargetPath(filePath: string, basePaths?: string[], exactPath = false): string {
   if (filePath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(filePath)) {
     const direct = resolve(filePath)
-    if (existsSync(direct)) return direct
+    if (exactPath || existsSync(direct)) return direct
     const name = basename(direct)
     if (basePaths) {
       for (const base of basePaths) {
@@ -134,6 +134,7 @@ function resolveTargetPath(filePath: string, basePaths?: string[]): string {
       const candidate = resolve(base, filePath)
       if (existsSync(candidate)) return candidate
     }
+    if (exactPath) return resolve(basePaths[0]!, filePath)
     const home = homedir()
     const homeCandidate = resolve(home, filePath)
     if (existsSync(homeCandidate)) return homeCandidate
@@ -147,6 +148,7 @@ function resolveTargetPath(filePath: string, basePaths?: string[]): string {
     }
     return resolve(basePaths[0]!, filePath)
   }
+  if (exactPath) return ''
   const homeCandidate = resolve(homedir(), filePath)
   if (existsSync(homeCandidate)) return homeCandidate
   const rootCandidate = resolve('/', filePath)
@@ -532,8 +534,8 @@ function convertPptxToHtml(filePath: string, resolvedPath: string): OfficePrevie
 // ─── 导出：内联预览 API ───
 
 /** 解析文件路径并读取内容（供内联文本/代码预览使用） */
-export function resolveAndReadFile(filePath: string, basePaths?: string[]): { resolvedPath: string; content: string } | null {
-  const safePath = resolveTargetPath(filePath, basePaths)
+export function resolveAndReadFile(filePath: string, basePaths?: string[], exactPath = false): { resolvedPath: string; content: string } | null {
+  const safePath = resolveTargetPath(filePath, basePaths, exactPath)
   if (!existsSync(safePath)) return null
   try {
     const st = statSync(safePath)
@@ -546,14 +548,14 @@ export function resolveAndReadFile(filePath: string, basePaths?: string[]): { re
 }
 
 /** 仅解析文件路径（不读取内容），供图片等用 proma-file:// 协议加载的场景使用 */
-export function resolveFilePath(filePath: string, basePaths?: string[]): string | null {
-  const safePath = resolveTargetPath(filePath, basePaths)
+export function resolveFilePath(filePath: string, basePaths?: string[], exactPath = false): string | null {
+  const safePath = resolveTargetPath(filePath, basePaths, exactPath)
   return existsSync(safePath) ? safePath : null
 }
 
 /** 为内联 PDF 预览生成临时 HTML 文件（使用 proma-file:// 加载 PDF，无体积膨胀） */
-export async function preparePdfPreview(filePath: string, basePaths?: string[]): Promise<{ resolvedPath: string; tmpHtmlUrl: string } | null> {
-  const safePath = resolveTargetPath(filePath, basePaths)
+export async function preparePdfPreview(filePath: string, basePaths?: string[], exactPath = false): Promise<{ resolvedPath: string; tmpHtmlUrl: string } | null> {
+  const safePath = resolveTargetPath(filePath, basePaths, exactPath)
   if (!existsSync(safePath)) return null
   const st = statSync(safePath)
   if (st.size > MAX_FILE_SIZE) return null
@@ -655,8 +657,8 @@ export async function preparePdfPreview(filePath: string, basePaths?: string[]):
 }
 
 /** 将 DOCX 文件转换为 HTML（供内联预览使用） */
-export async function convertDocxToHtml(filePath: string, basePaths?: string[]): Promise<{ resolvedPath: string; html: string } | null> {
-  const safePath = resolveTargetPath(filePath, basePaths)
+export async function convertDocxToHtml(filePath: string, basePaths?: string[], exactPath = false): Promise<{ resolvedPath: string; html: string } | null> {
+  const safePath = resolveTargetPath(filePath, basePaths, exactPath)
   if (!existsSync(safePath)) return null
   try {
     const st = statSync(safePath)
@@ -683,8 +685,8 @@ function renderOfficeTextFallback(filePath: string, text: string, kind: OfficePr
 }
 
 /** 将 XLSX/PPTX 转成可内联展示的 HTML 预览 */
-export async function convertOfficeToHtml(filePath: string, basePaths?: string[]): Promise<OfficePreviewResult | null> {
-  const safePath = resolveTargetPath(filePath, basePaths)
+export async function convertOfficeToHtml(filePath: string, basePaths?: string[], exactPath = false): Promise<OfficePreviewResult | null> {
+  const safePath = resolveTargetPath(filePath, basePaths, exactPath)
   if (!existsSync(safePath)) return null
 
   try {

@@ -3,7 +3,7 @@
  *
  * 在将 MCP 服务器配置传递给 Agent SDK 之前，验证其可用性：
  * - stdio 类型：检查命令是否存在
- * - http/sse 类型：可选地 ping URL
+ * - http/sse 类型：检查 URL
  *
  * 避免配置错误的 MCP 服务器导致整个 Agent SDK 无法启动。
  */
@@ -68,20 +68,14 @@ export async function validateMcpServer(
       }
     }
 
-    // 验证 URL 格式
-    try {
-      new URL(entry.url)
-    } catch {
+    const url = URL.parse(entry.url)
+    if (url?.protocol !== 'http:' && url?.protocol !== 'https:') {
       return {
         name,
         valid: false,
-        reason: `无效的 URL 格式: ${entry.url}`,
+        reason: 'MCP 服务器 URL 必须使用 HTTP 或 HTTPS',
       }
     }
-
-    // 可选：ping URL（简单的 HEAD 请求）
-    // 由于可能会增加启动延迟，暂时跳过网络验证
-    // 只做基本的格式检查
 
     return { name, valid: true }
   }
