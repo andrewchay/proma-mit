@@ -42,6 +42,7 @@ import { assertRuntimePolicy } from '../agent-runtime/harness-policy'
 import { assertRuntimeSessionIdentity, bindRuntimeSessionIdentity, requireBoundSessionId, revokeRuntimeSessionIdentity } from '../agent-runtime/runtime-session-identity'
 import { getAdapter, streamSSE } from '@gravitas/core'
 import { getFetchFn } from '../proxy-fetch'
+import { traceModelFetch } from '../agent-trace-fetch'
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { createCoreTools, ENTER_PLAN_MODE_TOOL_NAME, EXIT_PLAN_MODE_TOOL_NAME, ASK_USER_QUESTION_TOOL_NAME, GOAL_CHECKPOINT_TOOL_NAME } from '../agent-runtime/tool-registry'
 import type { RuntimeToolDefinition } from '../agent-runtime/types'
@@ -283,7 +284,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
 
     let mcpRelease: (() => void) | undefined
     try {
-      const baseFetch = getFetchFn(local ? undefined : await getEffectiveProxyUrl())
+      const baseFetch = traceModelFetch(sessionId, getFetchFn(local ? undefined : await getEffectiveProxyUrl()))
       assertNoOwnerBusinessSession(sessionId)
       const ownerFetch = ((...args: Parameters<typeof globalThis.fetch>) => {
         assertNoOwnerBusinessSession(sessionId)

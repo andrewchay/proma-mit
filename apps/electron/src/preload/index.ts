@@ -9,6 +9,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { PROJECT_CHAIN_IPC, TERMINAL_IPC_CHANNELS, TYPESAFE_JUDGMENT_IPC_CHANNELS, COMPANION_IPC_CHANNELS, VERIFIER_IPC_CHANNELS } from '@gravitas/shared'
 import { HARNESS_POLICY_IPC_CHANNELS, type HarnessPolicyState } from '@gravitas/shared'
 import { AGENT_RETRY_REVIEW_IPC, type AgentRetryReview } from '../types/agent-retry-review'
+import { AGENT_TRACE_IPC, type AgentTraceList, type TraceReviewEvidence, type TraceReviewInput, type TraceReviewReceipt } from '../types/agent-trace'
 import { PERFORMANCE_LATEST_REVIEW_CHANNEL, PERFORMANCE_REVIEW_CHANNEL, PERFORMANCE_REVIEW_UPDATED_CHANNEL } from '../types/performance-monitor'
 import type { AutomaticPerformanceReviewStatus, PerformanceReviewReport } from '../types/performance-monitor'
 import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, MEMORY_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, DYNAMIC_ISLAND_IPC_CHANNELS, SYSTEM_NOTIFICATION_IPC_CHANNELS, PLUGIN_IPC_CHANNELS, RUN_RECORD_IPC_CHANNELS, TOKEN_USAGE_IPC_CHANNELS, GOAL_IPC_CHANNELS, SCHEDULE_IPC_CHANNELS, CALENDAR_SYNC_IPC_CHANNELS, PROJECT_IPC_CHANNELS, AGENT_EMPLOYEE_IPC_CHANNELS, INFLUENCER_IPC_CHANNELS, PAID_MEDIA_IPC_CHANNELS, CREATIVE_IPC_CHANNELS, NEW_MEDIA_IPC_CHANNELS, CONFIG_VERSION_IPC_CHANNELS, VIDEO_ASSET_IPC_CHANNELS, CAMPAIGN_IPC_CHANNELS, CONTENT_AUDIT_IPC_CHANNELS, CONTENT_TRACKING_IPC_CHANNELS, PHASE_REPORT_IPC_CHANNELS, AB_TEST_IPC_CHANNELS, KOL_DATA_IPC_CHANNELS, OUTREACH_IPC_CHANNELS } from '@gravitas/shared'
@@ -933,6 +934,11 @@ export interface ElectronAPI {
   listPendingUnknownActionsForReview: () => Promise<PendingUnknownActionSummary[]>
   /** 查询会话运行 span（瀑布图数据源；仅本机 JSONL） */
   listAgentSpans: (query?: AgentSpanQuery) => Promise<RuntimeSpan[]>
+  listAgentTraces: (sessionId: string) => Promise<AgentTraceList>
+  authorizeNextAgentTrace: (sessionId: string) => Promise<number | null>
+  exportAgentTraceOriginal: (sessionId: string, traceId: string, callId: string) => Promise<boolean>
+  getAgentTraceReview: (sessionId: string, traceId: string) => Promise<TraceReviewEvidence>
+  saveAgentTraceReview: (sessionId: string, traceId: string, input: TraceReviewInput) => Promise<TraceReviewReceipt | null>
   /** 将当前筛选结果导出为用户选择位置的 JSONL */
   exportAgentAuditEvents: (query?: AgentAuditQuery) => Promise<{ canceled: boolean; count: number }>
   /** 查询仅含元数据的本机上下文压缩指标 */
@@ -3701,6 +3707,11 @@ const electronAPI: ElectronAPI = {
   listAgentAuditEvents: (query: AgentAuditQuery = {}) => ipcRenderer.invoke(AGENT_IPC_CHANNELS.LIST_AUDIT_EVENTS, query),
   listPendingUnknownActionsForReview: () => ipcRenderer.invoke(AGENT_IPC_CHANNELS.LIST_PENDING_UNKNOWN_ACTIONS),
   listAgentSpans: (query: AgentSpanQuery = {}) => ipcRenderer.invoke(AGENT_IPC_CHANNELS.LIST_SESSION_SPANS, query),
+  listAgentTraces: (sessionId) => ipcRenderer.invoke(AGENT_TRACE_IPC.LIST, sessionId),
+  authorizeNextAgentTrace: (sessionId) => ipcRenderer.invoke(AGENT_TRACE_IPC.AUTHORIZE_NEXT, sessionId),
+  exportAgentTraceOriginal: (sessionId, traceId, callId) => ipcRenderer.invoke(AGENT_TRACE_IPC.EXPORT_ORIGINAL, sessionId, traceId, callId),
+  getAgentTraceReview: (sessionId, traceId) => ipcRenderer.invoke(AGENT_TRACE_IPC.REVIEW, sessionId, traceId),
+  saveAgentTraceReview: (sessionId, traceId, input) => ipcRenderer.invoke(AGENT_TRACE_IPC.SAVE_REVIEW, sessionId, traceId, input),
   exportAgentAuditEvents: (query: AgentAuditQuery = {}) => ipcRenderer.invoke(AGENT_IPC_CHANNELS.EXPORT_AUDIT_EVENTS, query),
   getContextCompactionMetrics: () => ipcRenderer.invoke(AGENT_IPC_CHANNELS.GET_CONTEXT_COMPACTION_METRICS),
 

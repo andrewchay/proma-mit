@@ -23,6 +23,7 @@ import {
 } from '../../knowledge-scope-service'
 import { openKnowledgeIndexStore } from '../../knowledge-index-service'
 import { readCatalog } from '../../knowledge-catalog-service'
+import { getAgentTrace } from '../../agent-trace'
 
 export const SEARCH_KNOWLEDGE_TOOL_NAME = 'SearchKnowledge'
 export const READ_KNOWLEDGE_SOURCE_TOOL_NAME = 'ReadKnowledgeSource'
@@ -140,7 +141,9 @@ async function executeSearchKnowledgeUnchecked(input: unknown, ctx: ToolContext)
   }
 
   const kbNameById = new Map(scope.knowledgeBases.map((kb) => [kb.id, kb.name]))
+  const trace = getAgentTrace(ctx.sessionId)
   const lines = result.hits.map((hit, i) => {
+    if (hit.contentHash) trace?.asset('knowledge', hit.documentId, hit.contentHash)
     const heading = hit.heading ? ` · ${hit.heading}` : ''
     return [
       `${i + 1}. [${hit.title}](${hit.relativePath})${heading}`,
@@ -211,6 +214,7 @@ async function executeReadKnowledgeSourceUnchecked(input: unknown, ctx: ToolCont
 
   try { assertOwnerToolPermission(ctx.sessionId, ctx.ownerWorkspaceWrite, READ_KNOWLEDGE_SOURCE_TOOL_NAME, { documentId }, { recordKnowledgeRead: true }) }
   catch (error) { return { toolCallId: '', content: formatToolError(error), isError: true } }
+  getAgentTrace(ctx.sessionId)?.asset('knowledge', documentId, doc.contentHash)
   return { toolCallId: '', content: `${header}\n${body}` }
 }
 

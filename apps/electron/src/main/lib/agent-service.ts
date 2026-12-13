@@ -65,6 +65,7 @@ import type { ProviderType } from '@gravitas/shared'
 import { APP_AUTOMATIC_SIDE_EFFECTS } from './app-identity'
 import { AgentRetryReviewMonitor } from './agent-retry-review'
 import { publishAgentRetryReview } from './agent-retry-review-service'
+import { getAgentTrace } from './agent-trace'
 
 // ===== 实例创建 =====
 
@@ -86,6 +87,7 @@ const orchestrator = new AgentOrchestrator(
   (sessionId) => goalCoordinator.captureRun(sessionId),
 )
 const retryReview = new AgentRetryReviewMonitor()
+eventBus.on((sessionId, payload) => getAgentTrace(sessionId)?.observe(payload))
 eventBus.on((sessionId, payload) => {
   const runToken = orchestrator.getActiveRunToken(sessionId)
   if (runToken === undefined) return
@@ -352,6 +354,7 @@ export async function runAgent(
   registerWebContents(effectiveInput.sessionId, webContents)
   try {
     await orchestrator.sendMessage(effectiveInput, {
+      allowTraceOriginals: !isGoalContinuation && getMainWindow()?.webContents.id === webContents.id,
       onError: (error) => {
         if (!webContents.isDestroyed()) {
           webContents.send(AGENT_IPC_CHANNELS.STREAM_ERROR, {

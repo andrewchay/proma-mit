@@ -14,6 +14,8 @@ import { randomUUID } from 'node:crypto'
 import { assertControlledPermissionChange, createControlledProviderFetch, guardControlledPiToolContext, guardControlledPiModelRuntime, hasOwnerCommandExecutionSession, isControlledProviderSession } from '../controlled-provider-boundary'
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { getFetchFn } from '../proxy-fetch'
+import { getAgentTrace, traceHash } from '../agent-trace'
+import { traceModelFetch } from '../agent-trace-fetch'
 import { Type } from 'typebox'
 import { allowsKeylessChannel } from '@gravitas/shared'
 import type { AgentEvent, AgentProviderAdapter, AgentQueryInput, AgentThinkingLevel, McpServerEntry, PromaPermissionMode, RuntimeSpanSink, SDKMessage, SDKUserMessageInput, SendQueuedMessageOptions } from '@gravitas/shared'
@@ -318,7 +320,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     const ownerCommand = hasOwnerCommandExecutionSession(sessionId)
     const requestGated = runtimeBudgetLimitUsd !== undefined || ownerCommand
     const actualProvider = () => ({ runtime: 'pi' as const, cwd, modelId: model, permissionMode: input.getPermissionMode?.() ?? permissionMode ?? 'safe' })
-    const baseFetch = getFetchFn(local ? undefined : await getEffectiveProxyUrl(), { omitAuthorization: local && !apiKey })
+    const baseFetch = traceModelFetch(sessionId, getFetchFn(local ? undefined : await getEffectiveProxyUrl(), { omitAuthorization: local && !apiKey }))
     const controlledFetch = createControlledProviderFetch(sessionId, actualProvider, baseFetch)
 
     if (requestedOperation === 'compact') {
@@ -660,6 +662,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
           provider,
           channelId: input.channelId,
           workspaceSlug,
+          agentTraceId: getAgentTrace(sessionId)?.id,
           triggeredBy: triggeredBy ?? 'user',
           isDelegationSession: isDelegationSession ?? false,
         },
@@ -836,7 +839,11 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       }))
       // 按需展开用户请求的 Skill 全文（/skill:xxx 或 skillMentions），注入 prompt 头部；
       // 同步注入 od: 声明的 craft / design-system 上下文（OpenDesign 语义）。
-      const promptWithSkills = await preparePromptWithPromaSkills(resourceLoader, enrichedPrompt, input.skillMentions, { workspaceSlug, cwd })
+      const trace = getAgentTrace(sessionId)
+      const promptWithSkills = await preparePromptWithPromaSkills(resourceLoader, enrichedPrompt, input.skillMentions, {
+        workspaceSlug, cwd,
+        onExpanded: trace ? (slug, block, raw) => trace.asset('skill', `${slug}/SKILL.md`, traceHash(block), traceHash(raw)) : undefined,
+      })
 
       // 首 token 宽限按本回合上下文规模自适应；此时 compaction 已完成，effectiveHistoryMessages 为最终历史。
       const firstTokenTimeoutMs = resolveFirstTokenTimeoutMs(

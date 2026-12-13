@@ -14,6 +14,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Activity, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { buildSpanTimeline, groupSpansByRun, type SpanRunGroup } from '@/lib/span-timeline'
+import { AgentTracePanel } from './AgentTracePanel'
 
 /** 格式化耗时：<1s 用 ms，否则 s 保留 1 位。 */
 function formatDuration(ms: number): string {
@@ -127,6 +128,7 @@ export function SpanWaterfallPanel({ sessionId }: { sessionId: string }): React.
           <DialogTitle>运行瀑布图</DialogTitle>
         </DialogHeader>
         <ScrollArea className="max-h-[52vh] pr-3">
+          {open && <AgentTracePanel sessionId={sessionId} />}
           {loading ? (
             <p className="py-8 text-center text-sm text-muted-foreground">加载中…</p>
           ) : runs.length === 0 ? (

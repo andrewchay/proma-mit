@@ -40,6 +40,7 @@ import { isContextOverflowError } from '../error-patterns'
 import { assertControlledPermissionChange, createControlledProviderFetch, isControlledProviderSession } from '../controlled-provider-boundary'
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { getFetchFn } from '../proxy-fetch'
+import { traceModelFetch } from '../agent-trace-fetch'
 
 export interface AISDKAgentQueryOptions extends AgentQueryInput {
   /** 最大工具调用 step 数 */
@@ -162,7 +163,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
       }
     }
     const pilotBudget = owner ? undefined : resolvePilotBudgetForSession(sessionId)
-    const pilotRuntime = pilotBudget ? buildPilotRequestRuntime(pilotBudget, globalThis.fetch) : undefined
+    const pilotRuntime = pilotBudget ? buildPilotRequestRuntime(pilotBudget, traceModelFetch(sessionId, globalThis.fetch)) : undefined
 
     const controlled = isControlledProviderSession(sessionId)
     if (owner && !controlled) throw new Error('Owner规划缺少受控模型出口')
@@ -185,7 +186,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
     this.activeSessions.set(sessionId, activeSession)
     let mcpRelease: (() => void) | undefined
     try {
-      const baseFetch = getFetchFn(local ? undefined : await getEffectiveProxyUrl(), { omitAuthorization: local && !apiKey })
+      const baseFetch = traceModelFetch(sessionId, getFetchFn(local ? undefined : await getEffectiveProxyUrl(), { omitAuthorization: local && !apiKey }))
       const controlledFetch = createControlledProviderFetch(sessionId, () => ({ runtime: 'ai-sdk', cwd, modelId: model, permissionMode: activeSession.state.permissionMode }), pilotRuntime?.fetch ?? baseFetch)
       const requestFetch = controlledFetch ?? pilotRuntime?.fetch
       if (owner && !controlledFetch) throw new Error('Owner规划缺少受控模型出口')

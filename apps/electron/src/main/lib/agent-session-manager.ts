@@ -61,6 +61,7 @@ import type {
 } from '@gravitas/shared'
 import { DEFAULT_AGENT_RUNTIME, normalizeAgentRuntime } from '@gravitas/shared'
 import { getConversationMessages } from './conversation-manager'
+import { purgeAgentTraces } from './agent-trace'
 import { clearNanoBananaAgentHistory } from './chat-tools/nano-banana-mcp'
 
 /**
@@ -589,6 +590,9 @@ export function deleteAgentSession(id: string): void {
 
   const removed = index.sessions.splice(idx, 1)[0]!
   writeIndex(index)
+  void purgeAgentTraces(id).catch(() => {
+    console.warn('[Agent 会话] 无法清理该会话的 Trace 文件')
+  })
 
   // 删除消息文件
   const filePath = getAgentSessionMessagesPath(id)

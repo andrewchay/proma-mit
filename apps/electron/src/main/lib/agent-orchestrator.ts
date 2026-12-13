@@ -51,6 +51,7 @@ import { isPromptTooLongError, isThinkingSignatureError, friendlyErrorMessage, m
 import { ProviderAgnosticAgentAdapter, type ProviderAgnosticAgentQueryOptions } from './adapters/provider-agnostic-agent-adapter'
 import type { PiAgentQueryOptions } from './adapters/pi-agent-adapter'
 import { getAgentSpanSink } from './agent-span-sink'
+import { getAgentTrace, runWithAgentTrace } from './agent-trace'
 import { isTransientNetworkError } from './error-patterns'
 import { isClaudeFamilyModel } from './model-family'
 import type { AgentEventBus } from './agent-event-bus'
@@ -109,6 +110,8 @@ import { collectContributingPrompts as collectPluginPrompts } from './plugin-man
  * agent-service.ts 负责将这些回调绑定到 webContents.send()。
  */
 export interface SessionCallbacks {
+  /** 仅主窗口的手动发信入口可以消费已批准的原文采集授权。 */
+  allowTraceOriginals?: boolean
   /** 发送流式错误 */
   onError: (error: string) => void
   /** 发送流式完成（携带已持久化的消息列表） */
@@ -718,6 +721,7 @@ export class AgentOrchestrator {
           _attachments: attachments,
         } as unknown as SDKMessage
         runtimeServices.sessions.appendMessages(sessionId, [userSDKMsg])
+        getAgentTrace(sessionId)?.userMessage(userMessageUuid, userMessage)
         if (triggeredBy === 'delegation') {
           runtimeServices.events.emit(sessionId, { kind: 'sdk_message', message: userSDKMsg, runStartedAt: startedAt })
         }
@@ -1055,6 +1059,7 @@ export class AgentOrchestrator {
         } as unknown as SDKMessage
         currentUserMessage = userSDKMsg
         appendSDKMessages(sessionId, [userSDKMsg])
+        getAgentTrace(sessionId)?.userMessage(userMessageUuid, userMessage)
         if (triggeredBy === 'delegation') {
           this.eventBus.emit(sessionId, { kind: 'sdk_message', message: userSDKMsg, runStartedAt: startedAt })
         }
@@ -1351,6 +1356,10 @@ export class AgentOrchestrator {
 
     const messages: SDKMessage[] = []
     try {
+      await runWithAgentTrace({ sessionId: childSessionId, parentSessionId, runtime: 'proma', triggeredBy: 'delegation',
+        provider: ctx.provider, workspaceId: workspace?.id, projectId: parent?.projectId,
+        modelId: subAgent.model || ctx.model, permissionMode: childPermissionMode }, async (trace) => {
+      trace?.input(subAgent.task)
       // 子代理总是走 Provider-Agnostic（Proma runtime）。
       // 若父会话是 Pi/Claude runtime 且渠道 baseUrl 为 Anthropic/Claude 风格端点（如
       // api.deepseek.com/anthropic），需按 proma runtime 转换为 OpenAI-compatible 端点，
@@ -1385,7 +1394,9 @@ export class AgentOrchestrator {
         abortSignal: subAgent.abortSignal,
       })) {
         messages.push(msg)
+        trace?.observe({ kind: 'sdk_message', message: msg })
       }
+      })
     } finally {
       childAdapter.dispose()
     }
@@ -2040,9 +2051,11 @@ export class AgentOrchestrator {
   async sendMessage(input: AgentSendInput, callbacks: SessionCallbacks, opts?: { skipQueueCheck?: boolean }): Promise<void> {
     // Owner 必须在排队、Goal、命令解析、历史、工作区 MCP 和动态提示前分流。
     // 损坏的用途证据由 resolver 抛错，绝不退回普通 Agent。
+    let ownerBusinessRun = false
     try {
       const ownerExecution = projectStore.getAgentExecutionBySessionId(input.sessionId)
       if (ownerExecution?.ownerCommandId) {
+        ownerBusinessRun = true
         if (!callbacks.ownerExecution || callbacks.ownerExecution.commandId !== ownerExecution.ownerCommandId
           || callbacks.ownerExecution.executionId !== ownerExecution.id) throw new Error('Owner命令仅允许经专用dispatcher进入Runtime')
         assertOwnerCommandRuntimeContext(ownerExecution.id, ownerExecution.ownerCommandId, input.sessionId, true)
@@ -2239,6 +2252,27 @@ export class AgentOrchestrator {
     try {
     // 2.2 读取会话 runtime，并在进入 Claude SDK 专用路径前处理非 Claude runtime。
     const sessionMeta = getAgentSessionMeta(sessionId)
+    const appSettings = getSettings()
+    const effectiveAgentRuntime = normalizeAgentRuntime(agentRuntime ?? sessionMeta?.agentRuntime ?? appSettings.agentRuntime)
+    await runWithAgentTrace(ownerBusinessRun ? undefined : {
+      sessionId, runtime: effectiveAgentRuntime, workspaceId: workspaceId ?? sessionMeta?.workspaceId,
+      projectId: sessionMeta?.projectId, parentSessionId: sessionMeta?.parentSessionId, channelId, modelId, provider: channel.provider,
+      triggeredBy: triggeredBy ?? 'user', permissionMode: permissionModeOverride ?? PROMA_DEFAULT_PERMISSION_MODE,
+      allowRaw: callbacks.allowTraceOriginals && isUserSend && Boolean(userMessage.trim()) && effectiveAgentRuntime !== 'claude',
+      opaqueTransport: channel.provider === 'openai-codex',
+    }, async (trace) => {
+    trace?.input(userMessage)
+    if (trace) {
+      const downstream = callbacks
+      callbacks = {
+        ...downstream,
+        onError(error) { trace.complete('failed'); downstream.onError(error) },
+        onComplete(messages, options) {
+          trace.complete(options?.stoppedByUser ? 'stopped' : options?.resultSubtype && options.resultSubtype !== 'success' ? 'failed' : 'completed')
+          downstream.onComplete(messages, options)
+        },
+      }
+    }
     // 协作子会话：由委派创建（triggeredBy=delegation）或会话本身处于协作链（delegationDepth>0，如应用重启后用户直接打开子会话）。
     // 子会话不再注入 collaboration 工具，避免产生嵌套委派。
     const isDelegationSession = triggeredBy === 'delegation' || (sessionMeta?.delegationDepth ?? 0) > 0
@@ -2253,8 +2287,6 @@ export class AgentOrchestrator {
       console.log(`[Agent 编排] 检测到回退 resume: resumeSessionAt=${rewindResumeAt}`)
     }
 
-    const appSettings = getSettings()
-    const effectiveAgentRuntime = normalizeAgentRuntime(agentRuntime ?? sessionMeta?.agentRuntime ?? appSettings.agentRuntime)
     const assertRunOwner = (): void => {
       if (this.activeSessions.get(sessionId) !== runGeneration || this.activeRunTokens.get(sessionId) !== runToken) {
         throw new Error('Agent运行槽位已失效')
@@ -2548,6 +2580,7 @@ export class AgentOrchestrator {
     console.log(`[Agent 编排] Resume 状态: sdkSessionId=${existingSdkSessionId || '无'}, proma sessionId=${sessionId}`)
 
     // 5. 持久化用户消息（SDKMessage 格式）
+    const claudeUserMessageId = triggeredBy === 'delegation' ? randomUUID() : undefined
     const userSDKMsg: SDKMessage = {
       type: 'user',
       message: {
@@ -2556,9 +2589,10 @@ export class AgentOrchestrator {
       parent_tool_use_id: null,
       _createdAt: Date.now(),
       _attachments: attachments,
-      ...(triggeredBy === 'delegation' ? { uuid: randomUUID() } : {}),
+      ...(claudeUserMessageId ? { uuid: claudeUserMessageId } : {}),
     } as unknown as SDKMessage
     appendSDKMessages(sessionId, [userSDKMsg])
+    if (claudeUserMessageId) trace?.userMessage(claudeUserMessageId, userMessage)
     if (triggeredBy === 'delegation') {
       this.eventBus.emit(sessionId, { kind: 'sdk_message', message: userSDKMsg, runStartedAt: input.startedAt })
     }
@@ -3721,6 +3755,7 @@ export class AgentOrchestrator {
         callbacks.onError(`${retryFailureMessage}: ${lastRetryableError}`)
         callbacks.onComplete(getAgentSessionMessages(sessionId), { startedAt: streamStartedAt })
       }
+    })
 
     } finally {
       // 客户端generation可能重复；内部token同时匹配才拥有本轮槽位。

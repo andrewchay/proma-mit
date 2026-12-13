@@ -593,6 +593,8 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   registerPerformanceMonitor(APP_AUTOMATIC_SIDE_EFFECTS, openPerformanceReview)
   const { registerAgentRetryReviewIpc } = await import('./lib/agent-retry-review-service')
   registerAgentRetryReviewIpc()
+  const { registerAgentTraceIpc } = await import('./lib/agent-trace-ipc')
+  registerAgentTraceIpc()
 
   // ===== 出海邮件（收发与同步，独立模块） =====
   const { registerOutboundMailIpcHandlers, restoreOutboundMailSchedule } = await import('./lib/outbound-mail/outbound-mail-ipc')
