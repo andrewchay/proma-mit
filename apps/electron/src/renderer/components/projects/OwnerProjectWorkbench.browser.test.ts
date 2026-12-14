@@ -30,7 +30,7 @@ const snapshot=projectId=>{
   const decisions=i===0?[{id:'budget',title:'确认继续使用预算（50%）'},{id:'scope',title:'确认新的交付范围'}]:[];
   if(i===3) schedule.nextAction='execute';
   return {projectId,schedule,tasks:[task('own','Owner 自主待办','owner'),task('human','人员业务任务','human'),task('done','已完成业务任务','owner','completed')],
-    decisions,runs,planChanges:i===0?[{version:2,state:'confirmed',reason:'调整研究路径',createdAt:stamp}]:[],
+    decisions,runs,followUp:i===0?{id:'waiting-receipt',check:'核对验收回执',dueAt:stamp,state:'scheduled',waitsForExecution:true}:undefined,planChanges:i===0?[{version:2,state:'confirmed',reason:'调整研究路径',createdAt:stamp}]:[],
     delivery:i===5?'pending':undefined,budget:i===0?{scope:'project',committedMicros:500000,limitMicros:1000000}:undefined,errors:[]};
 };
 const api={
@@ -96,6 +96,8 @@ createRoot(document.getElementById('root')).render(<>
       const first = all.filter({ has: page.getByRole('button', { name: '项目 1', exact: true }) })
       expect(await first.innerText()).toContain('1/3 · 33%')
       expect(await first.innerText()).toContain('50%')
+      await first.getByRole('button', { name: '等待运行结果 · 核对验收回执', exact: true }).waitFor()
+      expect(await first.locator('time[datetime]').getAttribute('datetime')).toBe(new Date(1760000000000).toISOString())
       await first.getByRole('button', { name: '项目 1', exact: true }).click()
       const details = page.getByRole('dialog', { name: '项目 1 项目详情' })
       // 无障碍树可以读到被工作台覆盖的抽屉，因此需检查实际绘制层级。
@@ -117,7 +119,7 @@ createRoot(document.getElementById('root')).render(<>
       await details.getByText('调整研究路径').waitFor()
       await page.keyboard.press('Escape')
       await details.waitFor({ state: 'hidden' })
-      await first.getByRole('button', { name: '与 项目 1 的 Owner 对话', exact: true }).click()
+      await first.getByRole('button', { name: '等待运行结果 · 核对验收回执', exact: true }).click()
       const goal = details.getByRole('textbox', { name: '希望达成的目标' })
       await goal.click()
       expect(await goal.evaluate(element => document.activeElement === element)).toBe(true)

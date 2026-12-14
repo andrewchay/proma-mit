@@ -553,6 +553,12 @@ export const OWNER_FOLLOW_UP_MAX_MINUTES = 7 * 24 * 60
 export interface OwnerFollowUpProposal {
   afterMinutes: number
   check: string
+  executionId?: string
+}
+
+export interface OwnerFollowUpWake {
+  reason: 'execution_terminal' | 'deadline'
+  executionStatus?: 'completed' | 'failed' | 'cancelled' | 'stale'
 }
 
 export interface OwnerScheduledFollowUp {
@@ -561,4 +567,6 @@ export interface OwnerScheduledFollowUp {
   dueAt: number
   check: string
   state: 'scheduled' | 'queued' | 'completed' | 'cancelled' | 'skipped'
+  waitsForExecution?: true
+  wake?: OwnerFollowUpWake
 }

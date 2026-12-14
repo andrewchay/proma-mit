@@ -630,9 +630,10 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
         </div>
         {nextFollowUp && <div className="flex flex-wrap items-start justify-between gap-2 border-t border-border/60 px-4 py-3 text-sm sm:px-6">
           <div className="min-w-0 space-y-1">
-            <p className="font-medium">下一次跟进 <time dateTime={new Date(nextFollowUp.dueAt).toISOString()}>{formatMessageTime(nextFollowUp.dueAt)}</time></p>
+            <p className="font-medium">{nextFollowUp.waitsForExecution ? '最晚核对时间' : '下一次跟进'} <time dateTime={new Date(nextFollowUp.dueAt).toISOString()}>{formatMessageTime(nextFollowUp.dueAt)}</time></p>
             <p className="break-words text-muted-foreground">{nextFollowUp.check}</p>
-            {nextFollowUp.state === 'queued' && <p className="text-xs text-muted-foreground">已到期，等待 Owner 核对</p>}
+            {nextFollowUp.state === 'scheduled' && nextFollowUp.waitsForExecution && <p className="text-xs text-muted-foreground">运行返回结果后提前核对</p>}
+            {nextFollowUp.state === 'queued' && <p className="text-xs text-muted-foreground">{nextFollowUp.wake?.reason === 'execution_terminal' ? '运行已结束，等待 Owner 核对' : '已到期，等待 Owner 核对'}</p>}
             {editor.view?.manager?.status === 'paused' && <p className="text-xs text-muted-foreground">恢复 Owner 后检查这条跟进。</p>}
             {followUpStatus.error && <p role="alert" className="text-xs text-destructive">{followUpStatus.error}</p>}
           </div>

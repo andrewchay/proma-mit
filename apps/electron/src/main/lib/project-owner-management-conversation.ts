@@ -175,7 +175,7 @@ function readOwnerManagementDeliveryFeedback(projectId: string, conversationId: 
     acceptanceCriteria: [...item.acceptanceCriteria], content: item.content, ownerDecision: item.ownerDecision, reviewerSummary: item.reviewerSummary }
 }
 /** 每次仅取本主体、截至准确用户消息的有界历史；随后消息不会改变在途请求。 */
-export function withOwnerConversationContext(context: ProjectOwnerPlanningContext, messageId: string, historyThroughMessageId?: string, interactionVersion: 1 | 2 = 2, deliveryVersion: 0 | 1 = 0, messageBindingVersion: 0 | 1 = 1, employeeInteractionVersion: 0 | 1 = 0, frozenEmployeeInteractions?: import('@gravitas/shared').OwnerEmployeeInteraction[], includeDeliveryCatalog = true, frozenDeliveryReview?: import('@gravitas/shared').OwnerManagementDeliveryReview, deliveryCatalogVersion: 1 | 2 = 1, deliveryFeedbackBindingVersion: 0 | 1 = 0, activeTeamRunSnapshot: NonNullable<ProjectOwnerPlanningContext['conversation']>['activeTeamRuns'] | true = undefined, enableFollowUp = false): ProjectOwnerPlanningContext {
+export function withOwnerConversationContext(context: ProjectOwnerPlanningContext, messageId: string, historyThroughMessageId?: string, interactionVersion: 1 | 2 = 2, deliveryVersion: 0 | 1 = 0, messageBindingVersion: 0 | 1 = 1, employeeInteractionVersion: 0 | 1 = 0, frozenEmployeeInteractions?: import('@gravitas/shared').OwnerEmployeeInteraction[], includeDeliveryCatalog = true, frozenDeliveryReview?: import('@gravitas/shared').OwnerManagementDeliveryReview, deliveryCatalogVersion: 1 | 2 = 1, deliveryFeedbackBindingVersion: 0 | 1 = 0, activeTeamRunSnapshot: NonNullable<ProjectOwnerPlanningContext['conversation']>['activeTeamRuns'] | true = undefined, enableFollowUp = false, enableQuietObservation = false): ProjectOwnerPlanningContext {
   const projectId = context.goal.goal.projectId, taskId = context.goal.goal.taskId
   const manager = getOwnerManager(projectId), message = getOwnerManagementMessage(projectId, messageId)
   const employee = message?.kind === 'employee_interaction' && message.role === 'assistant' ? message.employeeInteraction : undefined
@@ -242,7 +242,8 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
   let activeTeamRuns = activeTeamRunSnapshot === true ? undefined : activeTeamRunSnapshot
   if (activeTeamRunSnapshot === true && (message.role === 'user' || scheduledFollowUp)) {
     activeTeamRuns = store.getProjectDb().prepare(`
-      SELECT c.source_task_id AS taskId, t.title, c.role, e.status
+      SELECT c.source_task_id AS taskId, t.title, c.role, e.status,
+        CASE WHEN g.dispatch_mode='autonomous' THEN e.id END AS executionId
       FROM project_owner_execution_commands c
       JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id
       JOIN agent_executions e ON e.id=c.execution_id AND e.project_id=c.project_id AND e.owner_command_id=c.id
@@ -250,7 +251,10 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
       WHERE c.project_id=? AND g.task_id IS ? AND c.role IN ('executor','reviewer')
         AND c.state IN ('queued','running') AND e.status IN ('queued','running')
       ORDER BY (e.status='running') DESC,c.created_at,c.id LIMIT 30
-    `).all(projectId, taskId ?? null) as NonNullable<ProjectOwnerPlanningContext['conversation']>['activeTeamRuns']
+    `).all(projectId, taskId ?? null).map(item => {
+      const { executionId, ...run } = item as NonNullable<NonNullable<ProjectOwnerPlanningContext['conversation']>['activeTeamRuns']>[number]
+      return executionId ? { ...run, executionId } : run
+    })
   }
   const frozenCounterSupplement = findOwnerCounterSupplementValidation(frozenDeliveryReview?.review)?.validationId ?? false
   let deliveryReview = observation && deliveryVersion === 1
@@ -264,6 +268,11 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
       frozenDeliveryReview ? frozenDeliveryReview.validationRefresh?.[0]?.validationId ?? false : undefined)
   }
   const result = { ...context, conversation: { ...(enableFollowUp && !fileObservation && !webObservation && !externalObservation && !employee && !deliveryReview ? { followUpVersion: 1 as const } : {}), ...(scheduledFollowUp ? { scheduledFollowUp } : {}), ...(externalObservation ? { externalSourceObservation: externalObservation } : {}), ...(fileObservation ? { fileChangeObservation: fileObservation } : {}), ...(webObservation ? { webChangeObservation: { id: webObservation.id, projectId: webObservation.projectId, runId: webObservation.runId, judgment: webObservation.judgment, facts: webObservation.facts.map(({ title, url, sourceId, snippetDigest, publishedAt, quote, isInference }) => ({ title, url, sourceId, snippetDigest, publishedAt, quote, isInference })), impact: webObservation.impact, suggestion: webObservation.suggestion, question: webObservation.question, uncertainty: webObservation.uncertainty, failureReason: webObservation.failureReason, createdAt: webObservation.createdAt, contentHash: webObservation.contentHash } } : {}), ...(deliveredArtifacts ? { deliveredArtifacts } : {}), ...(employeeInteractions ? { employeeInteractionVersion: 1 as const, employeeInteractions } : {}), ...(deliveryFeedback ? { deliveryFeedback, ...(deliveryFeedbackBindingVersion === 1 ? { deliveryFeedbackBindingVersion: 1 as const } : {}) } : {}), ...(observation ? { executionObservation: observation, ...(messageBindingVersion === 1 ? { observationMessageBindingVersion: 1 as const } : {}), ...(deliveryReview ? { deliveryReview } : {}) } : interactionVersion === 2 ? { interactionVersion: 2 as const, openQuestions: questionSources.getOwnerConversationQuestionSources(context, latest.id) } : {}), conversationId: manager.conversationId, throughMessageId: messageId, historyThroughMessageId: latest.id, messages: messages.reverse(), truncated: messages.length < rows.length, currentPlan: plan ? { revision: plan.revision, state: plan.state, proposal: plan.proposal } : null, tasks: tasks.slice(0, 30).map(({ id, title, status }) => ({ id, title, status })), tasksTruncated: tasks.length > 30, ...(activeTeamRuns === undefined ? {} : { activeTeamRuns }) } }
+  const completeFileBatch = fileObservation && fileObservation.retainedChanges === fileObservation.changes.length
+  const completeDocumentDelta = externalObservation?.kind === 'document' && !externalObservation.truncated
+  if (enableQuietObservation && (completeFileBatch || completeDocumentDelta)) {
+    Object.assign(result.conversation, { quietObservationVersion: 1 as const })
+  }
   if (JSON.stringify(result).length > 280000) throw new Error('Owner对话与资料合计过长，请精简当前资料后继续')
   return result
 }
@@ -410,7 +419,10 @@ export function preparePendingOwnerConversation(projectId: string, taskId?: stri
     return true
   }
   if (links.some(link => store.listAgentExecutionsByEntity('task', link.planning_task_id).some(execution => ['queued', 'running'].includes(execution.status)))) {
-    appendOwnerManagementMessage({ projectId, eventId: `conversation-waiting:${message.id}`, role: 'assistant', kind: 'management_progress', ...(taskId ? { taskId } : {}), content: '已收到这条补充。我正在完成当前回复，随后会继续处理你的新消息；你无需重复发送。' })
+    const content = message.scheduledFollowUpId
+      ? '跟进已排队等待核对。Owner 正在处理另一条请求。'
+      : '已收到这条补充。我正在完成当前回复，随后会继续处理你的新消息；你无需重复发送。'
+    appendOwnerManagementMessage({ projectId, eventId: `conversation-waiting:${message.id}`, role: 'assistant', kind: 'management_progress', ...(taskId ? { taskId } : {}), content })
     return true
   }
   // 已发送的请求不因回调或重启再次生成；未启动的链接仅在来源过期时重建。

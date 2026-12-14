@@ -608,13 +608,26 @@ function migrate(database: SqliteCompat): void {
       check_text TEXT NOT NULL,
       remaining INTEGER NOT NULL,
       state TEXT NOT NULL,
-      message_id TEXT
+      message_id TEXT,
+      watch_execution_id TEXT,
+      wake_json TEXT
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_followup_active
       ON project_owner_followups(project_id, subject_key) WHERE state IN ('scheduled','queued');
     CREATE INDEX IF NOT EXISTS idx_owner_followup_due
       ON project_owner_followups(due_at, project_id) WHERE state='scheduled';
     CREATE INDEX IF NOT EXISTS idx_owner_followup_project ON project_owner_followups(project_id, subject_key);
+    CREATE TABLE IF NOT EXISTS project_owner_followup_notifications (
+      message_id TEXT PRIMARY KEY REFERENCES project_owner_management_messages(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      task_id TEXT,
+      outcome TEXT NOT NULL,
+      state TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_followup_notification_due
+      ON project_owner_followup_notifications(next_at) WHERE state='pending';
     CREATE TABLE IF NOT EXISTS project_owner_management_events (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
       payload TEXT NOT NULL, integrity_hash TEXT NOT NULL, consumed_at INTEGER
@@ -1159,6 +1172,11 @@ function migrate(database: SqliteCompat): void {
       updated_at INTEGER NOT NULL
     );
   `)
+
+  // 历史定时跟进保留空运行引用，继续按原截止时间处理。
+  const followUpColumns = readColumnNames(database, 'project_owner_followups')
+  if (!followUpColumns.includes('watch_execution_id')) database.exec('ALTER TABLE project_owner_followups ADD COLUMN watch_execution_id TEXT')
+  if (!followUpColumns.includes('wake_json')) database.exec('ALTER TABLE project_owner_followups ADD COLUMN wake_json TEXT')
 
   // 非代码任务准备只保存幂等回执和一次启动确认，任务/执行仍使用权威表。
   database.exec(`CREATE TABLE IF NOT EXISTS controlled_task_preparations (

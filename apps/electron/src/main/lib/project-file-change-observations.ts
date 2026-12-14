@@ -83,7 +83,10 @@ async function enqueueOwnerFileObservation(observation: ProjectFileChangeObserva
   if (!manager || manager.status !== 'active' || !goal) return
   getProjectDb().transaction(() => {
     if (!getAuthorizedProjectFileChangeObservation(observation.projectId, observation.id)) return
-    management.recordOwnerConversationMessage({ projectId: observation.projectId, eventId: `file-change:${observation.id}`, role: 'assistant', kind: 'file_change_observation', fileChangeObservationId: observation.id, goalRevision: goal.revision, content: `工作区有文件变化：记录了 ${observation.retainedChanges} 条观察，最多提供前 ${observation.changes.length} 条供分析；历史记录有数量上限。` })
+    const eventId = `file-change:${observation.id}`
+    // 同一批事实一旦交接就保持原目标版本，恢复扫描不能重新派发。
+    if (getProjectDb().prepare('SELECT 1 FROM project_owner_management_messages WHERE project_id=? AND event_id=?').get(observation.projectId, eventId)) return
+    management.recordOwnerConversationMessage({ projectId: observation.projectId, eventId, role: 'assistant', kind: 'file_change_observation', fileChangeObservationId: observation.id, goalRevision: goal.revision, content: `工作区有文件变化：记录了 ${observation.retainedChanges} 条观察，最多提供前 ${observation.changes.length} 条供分析；历史记录有数量上限。` })
   })()
 }
 

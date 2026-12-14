@@ -841,10 +841,11 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
     run(projectId)
     if (scheduledProjects.size && !batchTimer) batchTimer = setTimeout(runNextProject, 0)
   }
-  const scheduleProjects = (mode: 'pending' | 'recovery') => {
+  const scheduleProjects = (mode: 'pending' | 'recovery', revisitBusy = false) => {
     try {
       for (const projectId of listOwnerReconcileProjects(mode)) {
         if (!inFlight.has(projectId)) scheduledProjects.add(projectId)
+        else if (revisitBusy) pending.add(projectId)
       }
       if (!batchTimer && scheduledProjects.size) batchTimer = setTimeout(runNextProject, 0)
     } catch (cause) { console.warn('[Owner管理] 补扫失败，待处理事件仍保留', cause) }
@@ -867,7 +868,8 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
   }
   const unsubscribe = onOwnerManagementWake(wake)
   const unsubscribeSchedule = onOwnerAutonomousScheduleWake(wake)
-  requestActiveOwnerManagementRescan = runAllProjects
+  const rescanAfterWake = () => scheduleProjects('recovery', true)
+  requestActiveOwnerManagementRescan = rescanAfterWake
   const pendingTimer = setInterval(() => scheduleProjects('pending'), OWNER_PENDING_SWEEP_MS)
   const recoveryTimer = setInterval(runAllProjects, OWNER_RECOVERY_SWEEP_MS)
   pendingTimer.unref?.()
@@ -885,7 +887,7 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
     if (batchTimer) clearTimeout(batchTimer)
     if (queueWake) clearTimeout(queueWake)
     scheduledProjects.clear()
-    if (requestActiveOwnerManagementRescan === runAllProjects) requestActiveOwnerManagementRescan = null
+    if (requestActiveOwnerManagementRescan === rescanAfterWake) requestActiveOwnerManagementRescan = null
     clearInterval(pendingTimer)
     clearInterval(recoveryTimer)
     for (const projectId of wakeTimers.keys()) clearWake(projectId)

@@ -1,4 +1,5 @@
-import type { ProjectWebWatchConfig } from './project-web-watch-service'
+import type { ProjectWebWatchConfig, ProjectWebWatchRun } from './project-web-watch-service'
+import type { WatchSourceItem } from './project-web-watch-agent-reach'
 
 /** 逾期计划在启动后最多触发一次；后续覆盖区间从上次成功时间开始计算。 */
 export function isProjectWebWatchDue(config: Pick<ProjectWebWatchConfig, 'enabled' | 'localTime' | 'lastAttemptAt'>, now: Date): boolean {
@@ -27,4 +28,17 @@ export function shouldNotifyFailure(config: Pick<ProjectWebWatchConfig, 'lastFai
   if (failures >= MAX_CONSECUTIVE_FAILURE_NOTICES) return false
   if (!config.lastFailureNotifiedAt) return true
   return now - config.lastFailureNotifiedAt >= DAY_MS
+}
+/** 历史按时间倒序。失败的分析不会把待复核版本误记为已分析。 */
+export function selectChangedWebSources(sources: WatchSourceItem[], recentRuns: ProjectWebWatchRun[]): WatchSourceItem[] {
+  const normalize = (snippet: string) => snippet.replace(/\s+/g, ' ').trim()
+  const knownVersions = new Map<string, string>()
+  for (const run of recentRuns) {
+    if (run.status !== 'success') continue
+    const retry = new Set(run.analysisState === 'needs_retry' ? run.newSources.map(source => source.url) : [])
+    for (const source of run.sources) {
+      if (!knownVersions.has(source.url) && !retry.has(source.url)) knownVersions.set(source.url, normalize(source.snippet))
+    }
+  }
+  return sources.filter(source => knownVersions.get(source.url) !== normalize(source.snippet))
 }

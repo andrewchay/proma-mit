@@ -17,7 +17,7 @@ import { sendSystemNotification } from './system-notification-service'
 import { getAdapter } from '@gravitas/core'
 import { getFetchFn } from './proxy-fetch'
 import { getEffectiveProxyUrl } from './proxy-settings-service'
-import { isProjectWebWatchDue, shouldNotifyFailure, shouldNotifySuccess } from './project-web-watch-policy'
+import { isProjectWebWatchDue, selectChangedWebSources, shouldNotifyFailure, shouldNotifySuccess } from './project-web-watch-policy'
 import {
   WEB_WATCH_RUN_RETENTION,
   getProjectWebWatchConfigPath,
@@ -68,6 +68,7 @@ export interface ProjectWebWatchRun {
   sourceErrors?: AgentReachSourceError[]
   /** 兼容字段：本次判断的一句话摘要，不再是模型自由文本。 */
   analysis?: string
+  analysisState?: 'no_change' | 'analyzed' | 'needs_retry'
   /** 本次判断落下的观察记录 id 与最终判定。 */
   observationId?: string
   judgment?: string
@@ -164,7 +165,8 @@ async function executeProjectWebWatch(projectId: string, options: { notify?: boo
   const enabledSources = (config.sources ?? []).filter((source) => source.enabled)
   if (config.topics.length === 0 && enabledSources.length === 0) throw new Error('请先配置扫描主题或启用一个监控源')
   const startedAt = Date.now()
-  const previous = listProjectWebWatchRuns(projectId).find((run) => run.status === 'success')
+  const recentRuns = listProjectWebWatchRuns(projectId)
+  const previous = recentRuns.find((run) => run.status === 'success' && run.analysisState !== 'needs_retry')
   const coverageFrom = config.lastSuccessAt ?? previous?.endedAt ?? startedAt - DAY_MS
   const runId = randomUUID()
 
@@ -173,12 +175,6 @@ async function executeProjectWebWatch(projectId: string, options: { notify?: boo
     id: runId, projectId, startedAt, endedAt: Date.now(), coverageFrom, coverageTo: Date.now(),
     status: 'skipped', skipReason: 'budget_exhausted', queries: [], sources: [], newSources: [],
   })
-
-  const channels = listChannels().filter((channel) => channel.enabled)
-  const channel = channels.find((candidate) => candidate.models.some((model) => model.enabled))
-  const model = channel?.models.find((candidate) => candidate.enabled)
-  if (!channel || !model) throw new Error('请先启用一个包含可用模型的 AI 渠道')
-  const caller = createProxiedLlmCaller({ provider: channel.provider, baseUrl: channel.baseUrl, apiKey: decryptApiKey(channel.id), modelId: model.id })
 
   const topics = config.topics.slice(0, MAX_TOPICS)
   const queries = topics.map((topic) => `${topic} ${new Date(coverageFrom).toISOString().slice(0, 10)} 以来`)
@@ -214,9 +210,22 @@ async function executeProjectWebWatch(projectId: string, options: { notify?: boo
     if (!existing || existing.origin?.type !== 'agent-reach') byUrl.set(item.url, item)
   }
   const uniqueSources = [...byUrl.values()].slice(0, MAX_SOURCES)
-  const knownVersions = new Map(listProjectWebWatchRuns(projectId).filter((run) => run.status === 'success').flatMap((run) => run.sources.map((source) => [source.url, source.snippet] as const)))
-  const newSources = uniqueSources.filter((source) => knownVersions.get(source.url) !== source.snippet)
+  const newSources = selectChangedWebSources(uniqueSources, recentRuns)
+  if (!newSources.length) {
+    const endedAt = Date.now()
+    return finishRun(projectId, config, {
+      id: runId, projectId, startedAt, endedAt, coverageFrom, coverageTo: endedAt,
+      status: 'success', queries, sources: uniqueSources, newSources,
+      ...(sourceErrors.length ? { sourceErrors } : {}),
+      judgment: 'record_only', analysisState: 'no_change', analysis: '可读取的来源没有新证据，未调用模型。',
+    })
+  }
 
+  const channels = listChannels().filter((channel) => channel.enabled)
+  const channel = channels.find((candidate) => candidate.models.some((model) => model.enabled))
+  const model = channel?.models.find((candidate) => candidate.enabled)
+  if (!channel || !model) throw new Error('发现新来源，请先启用一个包含可用模型的 AI 渠道')
+  const caller = createProxiedLlmCaller({ provider: channel.provider, baseUrl: channel.baseUrl, apiKey: decryptApiKey(channel.id), modelId: model.id })
   const taskItems = await listTasks(projectId)
   const openTasks = taskItems.filter((task) => task.status !== 'completed').slice(0, 30)
     .map((task) => ({ title: task.title, status: task.status, ...(task.dueDate ? { dueAt: task.dueDate } : {}) }))
@@ -284,6 +293,7 @@ async function executeProjectWebWatch(projectId: string, options: { notify?: boo
     ...(sourceErrors.length > 0 ? { sourceErrors } : {}),
     ...(judged.observation ? { observationId: judged.observation.id } : {}),
     judgment: judged.judgment,
+    analysisState: !judged.observation || judged.failureReason ? 'needs_retry' : 'analyzed',
     analysis: summaryOf(judged.judgment, judged.observation?.impact ?? null, judged.failureReason),
   })
 
@@ -359,7 +369,8 @@ function finishRun(projectId: string, config: ProjectWebWatchConfig, run: Projec
   writeJsonFileAtomic(configPath(projectId), {
     ...config,
     lastAttemptAt: run.endedAt,
-    ...(run.status === 'success' ? { lastSuccessAt: run.endedAt, consecutiveFailures: 0 } : {}),
+    ...(run.status === 'success' ? { consecutiveFailures: 0 } : {}),
+    ...(run.status === 'success' && run.analysisState !== 'needs_retry' ? { lastSuccessAt: run.endedAt } : {}),
     ...patch,
     updatedAt: run.endedAt,
   })
