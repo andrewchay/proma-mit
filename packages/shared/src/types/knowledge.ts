@@ -174,6 +174,7 @@ export interface AnalysisSection {
 export interface AnalysisReport {
   id: string
   type: AnalysisType
+  metricVersion?: 2
   title: string
   period: { start: string; end: string }
   summary: string

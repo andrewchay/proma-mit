@@ -91,6 +91,7 @@ export interface ScheduleTask {
   deleted?: boolean
   createdAt: string
   updatedAt: string
+  completedAt?: string
 }
 
 export interface ScheduleFilter {
@@ -336,7 +337,7 @@ export function getScheduleTask(id: string): ScheduleTask | null {
 }
 
 export function createScheduleTask(
-  input: Omit<ScheduleTask, 'id' | 'createdAt' | 'updatedAt' | 'deleted'>,
+  input: Omit<ScheduleTask, 'id' | 'createdAt' | 'updatedAt' | 'completedAt' | 'deleted'>,
 ): ScheduleTask {
   const now = new Date().toISOString()
   const task: ScheduleTask = {
@@ -345,6 +346,7 @@ export function createScheduleTask(
     deleted: false,
     createdAt: now,
     updatedAt: now,
+    completedAt: input.status === 'done' ? now : undefined,
   }
   appendJsonlLine(getTasksPath(), task)
   return task
@@ -358,10 +360,15 @@ export function updateScheduleTask(
   const idx = tasks.findIndex((t) => t.id === id)
   if (idx === -1) return null
 
+  const previous = tasks[idx]!
+  const status = patch.status ?? previous.status
+  const now = new Date().toISOString()
   const updated: ScheduleTask = {
-    ...tasks[idx]!,
+    ...previous,
     ...patch,
-    updatedAt: new Date().toISOString(),
+    status,
+    updatedAt: now,
+    completedAt: status === 'done' ? (previous.status === 'done' ? previous.completedAt : now) : undefined,
   }
   tasks[idx] = updated
   saveAllTasks(tasks)
@@ -472,6 +479,7 @@ export function expandRecurrence(
   endTime: string,
   rule: RecurrenceRule,
   maxCount: number = 365,
+  window?: { start: number; end: number },
 ): Array<{ startTime: string; endTime: string }> {
   const results: Array<{ startTime: string; endTime: string }> = []
   const start = new Date(startTime)
@@ -479,34 +487,35 @@ export function expandRecurrence(
   const durationMs = end.getTime() - start.getTime()
 
   const interval = rule.interval ?? 1
-  const count = rule.count ?? maxCount
+  const count = rule.count ?? Infinity
   const until = rule.until ? new Date(rule.until) : null
-  const byDay = rule.byDay
+  if (!Number.isFinite(durationMs) || durationMs < 0 || !Number.isSafeInteger(interval) || interval < 1
+    || (until && !Number.isFinite(until.getTime()))) return results
+
+  const dayCodes = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA']
+  const allowedDays = new Set(rule.byDay?.map(day => dayCodes.indexOf(day)).filter(day => day >= 0))
+  if (rule.byDay?.length && !allowedDays.size) return results
 
   let current = new Date(start)
   let generated = 0
+  let weeklyOffset = (start.getDay() + 6) % 7
 
-  while (generated < count && generated < maxCount) {
+  while (generated < count && results.length < maxCount && Number.isFinite(current.getTime())) {
     if (until && current > until) break
+    if (window && current.getTime() >= window.end) break
 
-    // 检查 byDay 限制
-    if (byDay && byDay.length > 0) {
-      const dayMap: Record<string, number> = {
-        SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6,
-      }
-      const currentDay = current.getDay()
-      const allowedDays = byDay.map((d) => dayMap[d]).filter((d) => d !== undefined)
-      if (!allowedDays.includes(currentDay)) {
-        // 跳到下一个可能的日子
-        current.setDate(current.getDate() + 1)
-        continue
-      }
+    if (allowedDays.size && !allowedDays.has(current.getDay()) && rule.frequency !== 'weekly') {
+      current.setDate(current.getDate() + 1)
+      continue
     }
-
-    const instanceStart = current.toISOString()
-    const instanceEnd = new Date(current.getTime() + durationMs).toISOString()
-    results.push({ startTime: instanceStart, endTime: instanceEnd })
-    generated++
+    if (!allowedDays.size || allowedDays.has(current.getDay())) {
+      const instanceEnd = new Date(current.getTime() + durationMs)
+      if (!Number.isFinite(instanceEnd.getTime())) break
+      if (!window || instanceEnd.getTime() > window.start) {
+        results.push({ startTime: current.toISOString(), endTime: instanceEnd.toISOString() })
+      }
+      generated++
+    }
 
     // 推进到下一个周期
     switch (rule.frequency) {
@@ -514,7 +523,12 @@ export function expandRecurrence(
         current.setDate(current.getDate() + interval)
         break
       case 'weekly':
-        current.setDate(current.getDate() + interval * 7)
+        if (allowedDays.size) {
+          current.setDate(current.getDate() + (weeklyOffset === 6 ? (interval - 1) * 7 + 1 : 1))
+          weeklyOffset = (weeklyOffset + 1) % 7
+        } else {
+          current.setDate(current.getDate() + interval * 7)
+        }
         break
       case 'monthly':
         current.setMonth(current.getMonth() + interval)
@@ -522,7 +536,11 @@ export function expandRecurrence(
       case 'yearly':
         current.setFullYear(current.getFullYear() + interval)
         break
+      default:
+        return results
     }
+    // 春季跳时后的单次顺延不应改变后续实例的本地开始时间。
+    current.setHours(start.getHours(), start.getMinutes(), start.getSeconds(), start.getMilliseconds())
   }
 
   return results
@@ -535,12 +553,17 @@ export function listScheduleEventsExpanded(
   filter?: ScheduleFilter,
   maxRecurrenceInstances: number = 365,
 ): Array<ScheduleEvent & { isRecurringInstance?: boolean; originalEventId?: string }> {
-  const events = listScheduleEvents(filter)
+  const { startDate, endDate, ...eventFilter } = filter ?? {}
+  const start = startDate ? Date.parse(startDate) : -Infinity
+  // 调用方的结束时间为包含边界，展开和报表切分统一使用半开区间。
+  const end = endDate ? Date.parse(endDate) + 1 : Infinity
+  if (Number.isNaN(start) || Number.isNaN(end) || start >= end) return []
+  const events = listScheduleEvents(eventFilter)
   const results: Array<ScheduleEvent & { isRecurringInstance?: boolean; originalEventId?: string }> = []
 
   for (const event of events) {
     if (!event.recurrence) {
-      results.push(event)
+      if (Date.parse(event.endTime) >= start && Date.parse(event.startTime) < end) results.push(event)
       continue
     }
 
@@ -550,6 +573,7 @@ export function listScheduleEventsExpanded(
       event.endTime,
       event.recurrence,
       maxRecurrenceInstances,
+      { start, end },
     )
 
     for (const instance of instances) {
@@ -564,7 +588,7 @@ export function listScheduleEventsExpanded(
   }
 
   // 按时间排序
-  results.sort((a, b) => a.startTime.localeCompare(b.startTime))
+  results.sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))
   return results
 }
 

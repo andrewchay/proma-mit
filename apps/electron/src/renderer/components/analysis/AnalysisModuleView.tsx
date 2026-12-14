@@ -2,7 +2,7 @@
  * AnalysisModuleView — 分析引擎工作区（免费版基础能力）
  *
  * 免费版能力 analysis-basic 的界面入口：生成并浏览时间使用、生产力与
- * 综合分析报告。数据源由主进程聚合（日程事件 + 任务表），本层只负责
+ * 综合分析报告。主进程聚合日程事件、日程任务和项目主任务，本层只负责
  * 选择范围、触发生成与渲染报告。
  *
  * 边界：报告基于本地日程与任务数据统计得出，不包含健康、情绪、社交
@@ -54,12 +54,12 @@ const TYPE_META: Record<
   time: {
     label: '时间使用',
     icon: Calendar,
-    description: '按分类统计日程时间分配与每日趋势',
+    description: '按分类统计排定日程时长与每日分布',
   },
   productivity: {
     label: '生产力',
     icon: CheckCircle2,
-    description: '任务完成率、优先级分布与逾期情况',
+    description: '日程任务与项目任务的新增、完成与到期情况',
   },
   comprehensive: {
     label: '综合分析',
@@ -353,7 +353,7 @@ export function AnalysisModuleView(): React.ReactElement {
               <BarChart3 size={28} className="text-foreground/20" />
               <div className="text-[13px]">选择左侧报告查看详情</div>
               <p className="max-w-xs text-center text-[11px] text-foreground/30 leading-relaxed">
-                报告数据来自本地日程与任务记录，仅在生成时统计一次；数据变化后需重新生成。
+                报告根据本地日程、日程任务和项目任务生成。数据变化后可重新生成。
               </p>
             </div>
           )}
@@ -438,10 +438,15 @@ function ReportDetail({
       </div>
 
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5">
+        {report.metricVersion !== 2 && (
+          <p className="rounded-lg bg-muted px-3.5 py-3 text-xs text-muted-foreground">
+            此归档使用旧统计口径，时长和任务完成率可能失真。选择相同日期重新生成可使用当前口径。
+          </p>
+        )}
         {view === 'overview' && <>
           <div className="rounded-lg bg-foreground/[0.03] px-3.5 py-3">
             <div className="text-[11px] font-medium text-foreground/45 mb-1.5">摘要</div>
-            <p className="text-[13px] text-foreground/80 leading-relaxed">{report.summary}</p>
+            <p className="whitespace-pre-line text-[13px] text-foreground/80 leading-relaxed">{report.summary}</p>
           </div>
           {report.recommendations.length > 0 && (
             <div className="rounded-xl bg-primary/[0.06] p-4">
