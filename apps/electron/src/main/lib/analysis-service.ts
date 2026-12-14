@@ -2,25 +2,22 @@
  * 分析引擎服务 — Analysis Service（基础版）
  *
  * 免费版可用的分析引擎基础能力：
- * - 时间使用分析（工作/学习/休息/家庭时间分配）
- * - 生产力趋势分析（完成率、效率变化）
+ * - 排定日程时长及分类分布
+ * - 生产力趋势分析（日程任务与项目主任务）
  * - 月度报告生成
  * - 基础图表数据生成
  *
  * 纯算法逻辑在 @gravitas/core/services/analysis，此处负责 Electron 层数据聚合和持久化。
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { join, dirname } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { getAnalysisReportsPath } from './config-paths'
+import { listScheduleEventsExpanded, listScheduleTasks } from './schedule-service'
+import { listProjects, listTasks, listTaskStatuses } from './project-sqlite-store'
+import { resolveStateGroup } from './task-status-logic'
+import { readJsonFileSafe, writeJsonFileAtomic } from './safe-file'
 import {
-  listScheduleEventsExpanded,
-  listScheduleTasks,
-  type ScheduleEvent,
-  type ScheduleTask,
-} from './schedule-service'
-import {
+  analysisDateBounds,
   generateTimeAnalysisReport,
   generateProductivityReport,
   generateComprehensiveReport,
@@ -28,6 +25,7 @@ import {
   type TimeAnalysisInput,
   type ProductivityInput,
 } from '@gravitas/core/services/analysis'
+import { todayKey } from '@gravitas/core/services/telemetry'
 
 // ===== 类型定义 =====
 
@@ -40,25 +38,16 @@ export interface DateRange {
 
 // ===== 数据文件路径 =====
 
-function getReportsPath(): string {
-  return getAnalysisReportsPath()
-}
-
 function ensureReports(): AnalysisReport[] {
-  const path = getReportsPath()
-  if (!existsSync(path)) return []
-  try {
-    return JSON.parse(readFileSync(path, 'utf-8')) as AnalysisReport[]
-  } catch {
-    return []
-  }
+  const path = getAnalysisReportsPath()
+  const reports = readJsonFileSafe<AnalysisReport[]>(path)
+  if (Array.isArray(reports)) return reports
+  if ([path, path + '.bak', path + '.tmp'].some(existsSync)) throw new Error('无法读取分析报告归档')
+  return []
 }
 
 function saveReports(reports: AnalysisReport[]): void {
-  const path = getReportsPath()
-  const dir = dirname(path)
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
-  writeFileSync(path, JSON.stringify(reports, null, 2), 'utf-8')
+  writeJsonFileAtomic(getAnalysisReportsPath(), reports)
 }
 
 // ===== 报告管理 =====
@@ -86,38 +75,33 @@ export function deleteAnalysisReport(id: string): boolean {
 // ===== 数据聚合 =====
 
 function collectTimeAnalysisInput(range: DateRange): TimeAnalysisInput {
+  const { start, end } = analysisDateBounds(range?.startDate, range?.endDate)
   const events = listScheduleEventsExpanded({
-    startDate: `${range.startDate}T00:00:00`,
-    endDate: `${range.endDate}T23:59:59`,
-  })
-
-  return {
-    events: events.map((e) => ({
-      id: e.id,
-      title: e.title,
-      startTime: e.startTime,
-      endTime: e.endTime,
-      category: e.category,
-    })),
-    startDate: range.startDate,
-    endDate: range.endDate,
-  }
+    startDate: new Date(start).toISOString(),
+    endDate: new Date(end - 1).toISOString(),
+  }, Infinity)
+  return { ...range, events }
 }
 
 function collectProductivityInput(range: DateRange): ProductivityInput {
-  const tasks = listScheduleTasks()
-
-  return {
-    tasks: tasks.map((t) => ({
-      id: t.id,
-      status: t.status,
-      priority: t.priority,
-      createdAt: t.createdAt,
-      dueDate: t.dueDate,
-    })),
-    startDate: range.startDate,
-    endDate: range.endDate,
+  analysisDateBounds(range?.startDate, range?.endDate)
+  const tasks: ProductivityInput['tasks'] = listScheduleTasks()
+  for (const project of listProjects()) {
+    const statuses = listTaskStatuses(project.id)
+    for (const task of listTasks(project.id, { includeSubTasks: false })) {
+      const group = resolveStateGroup(task.status, statuses)
+      if (group === 'cancelled') continue
+      tasks.push({
+        id: task.id,
+        status: group === 'completed' ? 'done' : group === 'started' ? 'in-progress' : 'todo',
+        priority: task.priority === 'critical' ? 'urgent' : task.priority,
+        createdAt: task.createdAt,
+        completedAt: task.completedAt,
+        dueDate: task.dueDate,
+      })
+    }
   }
+  return { ...range, tasks }
 }
 
 // ===== 分析报告生成 =====
@@ -151,24 +135,23 @@ export async function generateComprehensiveReportService(
 // ===== 快捷查询 =====
 
 export async function generateMonthlyReport(month: string): Promise<AnalysisReport> {
-  // month 格式: YYYY-MM
-  const [year, monthNum] = month.split('-').map(Number)
   const startDate = `${month}-01`
-  const lastDay = new Date(year!, monthNum!, 0).getDate()
-  const endDate = `${month}-${String(lastDay).padStart(2, '0')}`
-
-  return generateComprehensiveReportService({ startDate, endDate })
+  const { start } = analysisDateBounds(startDate, startDate)
+  const last = new Date(start)
+  last.setMonth(last.getMonth() + 1, 0)
+  return generateComprehensiveReportService({ startDate, endDate: todayKey(last) })
 }
 
 export async function generateWeeklyReport(weekStart?: string): Promise<AnalysisReport> {
   const now = new Date()
   const start = weekStart
-    ? new Date(weekStart)
-    : new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay())
-  const end = new Date(start.getTime() + 6 * 86400000)
+    ? new Date(analysisDateBounds(weekStart, weekStart).start)
+    : new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7)
+  const end = new Date(start)
+  end.setDate(end.getDate() + 6)
 
   return generateComprehensiveReportService({
-    startDate: start.toISOString().slice(0, 10),
-    endDate: end.toISOString().slice(0, 10),
+    startDate: todayKey(start),
+    endDate: todayKey(end),
   })
 }
