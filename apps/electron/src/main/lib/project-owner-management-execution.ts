@@ -10,6 +10,13 @@ import * as store from './project-sqlite-store'
 import { getOwnerQualityRecovery, readOwnerQualityAction } from './project-owner-quality-actions'
 
 export const OWNER_EXECUTION_STALL_MS = 15 * 60_000
+export const OWNER_RESUME_HEARTBEAT_GRACE_MS = 60_000
+let resumeStallCheckAt = 0
+
+/** 给仍在运行的员工一个心跳机会；真实终态和业务授权到期仍以原时间处理。 */
+export function noteOwnerSystemResume(now = Date.now()): void {
+  resumeStallCheckAt = now + OWNER_RESUME_HEARTBEAT_GRACE_MS
+}
 interface ObservationCommand {
   id: string; project_id: string; grant_id: string; source_task_id: string; role: 'executor' | 'reviewer'
   state: string; actual_cost_micros: number | null; reserved_cost_micros: number; grant_state: string
@@ -25,7 +32,7 @@ export function readOwnerExecutionObservation(projectId: string, executionId: st
   if (!execution || execution.projectId !== projectId || !command || command.dispatch_mode !== 'autonomous' || execution.entityType !== 'task' || execution.entityId !== command.source_task_id || !['executor', 'reviewer'].includes(command.role)) throw new Error('Owner执行观察缺少准确业务归属')
   readOwnerCommandRuntime(command.id)
   const terminal = ['completed', 'failed', 'cancelled', 'stale'].includes(execution.status)
-  if (trigger === 'terminal' ? !terminal : trigger === 'stalled' ? execution.status !== 'running' || now - (execution.lastHeartbeatAt ?? execution.startedAt) < OWNER_EXECUTION_STALL_MS : trigger !== 'expired' || command.expires_at > now || terminal) throw new Error('Owner执行观察条件已经变化')
+  if (trigger === 'terminal' ? !terminal : trigger === 'stalled' ? execution.status !== 'running' || now < resumeStallCheckAt || now - (execution.lastHeartbeatAt ?? execution.startedAt) < OWNER_EXECUTION_STALL_MS : trigger !== 'expired' || command.expires_at > now || terminal) throw new Error('Owner执行观察条件已经变化')
   const task = store.getTask(command.source_task_id)
   if (!task || task.projectId !== projectId) throw new Error('Owner执行观察任务缺失')
   const review = command.role === 'reviewer' ? listOwnerTechnicalReviewEvidence(projectId, task.id).find(item => item.reviewerCommandId === command.id && item.reviewerExecutionId === execution.id) : undefined
@@ -48,12 +55,12 @@ export function nextOwnerExecutionObservationDeadline(projectId: string, after: 
     JOIN agent_executions e ON e.id=c.execution_id AND e.owner_command_id=c.id AND e.project_id=c.project_id
     WHERE c.project_id=? AND g.dispatch_mode='autonomous' AND e.status IN ('queued','running')
     UNION ALL
-    SELECT COALESCE(e.last_heartbeat_at, e.started_at) + ? AS deadline
+    SELECT MAX(COALESCE(e.last_heartbeat_at, e.started_at) + ?, ?) AS deadline
     FROM project_owner_execution_commands c
     JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id
     JOIN agent_executions e ON e.id=c.execution_id AND e.owner_command_id=c.id AND e.project_id=c.project_id
     WHERE c.project_id=? AND g.dispatch_mode='autonomous' AND e.status='running'
-  ) WHERE deadline>?`).get(projectId, OWNER_EXECUTION_STALL_MS, projectId, after) as { deadline: number | null }
+  ) WHERE deadline>?`).get(projectId, OWNER_EXECUTION_STALL_MS, resumeStallCheckAt, projectId, after) as { deadline: number | null }
   return row.deadline ?? Infinity
 }
 

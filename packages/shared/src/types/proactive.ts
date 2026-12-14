@@ -82,6 +82,8 @@ export interface ProactiveTaskRun {
   sessionId?: string
   status: ProactiveRunStatus
   trigger: 'scheduled' | 'event' | 'manual' | 'recovery'
+  /** 本轮认领的持久到期时间，用于恢复时识别同一次调度。 */
+  scheduledFor?: number
   startedAt?: number
   endedAt?: number
   outputSummary?: string

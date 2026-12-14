@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { isProjectWebWatchDue, shouldNotifyFailure, shouldNotifySuccess } from './project-web-watch-policy'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { isProjectWebWatchDue, selectChangedWebSources, shouldNotifyFailure, shouldNotifySuccess } from './project-web-watch-policy'
+import type { ProjectWebWatchRun } from './project-web-watch-service'
 
 describe('项目每日外网扫描调度（BDD）', () => {
   const config = { projectId: 'project-1', enabled: true, topics: ['供应链风险'], localTime: '09:00', updatedAt: 0 }
@@ -57,4 +61,57 @@ describe('项目外网扫描通知收敛（BDD）', () => {
   test('Given 失败次数无效 When 判定 Then 一律不提醒', () => {
     expect(shouldNotifyFailure({}, 0, morning)).toBe(false)
   })
+})
+
+test('外网复扫只比较最新已判断版本，排版变化不触发判断，失败版本仍可重试', () => {
+  const source = { url: 'https://example.invalid/source', title: '项目更新', snippet: '新版本' }
+  const old = { ...source, snippet: '旧版本' }
+  const latest: ProjectWebWatchRun = { id: 'latest', projectId: 'project-1', startedAt: 2, endedAt: 3,
+    coverageFrom: 1, coverageTo: 3, status: 'success', queries: [], sources: [source], newSources: [source], analysisState: 'analyzed' }
+  const earlier: ProjectWebWatchRun = { ...latest, id: 'earlier', startedAt: 1, endedAt: 2, sources: [old], newSources: [old] }
+  expect(selectChangedWebSources([{ ...source, snippet: ' 新版本\n' }], [latest, earlier])).toEqual([])
+  expect(selectChangedWebSources([old], [latest, earlier])).toEqual([old])
+  expect(selectChangedWebSources([source], [{ ...latest, analysisState: 'needs_retry' }, earlier])).toEqual([source])
+  expect(selectChangedWebSources([source], [])).toEqual([source])
+})
+
+test('外网巡检跑完采集后没有新证据时，缺少 AI 渠道也能成功安静结束', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'owner-web-watch-p1-'))
+  const previous = process.env.PROMA_TEST_CONFIG_DIR
+  process.env.PROMA_TEST_CONFIG_DIR = directory
+  const store = await import('./project-sqlite-store')
+  const service = await import('./project-web-watch-service')
+  const { getProjectWebWatchRunsPath } = await import('./project-web-watch-store')
+  const { setAgentReachProbe, setAgentReachSpawnRunner } = await import('./project-web-watch-agent-reach')
+  const url = 'https://example.invalid/source'
+  try {
+    await store.initProjectDb()
+    const project = store.createProject({ title: '扫描验证', description: '' })
+    await service.saveProjectWebWatchConfig({
+      projectId: project.id, enabled: true, topics: [], localTime: '09:00',
+      sources: [{ id: 'source-1', label: '读取来源', enabled: true, channel: 'github', action: 'search',
+        params: { query: 'example', limit: 5 }, addedAt: 0 }],
+    })
+    const source = { url, title: '项目更新', snippet: '已判断的内容' }
+    const analyzed: ProjectWebWatchRun = { id: 'previous', projectId: project.id, startedAt: 1, endedAt: 2,
+      coverageFrom: 0, coverageTo: 2, status: 'success', queries: [], sources: [source], newSources: [source], analysisState: 'analyzed' }
+    writeFileSync(getProjectWebWatchRunsPath(project.id), JSON.stringify(analyzed) + '\n')
+    setAgentReachProbe('agent-reach')
+    let snippet = source.snippet
+    setAgentReachSpawnRunner(async () => ({
+      timedOut: false, stdout: JSON.stringify({ ok: true, items: [{ url, title: source.title, text: snippet }] }),
+    }))
+    const unchanged = await service.runProjectWebWatch(project.id, { notify: true })
+    expect(unchanged).toMatchObject({ status: 'success', analysisState: 'no_change', newSources: [] })
+    expect(unchanged.observationId).toBeUndefined()
+    snippet = '这次有真实变化'
+    await expect(service.runProjectWebWatch(project.id)).rejects.toThrow('发现新来源，请先启用一个包含可用模型的 AI 渠道')
+  } finally {
+    setAgentReachSpawnRunner(null)
+    setAgentReachProbe(null)
+    store.closeProjectDb()
+    if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
+    else process.env.PROMA_TEST_CONFIG_DIR = previous
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
