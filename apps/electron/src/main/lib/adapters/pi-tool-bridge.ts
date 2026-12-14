@@ -28,6 +28,7 @@ import { SEARCH_KNOWLEDGE_TOOL_NAME, READ_KNOWLEDGE_SOURCE_TOOL_NAME } from '../
 import { EDIT_TOOL_NAME } from '../agent-runtime/tool-impls/edit-tool'
 import { GREP_TOOL_NAME } from '../agent-runtime/tool-impls/grep-tool'
 import { READ_TOOL_NAME } from '../agent-runtime/tool-impls/read-tool'
+import { ownerSnapshotTool } from '../agent-runtime/tool-impls/owner-snapshot-tool'
 import { WRITE_TOOL_NAME } from '../agent-runtime/tool-impls/write-tool'
 import type { RuntimeToolDefinition, ToolContext } from '../agent-runtime/types'
 
@@ -95,6 +96,7 @@ export interface CreatePiToolBridgeOptions {
   assertToolSession?: () => void
   /** 非代码准备任务不开放普通Agent旁路。 */
   allowSubAgent?: boolean
+  allowOwnerSnapshot?: boolean
   coreTools?: RuntimeToolDefinition[]
   /** 由 Proma MCP 管理器提供的、已命名空间化的工具。 */
   mcpTools?: RuntimeToolDefinition[]
@@ -303,6 +305,20 @@ export function createPiToolBridge(inputOptions: CreatePiToolBridgeOptions): Too
   const options = { ...inputOptions, toolContext: Object.freeze({ ...inputOptions.toolContext }) }
   const coreTools = options.coreTools ?? createCoreTools()
   const tools: ToolDefinition[] = []
+  if (options.allowOwnerSnapshot) {
+    tools.push(createBridgeTool({
+      piName: ownerSnapshotTool.name,
+      runtimeName: ownerSnapshotTool.name,
+      parameters: Type.Object({
+        fileId: Type.String(),
+        side: Type.Optional(Type.Union([Type.Literal('before'), Type.Literal('after')])),
+        line: Type.Optional(Type.Integer({ minimum: 1 })),
+        column: Type.Optional(Type.Integer({ minimum: 1 })),
+        query: Type.Optional(Type.String()),
+      }),
+      promptSnippet: ownerSnapshotTool.description,
+    }, ownerSnapshotTool, options))
+  }
   if (PI_RUNTIME_TOOL_CAPABILITIES.read) {
     tools.push(createBridgeTool({
       piName: PI_PROMA_READ_TOOL_NAME,

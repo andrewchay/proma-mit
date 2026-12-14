@@ -1030,6 +1030,9 @@ async function startAgentHeadless(executionId: string, employee: AgentEmployee, 
           ?? await seedOwnerDevelopmentBaseline(ownerExecution.commandId, worktree.path)
         if (continuedFrom) Object.assign(worktree, { continuedFromExecutionId: continuedFrom })
         prepareOwnerTargetDirectories(worktree.path, scope.targetPaths, scope.allowedPaths)
+        const { readOwnerPlanMessageFiles } = require('./project-owner-execution-command') as typeof import('./project-owner-execution-command')
+        const { seedOwnerMessageFileTargets } = require('./project-owner-message-files') as typeof import('./project-owner-message-files')
+        seedOwnerMessageFileTargets(worktree.path, scope.targetPaths, scope.allowedPaths, readOwnerPlanMessageFiles(frozen))
       }
       const taskPrompt = ownerExecution || execution.developmentStandardId ? execution.prompt : buildAgentTaskPrompt(task!, employee)
       const prompt = `${taskPrompt}\n\n本次执行基线：${JSON.stringify(worktree)}`

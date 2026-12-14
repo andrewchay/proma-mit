@@ -211,6 +211,10 @@ export interface ProjectOwnerPlanSources {
 
 /** 本次请求冻结的管理对话，与计划/授权来源指纹分离；仅是分析资料。 */
 export interface OwnerPlanningConversationContext {
+  /** 发送时固定的文件证据。未向模型提供本机地址或附件存储位置。 */
+  fileSources?: Array<import('./project-owner-management').OwnerMessageFileEvidence & { messageId: string }>
+  /** 用户本轮指定的 HTML。只读证据，不能用于扩大研发执行范围。 */
+  localHtmlInspection?: OwnerLocalHtmlInspection
   /** 截至本次消息的最近一轮交付目录；目录不代表模型已读取各项正文或本地文件。 */
   deliveredArtifacts?: {
     version: 1 | 2
@@ -286,6 +290,10 @@ export interface OwnerPlanningConversationContext {
   tasksTruncated: boolean
 }
 
+export type OwnerLocalHtmlInspection =
+  | { status: 'ready'; workspaceId: string; path: string; sha256: string; bytes: number; excerpts: ProjectOwnerCodeExcerpt[]; complete: boolean }
+  | { status: 'outside_workspace' | 'unreadable' | 'unsupported' | 'too_large'; fileName: string }
+
 export interface OwnerManagementDeliveryReview {
   version: 1
   qualityDecisionVersion?: 1
@@ -340,6 +348,10 @@ export interface OwnerDevelopmentDeliveryArtifact {
   executorExecutionId: string
   contentHash: string
   content: string
+  /** 独立评审工具已提供的字节数，分别记录变更前后的覆盖范围。 */
+  reviewReadCoverage?: { before: { read: number; total: number }; after: { read: number; total: number } }
+  /** 管理对话只接收已核对的评审证据和回执时为真。 */
+  evidenceOnly?: true
   validationEvidence: OwnerDevelopmentValidationEvidence[]
 }
 export interface ProjectOwnerPlanningContext {

@@ -1,7 +1,7 @@
 /** 同一Reviewer命令内最多补正一次输出；不重跑Executor、不修改原文或放宽校验。 */
 import { parseOwnerTechnicalReviewResponse, assertOwnerDevelopmentValidationForVerdict, normalizeOwnerTechnicalReviewReceipt, OWNER_REVIEW_BINDING_HEADER } from './project-owner-technical-review'
 import { OWNER_STAGED_DEVELOPMENT_REVIEW_INSTRUCTION, ownerDevelopmentEvidenceHint, ownerTextEvidenceHint } from './project-owner-evidence-reference'
-import { ownerDevelopmentArtifactFromPrompt } from './project-owner-development-artifact'
+import { ownerDevelopmentArtifactFromPrompt, readOwnerPagedSnapshot } from './project-owner-development-artifact'
 import { ownerTaskDeliveryKind, readOwnerCommandFrozenSource } from './project-owner-employee-runtime'
 import { getOwnerTaskMaterializationRecord } from './project-owner-task-materialization'
 import { assertOwnerReviewerTextDelivery } from './project-owner-text-delivery'
@@ -33,8 +33,9 @@ export function ownerReviewerProtocolCorrection(sessionId: string, raw: string):
   const development = ownerTaskDeliveryKind(source, execution.entityId) === 'development' ? ownerDevelopmentArtifactFromPrompt(execution.prompt) : null
   const text = development ? null : assertOwnerReviewerTextDelivery(execution.ownerCommandId)
   if (!development && !text) return null
+  let artifactContent: string | undefined
   try {
-    const artifactContent = development?.content ?? text?.content
+    artifactContent = development?.snapshotBodySha256 ? readOwnerPagedSnapshot(development).content : development?.content ?? text?.content
     const artifactHash = development?.contentHash ?? text?.contentSha256
     const receipt = normalizeOwnerTechnicalReviewReceipt(raw, artifactContent, development?.validationEvidence,
       artifactHash ? { prompt: execution.prompt, hash: artifactHash, criteria: link.projection.acceptanceCriteria } : undefined)
@@ -49,6 +50,7 @@ export function ownerReviewerProtocolCorrection(sessionId: string, raw: string):
     const artifactTextHint = text ? ownerTextEvidenceHint(text.content) : ''
     const stageHint = development && execution.prompt.startsWith(`${OWNER_REVIEW_BINDING_HEADER}\n\n${OWNER_STAGED_DEVELOPMENT_REVIEW_INSTRUCTION}\n\n`)
       ? ` ${OWNER_STAGED_DEVELOPMENT_REVIEW_INSTRUCTION}` : ''
-    return `主进程内部校验反馈（不是用户的新要求）：本轮评审没有通过校验：${reason}。请基于同一冻结成果和验证证据重新提交严格JSON。这是一次有界补正，不是已经验收；不要重做代码或更改验收标准。沿用本轮评审提示指定的证据格式。编号格式使用当前冻结成果的evidenceId；逐字引用格式的quote只能复制一段连续原文，禁止省略号拼接。缺少验证证据时用blocked、not_verified与空证据值null，将已有检查结果写入evidence。验证失败时明确给出未满足项和可执行修改建议，不得强行approved。${development ? ownerDevelopmentEvidenceHint(development.content, development.validationEvidence) : artifactTextHint}${stageHint}`
+    const sourceHint = development && artifactContent ? ownerDevelopmentEvidenceHint(artifactContent, development.validationEvidence) : artifactTextHint
+    return `主进程内部校验反馈（不是用户的新要求）：本轮评审没有通过校验：${reason}。请基于同一冻结成果和验证证据重新提交严格JSON。这是一次有界补正，不是已经验收；不要重做代码或更改验收标准。沿用本轮评审提示指定的证据格式。编号格式使用当前冻结成果的evidenceId；逐字引用格式的quote只能复制一段连续原文，禁止省略号拼接。缺少验证证据时用blocked、not_verified与空证据值null，将已有检查结果写入evidence。验证失败时明确给出未满足项和可执行修改建议，不得强行approved。${sourceHint}${stageHint}`
   }
 }

@@ -6,9 +6,10 @@ import { findOwnerItemizedBudgetIssue, findOwnerDeliveredBudgetIssue, isOwnerBud
 import { findOwnerDeliveredRosterConflict, findOwnerRosterScenarioConflict } from './project-owner-roster-scenario'
 import { listProjectOwnerGoalHistory } from './project-owner-goal-service'
 import { assertOwnerReviewerTextDelivery } from './project-owner-text-delivery'
-import { isOwnerDevelopmentValidationArtifact, ownerDevelopmentArtifactFromPrompt } from './project-owner-development-artifact'
+import { isOwnerDevelopmentValidationArtifact, ownerDevelopmentArtifactFromPrompt, ownerSnapshotSessionDirectory, readOwnerPagedSnapshot } from './project-owner-development-artifact'
+import { ownerSnapshotReadContainsQuote, ownerSnapshotReadCoverage, readOwnerSnapshotRanges } from './project-owner-snapshot-pages'
 import { containsOwnerValidationEvidenceQuote, isOwnerValidationEvidenceExpired, resolveOwnerValidationMetadataQuote } from './development-validation-acceptance'
-import type { OwnerDevelopmentValidationArtifact } from './project-owner-development-artifact'
+import type { OwnerDevelopmentReviewArtifact, OwnerDevelopmentValidationArtifact } from './project-owner-development-artifact'
 import type { OwnerDevelopmentDeliveryArtifact } from '@gravitas/shared'
 import { ownerDevelopmentValidationId } from './development-validation-attempt'
 import { ownerTaskDeliveryKind, readOwnerCommandFrozenSource } from './project-owner-employee-runtime'
@@ -480,6 +481,27 @@ function readOwnerTableRotationConflict(text: string | undefined, development: b
   return null
 }
 
+function readPagedReviewEvidence(artifact: OwnerDevelopmentReviewArtifact, executionId: string, sessionId: string | null | undefined) {
+  if (!artifact.snapshotBodySha256) return null
+  if (!sessionId) throw new Error('Owner快照读取记录缺少评审会话')
+  const { files, content } = readOwnerPagedSnapshot(artifact)
+  const ranges = readOwnerSnapshotRanges(ownerSnapshotSessionDirectory(sessionId), executionId, artifact.snapshotBodySha256)
+  const coverage = ownerSnapshotReadCoverage(files, ranges)
+  return { content, coverage, containsQuote: (quote: string) => ownerSnapshotReadContainsQuote(files, ranges, quote) }
+}
+
+function missingPagedReviewEvidence(item: OwnerTechnicalReviewCriterion, evidence: NonNullable<ReturnType<typeof readPagedReviewEvidence>>, validation?: OwnerDevelopmentValidationArtifact[]) {
+  if (item.status === 'met' && evidence.coverage.after.read < evidence.coverage.after.total
+    && /逐行(?:核对|检查|审阅|审查)|(?:核对|检查|审阅|审查)(?:完整文件|全文|全部源码)|(?:review|read|inspect)\s+(?:the\s+)?(?:entire|full)\s+(?:file|source|document)/i.test(item.criterion)) {
+    return '独立评审未覆盖该标准要求的完整成果'
+  }
+  if (item.quote && !evidence.containsQuote(item.quote)
+    && !(item.status === 'met' && containsOwnerValidationEvidenceQuote(validation, item.quote))) {
+    return '源码引用未出现在本轮独立评审实际读取的范围内'
+  }
+  return null
+}
+
 /** 仅在Owner Reviewer命令已知结算且来源current时保存；调用方不能提交角色、费用或业务状态。 */
 export function recordOwnerTechnicalReviewEvidence(reviewerCommandId: string, reviewerExecutionId: string, rawResponse: string, createdAt = Date.now()): OwnerTechnicalReviewEvidence {
   if (!reviewerCommandId.trim() || !reviewerExecutionId.trim() || !Number.isSafeInteger(createdAt) || createdAt < 0) {
@@ -506,7 +528,8 @@ export function recordOwnerTechnicalReviewEvidence(reviewerCommandId: string, re
     throw new Error('Owner代码Reviewer没有收到准确Executor快照')
   }
   const artifactHash = developmentArtifact?.contentHash ?? textArtifact?.contentSha256
-  const artifactContent = developmentArtifact?.content ?? textArtifact?.content
+  const pagedEvidence = developmentArtifact ? readPagedReviewEvidence(developmentArtifact, reviewerExecutionId, reviewerExecution?.sessionId) : null
+  const artifactContent = pagedEvidence?.content ?? developmentArtifact?.content ?? textArtifact?.content
   let validationEvidence: OwnerDevelopmentValidationArtifact[] | undefined
   if (development) {
     const frozenTask = frozenSource.tasks.find(task => task.taskId === row.source_task_id && task.linkId === row.source_step_link_id)
@@ -529,6 +552,16 @@ export function recordOwnerTechnicalReviewEvidence(reviewerCommandId: string, re
     reviewerExecution?.prompt ? { prompt: reviewerExecution.prompt, hash: artifactHash, criteria } : undefined) : rawResponse
   const parseReceipt = (receipt: string) => parseOwnerTechnicalReviewResponse(receipt, criteria, artifactHash, artifactContent, development ? 'development' : 'text', validationEvidence)
   let response = parseReceipt(receiptJson)
+  if (pagedEvidence) {
+    const missing = response.criteria.map(item => missingPagedReviewEvidence(item, pagedEvidence, validationEvidence))
+    const blocker = missing.find(Boolean)
+    if (blocker) {
+      receiptJson = JSON.stringify({ ...response, verdict: 'blocked', summary: blocker, blockerReason: blocker, findings: [],
+        criteria: response.criteria.map((item, index) => missing[index]
+          ? { ...item, status: 'not_verified', evidence: missing[index], quote: null } : item) })
+      response = parseReceipt(receiptJson)
+    }
+  }
   if (response.verdict === 'approved' && artifactContent) {
     const budgetCriterion = criteria.findIndex(isOwnerBudgetCalculationCriterion)
     const explicitScenarioCriterion = criteria.findIndex(text => /候补|递补/.test(text) && /示例|例子|走查|人数/.test(text))
@@ -633,13 +666,23 @@ export function listOwnerTechnicalReviewEvidence(projectId: string, taskId?: str
           const execution = store.getAgentExecution(row.reviewer_execution_id)
           const artifact = execution?.prompt ? ownerDevelopmentArtifactFromPrompt(execution.prompt) : null
           artifactVerified = artifact?.contentHash === artifactHash
+            && artifact.executorCommandId === row.executor_command_id && artifact.executorExecutionId === row.executor_execution_id
           if (artifactVerified) {
-            artifactContent = artifact!.content
+            const pagedEvidence = readPagedReviewEvidence(artifact!, row.reviewer_execution_id, execution?.sessionId)
+            artifactContent = pagedEvidence?.content ?? artifact!.content
+            if (pagedEvidence) {
+              const response = parseOwnerTechnicalReviewResponse(row.response_json, frozenCriteria, artifactHash, artifactContent, 'development', artifact!.validationEvidence)
+              if (response.criteria.some(item => missingPagedReviewEvidence(item, pagedEvidence, artifact!.validationEvidence))) {
+                throw new Error('保存的独立评审回执与快照读取范围不一致')
+              }
+            }
             const frozen = readOwnerCommandFrozenSource(row.reviewer_command_id).source
             developmentArtifact = {
               projectId: row.project_id, grantId: row.grant_id, taskId: row.task_id, stepLinkId: row.step_link_id,
               sourceHash: row.source_hash, planRevision: frozen.planRevision, reworkOrdinal: row.rework_ordinal,
-              ...artifact!, validationEvidence: artifact!.validationEvidence ?? [],
+              executorCommandId: artifact!.executorCommandId, executorExecutionId: artifact!.executorExecutionId,
+              contentHash: artifact!.contentHash, content: artifactContent, validationEvidence: artifact!.validationEvidence ?? [],
+              ...(pagedEvidence ? { reviewReadCoverage: pagedEvidence.coverage } : {}),
             }
           }
         } else {

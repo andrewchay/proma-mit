@@ -399,6 +399,48 @@ window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',project
     await taskArtifact.getByLabel('已交付：任务交付版本').waitFor()
     await taskArtifact.getByRole('button', { name: '在任务 Owner 中审阅' }).waitFor()
     expect(await taskArtifact.getByRole('button', { name: '认可这个版本' }).count()).toBe(0)
+    await page.evaluate(`(() => {
+      const original = window.electronAPI.paa.project.sendOwnerManagementMessage
+      const html = '<html><body><main>行情看板</main></body></html>'
+      const data = btoa(String.fromCharCode(...new TextEncoder().encode(html)))
+      window.electronAPI.openFileDialog = async () => ({files: [{filename:'monitor.html',data,mediaType:'text/html',size:html.length}]})
+      window.electronAPI.readAttachment = async () => data
+      window.electronAPI.paa.project.sendOwnerManagementMessage = async input => {
+        const result = await original(input)
+        result.value.files = input.fileInputs?.map((file,index)=>({filename:file.filename,sha256:'a'.repeat(64),bytes:html.length,complete:true,excerpts:[{line:1,text:html}],attachment:{id:'test-file-'+index,filename:file.filename,mediaType:'text/html',size:html.length,localPath:'fixture/'+index}}))
+        return result
+      }
+      window.dialogueFixture.render('p')
+    })()`)
+    await page.getByRole('button', { name: '与 Owner 讨论', exact: true }).click()
+    const composer = page.getByLabel('向Owner发送消息')
+    await composer.getByRole('button', { name: '添加文件', exact: true }).click()
+    await composer.getByLabel('待发送附件').getByText('monitor.html', { exact: true }).waitFor()
+    await composer.evaluate(element => {
+      const transfer = new DataTransfer()
+      transfer.items.add(new File(['# 监控'], 'note.md', { type: 'text/markdown' }))
+      element.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }))
+    })
+    await composer.getByLabel('待发送附件').getByText('note.md', { exact: true }).waitFor()
+    await composer.getByRole('button', { name: '移除附件 note.md', exact: true }).click()
+    await page.getByLabel('给项目 Owner 的消息').fill('检查新看板')
+    await composer.getByRole('button', { name: '发送给 Owner', exact: true }).click()
+    const sentFile = page.getByLabel('附件 monitor.html', { exact: true })
+    await sentFile.locator('summary').click()
+    await sentFile.getByText('已提取全文', { exact: true }).waitFor()
+    expect(await page.evaluate<string>('window.dialogueFixture.facts().calls.at(-1).fileInputs[0].filename')).toBe('monitor.html')
+    await sentFile.getByRole('button', { name: '静态预览', exact: true }).click()
+    await sentFile.locator('iframe[title="monitor.html 静态预览"]').waitFor()
+    await sentFile.locator('summary').click()
+    await page.evaluate(`(() => {
+      const fixture = window.dialogueFixture
+      fixture.reply()
+      fixture.facts().messages.at(-1).content = '[打开看板](monitor.html) [工作区外链接](file:///tmp/unrelated.html)'
+      fixture.clearTrace()
+    })()`)
+    await discussion.getByRole('button', { name: '打开看板', exact: true }).click()
+    await sentFile.getByText('已提取全文', { exact: true }).waitFor()
+    expect(await discussion.getByRole('button', { name: '工作区外链接', exact: true }).count()).toBe(0)
     expect(errors).toEqual([])
   } catch (error) {
     throw new Error(`Owner 工作台未达到预期：${errors.join('\n')}\n${(await page.locator('body').innerText()).slice(0, 1200)}`, { cause: error })

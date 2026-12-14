@@ -22,6 +22,7 @@ import type {
 } from '@gravitas/shared'
 import { allowsKeylessChannel, getAgentProviderProtocol, isAgentCompatibleProvider, resolveAgentRuntimeBaseUrl } from '@gravitas/shared'
 import { createCoreTools, GOAL_CHECKPOINT_TOOL_NAME } from '../agent-runtime/tool-registry'
+import { ownerSnapshotTool } from '../agent-runtime/tool-impls/owner-snapshot-tool'
 import { compactSessionNow, maybeAutoCompact } from '../agent-runtime/context-compaction'
 import {
   AISDKRuntimeCore,
@@ -231,6 +232,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
           },
         })),
       ].filter(tool => ownerToolNames === null || ownerToolNames.has(tool.name))
+      if (ownerToolNames?.has(ownerSnapshotTool.name)) tools.push(ownerSnapshotTool)
       let mcpManager: import('../agent-runtime/mcp-client').McpClientManager | undefined
       if (ownerToolNames === null && mcpServers && Object.keys(mcpServers).length > 0 && workspaceSlug) {
         try {
@@ -336,6 +338,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
               assertBoundToolSession(boundToolSession)
               const ownerApprovalCandidate = isOwnerWorkspaceFileActionCandidate(sessionId, name, args)
               if (!ownerApprovalCandidate) assertToolAllowedForSessionPurpose(sessionId, name, args)
+              if (name === ownerSnapshotTool.name) return { allowed: true }
               const result = await input.canUseTool!(name, args, signal)
               if (result.allowed) {
                 assertBoundToolSession(boundToolSession)

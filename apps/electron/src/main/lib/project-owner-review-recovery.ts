@@ -1,5 +1,5 @@
 import { OWNER_SOURCE_LINE_ID_WITHOUT_PREFIX } from './project-owner-evidence-reference'
-import { ownerDevelopmentArtifactFromPrompt } from './project-owner-development-artifact'
+import { ownerDevelopmentArtifactFromPrompt, readOwnerPagedSnapshot } from './project-owner-development-artifact'
 import { containsOwnerValidationEvidenceQuote } from './development-validation-acceptance'
 /** 从已结算运行核对原评审及冻结证据，不重发模型请求。 */
 import { getAgentSessionSDKMessages } from './agent-session-manager'
@@ -37,6 +37,7 @@ export function recoverOwnerReviewEvidence(projectId: string, grantId: string, t
   // SQLite 终态摘要必须完整等于会话原文；截断或被修改的会话不能用于恢复。
   if (raw !== row.result_summary) return false
   const development = ownerDevelopmentArtifactFromPrompt(row.prompt)
+  const developmentContent = development?.snapshotBodySha256 ? readOwnerPagedSnapshot(development).content : development?.content
   if (invalidEvidenceId) {
     if (!development || last.finish_reason !== 'stop') return false
     let response: { criteria?: Array<{ evidenceId?: unknown }> } | null
@@ -54,7 +55,7 @@ export function recoverOwnerReviewEvidence(projectId: string, grantId: string, t
     if (last.finish_reason !== 'stop') return false
     const text = development ? null : assertOwnerReviewerTextDelivery(row.id)
     const artifactHash = development?.contentHash ?? text?.contentSha256
-    const artifactContent = development?.content ?? text?.content
+    const artifactContent = developmentContent ?? text?.content
     if (!artifactHash || !artifactContent) return false
     const original = unwrapReviewReceipt(raw)
     if (!development) {
@@ -70,9 +71,9 @@ export function recoverOwnerReviewEvidence(projectId: string, grantId: string, t
         role: 'assistant', kind: 'management_progress', content: '已核对原评审回执的格式和冻结成果，恢复评审记录，无需重新运行评审。' })
     })()
     return true
-  } else if (development) {
+  } else if (development && developmentContent) {
     const receipt = unwrapReviewReceipt(raw)
-    const normalized = normalizeOwnerTechnicalReviewQuotes(receipt, development.content, development.validationEvidence)
+    const normalized = normalizeOwnerTechnicalReviewQuotes(receipt, developmentContent, development.validationEvidence)
     if (normalized === receipt) {
       let response: { criteria?: Array<{ status?: unknown; quote?: unknown }> } | null
       try { response = JSON.parse(receipt) } catch { return false }

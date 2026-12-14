@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { OwnerExecutionObservation, OwnerManagementDelivery, OwnerManagementEvent, OwnerManagementMessage, OwnerManagementTraceEntry, OwnerManagementView, ProjectOwnerGoalDraft, ProjectOwnerPlanDraft, ProjectOwnerManager } from '@gravitas/shared'
-import { deliveryContentMatchesArtifact } from './project-owner-delivery-content'
+import { deliveryContentMatchesArtifact, deliverySnapshotMatchesArtifact } from './project-owner-delivery-content'
 import * as store from './project-sqlite-store'
 import { requestOwnerManagementChanged, requestOwnerManagementWake } from './project-owner-management-events'
 
@@ -66,19 +66,19 @@ function assertDeliveryMessage(message: Pick<OwnerManagementMessage, 'role' | 'k
     || !/^[a-f0-9]{64}$/.test(delivery.localTextRevisionOf))) throw new Error('Owner本地修订没有准确的前一版本')
   let totalBytes = 0
   for (const item of delivery.items) {
+    const bytes = typeof item?.content === 'string' ? Buffer.byteLength(item.content, 'utf8') : 0
     if (!item || typeof item.stepKey !== 'string' || !item.stepKey || item.stepKey.length > 100 || typeof item.title !== 'string' || !item.title || item.title.length > 200
       || !Array.isArray(item.acceptanceCriteria) || item.acceptanceCriteria.length < 1 || item.acceptanceCriteria.length > 32
       || item.acceptanceCriteria.some(value => typeof value !== 'string' || !value.trim() || value.length > 1000)
-      || !/^[a-f0-9]{64}$/.test(item.artifactHash) || typeof item.content !== 'string' || Buffer.byteLength(item.content, 'utf8') > 65_536
-      || !deliveryContentMatchesArtifact(item.content, item.artifactHash)
+      || !/^[a-f0-9]{64}$/.test(item.artifactHash) || typeof item.content !== 'string' || totalBytes + bytes > 2_000_000
+      || !(bytes > 65_536 ? deliverySnapshotMatchesArtifact(item.content, item.artifactHash) : deliveryContentMatchesArtifact(item.content, item.artifactHash))
       || typeof item.ownerDecision !== 'string' || !item.ownerDecision.trim() || item.ownerDecision.length > 4000
       || typeof item.reviewerSummary !== 'string' || !item.reviewerSummary.trim() || item.reviewerSummary.length > 2000) throw new Error('Owner成果条目无效')
     const revision = item.localTextRevision
     if (revision !== undefined && (!revision || [revision.requestMessageId, revision.previousMessageId, revision.baseMessageId, revision.baseArtifactHash]
       .some(value => typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)))) throw new Error('Owner本地修订来源无效')
-    totalBytes += Buffer.byteLength(item.content, 'utf8')
+    totalBytes += bytes
   }
-  if (totalBytes > 2_000_000) throw new Error('Owner成果包超出大小限制')
 }
 function transaction<T>(operation: () => T): T {
   let result: T | undefined
@@ -115,12 +115,14 @@ export function setOwnerManagerStatus(projectId: string, expectedRevision: numbe
 }
 export function appendOwnerManagementMessage(input: Omit<OwnerManagementMessage, 'id' | 'conversationId' | 'createdAt'>): OwnerManagementMessage {
   assertDeliveryMessage(input)
+  if (input.files && (input.role !== 'user' || input.kind !== 'conversation' || !input.fileRequestHash)) throw new Error('附件必须绑定用户普通对话')
   const manager = getOwnerManager(input.projectId)
   if (!manager) throw new Error('Owner管理主体未建立')
   const id = digest({ eventId: input.eventId, role: input.role, kind: input.kind })
   const existing = store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_management_messages WHERE id = ?').get(id) as PayloadRow | undefined
   if (existing) {
     const old = read<OwnerManagementMessage>(existing)
+    if (old.fileRequestHash !== input.fileRequestHash || JSON.stringify(old.files) !== JSON.stringify(input.files)) throw new Error('Owner附件与已有事件不一致')
     if (old.projectId !== input.projectId || old.conversationId !== manager.conversationId || old.content !== input.content || old.planningTaskId !== input.planningTaskId || old.interventionTargetId !== input.interventionTargetId || old.sourcePromptId !== input.sourcePromptId || old.questionId !== input.questionId || old.taskId !== input.taskId || JSON.stringify(old.employeeInteraction) !== JSON.stringify(input.employeeInteraction) || JSON.stringify(old.runEvidence) !== JSON.stringify(input.runEvidence) || old.goalRevision !== input.goalRevision || old.fileChangeObservationId !== input.fileChangeObservationId || old.webChangeObservationId !== input.webChangeObservationId || old.externalSourceObservationId !== input.externalSourceObservationId || old.scheduledFollowUpId !== input.scheduledFollowUpId || old.changeId !== input.changeId || JSON.stringify(old.changeDecision) !== JSON.stringify(input.changeDecision) || JSON.stringify(old.executionObservation) !== JSON.stringify(input.executionObservation) || JSON.stringify(old.delivery) !== JSON.stringify(input.delivery) || JSON.stringify(old.deliveryReference) !== JSON.stringify(input.deliveryReference) || old.deliveryReviewDecision !== input.deliveryReviewDecision || old.localTextAction !== input.localTextAction || JSON.stringify(old.chainReview) !== JSON.stringify(input.chainReview) || JSON.stringify(old.teamWorkspaceProposal) !== JSON.stringify(input.teamWorkspaceProposal) || JSON.stringify(old.teamWorkspaceApproval) !== JSON.stringify(input.teamWorkspaceApproval)) throw new Error('Owner管理消息与已有事件不一致')
     return old
   }

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OwnerFollowUpProposal } from '@gravitas/shared'
@@ -22,7 +22,8 @@ const { startDelegatedOwnerPlanningTask } = await import('./controlled-project-t
 const delegation = await import('./project-owner-management-delegation')
 const { getOwnerManagementConversation } = await import('./project-owner-management-questions')
 const { appendOwnerManagementMessage, getOwnerManagementView, getOwnerManager, setOwnerManagerStatus } = await import('./project-owner-management-store')
-const { preparePendingOwnerConversation, hasUnstartedOwnerConversation, sendOwnerManagementMessage, withOwnerConversationContext } = await import('./project-owner-management-conversation')
+const { preparePendingOwnerConversation, hasUnstartedOwnerConversation, sendOwnerManagementMessage, sendOwnerManagementMessageWithFiles, withOwnerConversationContext } = await import('./project-owner-management-conversation')
+const { seedOwnerMessageFileTargets } = await import('./project-owner-message-files')
 const { reconcileOwnerManagement, startOwnerManagementLoop } = await import('./project-owner-management-loop')
 const { cancelOwnerScheduledFollowUp, reconcileOwnerScheduledFollowUps, recordOwnerScheduledFollowUp } = await import('./project-owner-followups')
 const { setHeadlessAgentRunner } = await import('./agent-headless-runner-registry')
@@ -37,9 +38,9 @@ beforeAll(async () => {
   })
 })
 afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
-function fixture(taskScoped = false) {
+function fixture(taskScoped = false, rootPath?: string) {
   const project = store.createProject({ title: '同一项目对话', description: '' })
-  const workspace = createAgentWorkspace(`对话-${randomUUID()}`); bindWorkspaceToProject(project.id, workspace.id)
+  const workspace = createAgentWorkspace(`对话-${randomUUID()}`, rootPath); bindWorkspaceToProject(project.id, workspace.id)
   const channel = createChannel({ name: 'fake', provider: 'openai', baseUrl: 'https://example.invalid/v1', apiKey: 'fake', enabled: true, models: [{ id: 'deepseek-flash', name: 'fake', enabled: true }] })
   const employee = employees.createAgentEmployee({ name: 'Owner', role: '规划', description: '', executionProfile: 'controlled', permissionMode: 'safe', runtime: 'ai-sdk', channelId: channel.id, modelId: 'deepseek-flash', workspaceIds: [workspace.id] })
   const taskId = taskScoped ? store.createTask(project.id, { title: '单任务目标', description: '' }).id : undefined
@@ -69,6 +70,117 @@ function finish(f: ReturnType<typeof fixture>, kind: 'reply' | 'plan' | 'clarify
   callbacks.get(execution.sessionId!)!.onComplete([], { runtimeResult: { type: 'result', subtype: 'success', session_id: execution.sessionId!, finish_reason: 'stop', result: JSON.stringify(result), usage: { input_tokens: 10, output_tokens: 20 }, owner_planning_usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: null, cacheWriteTokens: null } } })
   return execution
 }
+
+test('Given Owner 收到工作区内 HTML 的本地地址 When 准备优化请求 Then 读取实际文件并先回报诊断', async () => {
+  const root = mkdtempSync(join(directory, 'html-source-'))
+  const path = join(root, 'M6-Signal-Global-v0.5.0.html')
+  writeFileSync(path, '<main><button id="refresh">刷新行情</button></main>')
+  const f = fixture(false, root)
+  const message = sendOwnerManagementMessage(f.message(`帮我优化这个文件：\`${path}\``))
+  f.issue()
+  const stop = startOwnerManagementLoop()
+  try {
+    await until(() => Boolean(active(f)))
+    const source = resolveOwnerPlanningSession(active(f)!.sessionId!)!
+    expect(source.context.goal.goal.codeSourceAccess).toBe('none')
+    expect(JSON.parse(source.request.userPrompt).conversation.localHtmlInspection).toMatchObject({
+      status: 'ready', path: 'M6-Signal-Global-v0.5.0.html', complete: true,
+      excerpts: [{ line: 1, text: '<main><button id="refresh">刷新行情</button></main>' }],
+    })
+    expect(source.request.systemPrompt).toContain('先给诊断，不要求用户多选一')
+    expect(() => parseProjectOwnerPlanningResponse({ schemaVersion: 1, kind: 'needs_clarification', binding: JSON.parse(source.request.userPrompt).binding,
+      reason: '未指定方向', questions: [{ key: 'focus', reasonType: 'missing_information', question: '最关注哪方面？', why: '影响范围', options: ['性能', '视觉'] }],
+    }, source.context)).toThrow('HTML诊断只允许有依据的回应')
+    const reply = '第 1 行的刷新按钮缺少可见的加载和失败状态，优先验证刷新时的反馈。'
+    finish(f, 'reply', reply)
+    await until(() => getOwnerManagementView(f.project.id).messages.some(item => item.kind === 'reply' && item.content === reply))
+    expect(getOwnerManagementView(f.project.id).messages.find(item => item.id === message.id)).toBeDefined()
+    expect(plans.getProjectOwnerPlanDraft(f.project.id)).toBeNull()
+  } finally { await stop() }
+})
+
+test('Given HTML 快照已经冻结 When 文件被替换 Then 不用旧片段启动 Owner 分析', () => {
+  const root = mkdtempSync(join(directory, 'html-change-'))
+  const path = join(root, 'board.html')
+  writeFileSync(path, '<main>原版</main>')
+  const f = fixture(false, root)
+  const message = sendOwnerManagementMessage(f.message(`诊断 \`${path}\``))
+  f.issue()
+  expect(preparePendingOwnerConversation(f.project.id)).toBe(true)
+  const link = store.getProjectDb().prepare("SELECT planning_task_id AS taskId FROM project_owner_planning_links WHERE project_id = ? AND json_extract(payload, '$.conversationMessageId') = ?").get(f.project.id, message.id) as { taskId: string }
+  expect(resolveOwnerPlanningTask(link.taskId)?.context.conversation?.localHtmlInspection?.status).toBe('ready')
+  writeFileSync(path, '<main>新版</main>')
+  expect(() => resolveOwnerPlanningTask(link.taskId)).toThrow('资料、计划或载体配置已更新')
+})
+
+test('Given 大型工作区外 HTML 已随消息添加 When Owner 响应与续谈 Then 用冻结文件证据并保留可交接原件', async () => {
+  const root = realpathSync(mkdtempSync(join(directory, 'owner-file-root-')))
+  const outside = mkdtempSync(join(directory, 'owner-file-outside-'))
+  const filename = 'M6-Signal-Global-v0.5.0.html'
+  const content = `<!doctype html>\n<html><head><title>Signal</title></head>\n<body><main id="monitor"><button id="reload">刷新</button></main>\n<script>\n${'/* 看板模拟数据 */'.repeat(41000)}\n</script>\n</body></html>`
+  const original = join(outside, filename)
+  writeFileSync(original, content)
+  const f = fixture(false, root)
+  const request = { ...f.message('先帮我诊断这个看板'), fileInputs: [{ filename, data: readFileSync(original).toString('base64') }] }
+  const saved = await sendOwnerManagementMessageWithFiles(request)
+  expect(await sendOwnerManagementMessageWithFiles(request)).toEqual(saved)
+  await expect(sendOwnerManagementMessageWithFiles({ ...request, fileInputs: [{ filename, data: Buffer.from('other').toString('base64') }] })).rejects.toThrow('不同内容、文件')
+  expect(saved.files?.[0]).toMatchObject({ filename, bytes: Buffer.byteLength(content), complete: false })
+  expect((await sendOwnerManagementMessageWithFiles(f.message('接着讲这个看板最优先的风险'))).files).toBeUndefined()
+  f.issue()
+  const stop = startOwnerManagementLoop()
+  let approvedFiles: NonNullable<typeof saved.files> = []
+  try {
+    await until(() => Boolean(active(f)))
+    const planning = resolveOwnerPlanningSession(active(f)!.sessionId!)!
+    const wire = JSON.parse(planning.request.userPrompt).conversation
+    expect(wire.fileSources[0]).toMatchObject({ messageId: saved.id, filename, sha256: createHash('sha256').update(content).digest('hex') })
+    expect(JSON.stringify(wire.fileSources)).toContain('id=\\"monitor\\"')
+    expect(JSON.stringify(wire.fileSources)).not.toContain(saved.files![0]!.attachment.localPath)
+    expect(planning.request.systemPrompt).toContain('避免再次要求附上同一文件')
+    const reply = '第 3 行的刷新按钮需要明确加载反馈。'
+    finish(f, 'reply', reply)
+    await until(() => getOwnerManagementView(f.project.id).messages.some(item => item.kind === 'reply' && item.content === reply))
+    sendOwnerManagementMessage(f.message('请按建议修改并交付这份文件的优化副本。'))
+    await until(() => Boolean(active(f)))
+    const execution = active(f)!
+    const planRequest = resolveOwnerPlanningSession(execution.sessionId!)!
+    const result = { schemaVersion: 1, kind: 'plan_proposal', binding: JSON.parse(planRequest.request.userPrompt).binding,
+      proposal: { summary: '交付看板修订副本', assumptions: [], risks: [], steps: [{ key: 'revision', title: '改进看板刷新反馈',
+        outcome: `优化后的 ${filename}`, acceptanceCriteria: ['刷新动作提供可见反馈'], dependencies: [],
+        roleKey: planRequest.context.sources.roles[0]!.key, deliveryKind: 'development' }] } }
+    callbacks.get(execution.sessionId!)!.onComplete([], { runtimeResult: { type: 'result', subtype: 'success', session_id: execution.sessionId!, finish_reason: 'stop', result: JSON.stringify(result), usage: { input_tokens: 10, output_tokens: 20 }, owner_planning_usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: null, cacheWriteTokens: null } } })
+    await until(() => Boolean(plans.getProjectOwnerPlanDraft(f.project.id)))
+    const proposed = plans.getProjectOwnerPlanDraft(f.project.id)!
+    expect(proposed.state).toBe('proposed')
+    const confirmed = plans.confirmProjectOwnerPlanDraft(f.project.id, proposed.goalRevision, proposed.revision)
+    const { readOwnerPlanMessageFiles } = await import('./project-owner-execution-command')
+    approvedFiles = readOwnerPlanMessageFiles({ projectId: f.project.id, planRevision: confirmed.revision, planFingerprint: confirmed.planFingerprint })
+    expect(approvedFiles).toEqual(saved.files!)
+  } finally { await stop() }
+
+  seedOwnerMessageFileTargets(root, [filename], [filename], approvedFiles)
+  expect(readFileSync(join(root, filename), 'utf-8')).toBe(content)
+  writeFileSync(join(root, filename), '<main>修改后的副本</main>')
+  seedOwnerMessageFileTargets(root, [filename], [filename], saved.files!)
+  expect(readFileSync(join(root, filename), 'utf-8')).toContain('修改后的副本')
+  expect(readFileSync(original, 'utf-8')).toBe(content)
+  expect(() => seedOwnerMessageFileTargets(root, [filename], ['other.html'], saved.files!)).toThrow('超出批准')
+})
+
+test('Given @引用或直接给路径 When 主进程读取 Then 锁定当前工作区并拒绝外部路径', async () => {
+  const root = realpathSync(mkdtempSync(join(directory, 'owner-file-mention-')))
+  writeFileSync(join(root, 'Release notes.md'), '# 发布说明\n更新负责人看板')
+  const f = fixture(false, root)
+  const saved = await sendOwnerManagementMessageWithFiles(f.message('读 @file:<Release%20notes.md>'))
+  expect(saved.files?.[0]).toMatchObject({ filename: 'Release notes.md', complete: true, excerpts: [{ line: 1, text: '# 发布说明\n更新负责人看板' }] })
+  const outside = join(directory, 'owner-outside.md')
+  writeFileSync(outside, '工作区外正文')
+  await expect(sendOwnerManagementMessageWithFiles(f.message(`检查 \`${outside}\``))).rejects.toThrow('不在 Owner 工作区')
+  await expect(sendOwnerManagementMessageWithFiles(f.message('读 @file:<../owner-outside.md>'))).rejects.toThrow('不在 Owner 工作区')
+  const targetedOutput = await sendOwnerManagementMessageWithFiles(f.message('创建文档并保存为 `docs/release.md`'))
+  expect(targetedOutput.files).toBeUndefined()
+})
 
 test('Owner 自定跟进时间，重启后只核对一次并回报当前结果', async () => {
   const f = fixture(), projectId = f.project.id

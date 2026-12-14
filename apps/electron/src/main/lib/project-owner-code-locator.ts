@@ -1,6 +1,6 @@
 /** Owner 单任务代码定位：仅检索显式绑定的本地工作区，返回有界、可复核的源码片段。 */
 import { createHash } from 'node:crypto'
-import { constants, closeSync, fstatSync, lstatSync, openSync, readdirSync, realpathSync, readFileSync, statSync } from 'node:fs'
+import { constants, closeSync, fstatSync, lstatSync, openSync, readdirSync, realpathSync, readSync, statSync } from 'node:fs'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { ProjectOwnerCodeSearchResult } from '@gravitas/shared'
 
@@ -35,44 +35,52 @@ function scoreText(text: string, terms: string[]): string[] {
   const lower = text.toLowerCase()
   return terms.filter(term => lower.includes(term))
 }
-function excerptsFor(path: string, source: string, terms: string[]) {
-  const lines = source.split(/\r?\n/u), hits: number[] = []
-  const sensitiveLine = (line: string) => /["'`]?\b(?:api[_-]?key|secret|token|password|credential|private[_-]?key|authorization|access[_-]?key|database[_-]?url|redis[_-]?url)["'`]?[ \t]*[:=]/iu.test(line)
+function sensitiveLine(line: string): boolean {
+  return /["'`]?\b(?:api[_-]?key|secret|token|password|credential|private[_-]?key|authorization|access[_-]?key|database[_-]?url|redis[_-]?url)["'`]?[ \t]*[:=]/iu.test(line)
     || /\bBearer\s+[A-Za-z0-9._~+/-]+=*/iu.test(line)
     || /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/u.test(line)
     || /:\/\/[^/\s:@]+:[^/\s@]+@/u.test(line)
     || /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/u.test(line)
-  const sanitizedLines = (excerpt: string): string => {
-    const excerptLines = excerpt.split('\n'), hidden = new Set<number>()
-    for (let index = 0; index < excerptLines.length; index++) {
-      if (sensitiveLine(excerptLines[index]!)) {
-        // 多行对象/环境配置常把敏感字段值放在下一行；小范围连带遮盖避免片段泄漏字段值。
-        for (let offset = index; offset < Math.min(excerptLines.length, index + 4); offset++) hidden.add(offset)
-      }
-    }
-    return excerptLines.map((line, index) => hidden.has(index) ? '[敏感配置片段已隐藏]' : line).join('\n')
-  }
+}
+export function redactOwnerSourceLines(lines: string[]): string[] {
+  let hideThrough = -1
+  return lines.map((line, index) => {
+    // 多行字段的值可能写在下一行，连带遮盖后续三行。
+    if (sensitiveLine(line)) hideThrough = index + 3
+    return index <= hideThrough ? '[敏感配置片段已隐藏]' : line
+  })
+}
+function excerptsFor(path: string, source: string, terms: string[]) {
+  const lines = source.split(/\r?\n/u), hits: number[] = []
+  const redacted = redactOwnerSourceLines(lines)
   for (let i = 0; i < lines.length; i++) {
-    if (scoreText(lines[i]!, terms).length && !sensitiveLine(lines[i]!)) hits.push(i)
+    if (redacted[i] === lines[i] && scoreText(lines[i]!, terms).length) hits.push(i)
   }
   const selected: number[] = []
   for (const line of hits) {
     if (selected.every(previous => Math.abs(previous - line) > 3)) selected.push(line)
     if (selected.length >= MAX_EXCERPTS_PER_FILE) break
   }
-  return selected.map(line => ({ path, line: line + 1, text: sanitizedLines(lines.slice(Math.max(0, line - 1), Math.min(lines.length, line + 2)).join('\n')).slice(0, MAX_EXCERPT_BYTES) }))
+  return selected.map(line => ({ path, line: line + 1, text: redacted.slice(Math.max(0, line - 1), line + 2).join('\n').slice(0, MAX_EXCERPT_BYTES) }))
 }
-function readStableFile(root: string, path: string, expected: { dev: number; ino: number; size: number }): Buffer {
+export function readStableOwnerSourceFile(root: string, path: string, expected: { dev: number; ino: number; size: number }, byteLimit = MAX_FILE_BYTES): Buffer {
   const before = lstatSync(path)
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.dev !== expected.dev || before.ino !== expected.ino || before.size !== expected.size) throw new Error('代码定位文件在读取期间发生变化')
   const canonicalPath = realpathSync(path)
   if (!inside(root, canonicalPath)) throw new Error('代码定位文件越出授权工作区')
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
   try {
     const opened = fstatSync(fd)
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== before.dev || opened.ino !== before.ino || opened.size > MAX_FILE_BYTES) throw new Error('代码定位文件身份或大小无效')
-    const bytes = readFileSync(fd), after = lstatSync(path)
-    if (!after.isFile() || after.isSymbolicLink() || after.dev !== opened.dev || after.ino !== opened.ino || after.size !== bytes.length || bytes.length !== opened.size) throw new Error('代码定位文件在读取期间发生变化')
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== before.dev || opened.ino !== before.ino || opened.size > byteLimit) throw new Error('代码定位文件身份或大小无效')
+    const bytes = Buffer.alloc(opened.size)
+    let offset = 0
+    while (offset < bytes.length) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, offset)
+      if (count === 0) break
+      offset += count
+    }
+    const after = lstatSync(path)
+    if (!after.isFile() || after.isSymbolicLink() || after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size || offset !== bytes.length || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs || realpathSync(path) !== canonicalPath) throw new Error('代码定位文件在读取期间发生变化')
     return bytes
   } finally { closeSync(fd) }
 }
@@ -104,7 +112,7 @@ export function locateOwnerCode(rootPath: string, query: string, workspaceId: st
       const metadata = lstatSync(child)
       if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1 || metadata.size > MAX_FILE_BYTES || totalBytes + metadata.size > MAX_TOTAL_BYTES) continue
       let bytes: Buffer
-      try { bytes = readStableFile(root, child, metadata) } catch (error) {
+      try { bytes = readStableOwnerSourceFile(root, child, metadata) } catch (error) {
         if (error instanceof Error && /越出授权|发生变化/u.test(error.message)) continue
         throw error
       }

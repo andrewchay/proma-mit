@@ -6,6 +6,7 @@ import { findOwnerDeliveredRosterConflict } from './project-owner-roster-scenari
 import { readLatestAcceptedArtifact } from './project-owner-accepted-artifact'
 import { listProjectOwnerGoalHistory } from './project-owner-goal-service'
 import { deliveryContentMatchesArtifact } from './project-owner-delivery-content'
+import { OWNER_REVIEW_EVIDENCE_ONLY_CONTENT } from './project-owner-snapshot-pages'
 import { readOwnerGrantUsage } from './project-owner-execution-settlement'
 import { createHash } from 'node:crypto'
 /** 将准确成果及逐项检查送入Owner分析；不授予验收或业务动作权限。 */
@@ -180,7 +181,12 @@ export function readOwnerManagementDelivery(projectId: string, observation: Owne
     const artifactHash = developmentArtifact?.contentHash ?? artifact?.contentSha256
     const review = technicalReview?.artifactHash === artifactHash ? technicalReview : undefined
     if (observation.role === 'reviewer' && !review) throw new Error('缺少准确版本的逐项独立检查')
-    const result: OwnerManagementDeliveryReview = { ...base, state: 'available', detail: developmentArtifact ? '已核对准确代码快照及独立检查；本地验证和代码内容不证明外部事实。' : '完整正文已核对账本摘要；语义质量和外部事实仍需按标准判断。', ...(artifact ? { artifact } : {}), ...(developmentArtifact ? { developmentArtifact } : {}),
+    const developmentReviewInput = developmentArtifact?.reviewReadCoverage
+      ? { ...developmentArtifact, evidenceOnly: true as const, content: OWNER_REVIEW_EVIDENCE_ONLY_CONTENT }
+      : developmentArtifact
+    const result: OwnerManagementDeliveryReview = { ...base, state: 'available', detail: developmentReviewInput?.evidenceOnly
+      ? '已核对快照版本、独立评审实际读取范围及运行回执。'
+      : developmentArtifact ? '已核对准确代码快照及独立检查；本地验证和代码内容不证明外部事实。' : '完整正文已核对账本摘要；语义质量和外部事实仍需按标准判断。', ...(artifact ? { artifact } : {}), ...(developmentReviewInput ? { developmentArtifact: developmentReviewInput } : {}),
       ...(review ? { review: { reviewerCommandId: review.reviewerCommandId, artifactHash: artifactHash!, verdict: review.verdict, criteria: review.criteria.map(item => ({ ...item, quote: item.quote ?? null })), findings: review.findings, ...(review.validationEvidence ? { validationEvidence: review.validationEvidence } : {}) } } : {}) }
     if (review && frozen.qualityManagementVersion === 1) {
       const usage = readOwnerGrantUsage(observation.grantId)

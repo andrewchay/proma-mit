@@ -6,7 +6,7 @@ import { readOwnerManagementDelivery } from './project-owner-management-delivery
 import { findOwnerCounterSupplementValidation } from './project-owner-counter-supplement'
 /** 持续对话只产生管理资料与受控规划请求；不把自然语言当作授权或权威目标修改。 */
 import { createHash } from 'node:crypto'
-import { ownerDeliveryValidationBlocker, type OwnerManagementMessage, type ProjectOwnerPlanningContext, type SendOwnerManagementMessageRequest } from '@gravitas/shared'
+import { ownerDeliveryValidationBlocker, type OwnerManagementMessage, type OwnerMessageFile, type ProjectOwnerPlanningContext, type SendOwnerManagementMessageRequest } from '@gravitas/shared'
 import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManagementView, getOwnerManager, recordOwnerConversationMessage, recordStaleOwnerManagementTrace } from './project-owner-management-store'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { assertLocalActorEnabled, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext } from './project-owner-plan-service'
@@ -15,6 +15,11 @@ import * as store from './project-sqlite-store'
 import { readOwnerExecutionObservation } from './project-owner-management-execution'
 import { getOwnerInitialPlanningRecoveryCutoff, getOwnerManagementClaim, getOwnerManagementDelegation, readOwnerProjectBudgetCheckpoint, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
+import { getAgentWorkspace } from './agent-workspace-manager'
+import { inspectOwnerLocalHtml } from './project-owner-local-html'
+import { deleteAttachment } from './attachment-service'
+import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
+import { ownerMessageFileReferences, parseOwnerMessageFileInputs, prepareOwnerMessageFiles } from './project-owner-message-files'
 
 import { requestOwnerManagementWake } from './project-owner-management-events'
 import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
@@ -79,7 +84,42 @@ function parse(raw: unknown): SendOwnerManagementMessageRequest {
   if (value.deliveryReviewDecision !== undefined && (!value.deliveryReference || typeof value.deliveryReviewDecision !== 'string' || !['accepted', 'changes_requested', 'deferred'].includes(value.deliveryReviewDecision))) throw new Error('业务审阅决定必须关联准确成果版本')
   return { ...value, content: value.content.trim() } as unknown as SendOwnerManagementMessageRequest
 }
-export function sendOwnerManagementMessage(raw: unknown): OwnerManagementMessage {
+/** 只由 IPC 导入附件。保留原发送接口的事务和重发语义。 */
+export async function sendOwnerManagementMessageWithFiles(raw: unknown): Promise<OwnerManagementMessage> {
+  if (!raw || typeof raw !== 'object' || Object.getPrototypeOf(raw) !== Object.prototype) throw new Error('Owner消息必须是JSON对象')
+  const { fileInputs, ...input } = raw as Record<string, unknown>
+  const request = parse(input)
+  const inputs = fileInputs === undefined ? [] : parseOwnerMessageFileInputs(fileInputs)
+  const paths = ownerMessageFileReferences(request.content, inputs.length === 0)
+  if (!paths.length && !inputs.length) return sendOwnerManagementMessage(request)
+  if (request.deliveryReviewDecision === 'deferred') throw new Error('稍后决定不附加文件，请将附件作为普通消息发送')
+  assertLocalActorEnabled()
+  const manager = getOwnerManager(request.projectId)
+  if (manager?.conversationId !== request.conversationId) throw new Error('Owner会话已更新，请重新读取')
+  const fileRequestHash = hash({ inputs, paths })
+  const eventId = `conversation:${request.projectId}:${request.requestId}`
+  const existing = getOwnerManagementMessage(request.projectId, hash({ eventId, role: 'user', kind: 'conversation' }))
+  if (existing) return sendOwnerManagementMessage(request, { fileRequestHash, files: existing.files ?? [] })
+  if (getProjectOwnerGoalDraft(request.projectId, request.taskId)?.revision !== request.expectedGoalRevision) throw new Error('Owner目标已更新，请重新读取')
+
+  const binding = paths.length ? getOwnerRuntimeBinding(request.projectId) : null
+  const workspace = binding && hasProjectWorkspaceBinding(request.projectId, binding.workspaceId) ? getAgentWorkspace(binding.workspaceId) : undefined
+  const files = await prepareOwnerMessageFiles(request.conversationId, workspace?.rootPath, inputs, paths)
+  try {
+    if (paths.length && (!binding || getOwnerRuntimeBinding(request.projectId)?.revision !== binding.revision
+      || !hasProjectWorkspaceBinding(request.projectId, binding.workspaceId)
+      || getAgentWorkspace(binding.workspaceId)?.rootPath !== workspace?.rootPath)) throw new Error('文件读取后工作区绑定已更新，请重新确认后发送')
+    const message = sendOwnerManagementMessage(request, { fileRequestHash, files })
+    const savedPaths = new Set(message.files?.map(file => file.attachment.localPath))
+    for (const file of files) if (!savedPaths.has(file.attachment.localPath)) deleteAttachment(file.attachment.localPath)
+    return message
+  } catch (cause) {
+    files.forEach(file => deleteAttachment(file.attachment.localPath))
+    throw cause
+  }
+}
+
+export function sendOwnerManagementMessage(raw: unknown, fileInput?: { fileRequestHash: string; files: OwnerMessageFile[] }): OwnerManagementMessage {
   const input = parse(raw), eventId = `conversation:${input.projectId}:${input.requestId}`
   let saved: OwnerManagementMessage | undefined
   store.getProjectDb().transaction(() => {
@@ -92,7 +132,7 @@ export function sendOwnerManagementMessage(raw: unknown): OwnerManagementMessage
     const preferenceEventId = `owner-notice-preference:${eventId}`
     const old = [eventId, budgetReplyEventId, sourceReplyEventId, feedbackEventId, preferenceEventId].map(id => getOwnerManagementMessage(input.projectId, hash({ eventId: id, role: 'user', kind: 'conversation' }))).find(Boolean)
     if (old) {
-      if (old.content !== input.content || old.taskId !== input.taskId || old.goalRevision !== input.expectedGoalRevision || JSON.stringify(old.deliveryReference) !== JSON.stringify(input.deliveryReference) || old.deliveryReviewDecision !== input.deliveryReviewDecision) throw new Error('消息请求ID已用于不同内容、交付或目标')
+      if (old.content !== input.content || old.taskId !== input.taskId || old.goalRevision !== input.expectedGoalRevision || JSON.stringify(old.deliveryReference) !== JSON.stringify(input.deliveryReference) || old.deliveryReviewDecision !== input.deliveryReviewDecision || old.fileRequestHash !== fileInput?.fileRequestHash) throw new Error('消息请求ID已用于不同内容、文件、交付或目标')
       saved = old; return
     }
     const goal = getProjectOwnerGoalDraft(input.projectId, input.taskId)
@@ -105,6 +145,14 @@ export function sendOwnerManagementMessage(raw: unknown): OwnerManagementMessage
         const blocker = ownerDeliveryValidationBlocker(records.find(record => record.messageId === source.id && record.artifactHash === feedback.artifactHash && (!feedback.stepKey || record.stepKey === feedback.stepKey)))
         if (blocker) throw new Error(blocker)
       }
+    }
+    if (fileInput) {
+      saved = recordOwnerConversationMessage({ projectId: input.projectId, taskId: input.taskId, eventId,
+        role: 'user', kind: 'conversation', goalRevision: goal.revision, content: input.content, ...fileInput,
+        ...(input.deliveryReference ? { deliveryReference: input.deliveryReference } : {}),
+        ...(input.deliveryReviewDecision ? { deliveryReviewDecision: input.deliveryReviewDecision } : {}),
+      })
+      return
     }
     const preference = !input.taskId && !input.deliveryReference ? parseOwnerDeliveryNoticePreference(input.content) : null
     const feedback = !input.deliveryReference ? parseOwnerInterventionFeedback(input.content) : null
@@ -175,7 +223,7 @@ function readOwnerManagementDeliveryFeedback(projectId: string, conversationId: 
     acceptanceCriteria: [...item.acceptanceCriteria], content: item.content, ownerDecision: item.ownerDecision, reviewerSummary: item.reviewerSummary }
 }
 /** 每次仅取本主体、截至准确用户消息的有界历史；随后消息不会改变在途请求。 */
-export function withOwnerConversationContext(context: ProjectOwnerPlanningContext, messageId: string, historyThroughMessageId?: string, interactionVersion: 1 | 2 = 2, deliveryVersion: 0 | 1 = 0, messageBindingVersion: 0 | 1 = 1, employeeInteractionVersion: 0 | 1 = 0, frozenEmployeeInteractions?: import('@gravitas/shared').OwnerEmployeeInteraction[], includeDeliveryCatalog = true, frozenDeliveryReview?: import('@gravitas/shared').OwnerManagementDeliveryReview, deliveryCatalogVersion: 1 | 2 = 1, deliveryFeedbackBindingVersion: 0 | 1 = 0, activeTeamRunSnapshot: NonNullable<ProjectOwnerPlanningContext['conversation']>['activeTeamRuns'] | true = undefined, enableFollowUp = false): ProjectOwnerPlanningContext {
+export function withOwnerConversationContext(context: ProjectOwnerPlanningContext, messageId: string, historyThroughMessageId?: string, interactionVersion: 1 | 2 = 2, deliveryVersion: 0 | 1 = 0, messageBindingVersion: 0 | 1 = 1, employeeInteractionVersion: 0 | 1 = 0, frozenEmployeeInteractions?: import('@gravitas/shared').OwnerEmployeeInteraction[], includeDeliveryCatalog = true, frozenDeliveryReview?: import('@gravitas/shared').OwnerManagementDeliveryReview, deliveryCatalogVersion: 1 | 2 = 1, deliveryFeedbackBindingVersion: 0 | 1 = 0, activeTeamRunSnapshot: NonNullable<ProjectOwnerPlanningContext['conversation']>['activeTeamRuns'] | true = undefined, enableFollowUp = false, inspectionWorkspaceId?: string): ProjectOwnerPlanningContext {
   const projectId = context.goal.goal.projectId, taskId = context.goal.goal.taskId
   const manager = getOwnerManager(projectId), message = getOwnerManagementMessage(projectId, messageId)
   const employee = message?.kind === 'employee_interaction' && message.role === 'assistant' ? message.employeeInteraction : undefined
@@ -227,9 +275,13 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
   const rows = store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.taskId') IS ? AND COALESCE(json_extract(payload, '$.deliveryReviewDecision'), '') <> 'deferred' AND COALESCE(json_extract(payload, '$.chainReview.choice'), '') <> 'later' AND json_extract(payload, '$.sourcePromptId') IS NULL AND rowid <= (SELECT rowid FROM project_owner_management_messages WHERE id = ?) ORDER BY rowid DESC LIMIT 25").all(projectId, taskId ?? null, latest.id) as { id: string }[]
   const messages: NonNullable<ProjectOwnerPlanningContext['conversation']>['messages'] = []
   let characters = 0
+  let reachedTrigger = false
+  let attachmentMessage: OwnerManagementMessage | undefined
   for (const row of rows.slice(0, 24)) {
     const item = getOwnerManagementMessage(projectId, row.id)!
     if (characters + item.content.length > 24000) break
+    reachedTrigger ||= item.id === messageId
+    if (reachedTrigger && !attachmentMessage && item.role === 'user' && item.goalRevision === message.goalRevision && item.files?.length) attachmentMessage = item
     messages.push({ id: item.id, role: item.role, content: item.content }); characters += item.content.length
   }
   const plan = getProjectOwnerPlanDraft(projectId, taskId)
@@ -264,6 +316,20 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
       frozenDeliveryReview ? frozenDeliveryReview.validationRefresh?.[0]?.validationId ?? false : undefined)
   }
   const result = { ...context, conversation: { ...(enableFollowUp && !fileObservation && !webObservation && !externalObservation && !employee && !deliveryReview ? { followUpVersion: 1 as const } : {}), ...(scheduledFollowUp ? { scheduledFollowUp } : {}), ...(externalObservation ? { externalSourceObservation: externalObservation } : {}), ...(fileObservation ? { fileChangeObservation: fileObservation } : {}), ...(webObservation ? { webChangeObservation: { id: webObservation.id, projectId: webObservation.projectId, runId: webObservation.runId, judgment: webObservation.judgment, facts: webObservation.facts.map(({ title, url, sourceId, snippetDigest, publishedAt, quote, isInference }) => ({ title, url, sourceId, snippetDigest, publishedAt, quote, isInference })), impact: webObservation.impact, suggestion: webObservation.suggestion, question: webObservation.question, uncertainty: webObservation.uncertainty, failureReason: webObservation.failureReason, createdAt: webObservation.createdAt, contentHash: webObservation.contentHash } } : {}), ...(deliveredArtifacts ? { deliveredArtifacts } : {}), ...(employeeInteractions ? { employeeInteractionVersion: 1 as const, employeeInteractions } : {}), ...(deliveryFeedback ? { deliveryFeedback, ...(deliveryFeedbackBindingVersion === 1 ? { deliveryFeedbackBindingVersion: 1 as const } : {}) } : {}), ...(observation ? { executionObservation: observation, ...(messageBindingVersion === 1 ? { observationMessageBindingVersion: 1 as const } : {}), ...(deliveryReview ? { deliveryReview } : {}) } : interactionVersion === 2 ? { interactionVersion: 2 as const, openQuestions: questionSources.getOwnerConversationQuestionSources(context, latest.id) } : {}), conversationId: manager.conversationId, throughMessageId: messageId, historyThroughMessageId: latest.id, messages: messages.reverse(), truncated: messages.length < rows.length, currentPlan: plan ? { revision: plan.revision, state: plan.state, proposal: plan.proposal } : null, tasks: tasks.slice(0, 30).map(({ id, title, status }) => ({ id, title, status })), tasksTruncated: tasks.length > 30, ...(activeTeamRuns === undefined ? {} : { activeTeamRuns }) } }
+  if (message.role === 'user' && message.kind === 'conversation' && attachmentMessage?.files?.length) {
+    // 最近带附件的用户消息为续谈提供同一份文件快照，读取旧运行时使用原有的对话边界。
+    const sourceId = attachmentMessage.id
+    const fileSources = attachmentMessage.files.map(({ filename, sha256, bytes, complete, excerpts }) => ({ messageId: sourceId, filename, sha256, bytes, complete, excerpts }))
+    Object.assign(result.conversation, { fileSources })
+  }
+  if (inspectionWorkspaceId && message.role === 'user' && !message.deliveryReference && !('fileSources' in result.conversation)) {
+    const workspace = getAgentWorkspace(inspectionWorkspaceId)
+    const precedingUserMessage = messages.slice(0, messages.findIndex(item => item.id === messageId)).findLast(item => item.role === 'user')
+    const precedingRequest = precedingUserMessage && getOwnerManagementMessage(projectId, precedingUserMessage.id)
+    const inspection = inspectOwnerLocalHtml(message.content, workspace?.rootPath ? { id: workspace.id, rootPath: workspace.rootPath } : undefined,
+      precedingRequest?.goalRevision === message.goalRevision ? precedingRequest?.content : undefined)
+    if (inspection) Object.assign(result.conversation, { localHtmlInspection: inspection })
+  }
   if (JSON.stringify(result).length > 280000) throw new Error('Owner对话与资料合计过长，请精简当前资料后继续')
   return result
 }

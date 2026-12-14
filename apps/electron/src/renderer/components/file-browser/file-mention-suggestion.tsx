@@ -22,6 +22,7 @@ export function createFileMentionSuggestion(
   attachedDirsRef?: React.RefObject<string[]>,
   mentionItemCountRef?: React.MutableRefObject<number>,
   sessionAttachedDirsRef?: React.RefObject<string[]>,
+  includeEmployees = true,
 ): Omit<SuggestionOptions<FileIndexEntry>, 'editor'> {
   let lastResult: FileSearchResult | null = null
   let lastEmployees: MemberResult[] = []
@@ -52,7 +53,7 @@ export function createFileMentionSuggestion(
         console.warn('[FileMention] workspacePath is null, mention disabled')
         if (!missingWorkspaceToastShown) {
           toast.warning('暂时无法引用文件', {
-            description: '当前 Agent 会话没有可用的工作区路径。请在顶部选择工作区，或新建 Agent 会话后重试。',
+            description: includeEmployees ? '当前 Agent 会话没有可用的工作区路径。请在顶部选择工作区，或新建 Agent 会话后重试。' : '当前 Owner 没有可引用的本地工作区。可以通过「添加文件」导入。',
           })
           missingWorkspaceToastShown = true
         }
@@ -73,7 +74,7 @@ export function createFileMentionSuggestion(
             sessionPaths.length > 0 ? sessionPaths : undefined,
           ),
           // AI 员工作为 @ 引用的另一种来源；名称/角色按查询词过滤。
-          window.electronAPI.paa.project.listMemberDirectory({ kind: 'agent', q: query ?? '' }).catch(() => [] as MemberResult[]),
+          includeEmployees ? window.electronAPI.paa.project.listMemberDirectory({ kind: 'agent', q: query ?? '' }).catch(() => [] as MemberResult[]) : [],
         ])
         lastResult = result
         lastEmployees = employees

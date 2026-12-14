@@ -521,6 +521,19 @@ export function loadDevelopmentSnapshot(sessionDirectory: string, executionId: s
 }
 
 /** 读取本机会话内的快照文件，拒绝符号链接、特殊文件和超限内容。 */
+export function readDevelopmentSnapshotContents(sessionDirectory: string, snapshot: DevelopmentSnapshot) {
+  const directory = join(sessionDirectory, `development-snapshot-${snapshot.executionId}.d`)
+  return snapshot.files.map((file, index) => {
+    const read = (suffix: 'old' | 'new', hash: string | null) => {
+      if (hash === null) return null
+      const bytes = readSnapshotFile(join(directory, `${index}.${suffix}`), SNAPSHOT_LIMITS.maxFileBytes)
+      if (sha256(bytes) !== hash) throw new Error('研发快照文件内容与清单哈希不匹配')
+      return bytes.toString('utf8')
+    }
+    return { file, oldContent: read('old', file.oldSha256), newContent: read('new', file.newSha256) }
+  })
+}
+
 function readSnapshotFile(path: string, maxBytes: number): Buffer {
   let pathStat: ReturnType<typeof lstatSync>
   try { pathStat = lstatSync(path) }

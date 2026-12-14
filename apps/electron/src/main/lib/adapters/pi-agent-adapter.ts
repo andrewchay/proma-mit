@@ -1,5 +1,6 @@
 import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
 import { assertToolAllowedForSessionPurpose, getOwnerExecutionToolNames, isOwnerWorkspaceFileActionCandidate } from '../project-owner-execution-gates'
+import { READ_OWNER_SNAPSHOT_TOOL } from '../project-owner-snapshot-pages'
 /**
  * Pi Agent SDK 适配器。
  *
@@ -377,6 +378,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     let customTools = createPiToolBridge({
       toolContext: guardedToolContext,
       allowSubAgent: !controlled,
+      allowOwnerSnapshot: ownerToolNames?.has(READ_OWNER_SNAPSHOT_TOOL),
       // 统一撤权入口：包含绕过权限回调的 AskUserQuestion / GoalCheckpoint 在内的所有派发点。
       assertToolSession: () => assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity),
       canUseTool: controlled || canUseTool ? async (name, args, signal) => {
@@ -395,6 +397,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         }
         if (!ownerApprovalCandidate) assertToolAllowedForSessionPurpose(sessionId, name, args)
         assertControlledPermissionChange(sessionId, actualProvider().permissionMode)
+        if (name === READ_OWNER_SNAPSHOT_TOOL) return { allowed: true }
         const result = await canUseTool?.(name, args, signal)
         assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
         if (result?.allowed) assertToolAllowedForSessionPurpose(sessionId, name, args)

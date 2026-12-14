@@ -91,6 +91,7 @@ export function ProjectOwnerConversation({ projectId, taskId, showProjectDetails
       </div>
       {(goalReady || showProjectDetails) && currentGoal && <OwnerManagementConversation projectId={projectId} taskId={taskId} showProjectDetails={showProjectDetails} projectDetailsKind={projectDetailsKind} onProjectDetailsHost={onProjectDetailsHost} onShowOwner={onShowOwner} onShowDeliveries={onShowDeliveries} setupNeedsAttention={showSetupSummary} canReviewDeliveries={goalReady}
         workspaceName={workspace?.name}
+        workspacePath={configured && workspaceBound ? workspace?.rootPath : undefined}
         currentFocus={<>
           <section className="min-w-0 rounded-xl bg-primary/5 p-4 [overflow-wrap:anywhere]" aria-label="当前项目目标">
             <div className="flex items-start justify-between gap-3"><h4 className="text-sm font-semibold">项目目标</h4><div className="flex shrink-0 items-center gap-2"><OwnerModuleStatus tone="accent">已保存 · v{currentGoal.goal.goalVersion}</OwnerModuleStatus><button type="button" className="text-xs text-primary underline-offset-4 hover:underline" onClick={() => change({ editingGoal: true })}>调整目标</button></div></div>

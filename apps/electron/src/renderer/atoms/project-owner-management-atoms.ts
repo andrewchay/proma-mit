@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { OWNER_MESSAGE_FILE_BYTES, OWNER_MESSAGE_FILE_LIMIT } from '@gravitas/shared'
 import type { OwnerManagementApi, OwnerManagementDeliveryReference, OwnerManagementView, ProjectOwnerGoalSubject, SendOwnerManagementMessageRequest } from '@gravitas/shared'
 import { getOwnerGoalEditor, ownerGoalEditorsAtom, loadOwnerGoalAtom } from './project-owner-goal-atoms'
 import { loadOwnerPlanAtom } from './project-owner-plan-atoms'
@@ -86,7 +87,7 @@ export const answerOwnerManagementQuestionAtom = atom(null, async (get, set, inp
 })
 
 
-interface OwnerMessageComposer { text: string; requestId: string; sending: boolean; pending: SendOwnerManagementMessageRequest | null; error: string; deliveryReference?: OwnerManagementDeliveryReference; deliveryReviewDecision?: 'accepted' | 'changes_requested' }
+interface OwnerMessageComposer { text: string; requestId: string; sending: boolean; pending: SendOwnerManagementMessageRequest | null; error: string; deliveryReference?: OwnerManagementDeliveryReference; deliveryReviewDecision?: 'accepted' | 'changes_requested'; fileInputs?: NonNullable<SendOwnerManagementMessageRequest['fileInputs']> }
 const emptyComposer: OwnerMessageComposer = { text: '', requestId: '', sending: false, pending: null, error: '' }
 const composerKey = (subject: ProjectOwnerGoalSubject) => JSON.stringify([subject.projectId, subject.taskId ?? null])
 export const ownerMessageComposersAtom = atom(new Map<string, OwnerMessageComposer>())
@@ -98,17 +99,29 @@ export const editOwnerMessageAtom = atom(null, (get, set, input: { subject: Proj
   const deliveryReference = input.deliveryReference === null ? undefined : input.deliveryReference ?? old.deliveryReference
   entries.set(composerKey(input.subject), { ...old, text: input.text, requestId: crypto.randomUUID(), error: '', deliveryReviewDecision, ...(deliveryReference ? { deliveryReference } : { deliveryReference: undefined }) }); set(ownerMessageComposersAtom, entries)
 })
+export const editOwnerMessageFilesAtom = atom(null, (get, set, input: { subject: ProjectOwnerGoalSubject; add?: NonNullable<SendOwnerManagementMessageRequest['fileInputs']>; remove?: number; error?: string }) => {
+  const entries = new Map(get(ownerMessageComposersAtom)), old = getOwnerMessageComposer(entries, input.subject)
+  if (old.sending || old.pending) return
+  const files = (old.fileInputs ?? []).filter((_file, index) => index !== input.remove)
+  const next = [...files, ...(input.add ?? []).filter(item => !files.some(file => file.filename === item.filename && file.data === item.data))]
+  if (next.length > OWNER_MESSAGE_FILE_LIMIT || next.reduce((bytes, file) => bytes + file.data.length * 0.75, 0) > OWNER_MESSAGE_FILE_BYTES + OWNER_MESSAGE_FILE_LIMIT * 2) {
+    entries.set(composerKey(input.subject), { ...old, error: '每条消息最多添加 4 个文件，合计不超过 8 MiB' })
+  } else {
+    entries.set(composerKey(input.subject), { ...old, fileInputs: next, error: input.error ?? '', requestId: crypto.randomUUID() })
+  }
+  set(ownerMessageComposersAtom, entries)
+})
 /** 网络结果不明保留原请求；再次发送只重读/补交同一消息，不创建新的模型请求。 */
 export const sendOwnerMessageAtom = atom(null, async (get, set, subject: ProjectOwnerGoalSubject): Promise<boolean> => {
   const old = getOwnerMessageComposer(get(ownerMessageComposersAtom), subject)
   const manager = getOwnerManagementEditor(get(ownerManagementEditorsAtom), subject.projectId).view?.manager
   const editor = getOwnerGoalEditor(get(ownerGoalEditorsAtom), subject)
   const goal = editor.loaded && !editor.loading && !editor.saving && !editor.dirty && !editor.requiresReview && !editor.conflict ? editor.snapshot : null
-  if (old.sending || !manager || !goal || (!old.pending && !old.text.trim() && old.deliveryReviewDecision !== 'accepted')) return false
+  if (old.sending || !manager || !goal || (!old.pending && !old.text.trim() && !old.fileInputs?.length && old.deliveryReviewDecision !== 'accepted')) return false
   const reviewText = old.deliveryReviewDecision === 'accepted' ? '我认可这个成果版本。' : old.deliveryReviewDecision === 'changes_requested' ? '这个成果版本需要修改。' : ''
-  const content = [reviewText, old.text.trim()].filter(Boolean).join('\n\n')
+  const content = [reviewText, old.text.trim()].filter(Boolean).join('\n\n') || (old.fileInputs?.length ? '请查看这些附件。' : '')
   if (content.length > 4000) return false
-  const input = old.pending ?? { ...subject, conversationId: manager.conversationId, requestId: old.requestId || crypto.randomUUID(), expectedGoalRevision: goal.revision, content, ...(old.deliveryReference ? { deliveryReference: old.deliveryReference } : {}), ...(old.deliveryReviewDecision ? { deliveryReviewDecision: old.deliveryReviewDecision } : {}) }
+  const input = old.pending ?? { ...subject, conversationId: manager.conversationId, requestId: old.requestId || crypto.randomUUID(), expectedGoalRevision: goal.revision, content, ...(old.deliveryReference ? { deliveryReference: old.deliveryReference } : {}), ...(old.deliveryReviewDecision ? { deliveryReviewDecision: old.deliveryReviewDecision } : {}), ...(old.fileInputs?.length ? { fileInputs: old.fileInputs } : {}) }
   const update = (patch: Partial<OwnerMessageComposer>) => { const entries = new Map(get(ownerMessageComposersAtom)); entries.set(composerKey(subject), { ...getOwnerMessageComposer(entries, subject), ...patch }); set(ownerMessageComposersAtom, entries) }
   update({ sending: true, pending: input, requestId: input.requestId, error: '' })
   try {
@@ -118,7 +131,8 @@ export const sendOwnerMessageAtom = atom(null, async (get, set, subject: Project
     if (!result.ok) { update({ pending: null }); throw new Error(result.error.message) }
     const message = result.value
     if (message.projectId !== subject.projectId || message.taskId !== subject.taskId || message.conversationId !== input.conversationId || message.goalRevision !== input.expectedGoalRevision || message.content !== input.content || JSON.stringify(message.deliveryReference) !== JSON.stringify(input.deliveryReference) || message.deliveryReviewDecision !== input.deliveryReviewDecision || message.role !== 'user' || message.kind !== 'conversation') throw new Error('Owner消息保存回执不匹配，请核对原请求')
-    update({ text: '', requestId: '', pending: null, deliveryReference: undefined, deliveryReviewDecision: undefined })
+    if (input.fileInputs?.some(file => !message.files?.some(saved => saved.filename === file.filename))) throw new Error('附件保存回执不匹配，请核对原请求')
+    update({ text: '', requestId: '', pending: null, deliveryReference: undefined, deliveryReviewDecision: undefined, fileInputs: undefined })
     await set(loadOwnerManagementAtom, subject.projectId)
     return true
   } catch (cause) { update({ error: cause instanceof Error ? cause.message : '消息尚未确认保存，原输入已保留' }); return false }

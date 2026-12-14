@@ -1,5 +1,6 @@
 import { decideOwnerConversationChange } from './project-owner-management-changes'
-import { sendOwnerManagementMessage } from './project-owner-management-conversation'
+import { sendOwnerManagementMessage, sendOwnerManagementMessageWithFiles } from './project-owner-management-conversation'
+import { ownerMessageFileReferences } from './project-owner-message-files'
 function managementDelegation(): typeof import('./project-owner-management-delegation') { return require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation') }
 import { setOwnerManagerStatus } from './project-owner-management-store'
 import { requestOwnerManagementWake } from './project-owner-management-events'
@@ -172,7 +173,15 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
     const retake = require('./project-owner-manual-retake') as typeof import('./project-owner-manual-retake')
     return retake.retakeOwnerManagementAssignment(request)
   }))
-  ipc.handle(PROJECT_IPC_CHANNELS.SEND_OWNER_MANAGEMENT_MESSAGE, (_, request) => result(() => sendOwnerManagementMessage(request)))
+  ipc.handle(PROJECT_IPC_CHANNELS.SEND_OWNER_MANAGEMENT_MESSAGE, (_, request) => {
+    const value = request as { fileInputs?: unknown; content?: unknown } | null
+    try {
+      if (value?.fileInputs !== undefined || typeof value?.content === 'string' && ownerMessageFileReferences(value.content).length) {
+        return sendOwnerManagementMessageWithFiles(request).then(value => ({ ok: true, value }), cause => result(() => { throw cause }))
+      }
+      return result(() => sendOwnerManagementMessage(request))
+    } catch (cause) { return result(() => { throw cause }) }
+  })
   ipc.handle(PROJECT_IPC_CHANNELS.ANSWER_OWNER_MANAGEMENT_QUESTION, (_, request) => result(() => answerOwnerManagementQuestion(request)))
   ipc.handle(PROJECT_IPC_CHANNELS.CANCEL_OWNER_SCHEDULED_FOLLOW_UP, (_, request) => result(() => {
     assertLocalActorEnabled()
