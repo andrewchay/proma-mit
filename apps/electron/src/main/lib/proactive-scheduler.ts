@@ -17,6 +17,8 @@ import { ProactiveExecutionError } from './proactive-target-validation'
 const MIN_INTERVAL_MS = 60_000
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 const MAX_CONSECUTIVE_FAILURES = 3
+export const PROACTIVE_MISSED_RUN_GRACE_MS = 15 * 60_000
+const PROACTIVE_SCHEDULER_RETRY_MS = 30_000
 
 export interface ProactiveRunResult {
   output?: string
@@ -114,14 +116,23 @@ export class ProactiveScheduler {
   /** 应用启动后调用；错过的任务最多补跑一次，避免离线期间连发。 */
   async recover(): Promise<void> {
     for (const run of this.store.listRuns()) {
-      if (run.status === 'running' || run.status === 'queued') {
-        const failed = this.store.saveRun({ ...run, status: 'failed', endedAt: this.now(), error: '应用退出导致运行中断；请检查结果后手动重试' })
+      if ((run.status === 'running' || run.status === 'queued') && !this.activeScheduleIds.has(run.sourceId)) {
+        const failed = this.store.saveRun({ ...run, status: 'failed', endedAt: this.now(), error: '应用退出导致运行中断，派发结果待核对。检查已有运行后可手动重试。' })
         // 恢复中断也必须补齐统一运行事实源的失败终态，保证各运行视图一致
         this.emitRunEvent({ title: run.sourceTitle ?? '主动任务', workspaceId: undefined }, failed, 'failed')
       }
     }
-    await this.runDue('recovery')
-    this.arm()
+    await this.resumeAfterSleep()
+  }
+
+  async resumeAfterSleep(): Promise<void> {
+    try {
+      await this.runDue('recovery')
+      this.arm()
+    } catch (error) {
+      this.arm(PROACTIVE_SCHEDULER_RETRY_MS)
+      throw error
+    }
   }
 
   dispose(): void {
@@ -149,9 +160,28 @@ export class ProactiveScheduler {
   private async runDue(trigger: 'scheduled' | 'recovery'): Promise<void> {
     const now = this.now()
     const due = this.listSchedules().filter((schedule) => schedule.enabled && schedule.nextRunAt !== undefined && schedule.nextRunAt <= now)
+    if (!due.length) return
+    const history = this.store.listRuns().reverse()
     for (const schedule of due) {
       const current = this.store.getSchedule(schedule.id)
-      if (current?.enabled && current.nextRunAt !== undefined && current.nextRunAt <= this.now() && !this.activeScheduleIds.has(current.id)) await this.execute(current, trigger)
+      const dueAt = current?.nextRunAt
+      const checkedAt = this.now()
+      if (!current?.enabled || dueAt === undefined || dueAt > checkedAt || this.activeScheduleIds.has(current.id)) continue
+      const previous = history.find(run => run.sourceType === 'schedule' && run.sourceId === current.id
+        && (run.trigger === 'scheduled' || run.trigger === 'recovery')
+        && (run.scheduledFor === dueAt || (run.scheduledFor === undefined && (run.startedAt ?? -1) >= Math.max(dueAt, current.updatedAt))))
+      if (previous) {
+        // 运行已留痕但到期指针未推进时，只推进指针。运行结果未知也不能再派发。
+        this.advanceAfterRun(current, previous, checkedAt)
+      } else if (hasRecentOccurrence(current.schedule, dueAt, checkedAt)) {
+        await this.execute(current, trigger)
+      } else {
+        const skipped = this.store.saveRun({
+          id: randomUUID(), sourceType: 'schedule', sourceId: current.id, sourceTitle: current.title,
+          trigger, scheduledFor: dueAt, status: 'cancelled', endedAt: checkedAt, error: '已超过周期任务的补跑宽限期，本轮跳过。',
+        })
+        this.advanceAfterRun(current, skipped, checkedAt)
+      }
     }
   }
 
@@ -159,13 +189,15 @@ export class ProactiveScheduler {
     if (this.activeScheduleIds.has(schedule.id)) throw new Error('该定时任务正在运行')
     this.activeScheduleIds.add(schedule.id)
     const startedAt = this.now()
-    let run = this.store.saveRun({
-      id: randomUUID(), sourceType: trigger === 'manual' ? 'manual' : 'schedule', sourceId: schedule.id, sourceTitle: schedule.title,
-      sessionId: schedule.sessionId, status: 'running', trigger, startedAt,
-    })
+    let run: ProactiveTaskRun | undefined
     // PH2-C：把 Proactive 运行沉淀进统一运行事实源（Run Center 可回放）
-    this.emitRunEvent(schedule, run, 'started')
     try {
+      run = this.store.saveRun({
+        id: randomUUID(), sourceType: trigger === 'manual' ? 'manual' : 'schedule', sourceId: schedule.id, sourceTitle: schedule.title,
+        sessionId: schedule.sessionId, status: 'running', trigger, startedAt,
+        ...(trigger !== 'manual' ? { scheduledFor: schedule.nextRunAt } : {}),
+      })
+      this.emitRunEvent(schedule, run, 'started')
       if (!this.runner) throw new Error('Scheduler 执行器未就绪')
       const result = await this.runner(schedule, run)
       run = this.store.saveRun({
@@ -179,29 +211,33 @@ export class ProactiveScheduler {
       this.emitRunEvent(schedule, run, 'completed')
       return run
     } catch (error) {
+      if (!run) throw error
       const message = error instanceof Error ? error.message : '未知错误'
       run = this.store.saveRun({ ...run, sessionId: error instanceof ProactiveExecutionError ? error.sessionId : run.sessionId, status: 'failed', endedAt: this.now(), error: message })
       this.emitRunEvent(schedule, run, 'failed')
       return run
     } finally {
       this.activeScheduleIds.delete(schedule.id)
-      const current = this.requireSchedule(schedule.id)
-      const consumesSchedule = trigger !== 'manual'
-      const failedScheduledRun = consumesSchedule && run.status === 'failed'
-      const consecutiveFailures = failedScheduledRun
-        ? (current.consecutiveFailures ?? 0) + 1
-        : consumesSchedule ? 0 : current.consecutiveFailures ?? 0
-      const autoPaused = failedScheduledRun && consecutiveFailures >= MAX_CONSECUTIVE_FAILURES
-      this.store.saveSchedule({
-        ...current,
-        lastRunAt: startedAt,
-        enabled: consumesSchedule && (current.schedule.type === 'at' || autoPaused) ? false : current.enabled,
-        consecutiveFailures,
-        nextRunAt: consumesSchedule ? nextRunAt(current.schedule, this.now()) : current.nextRunAt,
-        updatedAt: this.now(),
-      })
-      this.arm()
+      try {
+        const current = this.requireSchedule(schedule.id)
+        if (run && trigger === 'manual') this.store.saveSchedule({ ...current, lastRunAt: startedAt, updatedAt: this.now() })
+        if (run && trigger !== 'manual' && current.nextRunAt === run.scheduledFor) this.advanceAfterRun(current, run, this.now())
+      } finally { this.arm() }
     }
+  }
+
+  private advanceAfterRun(schedule: ProactiveSchedule, run: ProactiveTaskRun, now: number): void {
+    const failures = schedule.consecutiveFailures ?? 0
+    const consecutiveFailures = run.status === 'failed' ? failures + 1 : run.status === 'success' ? 0 : failures
+    const next = nextRunAt(schedule.schedule, now)
+    this.store.saveSchedule({
+      ...schedule,
+      lastRunAt: run.startedAt ?? schedule.lastRunAt,
+      enabled: schedule.enabled && next !== undefined && consecutiveFailures < MAX_CONSECUTIVE_FAILURES,
+      consecutiveFailures,
+      nextRunAt: next,
+      updatedAt: now,
+    })
   }
 
   /**
@@ -234,13 +270,16 @@ export class ProactiveScheduler {
     }
   }
 
-  private arm(): void {
+  private arm(minDelay = 0): void {
     if (this.timer) clearTimeout(this.timer)
     const nextRunAt = this.listSchedules().filter((item) => item.enabled && item.nextRunAt !== undefined && !this.activeScheduleIds.has(item.id)).map((item) => item.nextRunAt as number).sort((left, right) => left - right)[0]
     if (nextRunAt === undefined) return
     this.timer = setTimeout(() => {
-      void this.runDue('scheduled').catch((error) => console.error('[Proactive] 到期调度失败:', error)).finally(() => this.arm())
-    }, Math.min(Math.max(0, nextRunAt - this.now()), MAX_TIMER_DELAY_MS))
+      void this.runDue('scheduled').then(() => this.arm(), error => {
+        console.error('[Proactive] 到期调度失败:', error)
+        this.arm(PROACTIVE_SCHEDULER_RETRY_MS)
+      })
+    }, Math.min(Math.max(minDelay, nextRunAt - this.now()), MAX_TIMER_DELAY_MS))
   }
 
   private requireSchedule(scheduleId: string): ProactiveSchedule {
@@ -276,10 +315,18 @@ function initialNextRunAt(schedule: ProactiveSchedule['schedule'], now: number):
   return requireNextCronRun(schedule, now)
 }
 
+function hasRecentOccurrence(schedule: ProactiveSchedule['schedule'], dueAt: number, now: number): boolean {
+  const earliest = now - PROACTIVE_MISSED_RUN_GRACE_MS
+  if (schedule.type === 'at' || dueAt >= earliest) return true
+  if (schedule.type === 'interval') return (now - dueAt) % schedule.intervalMs <= PROACTIVE_MISSED_RUN_GRACE_MS
+  const recent = createCron(schedule).nextRun(new Date(earliest - 1))
+  return recent !== null && recent.getTime() <= now
+}
+
 function nextRunAt(schedule: ProactiveSchedule['schedule'], now: number): number | undefined {
   if (schedule.type === 'at') return undefined
   if (schedule.type === 'interval') return now + schedule.intervalMs
-  return requireNextCronRun(schedule, now)
+  return createCron(schedule).nextRun(new Date(now))?.getTime()
 }
 
 function createCron(schedule: Extract<ProactiveSchedule['schedule'], { type: 'cron' }>): Cron {

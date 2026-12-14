@@ -2,6 +2,7 @@ import type { OwnerWorkbenchDecision, OwnerWorkbenchRun, OwnerWorkbenchSnapshot,
 import { getOwnerAutonomousScheduleStatus } from './project-owner-autonomous-scheduler'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { readOwnerWorkbenchBudget } from './project-owner-management-delegation'
+import { getNextOwnerProjectFollowUp } from './project-owner-followups'
 import { getOwnerManagementConversation } from './project-owner-management-questions'
 import { getLatestOwnerDeliveryMessageId, getOwnerManagementMessage } from './project-owner-management-store'
 import { getProjectOwnerPlanDraft, listProjectOwnerPlanHistory } from './project-owner-plan-service'
@@ -147,6 +148,9 @@ export function readOwnerWorkbenchSnapshot(projectId: string): OwnerWorkbenchSna
   snapshot.scheduleSubjectTaskId = grant?.taskId ?? undefined
   const management = read('决策', () => readDecisions(projectId))
   snapshot.paused = management?.paused
+  if (project.archivedAt == null && project.status !== 'completed' && project.status !== 'cancelled') {
+    snapshot.followUp = read('跟进状态', () => getNextOwnerProjectFollowUp(projectId))
+  }
   snapshot.updatedAt = management?.updatedAt
   const goal = read('目标', () => getProjectOwnerGoalDraft(projectId))
   snapshot.objective = goal?.goal.objective

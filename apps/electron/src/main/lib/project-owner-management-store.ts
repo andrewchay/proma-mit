@@ -3,6 +3,7 @@ import type { OwnerExecutionObservation, OwnerManagementDelivery, OwnerManagemen
 import { deliveryContentMatchesArtifact, deliverySnapshotMatchesArtifact } from './project-owner-delivery-content'
 import * as store from './project-sqlite-store'
 import { requestOwnerManagementChanged, requestOwnerManagementWake } from './project-owner-management-events'
+import { enqueueOwnerFollowUpNotice } from './project-owner-followup-notifications'
 
 interface PayloadRow { payload: string; integrity_hash: string }
 interface EventRow extends PayloadRow { consumed_at: number | null }
@@ -127,7 +128,13 @@ export function appendOwnerManagementMessage(input: Omit<OwnerManagementMessage,
     return old
   }
   const message: OwnerManagementMessage = { ...input, id, conversationId: manager.conversationId, createdAt: Date.now() }
-  store.getProjectDb().prepare('INSERT INTO project_owner_management_messages (id, project_id, event_id, payload, integrity_hash) VALUES (?, ?, ?, ?, ?)').run(id, input.projectId, input.eventId, JSON.stringify(message), digest(message))
+  const db = store.getProjectDb()
+  const save = () => {
+    db.prepare('INSERT INTO project_owner_management_messages (id, project_id, event_id, payload, integrity_hash) VALUES (?, ?, ?, ?, ?)').run(id, input.projectId, input.eventId, JSON.stringify(message), digest(message))
+    enqueueOwnerFollowUpNotice(message)
+  }
+  if (db.isTransactionActive()) save()
+  else db.transaction(save)()
   requestOwnerManagementChanged({ projectId: input.projectId, ...(input.kind === 'execution_observation' ? {} : { messageId: message.id }) }, () => !store.getProjectDb().isTransactionActive() && Boolean(store.getProjectDb().prepare('SELECT id FROM project_owner_management_messages WHERE id = ? AND project_id = ? AND integrity_hash = ?').get(message.id, input.projectId, digest(message))))
   return message
 }

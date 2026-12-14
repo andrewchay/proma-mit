@@ -11,6 +11,7 @@ const viewAtom = atom<'list' | 'card' | null>(null)
 const filterAtom = atom<WorkbenchStatus | 'all'>('all')
 const archiveAtom = atom(false)
 const orderAtom = atom<'attention' | 'manual'>('attention')
+const followUpDate = new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const buttonClass = 'rounded-md px-2.5 py-1.5 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 const statusColors: Partial<Record<WorkbenchStatus, string>> = {
@@ -50,6 +51,10 @@ export function WorkbenchProjectRow({ row, layout, onOpen, onArchive, onDelete, 
 }) {
   const { project, status, objective, progress, current, next, blocker } = row
   const card = layout === 'card'
+  const followUp = project.archivedAt == null && status !== 'completed' && status !== 'cancelled' ? row.snapshot?.followUp : undefined
+  const followUpStatus = row.snapshot?.paused ? '已暂停'
+    : followUp?.state === 'queued' ? (followUp.wake?.reason === 'execution_terminal' ? '运行已结束，待核对' : '已到期，待核对')
+      : followUp?.waitsForExecution ? '等待运行结果' : '已安排核对'
   return <article aria-label={project.title} className={`group relative min-w-0 bg-card ${card ? 'rounded-xl p-4 shadow-sm ring-1 ring-border/60' : 'border-b border-border/60 px-3 py-3 last:border-b-0'}`}>
     <div className={card ? 'space-y-3' : 'grid items-start gap-3 sm:grid-cols-[minmax(9rem,1.25fr)_minmax(6rem,.65fr)_minmax(8rem,.75fr)_minmax(9rem,1.4fr)_auto]'}>
       <div className="flex min-w-0 items-start gap-1.5">
@@ -79,6 +84,16 @@ export function WorkbenchProjectRow({ row, layout, onOpen, onArchive, onDelete, 
       <dl className="space-y-1 text-xs">
         <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-1.5"><dt className="text-muted-foreground">当前</dt><dd>{activityText(current)}</dd></div>
         <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-1.5"><dt className="text-muted-foreground">下一步</dt><dd>{activityText(next)}</dd></div>
+        {followUp && <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-1.5">
+          <dt className="text-muted-foreground">跟进</dt>
+          <dd>
+            <button type="button" onClick={() => onOpen(project.id, 'owner', { id: followUp.id, title: followUp.check, taskId: followUp.taskId })}
+              className="block w-full truncate text-left text-primary hover:underline" title={followUp.check}>
+              {followUpStatus} · {followUp.check}
+            </button>
+            <span className="text-muted-foreground">最晚核对 <time dateTime={new Date(followUp.dueAt).toISOString()}>{followUpDate.format(followUp.dueAt)}</time></span>
+          </dd>
+        </div>}
         {blocker && <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-1.5 text-destructive"><dt>阻塞</dt><dd>{activityText(blocker)}</dd></div>}
       </dl>
       <div className={`flex flex-wrap items-center gap-1 ${card ? 'border-t border-border/60 pt-2' : 'sm:justify-end'}`}>

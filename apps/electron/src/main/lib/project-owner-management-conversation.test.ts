@@ -26,6 +26,7 @@ const { preparePendingOwnerConversation, hasUnstartedOwnerConversation, sendOwne
 const { seedOwnerMessageFileTargets } = await import('./project-owner-message-files')
 const { reconcileOwnerManagement, startOwnerManagementLoop } = await import('./project-owner-management-loop')
 const { cancelOwnerScheduledFollowUp, reconcileOwnerScheduledFollowUps, recordOwnerScheduledFollowUp } = await import('./project-owner-followups')
+const { drainOwnerFollowUpNotices, startOwnerFollowUpNoticeDelivery } = await import('./project-owner-followup-notifications')
 const { setHeadlessAgentRunner } = await import('./agent-headless-runner-registry')
 const { parseProjectOwnerPlanningResponse } = await import('./project-owner-planning-protocol')
 const callbacks = new Map<string, HeadlessAgentRunCallbacks>()
@@ -244,7 +245,11 @@ test('暂停保留已到期的跟进，取消或更新目标会阻止旧跟进�
     reconcileOwnerScheduledFollowUps(projectId, now + 1)
     const timers = () => getOwnerManagementConversation(projectId, 'summary', undefined, f.taskId).followUps
     expect(timers()).toMatchObject([{ id: cancelledId, state: 'scheduled', taskId: f.taskId }])
+    expect(getOwnerManagementConversation(projectId, 'notification').followUps).toMatchObject([{ id: cancelledId, taskId: f.taskId }])
+    const { readOwnerWorkbenchSnapshot } = require('./project-owner-workbench') as typeof import('./project-owner-workbench')
+    expect(readOwnerWorkbenchSnapshot(projectId).followUp).toMatchObject({ id: cancelledId, taskId: f.taskId })
     cancelOwnerScheduledFollowUp(projectId, cancelledId)
+    expect(getOwnerManagementConversation(projectId, 'notification').followUps).toBeUndefined()
     expect(record(cancelledId)).toBe(true)
     setOwnerManagerStatus(projectId, getOwnerManager(projectId)!.revision, 'active')
     reconcileOwnerScheduledFollowUps(projectId, now + 1)
@@ -256,6 +261,39 @@ test('暂停保留已到期的跟进，取消或更新目标会阻止旧跟进�
     expect(getOwnerManagementConversation(projectId).messages.some(item => item.kind === 'scheduled_followup')).toBe(false)
     expect(store.listAgentExecutionsByProject(projectId)).toHaveLength(0)
   } finally { delegation.revokeOwnerManagementDelegation(projectId, grant.id) }
+})
+
+test('跟进结果已落盘时只补发失败的桌面通知，重启后保留原回复', async () => {
+  const f = fixture()
+  const projectId = f.project.id
+  const eventId = 'owner-followup-reviewed:' + randomUUID()
+  const message = appendOwnerManagementMessage({ projectId, eventId, role: 'assistant', kind: 'reply', content: '已完成核对' })
+  const attempts: string[] = []
+  const deliver = (input: { callbackId?: string }) => {
+    const callbackId = input.callbackId ?? ''
+    const current = 'owner-followup:' + JSON.stringify([projectId, null])
+    if (callbackId !== current) return 'suppressed'
+    attempts.push(callbackId)
+    return attempts.length === 1 ? 'failed' : 'submitted'
+  }
+  drainOwnerFollowUpNotices(deliver, message.createdAt)
+  store.closeProjectDb()
+  await store.initProjectDb()
+  drainOwnerFollowUpNotices(deliver, message.createdAt + 14_999)
+  expect(attempts).toHaveLength(1)
+  drainOwnerFollowUpNotices(deliver, message.createdAt + 15_000)
+  drainOwnerFollowUpNotices(deliver, message.createdAt + 120_000)
+  expect(attempts).toHaveLength(2)
+  expect(getOwnerManagementConversation(projectId).messages.filter(item => item.eventId === eventId)).toEqual([message])
+  expect(store.listAgentExecutionsByProject(projectId)).toHaveLength(0)
+  const unknown = appendOwnerManagementMessage({ projectId, eventId: 'owner-followup-reviewed:' + randomUUID(),
+    role: 'assistant', kind: 'reply', content: '另一项核对完成' })
+  store.getProjectDb().prepare("UPDATE project_owner_followup_notifications SET state='sending' WHERE message_id=?").run(unknown.id)
+  const stop = startOwnerFollowUpNoticeDelivery(deliver)
+  try {
+    expect(store.getProjectDb().prepare('SELECT state FROM project_owner_followup_notifications WHERE message_id=?').get(unknown.id)).toEqual({ state: 'unknown' })
+    expect(attempts).toHaveLength(2)
+  } finally { stop() }
 })
 
 test('Given自然语言消息 When保存、重复提交及数据库重开 Then同一会话只一条且不修改目标/计划或调用模型', async () => {
@@ -792,6 +830,40 @@ test('Given 已开启文件分析和有效管理预算 When 变化进入 Owner T
   } finally { stop() }
 })
 
+test('文件变化声明无需跟进时保留回执，恢复扫描不追加消息或模型请求', async () => {
+  const { writeFileSync } = await import('node:fs')
+  const { setProjectFileChangePolicy } = await import('./project-file-change-policy')
+  const { scanProjectFileChanges } = await import('./project-file-changes')
+  const { reconcileProjectFileChangeObservations } = await import('./project-file-change-observations')
+  const protocol = await import('./project-owner-planning-protocol')
+  const f = fixture()
+  const root = mkdtempSync(join(directory, 'quiet-file-observation-'))
+  const workspace = createAgentWorkspace(`变化-${randomUUID()}`, root)
+  const workspaceRoot = workspace.rootPath!
+  bindWorkspaceToProject(f.project.id, workspace.id)
+  await scanProjectFileChanges(workspace.id, workspaceRoot)
+  setProjectFileChangePolicy(f.project.id, workspace.id, true)
+  f.issue()
+  await new Promise(resolve => setTimeout(resolve, 5))
+  writeFileSync(join(workspaceRoot, 'scratch.txt'), '与项目无关的临时文字')
+  await scanProjectFileChanges(workspace.id, workspaceRoot)
+  await reconcileProjectFileChangeObservations(workspace.id, workspaceRoot)
+  const stop = startOwnerManagementLoop()
+  try {
+    await until(() => Boolean(active(f)))
+    const source = resolveOwnerPlanningSession(active(f)!.sessionId!)!
+    expect(source.context.conversation?.quietObservationVersion).toBe(1)
+    expect(source.request.systemPrompt).toContain(protocol.OWNER_OBSERVATION_NO_REPLY)
+    finish(f, 'reply', protocol.OWNER_OBSERVATION_NO_REPLY)
+    await until(() => getOwnerManagementView(f.project.id).trace?.some(item => item.phase === 'owner_response' && item.detailCode === 'no_update') === true)
+    await reconcileProjectFileChangeObservations(workspace.id, workspaceRoot)
+    const view = getOwnerManagementConversation(f.project.id)
+    expect(view.messages.filter(item => item.kind === 'file_change_observation')).toHaveLength(1)
+    expect(view.messages.some(item => item.kind === 'reply')).toBe(false)
+    expect(delegation.getOwnerManagementDelegation(f.project.id).usedRequests).toBe(1)
+  } finally { await stop() }
+})
+
 test('Given 文件变化请求已准备但尚未启动 When 用户撤销授权 Then 无法解析为可执行请求', async () => {
   const { writeFileSync } = await import('node:fs')
   const { setProjectFileChangePolicy } = await import('./project-file-change-policy')
@@ -998,6 +1070,74 @@ test('已绑定的飞书和钉钉会话将重投压成一项只读观察，解�
     external.removeOwnerExternalSource(f.project.id, binding)
     expect(() => withOwnerConversationContext(plans.getProjectOwnerPlanningContext(f.project.id), message.id)).toThrow('已解绑')
     expect(external.acceptOwnerExternalChat(input)).toBe('unbound')
+  }
+})
+
+test('已验证的文档回调立即唤醒巡检，重投与相同文档保持静默', async () => {
+  const f = fixture()
+  const external = await import('./project-owner-external-sources')
+  const { saveFeishuBotConfig } = await import('./feishu-config')
+  const bot = saveFeishuBotConfig({ name: '文档回调 Bot', enabled: true, appId: 'quiet-docs', appSecret: '' })
+  const doc = external.addOwnerExternalSource(f.project.id, { platform: 'feishu', botId: bot.id, kind: 'document', url: 'https://owner.feishu.cn/docx/p1doc' })
+  const token = 'a'.repeat(64)
+  const originalFetch = globalThis.fetch
+  let reads = 0
+  let body = '首个版本'
+  let holdNextRead = false
+  let releaseRead: (() => void) | undefined
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.endsWith('/tenant_access_token/internal')) return Promise.resolve(Response.json({ code: 0, tenant_access_token: 'test', expire: 7200 }))
+    if (url.endsWith('/p1doc/raw_content')) {
+      reads++
+      const response = Response.json({ code: 0, data: { content: body } })
+      if (holdNextRead) {
+        holdNextRead = false
+        return new Promise<Response>(resolve => { releaseRead = () => resolve(response) })
+      }
+      return Promise.resolve(response)
+    }
+    throw new Error('测试不访问外部 URL')
+  }) as typeof fetch
+  let stop: (() => void) | undefined
+  try {
+    await external.checkOwnerExternalDocument(f.project.id, doc)
+    store.getProjectDb().prepare('UPDATE project_owner_external_sources SET webhook_token_hash=? WHERE id=?')
+      .run(createHash('sha256').update(token).digest('hex'), doc)
+    stop = external.startOwnerExternalSourceScheduler()
+    expect(external.acceptOwnerDocumentWebhook(doc, `Bearer ${'0'.repeat(64)}`)).toBe(false)
+    expect(external.acceptOwnerDocumentWebhook(doc, `Bearer ${token}`)).toBe(true)
+    expect(external.acceptOwnerDocumentWebhook(doc, `Bearer ${token}`)).toBe(true)
+    await until(() => reads === 2 && !store.getProjectDb().prepare('SELECT 1 FROM project_owner_external_sources WHERE id=? AND due_at<=?').get(doc, Date.now()))
+    expect(external.getOwnerExternalSources(f.project.id).observations).toHaveLength(0)
+    store.getProjectDb().prepare('UPDATE project_owner_external_sources SET webhook_triggered_at=? WHERE id=?').run(Date.now() - 31_000, doc)
+    holdNextRead = true
+    const earlierRead = external.checkOwnerExternalDocument(f.project.id, doc)
+    await until(() => Boolean(releaseRead))
+    body = '第二个版本'
+    expect(external.acceptOwnerDocumentWebhook(doc, `Bearer ${token}`)).toBe(true)
+    releaseRead!()
+    await earlierRead
+    await until(() => external.getOwnerExternalSources(f.project.id).observations.length === 1)
+    expect(reads).toBe(4)
+    expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
+    const observation = external.getOwnerExternalSources(f.project.id).observations[0]!
+    f.issue()
+    const stopOwner = startOwnerManagementLoop()
+    try {
+      await until(() => Boolean(active(f)))
+      const source = resolveOwnerPlanningSession(active(f)!.sessionId!)!
+      expect(source.context.conversation?.externalSourceObservation?.id).toBe(observation.id)
+      expect(source.context.conversation?.quietObservationVersion).toBe(1)
+      finish(f, 'reply', 'NO_REPLY')
+      await until(() => external.getOwnerExternalSources(f.project.id).observations[0]?.state === 'reviewed')
+      expect(getOwnerManagementConversation(f.project.id).messages.some(message => message.eventId === 'owner-document-reviewed:' + observation.id)).toBe(false)
+    } finally { await stopOwner() }
+  } finally {
+    stop?.()
+    releaseRead?.()
+    globalThis.fetch = originalFetch
+    external.removeOwnerExternalSource(f.project.id, doc)
   }
 })
 

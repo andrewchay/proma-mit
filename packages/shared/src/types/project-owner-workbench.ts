@@ -1,5 +1,5 @@
 import type { OwnerExecutionAutonomousScheduleStatus } from './project-owner'
-import type { OwnerManagementDeliveryReference } from './project-owner-management'
+import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp } from './project-owner-management'
 
 export interface OwnerWorkbenchTask {
   id: string
@@ -44,6 +44,7 @@ export interface OwnerWorkbenchSnapshot {
   objective?: string
   planState?: 'proposed' | 'confirmed' | 'stale'
   paused?: boolean
+  followUp?: OwnerScheduledFollowUp
   schedule?: OwnerExecutionAutonomousScheduleStatus
   scheduleSubjectTaskId?: string
   tasks?: OwnerWorkbenchTask[]

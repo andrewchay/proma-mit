@@ -565,6 +565,15 @@ async function bootstrap(): Promise<void> {
     const { recoverOwnerReworkReplays } = await import('./lib/project-owner-rework-replay')
     recoverOwnerReworkReplays()
   })
+  await safeAwait('startOwnerFollowUpNoticeDelivery', async () => {
+    const { startOwnerFollowUpNoticeDelivery } = await import('./lib/project-owner-followup-notifications')
+    const { getSettings } = await import('./lib/settings-service')
+    const { sendSystemNotification } = await import('./lib/system-notification-service')
+    stopOwnerFollowUpNoticeDelivery = startOwnerFollowUpNoticeDelivery(input => {
+      if (getSettings().notificationsEnabled === false || BrowserWindow.getFocusedWindow()) return 'suppressed'
+      return sendSystemNotification(input) ? 'submitted' : 'failed'
+    })
+  })
   await safeAwait('startOwnerManagementLoop', async () => {
     const { startOwnerManagementLoop } = await import('./lib/project-owner-management-loop')
     stopOwnerManagementLoop = startOwnerManagementLoop(change => {
@@ -806,14 +815,19 @@ app.on('window-all-closed', () => {
 
 let stopPilotBackgroundReconcile: (() => void) | null = null
 let stopOwnerManagementLoop: (() => void) | null = null
+let stopOwnerFollowUpNoticeDelivery: (() => void) | null = null
 let stopOwnerExternalSourceScheduler: (() => void) | null = null
 
 function handleSystemResume(): void {
   console.info('[项目管理] 系统唤醒，重新扫描项目状态')
   rescanProjectRoots()
+  void import('./lib/agent-service').then(service => service.resumeProactiveSchedulesAfterSleep())
+    .catch(cause => console.warn('[Proactive Scheduler] 唤醒后核对失败:', cause))
   try {
     const { rescanOwnerManagementProjects } = require('./lib/project-owner-management-loop') as typeof import('./lib/project-owner-management-loop')
+    const { noteOwnerSystemResume } = require('./lib/project-owner-management-execution') as typeof import('./lib/project-owner-management-execution')
     const { reconcilePilotProjectsAfterWake } = require('./lib/project-pilot-background-reconcile') as typeof import('./lib/project-pilot-background-reconcile')
+    noteOwnerSystemResume()
     rescanOwnerManagementProjects()
     reconcilePilotProjectsAfterWake()
   } catch (cause) {
@@ -825,6 +839,7 @@ app.on('before-quit', () => {
   // 标记正在退出，让 close 事件不再阻止关闭
   setQuitting()
   stopOwnerManagementLoop?.()
+  stopOwnerFollowUpNoticeDelivery?.()
   stopOwnerExternalSourceScheduler?.()
   stopPilotBackgroundReconcile?.()
   powerMonitor.off('resume', handleSystemResume)

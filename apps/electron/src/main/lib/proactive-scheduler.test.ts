@@ -68,6 +68,40 @@ describe('Proactive Scheduler', () => {
     scheduler.dispose()
   })
 
+  test('唤醒跨过多个周期时只补一次，完全错过宽限期的周期记录为跳过', async () => {
+    const hour = 3_600_000
+    let time = 1_000_000
+    const scheduler = createScheduler(() => time)
+    const recent = scheduler.create({ title: '分钟检查', sessionId: 's', channelId: 'c', runtime: 'proma', prompt: '检查', schedule: { type: 'interval', intervalMs: 60_000 } })
+    const missed = scheduler.create({ title: '小时检查', sessionId: 's', channelId: 'c', runtime: 'proma', prompt: '检查', schedule: { type: 'interval', intervalMs: hour } })
+    const calls: string[] = []
+    scheduler.setRunner(async schedule => { calls.push(schedule.id); return {} })
+    try {
+      time += 3 * hour + 20 * 60_000
+      await scheduler.resumeAfterSleep()
+      await scheduler.resumeAfterSleep()
+      expect(calls).toEqual([recent.id])
+      expect(scheduler.listRuns().find(run => run.sourceId === missed.id)).toMatchObject({ status: 'cancelled', error: '已超过周期任务的补跑宽限期，本轮跳过。' })
+    } finally { scheduler.dispose() }
+  })
+
+  test('重启时已认领的定时运行结果未知，只保留中断记录和推进时钟', async () => {
+    let time = 2_100_000
+    const scheduler = createScheduler(() => time)
+    const schedule = scheduler.create({ title: '一次核对', sessionId: 's', channelId: 'c', runtime: 'proma', prompt: '检查', schedule: { type: 'at', runAt: time + 60_000 } })
+    time = schedule.nextRunAt!
+    new ProactiveSchedulerStore().saveRun({ id: 'pending-result', sourceType: 'schedule', sourceId: schedule.id, scheduledFor: time, startedAt: time, status: 'running', trigger: 'scheduled' })
+    let requests = 0
+    scheduler.setRunner(async () => { requests++; return {} })
+    try {
+      await scheduler.recover()
+      await scheduler.recover()
+      expect(requests).toBe(0)
+      expect(scheduler.listRuns()).toMatchObject([{ id: 'pending-result', status: 'failed', error: expect.stringContaining('结果待核对') }])
+      expect(scheduler.listSchedules()[0]?.enabled).toBe(false)
+    } finally { scheduler.dispose() }
+  })
+
   test('given a past one-time schedule in persisted storage when recovering then it runs once and disables itself', async () => {
     let time = 3_000_000
     const scheduler = createScheduler(() => time)

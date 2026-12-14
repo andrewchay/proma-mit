@@ -269,8 +269,10 @@ export interface OwnerPlanningConversationContext {
     contentHash: string
   }
   externalSourceObservation?: import('./work-module').OwnerExternalObservation
+  /** 仅主动文件或文档观察支持无项目影响时静默落账。 */
+  quietObservationVersion?: 1
   followUpVersion?: 1
-  scheduledFollowUp?: { id: string; dueAt: number; check: string; remaining: number }
+  scheduledFollowUp?: { id: string; dueAt: number; check: string; remaining: number; wake?: import('./project-owner-management').OwnerFollowUpWake }
   executionObservation?: import('./project-owner-management').OwnerExecutionObservation
   /** v1员工待决事项快照；缺省保持旧冻结提示不变。 */
   employeeInteractionVersion?: 1
@@ -286,7 +288,7 @@ export interface OwnerPlanningConversationContext {
   currentPlan: { revision: number; state: string; proposal: ProjectOwnerPlanProposal } | null
   tasks: Array<{ id: string; title: string; status: string }>
   /** 对话准备时的员工运行事实，与任务业务状态独立。旧提示不包含此字段。 */
-  activeTeamRuns?: Array<{ taskId: string; title: string; role: 'executor' | 'reviewer'; status: 'queued' | 'running' }>
+  activeTeamRuns?: Array<{ taskId: string; title: string; role: 'executor' | 'reviewer'; status: 'queued' | 'running'; executionId?: string }>
   tasksTruncated: boolean
 }
 

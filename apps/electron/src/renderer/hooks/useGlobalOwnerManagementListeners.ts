@@ -20,8 +20,8 @@ const ownerNotices: Partial<Record<OwnerManagementMessage['kind'], { title: stri
 
 function ownerNotice(message: OwnerManagementMessage): { title: string; description: string } | undefined {
   if (message.eventId.startsWith('owner-endpoint-approval:')) return { title: 'Owner 等待真实接口确认', description: '打开项目对话，核对当前成果版本、请求地址和检查内容。' }
-  if (message.eventId.startsWith('owner-followup-reviewed:')) return { title: 'Owner 已完成到期跟进', description: '在项目对话中查看核对结果。' }
-  if (message.eventId.startsWith('owner-followup-skipped:')) return { title: 'Owner 到期跟进未完成', description: message.content }
+  if (message.eventId.startsWith('owner-followup-reviewed:')) return { title: 'Owner 已完成跟进核对', description: '在项目对话中查看核对结果。' }
+  if (message.eventId.startsWith('owner-followup-skipped:')) return { title: 'Owner 跟进未完成', description: message.content }
   if (message.eventId.startsWith('owner-document-reviewed:')) return { title: 'Owner 已核对项目文档的变化', description: '打开项目对话查看对任务的影响和需要确认的事项。' }
   const notice = ownerNotices[message.kind]
   if (notice || message.kind !== 'management_progress') return notice
@@ -43,7 +43,7 @@ export function useGlobalOwnerManagementListeners(): void {
     let stopped = false
     const seen = new Set<string>()
     const seenAttention = new Set<string>()
-    const notify = (projectId: string, key: string, title: string, description: string, taskId?: string, messageId = key, messageCreatedAt = Date.now()): void => {
+    const notify = (projectId: string, key: string, title: string, description: string, taskId?: string, messageId = key, messageCreatedAt = Date.now(), durable = false): void => {
       if (seen.has(key)) return
       seen.add(key)
       if (seen.size > 200) seen.delete(seen.values().next().value!)
@@ -55,7 +55,7 @@ export function useGlobalOwnerManagementListeners(): void {
       // 入口时间一律用来源消息的 createdAt：与下方“恢复最近可见更新”的比较保持同一时钟，否则实时推送会被自己刚写入的 Date.now() 顶死。
       store.set(ownerConversationNoticesAtom, previous => { const next = new Map(previous); next.set(projectId, { messageId, title, createdAt: messageCreatedAt, ...(taskId ? { taskId } : {}) }); return next })
       toast(title, { description, action: { label: '打开对话', onClick: navigate }, duration: 10000 })
-      if (store.get(notificationsEnabledAtom)) sendDesktopNotification(title, description, true, { onNavigate: navigate })
+      if (store.get(notificationsEnabledAtom) && !durable) sendDesktopNotification(title, description, true, { onNavigate: navigate })
     }
     const receive = async (projectId: string, messageId?: string, reviewerCommandId?: string): Promise<void> => {
       const loaded = await api.getOwnerManagement({ projectId, detail: reviewerCommandId ? 'rework' : 'notification', ...(!reviewerCommandId && messageId ? { messageId } : {}) })
@@ -112,12 +112,22 @@ export function useGlobalOwnerManagementListeners(): void {
       }
       if (message && notice && isCurrentNotice(message) && (requiresAttention(message) || (message.kind === 'delivery' && view?.interventionReview?.deliveryNotices)) && !message.questionId) {
         const key = message.kind === 'delivery' || /^owner-(endpoint-approval|document-reviewed|followup-reviewed):/.test(message.eventId) ? message.id : JSON.stringify([projectId, message.taskId, message.kind, message.content.replace(/\s+/gu, ' ').trim()])
-        notify(projectId, key, notice.title, notice.description, message.taskId, message.id, message.createdAt)
+        notify(projectId, key, notice.title, notice.description, message.taskId, message.id, message.createdAt, /^owner-followup-(reviewed|skipped):/.test(message.eventId))
       }
     }
     const report = (cause: unknown) => console.warn('[Owner对话] 读取主动消息失败', cause)
     const off = api.onOwnerManagementChanged(change => {
       if (change?.projectId) void receive(change.projectId, change.messageId, change.reviewerCommandId).catch(report)
+    })
+    const offClick = window.electronAPI.onSystemNotificationClicked?.(({ callbackId }) => {
+      if (!callbackId?.startsWith('owner-followup:')) return
+      try {
+        const target: unknown = JSON.parse(callbackId.slice('owner-followup:'.length))
+        if (!Array.isArray(target) || typeof target[0] !== 'string') return
+        const [projectId, taskId] = target as [string, unknown]
+        store.set(ownerConversationNavigationAtom, { projectId, ...(typeof taskId === 'string' ? { taskId } : {}), at: Date.now() })
+        store.set(activeViewAtom, 'projects')
+      } catch (cause) { report(cause) }
     })
     // 恢复启动前已落库的问题，弥补窗口尚未创建时错过的主进程推送。
     if (api.listProjects) void api.listProjects(false).then(async projects => {
@@ -126,6 +136,6 @@ export function useGlobalOwnerManagementListeners(): void {
         if (project && typeof project === 'object' && 'id' in project && typeof project.id === 'string') await receive(project.id).catch(report)
       }
     }).catch(report)
-    return () => { stopped = true; off() }
+    return () => { stopped = true; off(); offClick?.() }
   }, [store])
 }

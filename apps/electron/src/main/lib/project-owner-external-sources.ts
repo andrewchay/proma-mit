@@ -10,6 +10,7 @@ const MAX_EXCERPT = 2400
 const MAX_SOURCES = 20
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const pendingChecks = new Map<string, Promise<void>>()
+let wakeDueDocuments: (() => void) | undefined
 
 interface SourceRow {
   id: string
@@ -144,10 +145,11 @@ export function acceptOwnerDocumentWebhook(id: string, authorization: string | u
   `).get(id) as { project_id: string; webhook_token_hash: string | null } | undefined
   if (!row?.webhook_token_hash || !/^[a-f0-9]{64}$/.test(row.webhook_token_hash) || !timingSafeEqual(Buffer.from(row.webhook_token_hash, 'hex'), Buffer.from(hash(token), 'hex')) || !activeGoal(row.project_id)) return false
   const now = Date.now()
-  db.prepare(`
+  const updated = db.prepare(`
     UPDATE project_owner_external_sources SET due_at = MIN(due_at, ?), webhook_triggered_at = ?
     WHERE id = ? AND (webhook_triggered_at IS NULL OR webhook_triggered_at <= ?)
   `).run(now, now, id, now - 30_000)
+  if (updated.changes) queueMicrotask(() => wakeDueDocuments?.())
   return true
 }
 
@@ -313,24 +315,47 @@ export async function checkOwnerExternalDocument(projectId: string, id: string):
 export async function checkDueOwnerExternalDocuments(): Promise<void> {
   const rows = getProjectDb().prepare(`
     SELECT s.id, s.project_id FROM project_owner_external_sources s JOIN projects p ON p.id = s.project_id
-    WHERE s.kind = 'document' AND s.due_at <= ? AND p.archived_at IS NULL ORDER BY s.due_at LIMIT 4
+    WHERE s.kind = 'document' AND s.due_at <= ? AND p.archived_at IS NULL
+    ORDER BY (s.webhook_triggered_at IS NOT NULL AND (s.checked_at IS NULL OR s.webhook_triggered_at > s.checked_at)) DESC, s.due_at LIMIT 4
   `).all(Date.now()) as Array<{ id: string; project_id: string }>
   for (const row of rows) {
-    if (getProject(row.project_id)?.archivedAt == null && readSource(row.project_id, row.id)) await checkOwnerExternalDocument(row.project_id, row.id)
+    const project = getProject(row.project_id)
+    if (!project || project.archivedAt != null || !readSource(row.project_id, row.id)) continue
+    const joinedEarlierRead = pendingChecks.has(row.id)
+    await checkOwnerExternalDocument(row.project_id, row.id)
+    // 如果回调等的是更早开始的手动读取，完成后立即补一次仍待处理的回调。
+    if (joinedEarlierRead && getProjectDb().prepare(`
+      SELECT 1 FROM project_owner_external_sources WHERE id=? AND project_id=? AND due_at<=?
+    `).get(row.id, row.project_id, Date.now())) await checkOwnerExternalDocument(row.project_id, row.id)
   }
 }
 
 export function startOwnerExternalSourceScheduler(): () => void {
   let busy = false
+  let stopped = false
+  let needsAnotherCheck = false
   const tick = () => {
-    if (busy) return
+    if (stopped || busy) return
     busy = true
     void checkDueOwnerExternalDocuments().catch(() => console.warn('[项目 Owner] 外部文档轮询未完成，将在下轮重试'))
-      .finally(() => { busy = false })
+      .finally(() => {
+        busy = false
+        if (needsAnotherCheck) {
+          needsAnotherCheck = false
+          tick()
+        }
+      })
   }
+  const wake = () => { if (busy) needsAnotherCheck = true; else tick() }
+  wakeDueDocuments = wake
   const timer = setInterval(tick, 30_000)
   timer.unref?.()
-  return () => clearInterval(timer)
+  tick()
+  return () => {
+    stopped = true
+    if (wakeDueDocuments === wake) wakeDueDocuments = undefined
+    clearInterval(timer)
+  }
 }
 
 export function getOwnerExternalSources(projectId: string): OwnerExternalSourcesView {

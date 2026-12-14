@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { HeadlessAgentRunCallbacks } from './agent-headless-runner-registry'
-import { PROJECT_IPC_CHANNELS } from '@gravitas/shared'
+import { PROJECT_IPC_CHANNELS, type OwnerFollowUpProposal } from '@gravitas/shared'
 const test = bunTest.serial
 const directory = mkdtempSync(join(tmpdir(), 'owner-execution-followup-')), previous = process.env.PROMA_TEST_CONFIG_DIR
 process.env.PROMA_TEST_CONFIG_DIR = directory
@@ -118,13 +118,105 @@ async function fixture(running = false, failed = false, unknownUsage = false, te
   return { project, workspace, owner, executor, reviewer, grant, execution, issue, projectBudget }
 }
 const active = (projectId: string) => store.listAgentExecutionsByProject(projectId).find(item => !item.ownerCommandId && item.status === 'running' && handlers.has(item.sessionId))
-function finish(projectId: string, clarify = false) {
-  const execution = active(projectId)!, source = planning.resolveOwnerPlanningSession(execution.sessionId)!
+function finish(projectId: string, clarify = false, followUp?: OwnerFollowUpProposal, execution = active(projectId)!) {
+  const source = planning.resolveOwnerPlanningSession(execution.sessionId)!
   const binding = { projectId, goalVersion: source.context.goal.goal.goalVersion, contextFingerprint: source.context.fingerprint }
   const response = clarify ? { schemaVersion: 1, kind: 'needs_clarification', binding, reason: '受众依据不足会影响定位', questions: [{ key: 'audience', reasonType: 'missing_information', question: '优先面向哪类受众？', why: '需要据此核对材料范围', options: ['新用户', '老用户'], recommended: '新用户' }] } : { schemaVersion: 1, kind: 'conversation_reply', binding, messageId: source.context.conversation!.throughMessageId, message: '资料已整理，但受众来源仍不充分。我会继续核对检查结果；现阶段没有真实成果核验依据，不能宣称交付通过。' }
-  handlers.get(execution.sessionId)!.onComplete([], { runtimeResult: { type: 'result', subtype: 'success', session_id: execution.sessionId, finish_reason: 'stop', result: JSON.stringify(response), usage: { input_tokens: 10, output_tokens: 20 }, owner_planning_usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: null, cacheWriteTokens: null } } })
+  handlers.get(execution.sessionId)!.onComplete([], { runtimeResult: { type: 'result', subtype: 'success', session_id: execution.sessionId, finish_reason: 'stop', result: JSON.stringify(followUp ? { ...response, followUp } : response), usage: { input_tokens: 10, output_tokens: 20 }, owner_planning_usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: null, cacheWriteTokens: null } } })
   return { source, response }
 }
+
+async function expectExecutionWake(restart: boolean) {
+  const f = await fixture(true)
+  const projectId = f.project.id
+  const { sendOwnerManagementMessage } = await import('./project-owner-management-conversation')
+  const { reconcileOwnerScheduledFollowUps } = await import('./project-owner-followups')
+  // 团队已经启动。标记先前人员安排已完成，让用例只覆盖执行后的跟进。
+  reconcileOwnerManagement(projectId)
+  const assignment = store.getProjectDb().prepare(`SELECT planning_task_id FROM project_owner_planning_links
+    WHERE project_id=? AND json_extract(payload, '$.purpose')='owner_execution_assignment'`).get(projectId) as { planning_task_id: string }
+  store.createAgentExecution({ id: randomUUID(), projectId, entityType: 'task', entityId: assignment.planning_task_id,
+    agentId: f.owner.id, sessionId: randomUUID(), status: 'completed', prompt: '已有团队安排' })
+  sendOwnerManagementMessage({ projectId, conversationId: management.getOwnerManager(projectId)!.conversationId,
+    requestId: randomUUID(), expectedGoalRevision: 1, content: '等整理资料的这次执行结束后告诉我，最晚 15 分钟检查。' })
+  let stop = startOwnerManagementLoop()
+  try {
+    await until(() => Boolean(active(projectId)))
+    const request = planning.resolveOwnerPlanningSession(active(projectId)!.sessionId)!
+    const proposal = { afterMinutes: 15, check: '核对整理资料的运行结果', executionId: f.execution.id }
+    expect(request.context.conversation?.activeTeamRuns).toMatchObject([{ executionId: f.execution.id }])
+    const { binding } = JSON.parse(request.request.userPrompt)
+    expect(() => parseProjectOwnerPlanningResponse({
+      schemaVersion: 1, kind: 'conversation_reply', binding, messageId: request.context.conversation!.throughMessageId,
+      message: '等待执行结束', followUp: { ...proposal, executionId: randomUUID() },
+    }, request.context)).toThrow('不在本轮快照')
+    finish(projectId, false, proposal)
+    const view = () => getOwnerManagementConversation(projectId)
+    await until(() => view().followUps?.[0]?.state === 'scheduled')
+    const timer = view().followUps![0]!
+    expect(timer.waitsForExecution).toBe(true)
+    expect(timer.dueAt).toBeGreaterThan(Date.now())
+    reconcileOwnerScheduledFollowUps(projectId)
+    expect(view().followUps?.[0]?.state).toBe('scheduled')
+
+    if (restart) await stop()
+    workerHandlers.get(f.execution.sessionId)!.onError('合成员工运行已结束')
+    await until(() => store.getAgentExecution(f.execution.id)?.status === 'failed')
+    if (restart) {
+      store.closeProjectDb()
+      await store.initProjectDb()
+      stop = startOwnerManagementLoop()
+    }
+    await until(() => view().followUps?.[0]?.wake?.reason === 'execution_terminal')
+    expect(view().followUps?.[0]).toMatchObject({ state: 'queued', wake: { reason: 'execution_terminal', executionStatus: 'failed' } })
+    reconcileOwnerScheduledFollowUps(projectId, timer.dueAt)
+    const followUpRuns = () => store.listAgentExecutionsByProject(projectId).filter(run =>
+      !run.ownerCommandId && planning.readOwnerPlanningSnapshot(run.entityId)?.context.conversation?.scheduledFollowUp?.id === timer.id)
+    const settledOtherRuns = new Set<string>()
+    await until(() => {
+      const current = active(projectId)
+      if (!current) return false
+      if (followUpRuns().some(run => run.id === current.id)) return true
+      if (settledOtherRuns.has(current.id)) return false
+      settledOtherRuns.add(current.id)
+      finish(projectId, false, undefined, current)
+      return false
+    })
+    const runningFollowUp = followUpRuns().find(run => run.status === 'running')!
+    expect(planning.resolveOwnerPlanningSession(runningFollowUp.sessionId)?.context.conversation?.scheduledFollowUp?.wake)
+      .toEqual({ reason: 'execution_terminal', executionStatus: 'failed' })
+    finish(projectId, false, undefined, runningFollowUp)
+    await until(() => view().followUps?.[0]?.state === 'completed')
+    reconcileOwnerScheduledFollowUps(projectId, timer.dueAt + 1)
+    expect(view().messages.filter(item => item.scheduledFollowUpId === timer.id)).toHaveLength(1)
+    expect(view().messages.filter(item => item.eventId === 'owner-followup-reviewed:' + timer.id)).toHaveLength(1)
+    expect(followUpRuns()).toHaveLength(1)
+  } finally { await stop() }
+}
+
+test('Given Owner 正等待指定执行 When 结算事件到达 Then 立即唤醒原会话核对一次', () => expectExecutionWake(false))
+test('Given Owner 正等待指定执行 When 员工先结束并重启 Then 原会话只核对一次', () => expectExecutionWake(true))
+
+test('Given 指定运行仍在执行 When 截止时间先到 Then 晚到终态不会替换已排队的跟进', async () => {
+  const f = await fixture(true)
+  const projectId = f.project.id
+  const { recordOwnerScheduledFollowUp, reconcileOwnerScheduledFollowUps } = await import('./project-owner-followups')
+  const dueAt = Date.now()
+  const id = createHash('sha256').update(f.execution.id).digest('hex')
+  expect(recordOwnerScheduledFollowUp({
+    receiptId: id, projectId, goalRevision: 1, planRevision: 2, delegationId: f.projectBudget.id,
+    capturedAt: dueAt - 5 * 60_000,
+    proposal: { afterMinutes: 5, check: '核对整理资料的运行结果', executionId: f.execution.id },
+  })).toBe(true)
+  reconcileOwnerScheduledFollowUps(projectId, dueAt)
+  const view = () => getOwnerManagementConversation(projectId)
+  expect(view().followUps?.[0]).toMatchObject({ id, state: 'queued', wake: { reason: 'deadline' } })
+  workerHandlers.get(f.execution.sessionId)!.onError('合成员工运行已结束')
+  await until(() => store.getAgentExecution(f.execution.id)?.status === 'failed')
+  reconcileOwnerScheduledFollowUps(projectId)
+  expect(view().followUps?.[0]?.wake).toEqual({ reason: 'deadline' })
+  expect(view().messages.filter(item => item.scheduledFollowUpId === id)).toHaveLength(1)
+})
 
 test('Given员工交付及明确跟进委托 When离页后台运行 Then准确事实主动交给Owner回应且重启/重复观察不重复调用', async () => {
   const f = await fixture(), permission = f.issue(), stop = startOwnerManagementLoop()
@@ -300,6 +392,25 @@ test('Given长时间无心跳及过期在途任务 When重复定时观察 Then�
   expect(management.getOwnerManagementView(f.project.id).messages.filter(item => item.kind === 'management_progress' && item.content.includes('授权已到期'))).toHaveLength(1)
   expect(management.getOwnerManagementView(f.project.id).trace?.some(item => item.state === 'expired')).toBe(true)
   expect(delegation.getOwnerManagementDelegation(f.project.id).usedRequests).toBe(0)
+})
+
+test('模拟系统恢复时，先给员工恢复心跳的时间，按期收到心跳则不生成停滞事件', async () => {
+  const f = await fixture(true)
+  const now = Date.now()
+  const expectedCheck = now + observation.OWNER_RESUME_HEARTBEAT_GRACE_MS
+  const heartbeat = (at: number) => store.getProjectDb().prepare('UPDATE agent_executions SET last_heartbeat_at=? WHERE id=?').run(at, f.execution.id)
+  try {
+    heartbeat(now - observation.OWNER_EXECUTION_STALL_MS - 1)
+    observation.noteOwnerSystemResume(now)
+    expect(observation.nextOwnerExecutionObservationDeadline(f.project.id, now)).toBe(expectedCheck)
+    observation.scanOwnerExecutionObservations(f.project.id, now)
+    expect(management.listPendingOwnerManagementEvents(f.project.id).some(event => event.kind === 'execution_observed')).toBe(false)
+    heartbeat(expectedCheck - 1)
+    observation.scanOwnerExecutionObservations(f.project.id, expectedCheck)
+    expect(management.listPendingOwnerManagementEvents(f.project.id).some(event => event.kind === 'execution_observed')).toBe(false)
+  } finally {
+    observation.noteOwnerSystemResume(now - observation.OWNER_RESUME_HEARTBEAT_GRACE_MS)
+  }
 })
 
 test('Given执行许可即将到期 When启动后台管理 Then不等待全量巡检就留下观察', async () => {

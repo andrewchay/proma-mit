@@ -1,4 +1,4 @@
-import { completeOwnerScheduledFollowUp, listOwnerScheduledFollowUps, recordOwnerScheduledFollowUp } from './project-owner-followups'
+import { completeOwnerScheduledFollowUp, getNextOwnerProjectFollowUp, listOwnerScheduledFollowUps, recordOwnerScheduledFollowUp } from './project-owner-followups'
 import { readOwnerReviewHistory } from './project-owner-review-history'
 import { readOwnerInterventionReview } from './project-owner-intervention-review'
 import { listPendingOwnerSourcePrompts } from './project-owner-source-recovery'
@@ -7,6 +7,7 @@ import { readOwnerClaimFacts, stripUnsupportedClaims } from './project-owner-cla
 import { createHash } from 'node:crypto'
 import { applyOwnerClarificationAnswers, type AnswerOwnerManagementQuestionRequest, type OwnerManagementDeliveryReference, type OwnerManagementQuestion, type ProjectOwnerGoalDraft, type OwnerManagementView } from '@gravitas/shared'
 import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt } from './project-owner-planning-run-service'
+import { OWNER_OBSERVATION_NO_REPLY } from './project-owner-planning-protocol'
 import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
 import { appendOwnerManagementMessage, appendOwnerManagementTrace, recordOwnerManagementAnswer, getOwnerManager, getOwnerManagementMessage, getOwnerManagementView } from './project-owner-management-store'
 import { getProjectOwnerGoalDraft, saveProjectOwnerGoalDraft } from './project-owner-goal-service'
@@ -115,7 +116,9 @@ export function getOwnerManagementConversation(projectId: string, detail?: 'summ
     const plan = getProjectOwnerPlanDraft(projectId, message.taskId)
     return plan?.state === 'proposed' && message.eventId === `owner-delivery-scope:${projectId}:${message.taskId ?? 'project'}:${plan.revision}`
   }) : []
-  const followUps = detail !== 'notification' && view.manager ? listOwnerScheduledFollowUps(projectId, taskId) : undefined
+  const nextFollowUp = detail === 'notification' && view.manager ? getNextOwnerProjectFollowUp(projectId) : undefined
+  const followUps = detail === 'notification' ? (nextFollowUp ? [nextFollowUp] : [])
+    : view.manager ? listOwnerScheduledFollowUps(projectId, taskId) : undefined
   const messageIds = new Set(view.messages.map(message => message.id))
   const messages = [...[...checkpoints, ...sourcePrompts, ...toolPrompts].filter(message => !messageIds.has(message.id)), ...view.messages]
   return { ...view, messages, ...(followUps?.length ? { followUps } : {}), budgetCheckpointMessageIds: checkpoints.map(message => message.id), sourcePromptMessageIds: sourcePrompts.map(message => message.id), toolPromptMessageIds: toolPrompts.map(message => message.id), scopePromptMessageIds: scopePrompts.map(message => message.id), ...(view.manager ? { interventionReview: readOwnerInterventionReview(projectId) } : {}), ...(reviewHistory.length ? { reviewHistory } : {}), ...(reworkReports.length ? { reworkReports } : {}), ...(deliveryValidations.length ? { deliveryValidations } : {}), questions: listOwnerManagementQuestions(projectId), changes: changes.listOwnerConversationChanges(projectId) }
@@ -177,6 +180,11 @@ export function projectOwnerManagementRunResult(projectId: string, executionId: 
   }
   if (outcome.state === 'replied' && outcome.reply) {
     if (!snapshot.link.conversationMessageId || getProjectOwnerGoalDraft(projectId, snapshot.link.targetTaskId)?.revision !== snapshot.link.goalRevision) return
+    if (snapshot.context.conversation?.quietObservationVersion === 1 && outcome.reply === OWNER_OBSERVATION_NO_REPLY) {
+      appendOwnerManagementTrace({ eventId: `${eventId}:reply-completed`, projectId, taskId: snapshot.link.targetTaskId,
+        phase: 'owner_response', state: 'completed', createdAt: receipt.capturedAt, detailCode: 'no_update' })
+      return
+    }
     if (!timer && !outcome.changeProposal && snapshot.context.conversation?.employeeInteractions?.length) {
       const interactions = require('./project-owner-employee-interactions') as typeof import('./project-owner-employee-interactions')
       interactions.markOwnerEmployeeDiscussion(projectId, snapshot.context.conversation.employeeInteractions)

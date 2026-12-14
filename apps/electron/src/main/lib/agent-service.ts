@@ -249,6 +249,10 @@ export function listProactiveSchedules(): ProactiveSchedule[] {
   return proactiveScheduler.listSchedules()
 }
 
+export async function resumeProactiveSchedulesAfterSleep(): Promise<void> {
+  if (APP_AUTOMATIC_SIDE_EFFECTS) await proactiveScheduler.resumeAfterSleep()
+}
+
 export function listProactiveTaskRuns(): ProactiveTaskRun[] {
   return proactiveScheduler.listRuns()
 }

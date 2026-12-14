@@ -1,4 +1,4 @@
-import type { OwnerFollowUpProposal, OwnerScheduledFollowUp } from '@gravitas/shared'
+import type { OwnerFollowUpProposal, OwnerFollowUpWake, OwnerScheduledFollowUp } from '@gravitas/shared'
 import { getProject, getProjectDb, getTask, listTaskStatuses } from './project-sqlite-store'
 import { resolveStateGroup } from './task-status-logic'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
@@ -6,6 +6,7 @@ import { getProjectOwnerPlanDraft } from './project-owner-plan-service'
 import { getOwnerManagementDelegation } from './project-owner-management-delegation'
 import { appendOwnerManagementMessage, getOwnerManager, recordOwnerConversationMessage } from './project-owner-management-store'
 import { requestOwnerManagementChanged, requestOwnerManagementWake } from './project-owner-management-events'
+import { readOwnerCommandFrozenSource } from './project-owner-employee-runtime'
 
 interface FollowUpRow {
   id: string
@@ -19,6 +20,8 @@ interface FollowUpRow {
   remaining: number
   state: OwnerScheduledFollowUp['state']
   message_id: string | null
+  watch_execution_id: string | null
+  wake_json: string | null
 }
 
 function read(projectId: string, id: string) {
@@ -27,7 +30,43 @@ function read(projectId: string, id: string) {
 
 function view(row: FollowUpRow): OwnerScheduledFollowUp {
   return { id: row.id, ...(row.subject_key ? { taskId: row.subject_key } : {}),
-    dueAt: row.due_at, check: row.check_text, state: row.state }
+    dueAt: row.due_at, check: row.check_text, state: row.state,
+    ...(row.watch_execution_id ? { waitsForExecution: true } : {}),
+    ...(row.wake_json ? { wake: JSON.parse(row.wake_json) as OwnerFollowUpWake } : {}) }
+}
+
+interface WatchedExecution {
+  commandId: string
+  commandState: string
+  status: 'queued' | 'running' | NonNullable<OwnerFollowUpWake['executionStatus']>
+  completedAt: number | null
+}
+
+function readWatchedExecution(row: FollowUpRow): WatchedExecution | undefined {
+  if (!row.watch_execution_id) return undefined
+  return getProjectDb().prepare(`
+    SELECT c.id AS commandId, c.state AS commandState, e.status, e.completed_at AS completedAt
+    FROM agent_executions e
+    JOIN project_owner_execution_commands c ON c.id=e.owner_command_id AND c.execution_id=e.id
+      AND c.project_id=e.project_id AND c.source_task_id=e.entity_id AND c.employee_id=e.agent_id
+    JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id
+    WHERE e.id=? AND e.project_id=? AND e.entity_type='task' AND g.task_id IS ? AND g.dispatch_mode='autonomous'
+      AND e.status IN ('queued','running','completed','failed','cancelled','stale')
+  `).get(row.watch_execution_id, row.project_id, row.subject_key || null) as WatchedExecution | undefined
+}
+
+function followUpWake(row: FollowUpRow, now: number): OwnerFollowUpWake | null {
+  const execution = readWatchedExecution(row)
+  // 等结算和执行终态都落盘后再唤醒，避免把半写入的结果当成完成。
+  if (execution && ['settled', 'released', 'needs_reconcile'].includes(execution.commandState)
+    && execution.status !== 'queued' && execution.status !== 'running'
+    && execution.completedAt !== null && execution.completedAt <= now) {
+    return {
+      reason: execution.completedAt <= row.due_at ? 'execution_terminal' : 'deadline',
+      executionStatus: execution.status,
+    }
+  }
+  return row.due_at <= now ? { reason: 'deadline' } : null
 }
 
 function hasCurrentScope(row: FollowUpRow) {
@@ -43,6 +82,7 @@ function hasCurrentScope(row: FollowUpRow) {
   // 已排队的核对可能已预留了最后一次额度，真正发出请求时仍由原有的预算闸口检查。
   return (authorization.state === 'active' || (row.state === 'queued' && authorization.state === 'exhausted'))
     && authorization.delegation?.id === row.delegation_id && authorization.delegation.conversationEnabled === true
+    && (!row.watch_execution_id || authorization.delegation.executionFollowupEnabled === true)
 }
 
 export function recordOwnerScheduledFollowUp(input: {
@@ -61,15 +101,23 @@ export function recordOwnerScheduledFollowUp(input: {
       goal_revision: input.goalRevision, plan_revision: input.planRevision, delegation_id: input.delegationId,
       due_at: input.capturedAt + input.proposal.afterMinutes * 60_000, check_text: input.proposal.check,
       remaining, state: 'scheduled', message_id: null,
+      watch_execution_id: input.proposal.executionId ?? null, wake_json: null,
     }
     if (!hasCurrentScope(row)) return
+    if (row.watch_execution_id) {
+      const execution = readWatchedExecution(row)
+      if (!execution) return
+      try {
+        if (readOwnerCommandFrozenSource(execution.commandId).source.planRevision !== row.plan_revision) return
+      } catch { return }
+    }
     // 同一主体只保留一次待跟进。正在排队的核对保持原身份，由该轮结果决定下次时间。
     if (db.prepare("SELECT 1 FROM project_owner_followups WHERE project_id=? AND subject_key=? AND state='queued'").get(input.projectId, row.subject_key)) return
     db.prepare("UPDATE project_owner_followups SET state='cancelled' WHERE project_id=? AND subject_key=? AND state='scheduled'")
       .run(input.projectId, row.subject_key)
-    db.prepare(`INSERT INTO project_owner_followups(id,project_id,subject_key,goal_revision,plan_revision,delegation_id,due_at,check_text,remaining,state)
-      VALUES (?,?,?,?,?,?,?,?,?,'scheduled')`)
-      .run(row.id, row.project_id, row.subject_key, row.goal_revision, row.plan_revision, row.delegation_id, row.due_at, row.check_text, row.remaining)
+    db.prepare(`INSERT INTO project_owner_followups(id,project_id,subject_key,goal_revision,plan_revision,delegation_id,due_at,check_text,remaining,state,watch_execution_id)
+      VALUES (?,?,?,?,?,?,?,?,?,'scheduled',?)`)
+      .run(row.id, row.project_id, row.subject_key, row.goal_revision, row.plan_revision, row.delegation_id, row.due_at, row.check_text, row.remaining, row.watch_execution_id)
     scheduled = true
   })()
   if (scheduled) requestOwnerManagementWake(input.projectId)
@@ -79,6 +127,13 @@ export function recordOwnerScheduledFollowUp(input: {
 export function listOwnerScheduledFollowUps(projectId: string, taskId?: string): OwnerScheduledFollowUp[] {
   return (getProjectDb().prepare(`SELECT * FROM project_owner_followups WHERE project_id=? AND subject_key=?
     ORDER BY (state IN ('scheduled','queued')) DESC, rowid DESC LIMIT 12`).all(projectId, taskId ?? '') as FollowUpRow[]).map(view)
+}
+
+export function getNextOwnerProjectFollowUp(projectId: string): OwnerScheduledFollowUp | undefined {
+  const row = getProjectDb().prepare(`SELECT * FROM project_owner_followups
+    WHERE project_id=? AND state IN ('scheduled','queued')
+    ORDER BY (state='queued') DESC, due_at, rowid LIMIT 1`).get(projectId) as FollowUpRow | undefined
+  return row ? view(row) : undefined
 }
 
 export function nextOwnerScheduledFollowUp(projectId: string): number {
@@ -112,14 +167,17 @@ export function reconcileOwnerScheduledFollowUps(projectId: string, now = Date.n
       completeOwnerScheduledFollowUp(projectId, row.id, 'skipped')
       continue
     }
-    if (row.state !== 'scheduled' || row.due_at > now) continue
+    if (row.state !== 'scheduled') continue
     db.transaction(() => {
-      const changed = db.prepare("UPDATE project_owner_followups SET state='queued' WHERE id=? AND state='scheduled'").run(row.id)
+      const wake = followUpWake(row, now)
+      if (!wake) return
+      const changed = db.prepare("UPDATE project_owner_followups SET state='queued', wake_json=? WHERE id=? AND state='scheduled'")
+        .run(row.watch_execution_id ? JSON.stringify(wake) : null, row.id)
       if (!changed.changes) return
       const message = recordOwnerConversationMessage({
         projectId, taskId: row.subject_key || undefined, eventId: 'owner-followup-due:' + row.id, role: 'assistant',
         kind: 'scheduled_followup', scheduledFollowUpId: row.id, goalRevision: row.goal_revision,
-        content: '到期核对事项：' + row.check_text,
+        content: (wake.reason === 'execution_terminal' ? '已收到所等运行的终态，核对事项：' : '到期核对事项：') + row.check_text,
       })
       db.prepare('UPDATE project_owner_followups SET message_id=? WHERE id=?').run(message.id, row.id)
     })()
@@ -128,8 +186,9 @@ export function reconcileOwnerScheduledFollowUps(projectId: string, now = Date.n
 
 export function readOwnerFollowUpObservation(projectId: string, id: string, messageId: string) {
   const row = read(projectId, id)
-  return row?.state === 'queued' && row.message_id === messageId && hasCurrentScope(row)
-    ? { id, dueAt: row.due_at, check: row.check_text, remaining: row.remaining } : null
+  if (row?.state !== 'queued' || row.message_id !== messageId || !hasCurrentScope(row)) return null
+  return { id, dueAt: row.due_at, check: row.check_text, remaining: row.remaining,
+    ...(row.wake_json ? { wake: JSON.parse(row.wake_json) as OwnerFollowUpWake } : {}) }
 }
 
 export function completeOwnerScheduledFollowUp(projectId: string, id: string, state: 'completed' | 'skipped', detail?: string): boolean {
