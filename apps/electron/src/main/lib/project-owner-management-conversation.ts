@@ -17,7 +17,6 @@ import { getOwnerInitialPlanningRecoveryCutoff, getOwnerManagementClaim, getOwne
 import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
 import { getAgentWorkspace } from './agent-workspace-manager'
 import { inspectOwnerLocalHtml } from './project-owner-local-html'
-import { deleteAttachment } from './attachment-service'
 import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
 import { ownerMessageFileReferences, parseOwnerMessageFileInputs, prepareOwnerMessageFiles } from './project-owner-message-files'
 
@@ -104,6 +103,7 @@ export async function sendOwnerManagementMessageWithFiles(raw: unknown): Promise
 
   const binding = paths.length ? getOwnerRuntimeBinding(request.projectId) : null
   const workspace = binding && hasProjectWorkspaceBinding(request.projectId, binding.workspaceId) ? getAgentWorkspace(binding.workspaceId) : undefined
+  const { deleteAttachment } = await import('./attachment-service')
   const files = await prepareOwnerMessageFiles(request.conversationId, workspace?.rootPath, inputs, paths)
   try {
     if (paths.length && (!binding || getOwnerRuntimeBinding(request.projectId)?.revision !== binding.revision

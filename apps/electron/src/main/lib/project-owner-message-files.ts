@@ -2,9 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { OWNER_MESSAGE_FILE_BYTES, OWNER_MESSAGE_FILE_LIMIT, type OwnerMessageFile, type OwnerMessageFileInput } from '@gravitas/shared'
-import { deleteAttachment, getMimeType, isImageAttachment, readAttachmentAsBase64, saveAttachment } from './attachment-service'
 import { isProtectedDevelopmentPath, normalizeRepoRelativePath, pathWithinAllowed } from './development-path-policy'
-import { extractTextFromAttachment, isSupportedDocumentExtension } from './document-parser'
 import { readStableOwnerSourceFile, redactOwnerSourceLines } from './project-owner-code-locator'
 import { htmlExcerpts } from './project-owner-local-html'
 
@@ -22,6 +20,8 @@ export function ownerMessageFileReferences(content: string, includePlainPaths = 
     const path = match[1] ?? match[2]!
     if (!isAbsolute(path) && !path.startsWith('./')) continue
     const extension = extname(path).toLowerCase()
+    const { isSupportedDocumentExtension } = require('./document-parser') as typeof import('./document-parser')
+    const { getMimeType, isImageAttachment } = require('./attachment-service') as typeof import('./attachment-service')
     if (isSupportedDocumentExtension(extension) || TEXT.has(extension) || isImageAttachment(getMimeType(extension))) mentions.push(path)
   }
   return [...new Set(mentions)]
@@ -81,6 +81,9 @@ export async function prepareOwnerMessageFiles(conversationId: string, rootPath:
   if (inputs.length + paths.length > OWNER_MESSAGE_FILE_LIMIT) throw new Error(`每条消息最多引用 ${OWNER_MESSAGE_FILE_LIMIT} 个文件`)
   const candidates = [...inputs.map(input => ({ filename: input.filename, bytes: Buffer.from(input.data, 'base64') })), ...paths.map(path => readReferencedFile(rootPath, path))]
   if (candidates.reduce((total, file) => total + file.bytes.length, 0) > OWNER_MESSAGE_FILE_BYTES) throw new Error('单条消息附件合计不能超过 8 MiB')
+  // 只在导入附件时初始化解析器，普通 Agent 会话和只读工具无需加载它。
+  const [{ extractTextFromAttachment, isSupportedDocumentExtension }, { deleteAttachment, getMimeType, isImageAttachment, saveAttachment }] =
+    await Promise.all([import('./document-parser'), import('./attachment-service')])
   const result: OwnerMessageFile[] = []
   const savedPaths: string[] = []
   try {
@@ -104,10 +107,12 @@ export async function prepareOwnerMessageFiles(conversationId: string, rootPath:
 }
 
 export function ownerMessageFileCandidates(target: string, files: readonly OwnerMessageFile[]): OwnerMessageFile[] {
+  const { isImageAttachment } = require('./attachment-service') as typeof import('./attachment-service')
   return files.filter(file => file.filename === basename(target) && !isImageAttachment(file.attachment.mediaType) && !OFFICE.has(extname(file.filename).toLowerCase()))
 }
 
 export function readOwnerMessageFileOriginal(file: OwnerMessageFile): Buffer {
+  const { readAttachmentAsBase64 } = require('./attachment-service') as typeof import('./attachment-service')
   const bytes = Buffer.from(readAttachmentAsBase64(file.attachment.localPath), 'base64')
   if (bytes.length !== file.bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error('Owner附件原件内容已变化，无法交接')
   return bytes
