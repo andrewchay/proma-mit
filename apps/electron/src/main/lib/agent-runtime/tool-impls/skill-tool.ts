@@ -14,6 +14,7 @@
 import type { ToolResult } from '@gravitas/core'
 import type { ToolContext } from '../types.ts'
 import { readSkillFile } from '../../agent-workspace-manager'
+import { getAgentTrace, traceHash } from '../../agent-trace'
 import { getWorkspaceSkillsDir, getDefaultSkillsDir } from '../../config-paths'
 import { composeOdDesignContext, parseOdRequirements, resolveDesignCraftDir } from '../../design-context.ts'
 import { formatToolError, truncateOutput, guardOwnerTool } from './tool-utils.ts'
@@ -102,9 +103,11 @@ async function executeSkillUnchecked(input: unknown, ctx: ToolContext): Promise<
       }
     }
 
+    const output = truncateOutput(content)
+    getAgentTrace(ctx.sessionId)?.asset('skill', `${skillSlug}/${filePath}`, traceHash(output), traceHash(result.content ?? ''))
     return {
       toolCallId: '',
-      content: truncateOutput(content),
+      content: output,
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

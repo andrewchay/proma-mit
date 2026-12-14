@@ -138,7 +138,7 @@ export function buildSkillLookup(skills: Skill[]): Map<string, Skill> {
 }
 
 /** 读取 SKILL.md 全文并包成 XML 块（供按需注入 prompt） */
-export function formatSkillForPrompt(skill: Skill, opts?: { workspaceSlug?: string; cwd?: string }): string | undefined {
+export function formatSkillForPrompt(skill: Skill, opts?: { workspaceSlug?: string; cwd?: string; onSource?: (slug: string, raw: string) => void }): string | undefined {
   try {
     const raw = readFileSync(skill.filePath, 'utf-8')
     const body = stripSkillFrontmatter(raw).trim()
@@ -158,6 +158,7 @@ export function formatSkillForPrompt(skill: Skill, opts?: { workspaceSlug?: stri
       })
     } catch { /* 忽略 */ }
 
+    opts?.onSource?.(basename(dirname(skill.filePath)), raw)
     return `<skill name="${escapeXmlAttribute(skill.name)}" location="${escapeXmlAttribute(skill.filePath)}">\nReferences are relative to ${skill.baseDir}.\n\n${odContext ? odContext + '\n\n' : ''}${body}\n</skill>`
   } catch (error) {
     console.warn(`[Pi SDK] Skill 展开失败: ${skill.filePath}`, error)
@@ -175,7 +176,7 @@ export async function preparePromptWithPromaSkills(
   resourceLoader: ResourceLoader,
   prompt: string,
   explicitSkillNames?: string[],
-  odContext?: { workspaceSlug?: string; cwd?: string },
+  odContext?: { workspaceSlug?: string; cwd?: string; onExpanded?: (slug: string, block: string, raw: string) => void },
 ): Promise<string> {
   await resourceLoader.reload()
 
@@ -189,8 +190,10 @@ export async function preparePromptWithPromaSkills(
   for (const requestedName of requestedNames) {
     const skill = skillLookup.get(requestedName)
     if (!skill || injectedSkillNames.has(skill.name)) continue
-    const block = formatSkillForPrompt(skill, odContext)
+    let source: { slug: string; raw: string } | undefined
+    const block = formatSkillForPrompt(skill, { ...odContext, onSource: (slug, raw) => { source = { slug, raw } } })
     if (!block) continue
+    if (source) odContext?.onExpanded?.(source.slug, block, source.raw)
     injectedSkillNames.add(skill.name)
     blocks.push(block)
   }

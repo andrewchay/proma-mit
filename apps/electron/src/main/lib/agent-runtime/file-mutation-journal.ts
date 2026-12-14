@@ -14,6 +14,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { appendFile, lstat, mkdir, open, readFile, type FileHandle } from 'node:fs/promises'
+import { getAgentTrace } from '../agent-trace'
 import { dirname, join, parse, resolve } from 'node:path'
 import { getConfigDir } from '../config-paths'
 import { startPerformanceDiagnostic } from '../performance-diagnostics'
@@ -79,7 +80,7 @@ async function hasSafeParents(path: string): Promise<boolean> {
   return true
 }
 
-async function hashFile(path: string): Promise<string> {
+export async function fingerprintFileMutation(path: string): Promise<string> {
   let descriptor: FileHandle | undefined
   let before: Awaited<ReturnType<typeof lstat>>
   try {
@@ -149,7 +150,7 @@ async function readEvents(): Promise<FileMutationEvent[]> {
 export async function beginFileMutation(input: { sessionId: string; tool: string; path: string }): Promise<FileMutationHandle | undefined> {
   const finish = startPerformanceDiagnostic('file-mutation-preflight')
   try {
-    const preHash = await hashFile(input.path)
+    const preHash = await fingerprintFileMutation(input.path)
     const handle: FileMutationHandle = { id: `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`, ...input, preHash }
     await append({ type: 'intent', ...handle, createdAt: new Date().toISOString(), bootId })
     finish?.('ok')
@@ -166,6 +167,7 @@ export async function settleFileMutation(handle: FileMutationHandle | undefined,
   if (!handle) return
   const finish = startPerformanceDiagnostic('file-mutation-settle')
   try {
+    const postHash = await fingerprintFileMutation(handle.path)
     await append({
       type: 'settled',
       id: handle.id,
@@ -175,10 +177,11 @@ export async function settleFileMutation(handle: FileMutationHandle | undefined,
       createdAt: new Date().toISOString(),
       bootId,
       preHash: handle.preHash,
-      postHash: await hashFile(handle.path),
+      postHash,
       status,
       ...(message ? { message } : {}),
     })
+    if (status === 'ok' && /^[\da-f]{64}$/.test(postHash)) getAgentTrace(handle.sessionId)?.asset('artifact', handle.id, postHash)
     finish?.('ok')
   } catch (error) {
     finish?.('error')
@@ -221,7 +224,7 @@ export async function listUnsettledFileMutations(): Promise<UnsettledFileMutatio
 export async function reconcileFileMutation(input: { id: string; note?: string }): Promise<{ verdict: FileMutationVerdict; observedHash: string } | undefined> {
   const unsettled = (await listUnsettledFileMutations()).find(item => item.id === input.id)
   if (!unsettled) return undefined
-  const observedHash = await hashFile(unsettled.path)
+  const observedHash = await fingerprintFileMutation(unsettled.path)
   const verdict: FileMutationVerdict = observedHash === 'unreadable' || unsettled.preHash === 'unreadable'
     ? 'unreadable'
     : observedHash === unsettled.preHash ? 'unchanged'

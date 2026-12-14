@@ -6,6 +6,7 @@ import { resolveAgentRuntimeBaseUrl } from '@gravitas/shared'
 import { existsSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { getConfigDir } from './config-paths'
+import { traceModelFetch } from './agent-trace-fetch'
 import { getAgentWorkspace, getAgentWorkspaceCwd } from './agent-workspace-manager'
 import { getChannelById } from './channel-manager'
 import * as store from './project-sqlite-store'
@@ -235,12 +236,14 @@ export function guardControlledPiModelRuntime(
 	}
 	const stream = runtime.stream
 	const streamSimple = runtime.streamSimple
+	const requestFetch = (fetchFn?: typeof globalThis.fetch): typeof globalThis.fetch =>
+		createControlledProviderFetch(sessionId, actual, fetchFn ? traceModelFetch(sessionId, fetchFn) : baseFetch)
 	runtime.stream = (model, context, options) => {
 		const restricted = check()
 		return stream.bind(runtime)(model, context, {
 			...options,
 			...(restricted ? { transport: 'sse' } : {}),
-			fetch: createControlledProviderFetch(sessionId, actual, options?.fetch ?? baseFetch),
+			fetch: requestFetch(options?.fetch),
 			onPayload: async (payload, requestModel) => {
 				check()
 				const amended = await options?.onPayload?.(payload, requestModel)
@@ -256,7 +259,7 @@ export function guardControlledPiModelRuntime(
 		return streamSimple.call(runtime, model, context, {
 			...options,
 			...(restricted ? { transport: 'sse' } : {}),
-			fetch: createControlledProviderFetch(sessionId, actual, options?.fetch ?? baseFetch),
+			fetch: requestFetch(options?.fetch),
 			onPayload: async (payload, requestModel) => {
 				check()
 				const amended = await options?.onPayload?.(payload, requestModel)
@@ -272,7 +275,7 @@ export function guardControlledPiModelRuntime(
 	}
 	const alternateOptions = <TModel extends AnyModel>(options?: ProviderRequestOptions<TModel>): ProviderRequestOptions<TModel> => ({
 		...options,
-		fetch: createControlledProviderFetch(sessionId, actual, options?.fetch ?? baseFetch),
+		fetch: requestFetch(options?.fetch),
 		onPayload: async (payload, requestModel) => {
 			checkUnsupported()
 			const amended = await options?.onPayload?.(payload, requestModel)
