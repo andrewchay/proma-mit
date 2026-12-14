@@ -71,17 +71,15 @@ createRoot(document.getElementById('root')).render(<>
   page.on('pageerror', error => errors.push(error.message))
   try {
     page.setDefaultTimeout(5000)
-    await page.route('https://owner-workbench.invalid/**', route => {
-      const path = new URL(route.request().url()).pathname
-      if (path === '/portfolio.js') return route.fulfill({ path: script, contentType: 'application/javascript' })
-      if (path === '/style.css') return route.fulfill({ path: stylesheet, contentType: 'text/css' })
-      return route.fulfill({
-        body: '<!doctype html><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/portfolio.js"></script>',
-        contentType: 'text/html',
-      })
-    })
+    await page.route('https://owner-workbench.invalid/**', route => route.fulfill({
+      body: '<!doctype html><div id="root"></div>',
+      contentType: 'text/html',
+    }))
     for (const count of [1, 10, 30]) {
-      await page.goto(`https://owner-workbench.invalid/?count=${count}`)
+      // 导航只建立夹具页面。脚本和样式从本地构建结果注入，界面断言等待 React 渲染。
+      await page.goto(`https://owner-workbench.invalid/?count=${count}`, { waitUntil: 'domcontentloaded', timeout: 15000 })
+      await page.addStyleTag({ path: stylesheet })
+      await page.addScriptTag({ path: script })
       const list = page.getByRole('region', { name: '我的项目', exact: true })
       const all = list.getByRole('article')
       await page.getByRole('region', { name: '需要你决策' }).getByRole('button', { name: /确认继续使用预算/ }).waitFor()
