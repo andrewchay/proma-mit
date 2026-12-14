@@ -2,6 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { chromium, type BrowserContext } from '@playwright/test'
 
@@ -18,6 +19,9 @@ async function newPage() {
     args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
   return context.newPage()
 }
+const pagePath = join(directory, 'index.html')
+writeFileSync(pagePath, '<!doctype html><meta charset="utf-8"><div id="root"></div>')
+const pageUrl = pathToFileURL(pagePath).href
 const browserTest = test
 
 browserTest('Given 项目 Owner 在后台发出进展 When 用户点击应用内打开对话 Then 打开准确项目的 Owner 对话', async () => {
@@ -44,10 +48,8 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Harn
   page.on('pageerror', error => errors.push(error.message))
   try {
     page.setDefaultTimeout(5000)
-    await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
-      ? route.fulfill({ path: join(directory, 'entry.js'), contentType: 'application/javascript' })
-      : route.fulfill({ body: '<div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html' }))
-    await page.goto('https://owner-test.invalid/', { timeout: 8000 })
+    await page.goto(pageUrl, { waitUntil: 'domcontentloaded' })
+    await page.addScriptTag({ path: join(directory, 'entry.js') })
     await page.waitForFunction(() => (window as unknown as { fixture: { isReady: () => boolean } }).fixture.isReady())
     await page.evaluate(() => (window as unknown as { fixture: { push: (message: unknown) => void } }).fixture.push({ id: 'message-1', projectId: 'project-a', conversationId: 'conversation-a', eventId: 'event-1', role: 'assistant', kind: 'attention', content: '需要你确认下一步安排。', createdAt: 2 }))
     await page.getByRole('button', { name: '打开对话', exact: true }).waitFor()
@@ -59,7 +61,7 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Harn
     expect(await page.evaluate(() => (window as unknown as { fixture: { facts: () => { activeView: string; title?: string; owner?: string } } }).fixture.facts())).toMatchObject({ activeView: 'projects', title: '准确目标项目', owner: 'project-a' })
     expect(errors).toEqual([])
   } catch (error) {
-    throw new Error(await page.locator('body').innerText(), { cause: error })
+    throw new Error(`${String(error)}\n${await page.locator('body').innerText()}`, { cause: error })
   } finally { await page.close() }
 }, 30000)
 
@@ -97,10 +99,8 @@ createRoot(document.getElementById('root')).render(<ProjectView/>);
   type FixtureWindow = Window & { fixture: { ready(): boolean; change(open: boolean, error: boolean): void; release(): void; facts(): { reads: string[]; subjects: Array<{ projectId: string; taskId?: string }> } } }
   try {
     page.setDefaultTimeout(5000)
-    await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
-      ? route.fulfill({ path: output, contentType: 'application/javascript' })
-      : route.fulfill({ body: '<div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html' }))
-    await page.goto('https://owner-test.invalid/', { timeout: 8000 })
+    await page.goto(pageUrl, { waitUntil: 'domcontentloaded' })
+    await page.addScriptTag({ path: output })
     await page.waitForFunction(() => (window as unknown as FixtureWindow).fixture?.ready(), null, { timeout: 5000 })
     await page.evaluate(() => (window as unknown as FixtureWindow).fixture.change(true, false))
     const decisionCenter = page.getByRole('region', { name: '需要你决策' })
@@ -124,6 +124,6 @@ createRoot(document.getElementById('root')).render(<ProjectView/>);
     await page.getByRole('button', { name: '返回项目 Owner' }).click()
     await page.getByRole('radio', { name: '乙时段' }).waitFor({ state: 'hidden' })
   } catch (error) {
-    throw new Error(await page.locator('body').innerText(), { cause: error })
+    throw new Error(`${String(error)}\n${await page.locator('body').innerText()}`, { cause: error })
   } finally { await page.close() }
 }, 30000)

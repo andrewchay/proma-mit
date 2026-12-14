@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { chromium } from '@playwright/test'
 import { build } from 'esbuild'
 
@@ -71,17 +72,14 @@ createRoot(document.getElementById('root')).render(<>
   page.on('pageerror', error => errors.push(error.message))
   try {
     page.setDefaultTimeout(5000)
-    await page.route('https://owner-workbench.invalid/**', route => {
-      const path = new URL(route.request().url()).pathname
-      if (path === '/portfolio.js') return route.fulfill({ path: script, contentType: 'application/javascript' })
-      if (path === '/style.css') return route.fulfill({ path: stylesheet, contentType: 'text/css' })
-      return route.fulfill({
-        body: '<!doctype html><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/portfolio.js"></script>',
-        contentType: 'text/html',
-      })
-    })
+    const pagePath = join(directory, 'index.html')
+    writeFileSync(pagePath, '<!doctype html><meta charset="utf-8"><div id="root"></div>')
+    const pageUrl = pathToFileURL(pagePath)
     for (const count of [1, 10, 30]) {
-      await page.goto(`https://owner-workbench.invalid/?count=${count}`)
+      pageUrl.searchParams.set('count', String(count))
+      await page.goto(pageUrl.href, { waitUntil: 'domcontentloaded' })
+      await page.addStyleTag({ path: stylesheet })
+      await page.addScriptTag({ path: script })
       const list = page.getByRole('region', { name: '我的项目', exact: true })
       const all = list.getByRole('article')
       await page.getByRole('region', { name: '需要你决策' }).getByRole('button', { name: /确认继续使用预算/ }).waitFor()

@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test'
 import { createHash, randomUUID } from 'node:crypto'
 import type { ProviderType } from '@gravitas/shared'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
+import { promisify } from 'node:util'
 import { buildSync } from 'esbuild'
 import { buildElectronMock } from './testing/electron-mock'
 const directory = mkdtempSync(join(tmpdir(), 'owner-stage-b-')), previous = process.env.PROMA_TEST_CONFIG_DIR
@@ -1012,6 +1013,7 @@ test('Given 遗留running owner执行 When 恢复对称扫描 Then 撤权+stale+
   expect(command.listOwnerExecutionCommands(f.subject).find(item => item.commandId === commandId)?.actionApprovals?.[0])
     .toMatchObject({ requestId: pendingRequest.requestId, status: 'invalidated', reason: 'runtime_recovered' })
 })
+// 留出打包、数据库重开和核验时间，子进程单独受 30 秒超时约束。
 test('Given旧Runtime回调仍滞留 When独立进程重启恢复后回调晚到 Then保留unknown且不重写或续派', async () => {
   const f = fixture('glm-5.3-flash'), { input, ack } = ackFixture(f)
   const commandId = randomUUID(), executionId = randomUUID()
@@ -1050,9 +1052,8 @@ test('Given旧Runtime回调仍滞留 When独立进程重启恢复后回调晚到
     buildSync({ entryPoints: [join(import.meta.dir, 'project-owner-native-recovery-child.ts')], outfile: nativeRecoveryPath,
       bundle: true, platform: 'node', format: 'cjs', target: 'node24', absWorkingDir: process.cwd(),
       external: ['better-sqlite3', 'electron', 'original-fs', 'fsevents', 'playwright-core'] })
-    const nativeNodeBinary = execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim()
-    const nodePath = [join(process.cwd(), 'node_modules'), join(process.cwd(), 'apps/electron/node_modules')].join(':')
-    const childOutput = execFileSync(nativeNodeBinary, [nativeRecoveryPath, 'recover', executionId], {
+    const nodePath = [join(process.cwd(), 'node_modules'), join(process.cwd(), 'apps/electron/node_modules')].join(delimiter)
+    const { stdout: childOutput } = await promisify(execFile)('node', [nativeRecoveryPath, 'recover', executionId], {
       cwd: process.cwd(), env: { ...process.env, NODE_PATH: nodePath }, encoding: 'utf8', timeout: 30_000,
     })
     const recoveryLine = childOutput.split('\n').find(line => line.startsWith('OWNER_RECOVERY '))
@@ -1092,7 +1093,7 @@ test('Given旧Runtime回调仍滞留 When独立进程重启恢复后回调晚到
     if (parentDbClosed) await store.initProjectDb()
     if (dispatch) await dispatch.catch(() => undefined)
   }
-}, 15_000)
+}, 50_000)
 
 test('Given owner命令运行中但session失联 When 普通heartbeat扫描 Then 走Owner unknown恢复而不走普通回写', () => {
   const f = fixture(), { input, ack } = ackFixture(f)
