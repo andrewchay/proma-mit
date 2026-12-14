@@ -38,7 +38,7 @@ const rendererGoal = await import('../../renderer/atoms/project-owner-goal-atoms
 const ipcHandlers = new Map<string, (event: unknown, request: unknown) => unknown>()
 registerProjectOwnerExecutionIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
 registerProjectOwnerGoalIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
-interface Scenario { externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: true | 'unknown_field'; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean | 'repeat' | 'trial'; trialDifferentOutcome?: boolean; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
+interface Scenario { pagedSnapshot?: 'read' | 'unread'; externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: true | 'unknown_field'; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean | 'repeat' | 'trial'; trialDifferentOutcome?: boolean; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
 const sourceFactsCriterion = '只使用以上事实，不写名额或收费'
 const rosterCriterion = '候补示例与人数一致'
 const boundedTextCriterion = '控制在 120 字内'
@@ -61,6 +61,7 @@ const counterKeyboardCriteria = ['鼠标点击两次加重置显示 0→1→2→
 const oldKeyboardOutput = '鼠标：0 → 1 → 2 → 0；Enter：0 → 1 → 2 → 0'
 const newKeyboardOutput = oldKeyboardOutput + '；Tab 焦点：#increment（1 次 Tab） → #increment（0 次 Tab） → #reset（1 次 Tab）'
 const counterSource = '<!doctype html><span id="count">0</span><button id="increment">加一</button><button id="reset">重置</button>'
+const largeSnapshotPadding = '// 快照填充 ' + 'x'.repeat(840_000) + '\n'
 const pending = new Map<string, { finish: () => void; executionId: string }>()
 beforeAll(async () => {
   await store.initProjectDb()
@@ -111,6 +112,10 @@ beforeAll(async () => {
       }
       if (scenario.documentRetry && command.role === 'executor') writeFileSync(join(workspaces.getAgentWorkspaceCwd(workspace, input.sessionId), 'src/handbook.md'), '# 执行手册\n主持人负责签到，志愿者负责换桌。\n' + (scenario.documentRetry === 'conflict' ? rotationConflict : ''))
       if (development && !scenario.stagedBrowser && !scenario.documentRetry && !scenario.counterSupplement && command.role === 'executor' && !(scenario.developmentRevision && input.userMessage.includes('<untrusted-prior-delivery>'))) writeFileSync(join(workspaces.getAgentWorkspaceCwd(workspace, input.sessionId), solutionPath), `module.exports = { answer: ${scenario.validationFails ? 0 : 42} }\n`)
+      if (scenario.pagedSnapshot && command.role === 'executor') {
+        writeFileSync(join(workspaces.getAgentWorkspaceCwd(workspace, input.sessionId), solutionPath),
+          largeSnapshotPadding + 'module.exports = { answer: 42 }\n')
+      }
       if (scenario.browserValidation && command.role === 'executor') {
         const path = join(workspaces.getAgentWorkspaceCwd(workspace, input.sessionId), 'src/index.html')
         if (scenario.developmentRevision && input.userMessage.includes('<untrusted-prior-delivery>')) {
@@ -200,6 +205,31 @@ beforeAll(async () => {
       if (command.role === 'reviewer') {
         if (development) {
           const artifact = (await import('./project-owner-development-artifact')).ownerDevelopmentArtifactFromPrompt(input.userMessage)!
+          if (scenario.pagedSnapshot) {
+            expect(artifact.snapshotBodySha256).toMatch(/^[a-f0-9]{64}$/)
+            expect(input.userMessage).not.toContain(largeSnapshotPadding.slice(0, 5000))
+            const { getOwnerExecutionToolNames } = await import('./project-owner-execution-gates')
+            const { ownerSnapshotTool } = await import('./agent-runtime/tool-impls/owner-snapshot-tool')
+            const { bindTestToolContext } = await import('./testing/bound-tool-context')
+            expect(getOwnerExecutionToolNames(input.sessionId)?.has('ReadOwnerSnapshot')).toBe(true)
+            expect(getOwnerExecutionToolNames(input.sessionId)?.has('Read')).toBe(false)
+            const ctx = bindTestToolContext({ cwd: workspaces.getAgentWorkspaceCwd(workspace, input.sessionId), sessionId: input.sessionId })
+            const search = await ownerSnapshotTool.execute({ fileId: 'F1', query: 'module.exports' }, ctx)
+            expect(search.isError).not.toBe(true)
+            expect(JSON.parse(search.content).matches).toEqual([{ fileId: 'F1', side: 'after', line: 2, column: 1 }])
+            let toolEvidence = search.content
+            if (scenario.pagedSnapshot === 'read') {
+              const page = await ownerSnapshotTool.execute({ fileId: 'F1', line: 2 }, ctx)
+              expect(page.isError).not.toBe(true)
+              expect(JSON.parse(page.content).text).toBe('module.exports = { answer: 42 }\n')
+              expect(JSON.parse(page.content).snapshotHash).toBe(artifact.contentHash)
+              toolEvidence = page.content
+            }
+            await fetch('https://example.invalid/v1/chat/completions', { method: 'POST', body: JSON.stringify({
+              model: input.modelId, max_tokens: 100, messages: [{ role: 'user', content: input.userMessage },
+                { role: 'tool', tool_call_id: 'snapshot-read', content: toolEvidence }],
+            }) })
+          }
           if (scenario.stagedBrowser) {
             const criteriaLine = input.userMessage.split('\n').find(line => line.startsWith('冻结验收标准（原序）：'))!
             const criteria = JSON.parse(criteriaLine.slice('冻结验收标准（原序）：'.length)) as string[]
@@ -1072,6 +1102,37 @@ test('Given最终手册经中间步骤依赖原始时间表 When执行与评审 
       expect(handoffs.map(item => item.taskId)).toEqual([directDependency.dependsOnTaskId, original.id])
       expect(handoffs.find(item => item.taskId === original.id)).toMatchObject({ artifactHash: artifact.artifactHash, content: expect.stringContaining('面向已访谈的现有用户') })
     }
+  } finally { f.stop() }
+}, 20000)
+
+test('Given 820 KiB源码 When独立评审按段读取 Then Owner用逐项证据验收并交付同版完整原件', async () => {
+  const f = await fixture({ development: true, pagedSnapshot: 'read' })
+  try {
+    const messages = () => managementConversation.getOwnerManagementConversation(f.project.id).messages
+    await until(() => messages().some(message => message.kind === 'delivery'), f.project.id)
+    const item = messages().find(message => message.kind === 'delivery')!.delivery!.items[0]!
+    const snapshot = JSON.parse(item.content) as { files: OwnerDevelopmentSnapshotContent[] }
+    expect(snapshot.files[0]?.newContent).toBe(largeSnapshotPadding + 'module.exports = { answer: 42 }\n')
+    const reviews = (await import('./project-owner-technical-review')).listOwnerTechnicalReviewEvidence(f.project.id)
+    expect(reviews[0]?.artifactHash).toBe(item.artifactHash)
+    expect(reviews[0]?.developmentArtifact?.reviewReadCoverage?.after).toEqual({
+      read: Buffer.byteLength('module.exports = { answer: 42 }\n'),
+      total: Buffer.byteLength(snapshot.files[0]!.newContent!),
+    })
+    const ownerPrompt = traces.get(f.project.id)!.find(item => item.role === 'owner_quality')!.prompt
+    expect(ownerPrompt).toContain('evidenceOnly')
+    expect(ownerPrompt).not.toContain(largeSnapshotPadding.slice(0, 5000))
+  } finally { await f.stop() }
+}, 20000)
+
+test('Given大快照仅被搜索 When评审引用未读取的源码 Then记录证据不足且不交付', async () => {
+  const f = await fixture({ development: true, pagedSnapshot: 'unread' })
+  try {
+    const { listOwnerTechnicalReviewEvidence } = await import('./project-owner-technical-review')
+    const reviews = () => listOwnerTechnicalReviewEvidence(f.project.id)
+    await until(() => reviews().length > 0, f.project.id)
+    expect(reviews()[0]).toMatchObject({ verdict: 'blocked', criteria: [{ status: 'not_verified', quote: null }] })
+    expect(managementConversation.getOwnerManagementConversation(f.project.id).messages.some(message => message.kind === 'delivery')).toBe(false)
   } finally { await f.stop() }
 }, 20000)
 

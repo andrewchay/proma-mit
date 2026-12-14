@@ -310,7 +310,7 @@ export function markdownToHtml(markdown: string): string {
 }
 
 /** 将 TipTap 输出的 HTML 转换为 Markdown 格式 */
-export function htmlToMarkdown(html: string): string {
+export function htmlToMarkdown(html: string, quoteFileMentions = false): string {
   if (!html || html === '<p></p>') return ''
 
   const div = document.createElement('div')
@@ -452,7 +452,7 @@ export function htmlToMarkdown(html: string): string {
           if (suggestionChar === '#') return `#mcp:${dataId}`
           if (suggestionChar === '&') return `&session:${dataId}`
           if (referenceType === 'agent_employee') return `@member:${dataId}`
-          return `@file:${dataId}`
+          return quoteFileMentions ? `@file:"${encodeURIComponent(dataId)}"` : `@file:${dataId}`
         }
         return children
       }

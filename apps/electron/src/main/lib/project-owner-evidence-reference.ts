@@ -22,9 +22,10 @@ function files(content: string): unknown[] {
   return parsed.files
 }
 
-function lineAt(content: string, index: number): string | undefined {
+function lineAt(content: string, index: number, column = 1): string | undefined {
   const line = content.split(/\r\n|\n|\r/)[index - 1]
-  return line?.trim() ? line.slice(0, 1000) : undefined
+  const quote = line?.slice(column - 1, column + 999)
+  return quote?.trim() ? quote : undefined
 }
 
 export function ownerTextEvidenceHint(content: string): string {
@@ -51,9 +52,9 @@ export function ownerDevelopmentEvidenceHint(content: string, validation?: Valid
 function resolveOwnerEvidenceId(id: unknown, artifact: EvidenceArtifact, readFiles: () => unknown[]): string {
   if (typeof id !== 'string' || id.length > 26) throw new Error('Owner证据编号无效')
   const normalized = artifact.development && OWNER_SOURCE_LINE_ID_WITHOUT_PREFIX.test(id) ? id.replace(':', ':L') : id
-  const match = /^(T|F|V)([1-9]\d{0,5})(?::L([1-9]\d{0,5})(?:-L([1-9]\d{0,5}))?)?$/.exec(normalized)
+  const match = /^(T|F|V)([1-9]\d{0,5})(?::L([1-9]\d{0,5})(?:(?:-L([1-9]\d{0,5}))|(?::C([1-9]\d{0,6})))?)?$/.exec(normalized)
   if (!match) throw new Error('Owner证据编号无效')
-  const [, kind, ordinal, sourceLine, lastSourceLine] = match
+  const [, kind, ordinal, sourceLine, lastSourceLine, sourceColumn] = match
   const index = Number(ordinal)
   let quote: string | undefined
   if (kind === 'T' && !artifact.development && !sourceLine) quote = lineAt(artifact.content, index)
@@ -64,7 +65,7 @@ function resolveOwnerEvidenceId(id: unknown, artifact: EvidenceArtifact, readFil
       if (metadata && typeof metadata === 'object' && 'path' in metadata && typeof metadata.path === 'string'
         && (!('changeType' in metadata) || metadata.changeType !== 'delete')) {
         if (!lastSourceLine) {
-          quote = sourceLine ? lineAt(entry.newContent, Number(sourceLine)) : `"path":${JSON.stringify(metadata.path)}`
+          quote = sourceLine ? lineAt(entry.newContent, Number(sourceLine), Number(sourceColumn ?? 1)) : `"path":${JSON.stringify(metadata.path)}`
         } else {
           const first = Number(sourceLine), last = Number(lastSourceLine)
           if (first <= last && last - first < 50) {

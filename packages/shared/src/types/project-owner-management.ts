@@ -1,4 +1,21 @@
 import type { OwnerQualityDecision, ProjectOwnerGoalDraft, ProjectOwnerGoalResult } from './project-owner'
+import type { FileAttachment } from './chat'
+
+export const OWNER_MESSAGE_FILE_LIMIT = 4
+export const OWNER_MESSAGE_FILE_BYTES = 8 * 1024 * 1024
+
+/** 明确选取或拖入的文件内容。消息里的路径引用由主进程单独核对。 */
+export interface OwnerMessageFileInput { filename: string; data: string }
+
+export interface OwnerMessageFileEvidence {
+  filename: string
+  sha256: string
+  bytes: number
+  complete: boolean
+  excerpts: Array<{ line: number; text: string }>
+}
+
+export interface OwnerMessageFile extends OwnerMessageFileEvidence { attachment: FileAttachment }
 
 /** 项目管理身份与业务执行/付费许可分开；创建身份不赋予任何执行权限。 */
 export interface ProjectOwnerManager {
@@ -29,6 +46,8 @@ export interface OwnerManagementMessage {
   conversationId: string
   eventId: string
   role: 'user' | 'assistant'
+  files?: OwnerMessageFile[]
+  fileRequestHash?: string
   kind: 'goal' | 'configuration_required' | 'planning_confirmation' | 'attention' | 'clarification' | 'answer' | 'plan_proposal' | 'management_progress' | 'execution_arranged' | 'conversation' | 'reply' | 'change_proposal' | 'change_decision' | 'execution_observation' | 'file_change_observation' | 'web_change_observation' | 'external_source_observation' | 'scheduled_followup' | 'employee_interaction' | 'delivery'
   employeeInteraction?: import('./project-owner-employee-interaction').OwnerEmployeeInteraction
   /** 失败请求的结构化证据；只来自本地回执，不含账单确认。 */
@@ -252,6 +271,7 @@ export interface SendOwnerManagementMessageRequest {
   requestId: string
   expectedGoalRevision: number
   content: string
+  fileInputs?: OwnerMessageFileInput[]
   deliveryReference?: OwnerManagementDeliveryReference
   deliveryReviewDecision?: 'accepted' | 'changes_requested' | 'deferred'
 }

@@ -102,6 +102,8 @@ interface RichTextInputProps {
   collapsible?: boolean
   /** 是否启用 Mention 功能（@ 文件、/ Skill、# MCP、& 会话） */
   enableMentions?: boolean
+  /** 仅使用工作区文件引用，不加载 Agent 命令和其他会话引用。 */
+  fileMentionsOnly?: boolean
   /** 工作区根路径（启用 @ 引用文件功能时需要） */
   workspacePath?: string | null
   /** 工作区 ID（启用 & 引用 Agent 会话功能时需要） */
@@ -157,6 +159,7 @@ export function RichTextInput({
   autoFocusTrigger,
   collapsible = false,
   enableMentions,
+  fileMentionsOnly = false,
   workspacePath,
   workspaceId,
   workspaceSlug,
@@ -247,8 +250,8 @@ export function RichTextInput({
 
   // Mention Suggestion 配置（稳定引用，不随 workspacePath 变化重建）
   const mentionSuggestion = useMemo(
-    () => createFileMentionSuggestion(workspacePathRef, mentionActiveRef, attachedDirsRef, mentionItemCountRef, sessionAttachedDirsRef),
-    [],
+    () => createFileMentionSuggestion(workspacePathRef, mentionActiveRef, attachedDirsRef, mentionItemCountRef, sessionAttachedDirsRef, !fileMentionsOnly),
+    [fileMentionsOnly],
   )
 
   // MCP Suggestion 配置（# 触发）
@@ -382,7 +385,7 @@ export function RichTextInput({
               `${char === '@' ? '@' : ''}${label}`,
             ]
           },
-          suggestions: [
+          suggestions: fileMentionsOnly ? [mentionSuggestion] : [
             mentionSuggestion,
             agentCommandSuggestion,
             mcpSuggestion,
@@ -600,7 +603,7 @@ export function RichTextInput({
         }
         setIsManuallyCollapsed(false)
       } else {
-        const markdown = htmlToMarkdown(html)
+        const markdown = htmlToMarkdown(html, fileMentionsOnly)
         lastEditorValueRef.current = markdown
         onChange(markdown)
         onHtmlChangeRef.current?.(html)

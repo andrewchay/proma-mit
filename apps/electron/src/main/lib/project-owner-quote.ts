@@ -20,7 +20,7 @@ export function readOwnerMetadataQuote(quote: string): { kind: 'path' | 'validat
   return { kind: fields[1] === '"path"' ? 'path' : 'validation', exact: `${fields[1]}:${fields[2]}` }
 }
 
-export function ownerSnapshotHasFilePathQuote(files: unknown[], quote: string): boolean {
+export function ownerSnapshotHasFilePathQuote(files: readonly unknown[], quote: string): boolean {
   return files.some(entry => {
     if (!entry || typeof entry !== 'object' || !('file' in entry) || !('newContent' in entry) || typeof entry.newContent !== 'string') return false
     const file = entry.file

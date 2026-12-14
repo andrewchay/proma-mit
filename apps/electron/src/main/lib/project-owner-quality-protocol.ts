@@ -132,7 +132,10 @@ export function parseOwnerQualityDecision(raw: unknown, context: ProjectOwnerPla
       && (containsOwnerValidationEvidenceQuote(freshValidation ?? developmentArtifact?.validationEvidence, quote)
         || Boolean(delivery.validationRefresh && quote === independentQuote && independent?.status === 'met'
           && containsOwnerValidationEvidenceQuote(review.validationEvidence, quote)))
-    if (typeof criterion.criterion !== 'string' || !['met', 'not_met', 'not_verified'].includes(String(criterion.status)) || (quote !== null && (typeof quote !== 'string' || !quote.trim() || quote.length > 1000 || !runtimeQuote && !containsOwnerArtifactQuote(artifactContent, quote, Boolean(developmentArtifact)))) || criterion.status === 'met' && quote === null) throw new Error('Owner质量决定未按准确标准逐项判断或引用不符')
+    const sourceQuote = typeof quote === 'string' && (developmentArtifact?.evidenceOnly
+      ? quote === independentQuote && (criterion.status !== 'met' || independent?.status === 'met')
+      : containsOwnerArtifactQuote(artifactContent, quote, Boolean(developmentArtifact)))
+    if (typeof criterion.criterion !== 'string' || !['met', 'not_met', 'not_verified'].includes(String(criterion.status)) || (quote !== null && (typeof quote !== 'string' || !quote.trim() || quote.length > 1000 || !runtimeQuote && !sourceQuote)) || criterion.status === 'met' && quote === null) throw new Error('Owner质量决定未按准确标准逐项判断或引用不符')
     return { criterion: String(criterion.criterion), status: criterion.status as OwnerQualityDecision['criteria'][number]['status'], evidence: text(criterion.evidence), quote: quote as string | null }
   })
   const required = review.criteria.map(item => item.criterion)

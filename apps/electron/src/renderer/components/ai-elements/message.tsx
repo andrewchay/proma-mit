@@ -371,6 +371,10 @@ interface MessageResponseProps {
   basePaths?: string[]
   /** 额外的 remark 插件（追加到内置 remarkGfm + remarkMath 之后） */
   remarkPlugins?: RemarkPluginFn[]
+  /** 没有 Agent 会话文件权限的视图可禁用通用文件链接。 */
+  allowLocalFiles?: boolean
+  /** 仅将已被当前视图核对的文件链接绑定到打开动作。 */
+  resolveLocalFileAction?: (path: string) => (() => void) | undefined
 }
 
 /** 稳定引用的插件数组，避免 react-markdown 每帧重建插件管线 */
@@ -492,7 +496,7 @@ const MarkdownInlineCode = React.memo(function MarkdownInlineCode({
 
 /** 使用 react-markdown 渲染 assistant 消息内容，代码块使用 Shiki 语法高亮 */
 export const MessageResponse = React.memo(
-  function MessageResponse({ children, className, basePath, basePaths, remarkPlugins }: MessageResponseProps): React.ReactElement {
+  function MessageResponse({ children, className, basePath, basePaths, remarkPlugins, allowLocalFiles = true, resolveLocalFileAction }: MessageResponseProps): React.ReactElement {
     // 合并内置 + 外部 remark 插件（保持引用稳定）
     const mergedRemarkPlugins = React.useMemo(
       () => remarkPlugins ? [...REMARK_PLUGINS, ...remarkPlugins] : REMARK_PLUGINS,
@@ -501,14 +505,18 @@ export const MessageResponse = React.memo(
 
     // 稳定引用的 components 对象，避免 react-markdown 每帧重建组件映射
     const components = React.useMemo(() => ({
-      a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
-        <MarkdownLink {...props} basePath={basePath} basePaths={basePaths} />
-      ),
+      a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
+        if (!allowLocalFiles && props.href && !/^https?:\/\//i.test(props.href)) {
+          const path = getMessageFilePath(props.href)
+          const open = path && resolveLocalFileAction?.(path)
+          return open ? <button type="button" className="text-primary underline" onClick={open}>{props.children}</button> : <span>{props.children}</span>
+        }
+        return <MarkdownLink {...props} basePath={basePath} basePaths={basePaths} />
+      },
       pre: MarkdownPre,
-      code: (props: React.HTMLAttributes<HTMLElement>) => (
-        <MarkdownInlineCode {...props} basePath={basePath} basePaths={basePaths} />
-      ),
-    }), [basePath, basePaths])
+      code: (props: React.HTMLAttributes<HTMLElement>) => allowLocalFiles
+        ? <MarkdownInlineCode {...props} basePath={basePath} basePaths={basePaths} /> : <code className={props.className}>{props.children}</code>,
+    }), [allowLocalFiles, basePath, basePaths, resolveLocalFileAction])
 
     return (
       <div
@@ -535,7 +543,8 @@ export const MessageResponse = React.memo(
     prevProps.children === nextProps.children &&
     prevProps.basePath === nextProps.basePath &&
     prevProps.basePaths === nextProps.basePaths &&
-    prevProps.remarkPlugins === nextProps.remarkPlugins
+    prevProps.remarkPlugins === nextProps.remarkPlugins && prevProps.allowLocalFiles === nextProps.allowLocalFiles
+    && prevProps.resolveLocalFileAction === nextProps.resolveLocalFileAction
 )
 
 // ===== UserMessageContent 可折叠用户消息 =====

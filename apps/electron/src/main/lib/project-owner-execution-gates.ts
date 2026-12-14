@@ -1,5 +1,6 @@
 import { assertOwnerReviewerTextDelivery } from './project-owner-text-delivery'
 import { ownerDevelopmentArtifactFromPrompt } from './project-owner-development-artifact'
+import { READ_OWNER_SNAPSHOT_TOOL } from './project-owner-snapshot-pages'
 import { readOwnerCommandFrozenSource, readOwnerCommandRuntime, assertOwnerCommandPrice, ownerTaskDeliveryKind, ownerTaskHasTextDelivery } from './project-owner-employee-runtime'
 /** Owner业务执行侧休眠门禁：资料fence/逐请求核验/purpose。本片不发行、不派工，gate行无生产创建路径。 */
 import { createHash, randomUUID } from 'node:crypto'
@@ -169,6 +170,9 @@ export function getOwnerExecutionToolNames(sessionId: string): ReadonlySet<strin
   if (!context.reviewer) {
     if (!hasTextDeliveryForExecution(context)) files.push('Write', 'Edit')
     if (developmentScopeForExecution(context)) files.push('Read')
+  } else if (developmentScopeForExecution(context)
+    && ownerDevelopmentArtifactFromPrompt(store.getAgentExecution(context.executionId)?.prompt ?? '')?.snapshotBodySha256) {
+    files.push(READ_OWNER_SNAPSHOT_TOOL)
   }
   const knowledgeTools = context.record.source.knowledgeSources.length ? OWNER_TOOL_ALLOWED : []
   return new Set([...knowledgeTools, 'AskUserQuestion', ...files])
@@ -313,6 +317,27 @@ export function assertBoundToolSession(ctx: { sessionId: string; cwd?: string; b
 
 export function assertToolAllowedForSessionPurpose(sessionId: string, toolName: string, args?: Record<string, unknown>, options?: { recordKnowledgeRead?: boolean }): void {
   const context = resolveOwnerExecutionGateSession(sessionId)
+  if (toolName === READ_OWNER_SNAPSHOT_TOOL) {
+    if (context.kind !== 'owner_business' || !context.reviewer || !context.gate?.providerAdmittedAt
+      || !developmentScopeForExecution(context)) throw new Error('当前会话无权读取Owner独立评审快照')
+    const execution = store.getAgentExecution(context.executionId)
+    const artifact = ownerDevelopmentArtifactFromPrompt(execution?.prompt ?? '')
+    if (!execution?.ownerCommandId || !artifact?.snapshotBodySha256) throw new Error('Owner独立评审缺少冻结快照或执行身份')
+    const source = store.getProjectDb().prepare(`SELECT c.project_id, c.grant_id FROM project_owner_execution_commands c
+      JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id
+      JOIN project_owner_execution_commands e ON e.grant_id=c.grant_id AND e.project_id=c.project_id
+        AND e.source_task_id=c.source_task_id AND e.source_step_link_id=c.source_step_link_id
+        AND e.rework_ordinal=c.rework_ordinal AND e.source_hash=c.source_hash
+      WHERE c.id=? AND c.execution_id=? AND c.role='reviewer' AND c.state='running' AND g.state='active'
+        AND g.expires_at>? AND e.role='executor' AND e.state='settled' AND e.id=? AND e.execution_id=?`).get(
+      execution.ownerCommandId, context.executionId, Date.now(), artifact.executorCommandId, artifact.executorExecutionId,
+    ) as { project_id: string; grant_id: string } | undefined
+    if (!source) throw new Error('Owner独立评审快照或当前授权无法核验')
+    const dispatch = require('./project-owner-dispatch-control') as typeof import('./project-owner-dispatch-control')
+    dispatch.assertOwnerDispatchManagementCurrent(source.project_id, source.grant_id)
+    dispatch.assertOwnerDispatchNotPaused(source.project_id, source.grant_id)
+    return
+  }
   if (context.kind === 'unrestricted') return
   if (context.kind === 'owner_business' && toolName === 'AskUserQuestion') {
     if (args?.interactionType === 'computer_use_takeover') throw new Error('Owner员工暂不支持系统接管请求')

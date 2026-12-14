@@ -61,10 +61,9 @@ export function readOwnerSingleTextBody(raw: string, { noticeBodyOnly = false, r
   return bodyForDelivery(sections.join('').replace(/[（(]全文(?:含标点)?共\s*\d+\s*字[）)]$/, ''))
 }
 
-/** 文本按正文哈希，代码按冻结文件集合哈希；传输JSON不是源码版本的哈希域。 */
-export function deliveryContentMatchesArtifact(content: string, artifactHash: string): boolean {
+/** 代码按冻结文件集合哈希；传输JSON不是源码版本的哈希域。 */
+export function deliverySnapshotMatchesArtifact(content: string, artifactHash: string): boolean {
   const sha = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex')
-  if (sha(content) === artifactHash) return true
   const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
   try {
     const value: unknown = JSON.parse(content)
@@ -90,6 +89,11 @@ export function deliveryContentMatchesArtifact(content: string, artifactHash: st
     for (const file of files.sort((left, right) => left.path.localeCompare(right.path))) hash.update(`${file.path}\0${file.changeType}\0${file.oldSha256 ?? ''}\0${file.newSha256 ?? ''}\n`)
     return hash.digest('hex') === artifactHash
   } catch { return false }
+}
+
+export function deliveryContentMatchesArtifact(content: string, artifactHash: string): boolean {
+  return createHash('sha256').update(content, 'utf8').digest('hex') === artifactHash
+    || deliverySnapshotMatchesArtifact(content, artifactHash)
 }
 
 /** 只识别开头明确限定的带引文单行新增；追加其他编辑指令的反馈仍走原评审。 */
