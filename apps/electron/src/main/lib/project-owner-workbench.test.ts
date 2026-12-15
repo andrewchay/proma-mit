@@ -80,7 +80,7 @@ test('Given 自定义完成状态和历史内部规划 When 读取任务 Then �
   expect(read(project.id).tasks).toEqual(snapshot.tasks)
 })
 
-test('Given 当前版本交付 When 逐项业务验收或准备发布 Then 两种待决策依据均可追溯', () => {
+test('Given 当前版本已由 Owner 交付 When 用户可选验收或准备发布 Then 保留对应版本与授权依据', () => {
   const project = store.createProject({ title: '交付项目', description: '' })
   const goal = saveProjectOwnerGoalDraft(project.id, 0, { objective: '完成可验收成果' })
   const plan = saveProjectOwnerPlanDraft(project.id, goal.revision, 0, {
@@ -98,7 +98,7 @@ test('Given 当前版本交付 When 逐项业务验收或准备发布 Then 两�
       { stepKey: 'brief', title: '简报', acceptanceCriteria: ['范围明确'], content, artifactHash, ownerDecision: '符合标准', reviewerSummary: '通过' },
     ] } })
   const reference = { messageId: message.id, artifactHash, stepKey: 'brief' }
-  expect(read(project.id).delivery).toBe('pending')
+  expect(read(project.id)).toMatchObject({ delivery: 'delivered', decisions: [] })
   appendOwnerManagementMessage({ projectId: project.id, eventId: 'workbench-accepted', role: 'user', kind: 'conversation', content: '通过',
     goalRevision: goal.revision, deliveryReference: reference, deliveryReviewDecision: 'accepted' })
   expect(read(project.id).delivery).toBe('accepted')

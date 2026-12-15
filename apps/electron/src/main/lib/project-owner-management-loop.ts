@@ -167,6 +167,15 @@ function handle(event: OwnerManagementEvent): void {
     const grant = delegation.delegation
     if (delegation.state !== 'active' || !grant || grant.id !== event.sourceId) return
     const recovery = grant.initialPlanningRecovery
+    if (!recovery && !event.taskId) {
+      const { listOwnerManagementQuestions } = require('./project-owner-management-questions') as typeof import('./project-owner-management-questions')
+      const pending = listOwnerManagementQuestions(event.projectId).some(question => !question.taskId && question.goalRevision === goal.revision && question.state === 'open')
+      if (pending && !hasUnstartedOwnerConversation(event.projectId, event.taskId)) {
+        void import('./project-owner-awaited-file').then(service => service.resumeOwnerAwaitedFile(event.projectId))
+          .catch(cause => console.warn('[Owner资料] 续期后的文件复查未完成:', cause))
+        return
+      }
+    }
     if (recovery && (goal.revision !== grant.goalRevision || getProjectOwnerPlanDraft(event.projectId, event.taskId))) return
     if (!recovery && hasUnstartedOwnerConversation(event.projectId, event.taskId)) {
       preparePendingOwnerConversation(event.projectId, event.taskId)
@@ -196,6 +205,7 @@ function handle(event: OwnerManagementEvent): void {
       preparePendingOwnerConversation(event.projectId, event.taskId)
       return
     }
+    if (queueOwnerInitialPlanProtocolRetry(event.projectId, event.sourceId)) return
     projectOwnerManagementRunResult(event.projectId, event.sourceId, event.id)
     if (proposed?.state === 'proposed' && proposed.sourceRun?.executionId === event.sourceId) acceptPlanAndArrange(event, proposed)
     preparePendingOwnerConversation(event.projectId, event.taskId)
@@ -315,31 +325,35 @@ function recoverMissingOwnerDefaultTeams(projectId: string): void {
 const initialPlanRetryErrors = new Set(['Owner规划响应包含未知字段', '计划步骤 存在未知字段：criteriaTrace', 'Owner规划响应包含重复计划字段', '步骤内的目标追溯与所属步骤不符', OWNER_MISSING_OBJECTIVE_TRACE])
 
 /** 只为已完整结束且有费用回执或可按已知费率计入预算的首份规划准备一次新请求。 */
-function queueOwnerInitialPlanProtocolRetry(projectId: string, executionId: string): void {
+function queueOwnerInitialPlanProtocolRetry(projectId: string, executionId: string): boolean {
   const outcome = getOwnerPlanningRunOutcome(executionId)
   const receipt = outcome && getOwnerPlanningRunReceipt(outcome.receiptId)
   if (!outcome || !receipt || receipt.projectId !== projectId || !outcome.protocolRejected || !hasCompleteRejectedOwnerPlanReceipt(outcome, receipt)
-    || !initialPlanRetryErrors.has(outcome.detail) && !outcome.detail.startsWith('目标追溯来源原文与目标不符：')) return
+    || !initialPlanRetryErrors.has(outcome.detail) && !outcome.detail.startsWith('目标追溯来源原文与目标不符：')) return false
   const source = readOwnerPlanningSnapshot(receipt.planningTaskId, { allowUnknownPromptForHistory: true })
   if (!source || source.link.planRevision !== 0 || source.link.conversationMessageId || source.link.id !== receipt.linkId
-    || source.link.requestId.startsWith(OWNER_INITIAL_PLAN_RETRY_PREFIX)) return
+    || source.link.requestId.startsWith(OWNER_INITIAL_PLAN_RETRY_PREFIX)) return false
   const taskId = source.link.targetTaskId
-  if (getProjectOwnerPlanDraft(projectId, taskId) || hasUnstartedOwnerConversation(projectId, taskId)) return
+  if (getProjectOwnerPlanDraft(projectId, taskId) || hasUnstartedOwnerConversation(projectId, taskId)) return false
   const grant = getOwnerManagementDelegation(projectId, taskId)
   const claim = getOwnerManagementClaim(receipt.planningTaskId)
   if (grant.state !== 'active' || !grant.delegation?.autonomousExecution || claim?.executionId !== executionId || claim.delegationId !== grant.delegation.id
-    || hasActiveOwnerManagementRequest(grant.delegation.id) || !hasAccountedOwnerManagementRun(receipt.planningTaskId, executionId)) return
+    || !hasAccountedOwnerManagementRun(receipt.planningTaskId, executionId)) return false
   const requestId = ownerInitialPlanRetryRequestId(grant.delegation.id, source.link.goalRevision)
   const db = store.getProjectDb()
+  if (db.prepare('SELECT 1 FROM project_owner_planning_links WHERE project_id=? AND request_id=?').get(projectId, requestId)) return true
+  if (hasActiveOwnerManagementRequest(grant.delegation.id)) return false
+  let scheduled = false
   db.transaction(() => {
-    if (db.prepare(`SELECT 1 FROM project_owner_planning_links WHERE project_id=? AND json_extract(payload,'$.requestId')=? LIMIT 1`).get(projectId, requestId)
-      || db.prepare('SELECT 1 FROM project_owner_planning_stop_requests WHERE execution_id=?').get(executionId)
+    if (db.prepare('SELECT 1 FROM project_owner_planning_stop_requests WHERE execution_id=?').get(executionId)
       || !resolveOwnerPlanningTask(receipt.planningTaskId, true)) return
     const planned = prepareOwnerPlanning(projectId, { requestId, ...(taskId ? { taskId } : {}), expectedBindingRevision: source.link.bindingRevision,
       expectedGoalRevision: source.link.goalRevision, expectedPlanRevision: 0, expectedContextFingerprint: source.context.fingerprint }, 'initial_protocol_retry')
     appendOwnerManagementMessage({ projectId, eventId: requestId, ...(taskId ? { taskId } : {}), role: 'assistant', kind: 'management_progress',
-      planningTaskId: planned.planningTaskId, content: '首份规划已返回，但格式无法校验。我保留了原回执，将在现有项目预算内重新整理一次。' })
+      planningTaskId: planned.planningTaskId, content: '首份规划已返回，但格式无法校验。我会在现有项目预算内重新整理一次，目前无需你操作。' })
+    scheduled = true
   })()
+  return scheduled
 }
 
 function queueOwnerBoundRevisionProtocolRetry(projectId: string, executionId: string): void {

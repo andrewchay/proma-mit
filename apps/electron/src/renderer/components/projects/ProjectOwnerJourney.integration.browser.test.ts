@@ -264,10 +264,7 @@ projectApi.onOwnerManagementChanged=callback=>{let seen=new Set();const timer=se
 createRoot(document.getElementById('root')).render(<Provider store={createStore()}><ProjectOwnerConversation projectId={projectId}/></Provider>);
 `)
   const handlers = new Map(ipcHandlers)
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
-    const url = new URL(request.url)
-    if (url.pathname !== '/invoke') return new Response('<html><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } })
-    const body = await request.json() as { name: string; payload?: unknown }
+  const invoke = async (body: { name: string; payload?: unknown }) => {
     bridgeCalls.push(body.name)
     if (body.name === 'listChannels') return Response.json(listChannels())
     if (body.name === 'listAgentWorkspaces') return Response.json(listAgentWorkspaces())
@@ -282,7 +279,7 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     if (!handler) return Response.json({ ok: false, error: { code: 'failed', message: `未注册生产IPC：${body.name}` } })
     const value = await handler(undefined, body.payload)
     return Response.json(value)
-  }, routes: { '/entry.js': async () => new Response(await Bun.file(bundlePath).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
+  }
   await build({ entryPoints: [entry], outfile: bundlePath, bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
   const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
   const page = await browser.newPage()
@@ -293,7 +290,21 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   const debug = async () => JSON.stringify({ calls, employeeCalls, body: (await page.locator('body').innerText()).slice(-8000), progressCount: await page.getByLabel('Owner项目进度与成果').count(), progressText: await page.getByLabel('Owner项目进度与成果').allInnerTexts(), executionSectionCount: await page.getByLabel('确认成果范围并开始').count(), planState: getProjectOwnerPlanDraft(project.id)?.state, ownerMessages: getOwnerManagementConversation(project.id).messages, commandViews: await ipcHandlers.get(PROJECT_IPC_CHANNELS.LIST_OWNER_EXECUTION_COMMANDS)?.(undefined, { projectId: project.id }), errors }, null, 2)
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
+    const origin = 'https://owner-journey.test'
+    // Chromium 拦截测试页面与 IPC 桥接请求，生产 IPC handler 和 SQLite 仍真实执行。
+    await page.route(`${origin}/**`, async route => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      if (path === '/invoke') {
+        const response = await invoke(request.postDataJSON() as { name: string; payload?: unknown })
+        await route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() })
+      } else if (path === '/entry.js') {
+        await route.fulfill({ contentType: 'text/javascript', path: bundlePath })
+      } else {
+        await route.fulfill({ contentType: 'text/html', body: '<html><body><div id="root"></div><script src="/entry.js"></script></body></html>' })
+      }
+    })
+    await page.goto(origin)
     await page.getByLabel('Owner管理委托').waitFor()
     await page.getByRole('heading', { name: '恢复项目规划' }).waitFor()
     const confirmLabel = '授权并重新规划一次'
@@ -386,9 +397,14 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
     const deliveryMessage = getOwnerManagementConversation(project.id).messages.find(message => message.kind === 'delivery' && message.delivery)!
     const item = deliveryMessage.delivery!.items[0]!
     await pane('待你决定').click()
-    const reviewCard = page.getByLabel('成果版本审阅决定')
-    await reviewCard.getByText('通过这一版', { exact: true }).click()
-    await reviewCard.getByRole('button', { name: '提交决定', exact: true }).click()
+    expect(await page.getByLabel('成果版本审阅决定').count()).toBe(0)
+    await pane('交付').click()
+    await recent.getByRole('button').filter({ has: page.getByText(item.title, { exact: true }) }).click()
+    const reviewActions = page.getByLabel('审阅这个成果版本')
+    await reviewActions.getByRole('button', { name: '认可这个版本', exact: true }).click()
+    const replyForm = page.getByRole('form', { name: '向Owner发送消息' })
+    await replyForm.getByText(/审阅决定：认可。/).waitFor()
+    await replyForm.getByRole('button', { name: '发送给 Owner', exact: true }).click()
     await page.getByText(`你认可了这个成果版本 · 审阅记录 · ${item.title}（${item.artifactHash.slice(0, 12)}）`, { exact: true }).waitFor()
     const review = getOwnerManagementConversation(project.id).messages.find(message => message.deliveryReviewDecision === 'accepted')!
     expect(review.deliveryReference).toEqual({ messageId: deliveryMessage.id, stepKey: item.stepKey, artifactHash: item.artifactHash })
@@ -406,7 +422,6 @@ createRoot(document.getElementById('root')).render(<Provider store={createStore(
   } finally {
     reviewerGate.resolve()
     await browser.close()
-    server.stop(true)
     stopWake()
     await stopManagement()
   }

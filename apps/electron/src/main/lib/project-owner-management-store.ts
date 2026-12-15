@@ -4,6 +4,8 @@ import { deliveryContentMatchesArtifact, deliverySnapshotMatchesArtifact } from 
 import * as store from './project-sqlite-store'
 import { requestOwnerManagementChanged, requestOwnerManagementWake } from './project-owner-management-events'
 import { enqueueOwnerFollowUpNotice } from './project-owner-followup-notifications'
+import { OWNER_MESSAGE_FILE_LIMIT, type OwnerPlanningConversationContext } from '@gravitas/shared'
+import type { OwnerMessageFileBatch } from './project-owner-message-files'
 
 interface PayloadRow { payload: string; integrity_hash: string }
 interface EventRow extends PayloadRow { consumed_at: number | null }
@@ -33,8 +35,11 @@ function read<T>(row: PayloadRow): T {
   return value as T
 }
 
-function assertDeliveryMessage(message: Pick<OwnerManagementMessage, 'role' | 'kind' | 'delivery' | 'deliveryReference' | 'deliveryReviewDecision' | 'localTextAction' | 'chainReview' | 'teamWorkspaceProposal' | 'teamWorkspaceApproval' | 'fileChangeObservationId' | 'webChangeObservationId' | 'externalSourceObservationId' | 'scheduledFollowUpId'>): void {
-  if (message.kind === 'file_change_observation' ? message.role !== 'assistant' || typeof message.fileChangeObservationId !== 'string' || !/^[a-f0-9]{64}$/.test(message.fileChangeObservationId) : message.fileChangeObservationId !== undefined) throw new Error('Owner文件变化观察身份无效')
+function assertDeliveryMessage(message: Pick<OwnerManagementMessage, 'role' | 'kind' | 'delivery' | 'deliveryReference' | 'deliveryReviewDecision' | 'localTextAction' | 'chainReview' | 'teamWorkspaceProposal' | 'teamWorkspaceApproval' | 'fileChangeObservationId' | 'webChangeObservationId' | 'externalSourceObservationId' | 'scheduledFollowUpId' | 'questionId' | 'files'>): void {
+  const observedAnswer = message.kind === 'answer' && message.role === 'assistant' && message.questionId && message.files?.length
+  if (message.kind === 'file_change_observation' || observedAnswer) {
+    if (message.role !== 'assistant' || typeof message.fileChangeObservationId !== 'string' || !/^[a-f0-9]{64}$/.test(message.fileChangeObservationId)) throw new Error('Owner文件变化观察身份无效')
+  } else if (message.fileChangeObservationId !== undefined) throw new Error('Owner文件变化观察身份无效')
   if (message.kind === 'web_change_observation' ? message.role !== 'assistant' || typeof message.webChangeObservationId !== 'string' || !/^[a-f0-9]{64}$/.test(message.webChangeObservationId) : message.webChangeObservationId !== undefined) throw new Error('Owner外部变化观察身份无效')
   if (message.kind === 'external_source_observation' ? message.role !== 'assistant' || typeof message.externalSourceObservationId !== 'string' || !/^[a-f0-9]{64}$/.test(message.externalSourceObservationId) : message.externalSourceObservationId !== undefined) throw new Error('Owner项目外部来源观察身份无效')
   if (message.kind === 'scheduled_followup' ? message.role !== 'assistant' || typeof message.scheduledFollowUpId !== 'string' || !/^[a-f0-9]{64}$/.test(message.scheduledFollowUpId) : message.scheduledFollowUpId !== undefined) throw new Error('Owner计划跟进身份无效')
@@ -116,7 +121,10 @@ export function setOwnerManagerStatus(projectId: string, expectedRevision: numbe
 }
 export function appendOwnerManagementMessage(input: Omit<OwnerManagementMessage, 'id' | 'conversationId' | 'createdAt'>): OwnerManagementMessage {
   assertDeliveryMessage(input)
-  if (input.files && (input.role !== 'user' || input.kind !== 'conversation' || !input.fileRequestHash)) throw new Error('附件必须绑定用户普通对话')
+  const isObservedAnswer = input.role === 'assistant' && input.kind === 'answer' && input.fileChangeObservationId && input.questionId
+  if (input.files && ((!isObservedAnswer && (input.role !== 'user' || !['conversation', 'goal', 'answer'].includes(input.kind))) || !input.fileRequestHash)) {
+    throw new Error('附件必须绑定用户目标、答复、普通对话或已核验的文件观察')
+  }
   const manager = getOwnerManager(input.projectId)
   if (!manager) throw new Error('Owner管理主体未建立')
   const id = digest({ eventId: input.eventId, role: input.role, kind: input.kind })
@@ -150,14 +158,46 @@ function enqueue(projectId: string, kind: OwnerManagementEvent['kind'], sourceRe
   return event
 }
 /** 与权威目标写入同事务，外层回滚时身份、消息和唤醒事实一起回滚。 */
-export function recordOwnerManagementGoal(goal: ProjectOwnerGoalDraft, recordMessage = true): void {
+export function recordOwnerManagementGoal(goal: ProjectOwnerGoalDraft, recordMessage = true, files?: OwnerMessageFileBatch): void {
   transaction(() => {
     ensureManager(goal.goal.projectId)
     const event = enqueue(goal.goal.projectId, 'goal_saved', goal.revision, goal.goal.taskId)
-    if (recordMessage) appendOwnerManagementMessage({ projectId: event.projectId, eventId: event.id, role: 'user', kind: 'goal', ...(goal.goal.taskId ? { taskId: goal.goal.taskId } : {}), content: [goal.goal.objective, ...goal.goal.constraints.map(value => `约束：${value}`), ...goal.goal.acceptanceCriteria.map(value => `完成标准：${value}`)].join('\n') })
+    if (recordMessage && !getOwnerManagementMessage(event.projectId, digest({ eventId: event.id, role: 'user', kind: 'goal' }))) appendOwnerManagementMessage({ projectId: event.projectId, eventId: event.id, role: 'user', kind: 'goal', goalRevision: goal.revision, ...files, ...(goal.goal.taskId ? { taskId: goal.goal.taskId } : {}), content: [goal.goal.objective, ...goal.goal.constraints.map(value => `约束：${value}`), ...goal.goal.acceptanceCriteria.map(value => `完成标准：${value}`)].join('\n') })
     return true
   })
 }
+/** 只使用最近显式目标及之后的答复。单次计划内同名文件以最近版本为准。 */
+export function readOwnerGoalFileSources(goal: ProjectOwnerGoalDraft): NonNullable<OwnerPlanningConversationContext['fileSources']> {
+  const { projectId, taskId } = goal.goal
+  const rows = store.getProjectDb().prepare(`
+    WITH relevant AS (
+      SELECT rowid, id, json_extract(payload, '$.kind') AS kind,
+        json_array_length(payload, '$.files') AS file_count
+      FROM project_owner_management_messages WHERE project_id = ? AND
+        json_extract(payload, '$.taskId') IS ? AND
+        (json_extract(payload, '$.role') = 'user' OR
+          json_extract(payload, '$.kind') = 'answer' AND json_extract(payload, '$.fileChangeObservationId') IS NOT NULL) AND
+        (json_extract(payload, '$.goalRevision') IS NULL OR json_extract(payload, '$.goalRevision') <= ?)
+    )
+    SELECT id FROM relevant WHERE kind IN ('goal', 'answer') AND file_count > 0
+      AND rowid >= COALESCE((SELECT MAX(rowid) FROM relevant WHERE kind = 'goal'), 0)
+    ORDER BY rowid DESC LIMIT 16
+  `).all(projectId, taskId ?? null, goal.revision) as Array<{ id: string }>
+  const sources: NonNullable<OwnerPlanningConversationContext['fileSources']> = []
+  for (const row of rows) {
+    const message = getOwnerManagementMessage(projectId, row.id)
+    if (message?.fileChangeObservationId) {
+      const { getAuthorizedProjectFileChangeObservation } = require('./project-file-change-observations') as typeof import('./project-file-change-observations')
+      if (!getAuthorizedProjectFileChangeObservation(projectId, message.fileChangeObservationId)) continue
+    }
+    for (const { filename, sha256, bytes, excerpts, complete } of message?.files ?? []) {
+      if (sources.length === OWNER_MESSAGE_FILE_LIMIT) return sources
+      if (!sources.some(file => file.filename === filename)) sources.push({ messageId: row.id, filename, sha256, bytes, excerpts, complete })
+    }
+  }
+  return sources
+}
+
 export function recordOwnerManagementBinding(projectId: string, revision: number): void {
   if (!getOwnerManager(projectId)) return
   // 一个项目可以只有任务目标；绑定变化必须恢复每个仍存在的目标主体。

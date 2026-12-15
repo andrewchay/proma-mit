@@ -16,10 +16,17 @@ const files = [...new Set(listing.stdout.toString().split('\0'))]
 if (!files.length) throw new Error('没有匹配的测试文件')
 const testProcessTimeoutMs = 4 * 60 * 1000
 const disabledEmployeeScenario = 'Given 首次授权前已有待审方案且项目员工被停用'
+const quotedFileRestartScenario = 'Given 等指定工作区报价文件'
+const documentWakeScenario = '已验证的文档回调立即唤醒巡检'
 const fileBatches: Record<string, string[]> = {
+  'apps/electron/src/main/lib/project-owner-management-conversation.test.ts': [
+    `^${documentWakeScenario}`,
+    `^(?!${documentWakeScenario})`,
+  ],
   'apps/electron/src/main/lib/project-owner-management-delegation.test.ts': [
     `^${disabledEmployeeScenario}`,
-    `^(?!${disabledEmployeeScenario})`,
+    `^${quotedFileRestartScenario}`,
+    `^(?!${disabledEmployeeScenario}|${quotedFileRestartScenario})`,
   ],
   'apps/electron/src/renderer/atoms/owner-delivery-flow.integration.test.ts': [
     '^Given真实任务服务与旧手动',

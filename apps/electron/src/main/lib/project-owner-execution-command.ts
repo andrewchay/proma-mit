@@ -338,12 +338,19 @@ export function readOwnerPlanMessageFiles(source: OwnerPriorDeliverySource) {
   const runs = require('./project-owner-planning-run-service') as typeof import('./project-owner-planning-run-service')
   const receipt = runs.getOwnerPlanningRunReceipt(plan.sourceRun.receiptId)
   const planning = require('./project-owner-planning-source') as typeof import('./project-owner-planning-source')
-  const files = receipt && planning.readOwnerPlanningSnapshot(receipt.planningTaskId)?.context.conversation?.fileSources
-  if (!files?.length) return []
-  return files.map(({ messageId, filename, sha256, bytes }) => {
+  const snapshot = receipt ? planning.readOwnerPlanningSnapshot(receipt.planningTaskId) : null
+  const files = new Map<string, NonNullable<import('@gravitas/shared').OwnerPlanningConversationContext['fileSources']>[number]>()
+  for (const file of [...(snapshot?.context.sources.goalFiles ?? []), ...(snapshot?.context.conversation?.fileSources ?? [])]) files.set(file.filename, file)
+  if (!files.size) return []
+  return [...files.values()].map(({ messageId, filename, sha256, bytes }) => {
     const message = getOwnerManagementMessage(source.projectId, messageId)
     const file = message?.files?.find(item => item.filename === filename && item.sha256 === sha256 && item.bytes === bytes)
-    if (!message || message.role !== 'user' || message.taskId !== source.taskId || !file) fail('Owner计划所用附件无法核对')
+    const observed = message?.kind === 'answer' && message.fileChangeObservationId
+    if (observed) {
+      const { getAuthorizedProjectFileChangeObservation } = require('./project-file-change-observations') as typeof import('./project-file-change-observations')
+      if (!getAuthorizedProjectFileChangeObservation(source.projectId, observed)) fail('Owner资料的文件观察授权已失效')
+    }
+    if (!message || message.role !== 'user' && !observed || message.taskId !== source.taskId || !file) fail('Owner计划所用附件无法核对')
     return file
   })
 }

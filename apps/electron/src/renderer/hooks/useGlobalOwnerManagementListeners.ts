@@ -81,6 +81,7 @@ export function useGlobalOwnerManagementListeners(): void {
         if (schedule?.ok && endpointPrompt.eventId === `owner-endpoint-approval:${schedule.value.endpointApproval?.validationId}`) activePrompts.add(endpointPrompt.id)
       }
       const isCurrentNotice = (item: OwnerManagementMessage) => item.role === 'assistant' && ownerNotice(item)
+        && (!item.questionId || item.questionId !== view?.waitingForFile?.questionId)
         && (item.kind !== 'attention' || !/^(owner-budget:|owner-source-wait:|owner-tool-wait:|owner-delivery-scope:|owner-endpoint-approval:)/.test(item.eventId) || activePrompts.has(item.id))
       const latestNotice = view?.messages.filter(isCurrentNotice).at(-1)
       if (latestNotice) {
@@ -98,10 +99,11 @@ export function useGlobalOwnerManagementListeners(): void {
       if (message?.eventId.startsWith('owner-endpoint-approval:') && !activePrompts.has(message.id)) return
       if (message?.kind === 'execution_observation') return
       const notice = message ? ownerNotice(message) : undefined
+      if (message?.questionId && message.questionId === view?.waitingForFile?.questionId) return
       if (messageId && !message?.questionId && !notice) return
       // 启动恢复时没有具体消息，也要把已落库的待决问题提醒补回来；进展类提醒仍需要准确消息。
       for (const question of view?.questions ?? []) {
-        if (question.state !== 'open' || (message && question.id !== message.questionId)) continue
+        if (question.state !== 'open' || question.id === view?.waitingForFile?.questionId || (message && question.id !== message.questionId)) continue
         notify(projectId, JSON.stringify([projectId, question.taskId, 'questions', question.questions.map(item => item.question.trim())]), '项目 Owner 有问题需要你确认', '问题和建议已保存在项目对话中。', question.taskId, message?.id, message?.createdAt)
       }
       if (!message) return

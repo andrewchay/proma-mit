@@ -252,6 +252,8 @@ export interface OwnerManagementView {
   /** 可重建状态投影摘要；只读展示，未出现待处理变化时不代表已调用模型。 */
   stateProjection?: { stateHash: string; dirtyDomains: string[]; lastReconciledAt: number }
   questions: OwnerManagementQuestion[]
+  historyWarnings?: string[]
+  waitingForFile?: { questionId: string; path: string }
   changes?: OwnerConversationChangeView[]
   trace?: OwnerManagementTraceEntry[]
   olderMessagesAvailable?: boolean
@@ -399,6 +401,8 @@ export interface AnswerOwnerManagementQuestionRequest {
   expectedGoalRevision: number
   expectedContextFingerprint: string
   answers: Record<string, string>
+  fileInputs?: OwnerMessageFileInput[]
+  fileQuestionKey?: string
 }
 
 /** 管理委托只覆盖受限Owner推理；不授予员工执行或敏感操作许可。金额单位micro-USD。 */

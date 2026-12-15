@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { HeadlessAgentRunCallbacks } from './agent-headless-runner-registry'
@@ -49,9 +49,9 @@ beforeEach(() => {
   store.getProjectDb().prepare("UPDATE agent_executions SET status='cancelled', completed_at=? WHERE status='running'").run(Date.now())
 })
 afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
-function fixture(modelId = 'deepseek-flash', provider: ProviderType = 'openai', apiKey = 'fake', goal: unknown = { objective: '形成产品定位建议', constraints: [] }, baseUrl = 'https://example.invalid/v1') {
+function fixture(modelId = 'deepseek-flash', provider: ProviderType = 'openai', apiKey = 'fake', goal: unknown = { objective: '形成产品定位建议', constraints: [] }, baseUrl = 'https://example.invalid/v1', root?: string) {
   const project = store.createProject({ title: '委托项目', description: '' })
-  const workspace = createAgentWorkspace(`委托-${randomUUID()}`); bindWorkspaceToProject(project.id, workspace.id)
+  const workspace = createAgentWorkspace(`委托-${randomUUID()}`, root); bindWorkspaceToProject(project.id, workspace.id)
   const channel = createChannel({ name: 'fake', provider, baseUrl, apiKey, enabled: true, models: [{ id: modelId, name: modelId, enabled: true }] })
   const employee = employees.createAgentEmployee({ name: 'Owner', role: '规划', description: '', executionProfile: 'controlled', permissionMode: 'safe', runtime: 'ai-sdk', channelId: channel.id, modelId, workspaceIds: [workspace.id] })
   saveProjectOwnerGoalDraft(project.id, 0, goal)
@@ -1155,3 +1155,50 @@ test('Given 委托到期且目标被人工修改 When 自动续签 Then 保持�
   expect(service.renewExpiredOwnerManagementDelegation(f.project.id)).toBeNull()
   expect(service.getOwnerManagementDelegation(f.project.id).delegation?.id).toBe(grant.id)
 })
+
+test('Given 等指定工作区报价文件 When 文件到达、重开并重复观察 Then 原授权内只补料一次并续开规划', async () => {
+  const { setProjectFileChangePolicy } = await import('./project-file-change-policy')
+  const { reconcileProjectFileChangeObservations } = await import('./project-file-change-observations')
+  const { scanProjectFileChanges } = await import('./project-file-changes')
+  const root = realpathSync(mkdtempSync(join(directory, 'quoted-file-')))
+  const f = fixture('glm-5.3-flash', 'zhipu', 'fake', { objective: '等「quote.csv」到了，计算报价总额。' }, 'https://open.bigmodel.cn/api/paas/v4', root)
+  await scanProjectFileChanges(f.workspace.id, root)
+  setProjectFileChangePolicy(f.project.id, f.workspace.id, true)
+  const input = { ...f.input, autonomousExecution: true as const }
+  const grant = service.confirmOwnerManagementDelegation({ input, previewHash: service.previewOwnerManagementDelegation(input).previewHash })
+  let stop = startOwnerManagementLoop()
+  try {
+    const ready = () => store.listAgentExecutionsByProject(f.project.id).filter(run => callbacks.has(run.sessionId))
+    await until(() => ready().length === 1)
+    const first = ready()[0]!, source = readOwnerPlanningSnapshot(first.entityId)!
+    expect(source.context.sources.awaitedFile).toBe('quote.csv')
+    const result = JSON.stringify({ schemaVersion: 1, kind: 'needs_clarification', binding: {
+      projectId: f.project.id, goalVersion: 1, contextFingerprint: source.context.fingerprint,
+    }, reason: '缺少报价原表', questions: [{ key: 'quote', reasonType: 'missing_information', question: '请提供 quote.csv 原表。', why: '金额来自该文件', options: [] }] })
+    callbacks.get(first.sessionId)!.onComplete([], { runtimeResult: {
+      type: 'result', subtype: 'success', session_id: first.sessionId, finish_reason: 'stop', result, total_cost_usd: 0.0001,
+      usage: { input_tokens: 10, output_tokens: 20 }, owner_planning_usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: null, cacheWriteTokens: null },
+    } })
+    await until(() => getOwnerManagementConversation(f.project.id).questions.some(item => item.state === 'open'))
+    expect(getOwnerManagementConversation(f.project.id).waitingForFile?.path).toBe('quote.csv')
+    await stop()
+    writeFileSync(join(root, 'quote.csv'), 'item,amount\nA,19\n')
+    store.closeProjectDb(); await store.initProjectDb()
+    expect(await scanProjectFileChanges(f.workspace.id, root)).toMatchObject([{ path: 'quote.csv', kind: 'added' }])
+    await reconcileProjectFileChangeObservations(f.workspace.id, root)
+    await reconcileProjectFileChangeObservations(f.workspace.id, root)
+    expect(store.getProjectDb().prepare(`SELECT COUNT(*) as n FROM project_owner_management_messages WHERE project_id=?
+      AND json_extract(payload, '$.kind')='file_change_observation'`).get(f.project.id)).toEqual({ n: 0 })
+    expect(service.getOwnerManagementDelegation(f.project.id)).toMatchObject({ state: 'active', delegation: { id: grant.id } })
+    stop = startOwnerManagementLoop()
+    await until(() => ready().length === 2)
+    const second = ready().find(run => run.id !== first.id)!
+    expect(readOwnerPlanningSnapshot(second.entityId)?.context.sources.goalFiles?.[0]).toMatchObject({ filename: 'quote.csv', excerpts: [{ line: 1, text: 'item,amount\nA,19\n' }] })
+    expect(getOwnerManagementConversation(f.project.id).messages.filter(message => message.kind === 'answer' && message.role === 'assistant')).toHaveLength(1)
+    setProjectFileChangePolicy(f.project.id, f.workspace.id, false)
+    expect(service.getOwnerManagementDelegation(f.project.id).state).toBe('stale')
+  } finally {
+    await stop()
+    service.revokeOwnerManagementDelegation(f.project.id, grant.id)
+  }
+}, 15_000)

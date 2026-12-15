@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { findOwnerSourceFactIssue, findOwnerUnstatedWeekday, isOwnerSourceAttributionCriterion } from './project-owner-source-facts'
+import { findOwnerSourceFactIssue, findOwnerUnstatedWeekday, isOwnerSourceAttributionCriterion, findOwnerUnsupportedSourceAttribution } from './project-owner-source-facts'
 
 test('Given 原通知只允许给定事实 When 正文补入日期的星期 Then 要求按原目标返工', () => {
   const goal = { projectId: 'p', goalVersion: 1, objective: '12月3日18:30在社区室举行读书活动。只使用以上事实。', constraints: [], acceptanceCriteria: [] }
@@ -40,4 +40,11 @@ test('Given 原表为编号明确归因 When 交付引用同一批原始记录 T
   const table = '证据编号|信息来源|结论\n---|---|---\nSD_1|工厂甲|已复核\nSD_2|未提供|待复核'
   expect(findOwnerSourceFactIssue(goal, table)).toBeNull()
   expect(findOwnerSourceFactIssue(goal, table.replace('SD_2|未提供', 'SD_2|工厂甲'))).toContain('SD_2')
+})
+
+test('Given F2 的来源未知 When 把身份写在句首并将编号放句末 Then 仍拒绝错误归属', () => {
+  const input = { objective: '只使用给定事实。F1：来自甲公司，退货。F2：延迟。', constraints: [], acceptanceCriteria: [] }
+  const goal = { projectId: 'test', goalVersion: 1, ...input }
+  expect(findOwnerUnsupportedSourceAttribution(goal, '甲公司反映了延迟问题（F2）。')).toContain('F2')
+  expect(findOwnerUnsupportedSourceAttribution(goal, '甲公司反映了退货问题（F1）。')).toBeNull()
 })

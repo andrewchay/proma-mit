@@ -1,4 +1,5 @@
-import { recordOwnerManagementPlanConfirmed } from './project-owner-management-store'
+import { ownerAwaitedFilePath, parseOwnerFileSources } from './project-owner-message-files'
+import { readOwnerGoalFileSources, recordOwnerManagementPlanConfirmed } from './project-owner-management-store'
 /** Owner计划附属版本：只保存/确认内容，不产生任务、执行、授权或模型调用。 */
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -118,6 +119,8 @@ export function getProjectOwnerPlanningContext(projectId: string, taskId?: strin
   const availableSources = catalog.sources.filter(source => source.enabled && sourceIds.has(source.id))
     .map(source => ({ id: source.id, name: source.name })).sort((left, right) => left.id.localeCompare(right.id))
   const knowledgeSources = availableSources.length ? parseOwnerPlanningKnowledgeSources(availableSources) : undefined
+  const goalFiles = readOwnerGoalFileSources(goal)
+  const awaitedFile = ownerAwaitedFilePath(goal.goal.objective, goal.goal.constraints)
   const sources: ProjectOwnerPlanSources = {
     project: { id: project.id, title: text(project.title, '项目标题'), description: text(project.description, '项目说明', 12000, true) },
     ...(task === undefined ? {} : { task: { id: task.id, projectId: task.projectId, title: text(task.title, '任务标题'), description: text(task.description, '任务说明', 12000, true) } }),
@@ -128,12 +131,14 @@ export function getProjectOwnerPlanningContext(projectId: string, taskId?: strin
         project.title, project.description, ...(task ? [task.title, task.description] : [])].filter(Boolean).join('\n'), codeWorkspace.id),
     } : {}),
     ...(delivery ? { delivery } : {}),
+    ...(goalFiles.length ? { goalFiles } : {}),
+    ...(awaitedFile ? { awaitedFile } : {}),
   }
   return { goal, sources, fingerprint: fingerprint(goal, sources) }
 }
 
 function parseSources(input: unknown, projectId: string, taskId?: string): ProjectOwnerPlanSources {
-  const value = record(input, ['project', 'task', 'roles', 'knowledgeSources', 'code', 'delivery'])
+  const value = record(input, ['project', 'task', 'roles', 'knowledgeSources', 'code', 'delivery', 'goalFiles', 'awaitedFile'])
   const p = record(value.project, ['id', 'title', 'description'])
   if (p.id !== projectId) throw new Error('Owner 计划项目来源不匹配')
   const project = { id: projectId, title: text(p.title, '项目标题'), description: text(p.description, '项目说明', 12000, true) }
@@ -224,7 +229,9 @@ function parseSources(input: unknown, projectId: string, taskId?: string): Proje
     })
     if (new Set(delivery.map((item) => item.commandId)).size !== delivery.length) throw new Error('Owner交付反馈命令重复')
   }
-  return { project, ...(task === undefined ? {} : { task }), roles, ...(knowledgeSources ? { knowledgeSources } : {}), ...(code === undefined ? {} : { code }), ...(delivery ? { delivery } : {}) }
+  return { project, ...(task === undefined ? {} : { task }), roles, ...(knowledgeSources ? { knowledgeSources } : {}), ...(code === undefined ? {} : { code }), ...(delivery ? { delivery } : {}),
+    ...(value.goalFiles === undefined ? {} : { goalFiles: parseOwnerFileSources(value.goalFiles) }),
+    ...(value.awaitedFile === undefined ? {} : { awaitedFile: codePath(value.awaitedFile) }) }
 }
 
 /** 历史按冻结的合法目标/岗位来源解析，角色升级只使当前计划失效，不重写历史。 */

@@ -104,7 +104,7 @@ function parse(raw: unknown): OwnerManagementDelegationInput {
   return { ...(initialPlanningRecovery ? { initialPlanningRecovery } : {}), projectId: value.projectId as string, ...(typeof value.taskId === 'string' ? { taskId: value.taskId } : {}), requestId: value.requestId as string,
     maxRequests: Number(value.maxRequests), maxCostMicros: Number(value.maxCostMicros), expiresAt: Number(value.expiresAt), ...(value.autonomousExecution ? { autonomousExecution: true as const } : {}), ...(value.autonomousWorkspaceEditVersion === 1 ? { autonomousWorkspaceEditVersion: 1 as const } : {}), ...(startApproval ? { startApproval } : {}) }
 }
-function scope(projectId: string, taskId?: string, conversationEnabled = false, executionFollowupEnabled = false, fullDeliveryReviewEnabled = false, qualityDecisionEnabled = false) {
+function scope(projectId: string, taskId?: string, conversationEnabled = false, executionFollowupEnabled = false, fullDeliveryReviewEnabled = false, qualityDecisionEnabled = false, authorizedGoalRevision?: number) {
   assertLocalActorEnabled()
   const manager = getOwnerManager(projectId), binding = getOwnerRuntimeBinding(projectId)
   if (!manager || manager.status !== 'active' || !binding) throw new Error('Owner管理者未启用或尚无有效模型配置')
@@ -122,12 +122,19 @@ function scope(projectId: string, taskId?: string, conversationEnabled = false, 
   // 若把它们算进 scopeHash，已签发的委托会因「配置已变化」失效，而实际配置一个字节都没改。
   const { revision: _revision, savedAt: _savedAt, changeReason: _changeReason, ...bindingContent } = binding
   // 不保存渠道凭据；配置/资料摘要用于每次发送前复核。
-  const scopeHash = hash({ ownerId: manager.ownerId, binding: bindingContent, configurationFingerprint: facts.carrierConfigurationFingerprint, sources: context.sources, price,
+  // 澄清资料的新增只走有答复回执的目标版本链。原授权仍绑定确认时的资料版本。
+  let sources = context.sources
+  if (authorizedGoalRevision !== undefined && authorizedGoalRevision < context.goal.revision) {
+    const { readOwnerGoalFileSources } = require('./project-owner-management-store') as typeof import('./project-owner-management-store')
+    const pinned = readOwnerGoalFileSources({ ...context.goal, revision: authorizedGoalRevision })
+    sources = { ...sources, goalFiles: pinned.length ? pinned : undefined }
+  }
+  const scopeHash = hash({ ownerId: manager.ownerId, binding: bindingContent, configurationFingerprint: facts.carrierConfigurationFingerprint, sources, price,
     ...(conversationEnabled ? { conversationEnabled: true } : {}), ...(executionFollowupEnabled ? { executionFollowupEnabled: true } : {}),
     ...(fullDeliveryReviewEnabled ? { fullDeliveryReviewEnabled: true } : {}), ...(qualityDecisionEnabled ? { qualityDecisionEnabled: true } : {}) })
   // 旧算法：完整 binding（含 revision/savedAt/changeReason）。历史上 flags 是逐个加入的，
   // 因此穷举 16 种组合，任一命中即视为同一份配置。
-  const legacyBase = { ownerId: manager.ownerId, binding, configurationFingerprint: facts.carrierConfigurationFingerprint, sources: context.sources, price }
+  const legacyBase = { ownerId: manager.ownerId, binding, configurationFingerprint: facts.carrierConfigurationFingerprint, sources, price }
   const legacyScopeHashes = new Set<string>()
   for (let mask = 0; mask < 16; mask++) {
     legacyScopeHashes.add(hash({ ...legacyBase,
@@ -390,16 +397,20 @@ function assertGoalLineage(delegation: OwnerManagementDelegation, currentRevisio
   if (currentRevision < delegation.goalRevision) throw new Error('Owner目标已回退')
   for (let revision = delegation.goalRevision + 1; revision <= currentRevision; revision++) {
     const rows = store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_management_answers WHERE project_id = ? AND json_extract(payload, \'$.goal.revision\') = ?').all(delegation.projectId, revision) as Row[]
-    const answer = rows.map(row => read<{ questionId: string; goal: { revision: number; goal: { taskId?: string } } }>(row)).find(item => item.goal.goal.taskId === delegation.taskId)
+    const answer = rows.map(row => read<{ questionId: string; observationId?: string; goal: { revision: number; goal: { taskId?: string } } }>(row)).find(item => item.goal.goal.taskId === delegation.taskId)
     const questionRow = answer ? store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_management_questions WHERE id = ? AND project_id = ?').get(answer.questionId, delegation.projectId) as Row | undefined : undefined
     const question = questionRow ? read<{ goalRevision: number; taskId?: string }>(questionRow) : null
     const goal = store.getProjectDb().prepare('SELECT payload FROM project_owner_revisions WHERE project_id = ? AND subject_key = ? AND revision = ?').get(delegation.projectId, delegation.taskId ? `task:${delegation.taskId}` : 'project', revision) as { payload: string } | undefined
     if (!answer || !question || question.goalRevision !== revision - 1 || question.taskId !== delegation.taskId || goal?.payload !== JSON.stringify(answer.goal)) throw new Error('Owner目标已人工修订，需要重新确认管理范围')
+    if (answer.observationId) {
+      const { getAuthorizedProjectFileChangeObservation } = require('./project-file-change-observations') as typeof import('./project-file-change-observations')
+      if (!getAuthorizedProjectFileChangeObservation(delegation.projectId, answer.observationId)) throw new Error('Owner补充资料的工作区观察授权已失效')
+    }
   }
 }
 function assertCurrent(delegation: OwnerManagementDelegation): void {
   if (!delegation.autonomousExecution && delegation.maxRequests > MAX_MANAGEMENT_REQUESTS) throw new Error('管理委托超过当前调用安全上限，请重新确认预算与期限')
-  const current = scope(delegation.projectId, delegation.taskId, delegation.conversationEnabled === true, delegation.executionFollowupEnabled === true, delegation.fullDeliveryReviewEnabled === true, delegation.qualityDecisionEnabled === true)
+  const current = scope(delegation.projectId, delegation.taskId, delegation.conversationEnabled === true, delegation.executionFollowupEnabled === true, delegation.fullDeliveryReviewEnabled === true, delegation.qualityDecisionEnabled === true, delegation.goalRevision)
   // 配置内容一致即视为当前：revision 只作历史标识，不参与「是否变化」判定。
   // 同时接受旧算法（含版本元数据）算出的哈希，以兼容存量委托。
   const scopeMatches = current.scopeHash === delegation.scopeHash || current.legacyScopeHashes.has(delegation.scopeHash)
