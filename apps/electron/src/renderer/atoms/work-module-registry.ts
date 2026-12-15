@@ -14,6 +14,7 @@ import { atom } from 'jotai'
 import { FolderKanban, Users, Megaphone, Globe2, BookOpen, BarChart3, Radio, FlaskConical, type LucideIcon } from 'lucide-react'
 import type { ActiveView } from '@/atoms/active-view'
 import { enabledCapabilitiesAtom, isCapabilityEnabled, type CapabilityId } from '@/atoms/marketing-atoms'
+const WorkbenchView = lazy(() => import('@/components/workbench/WorkbenchView').then((module) => ({ default: module.WorkbenchView })))
 const CalendarModuleView = lazy(() => import('@/components/calendar/CalendarModuleView').then((module) => ({ default: module.CalendarModuleView })))
 const ProjectView = lazy(() => import('@/components/projects/ProjectView').then((module) => ({ default: module.ProjectView })))
 const KnowledgeModuleView = lazy(() => import('@/components/knowledge/KnowledgeModuleView').then((module) => ({ default: module.KnowledgeModuleView })))
@@ -137,6 +138,7 @@ export const visibleExtendedWorkModulesAtom = atom((get) => {
 
 /** 视图映射：工作模块 id → 渲染组件 */
 export const WORK_MODULE_VIEWS: Record<string, ComponentType> = {
+  workbench: WorkbenchView,
   knowledge: KnowledgeModuleView,
   analysis: AnalysisModuleView,
   // calendar 已从 WORK_MODULE_REGISTRY 移除（日程管家并入项目管理顶层子视图），

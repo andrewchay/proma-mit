@@ -1,0 +1,178 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { build } from 'esbuild'
+import { chromium, type Browser, type Page } from '@playwright/test'
+
+const root = resolve(import.meta.dir, '../../../../../..')
+const renderer = join(root, 'apps/electron/src/renderer')
+const dir = mkdtempSync(join(tmpdir(), 'gravitas-home-workbench-'))
+const browserAvailable = existsSync(chromium.executablePath())
+const browserTest = browserAvailable ? test : test.skip
+let browser: Browser | undefined
+let page: Page
+
+beforeAll(async () => {
+  if (!browserAvailable) return
+  const entry = join(dir, 'entry.tsx')
+  writeFileSync(entry, `
+    import React from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { Provider, createStore, useAtomValue } from 'jotai'
+    import { ModeSwitcher } from '${renderer}/components/app-shell/ModeSwitcher'
+    import { WorkbenchView } from '${renderer}/components/workbench/WorkbenchView'
+    import { NewMediaModuleView } from '${renderer}/components/new-media/NewMediaModuleView'
+    import { activeViewAtom } from '${renderer}/atoms/active-view'
+    import { appModeAtom } from '${renderer}/atoms/app-mode'
+    import { agentSessionsAtom, currentAgentSessionIdAtom } from '${renderer}/atoms/agent-atoms'
+    import { conversationsAtom, currentConversationIdAtom } from '${renderer}/atoms/chat-atoms'
+    import { ownerConversationNavigationAtom } from '${renderer}/atoms/project-owner-management-atoms'
+    import { previewFileMapAtom } from '${renderer}/atoms/preview-atoms'
+
+    const store = createStore()
+    const projects = Array.from({length: window.projectCount}, (_, index) => ({
+      id: 'p' + index, title: '项目 ' + index, status: 'active', updatedAt: 100 + index,
+    }))
+    const approval = {id:'approval-1', targetId:'draft-1', kind:'publish', platform:'xiaohongshu',
+      summary:'待审发布申请', status:'pending_approval', requestedAt:100, attempts:0}
+    const previewRequests = []
+    const ok = value => ({ok:true, value})
+    const empty = async () => []
+    const project = {
+      listProjects: async () => projects,
+      getOwnerWorkbench: async ({projectId}) => ok({
+        projectId, errors: [], planChanges: [], planState: 'confirmed',
+        decisions: projectId === 'p0' ? [{id:'q1', title:'回答 Owner 的问题', taskId:'source-task'}] : [],
+        followUp: projectId === 'p0' ? {id:'next', state:'scheduled', check:'检查回执', dueAt:1797415800000} : undefined,
+        delivery: projectId === 'p0' ? 'delivered' : undefined,
+        latestDeliveryAt: projectId === 'p0' ? 1797415700000 : undefined,
+        schedule: {projectId, state:projectId === 'p0' ? 'waiting' : 'ready',
+          reason:projectId === 'p0' ? '等待业务验收' : '已准备', nextAction:projectId === 'p0' ? 'await_business_acceptance' : 'execute'},
+      }),
+      onOwnerManagementChanged: () => () => {},
+      onProjectActivityChanged: () => () => {},
+    }
+    window.electronAPI = {
+      getSettings: async () => ({}), updateSettings: async () => ({}),
+      listFileEvents: async () => [
+        {id:'file-1', sessionId:'agent-1', action:'write', at:200, filePath:'报告.html', resolvedPath:'/original/报告.html'},
+        {id:'file-2', sessionId:'agent-1', action:'write', at:150, filePath:'已移走.md', resolvedPath:'/original/已移走.md'},
+      ],
+      resolveFilePath: async (path, options) => {
+        previewRequests.push({path, ...options})
+        return path.endsWith('报告.html') ? {resolvedPath:path} : null
+      },
+      paa:{project, newMedia:{
+        content:{listDrafts:empty,listPublicationJobs:empty},
+        controlledOutbound:{list:async()=>[{...approval}],listExecutors:empty, approve:async()=>{approval.status='approved';return {...approval}}},
+        community:{listEngagements:empty},listening:{listQueries:empty,listMentions:empty},
+        analytics:{listSnapshots:empty,listTrends:empty,getReport:async()=>null},
+        xiaohongshuHandoff:{list:empty},accounts:{list:empty},seriesPlan:{list:empty},
+      }},
+    }
+    store.set(agentSessionsAtom,[{id:'agent-1',title:'报告会话',workspaceId:'ws',updatedAt:300,createdAt:1}])
+    store.set(conversationsAtom,[{id:'chat-1',title:'原聊天',updatedAt:250,createdAt:1}])
+    window.fixture = {
+      workbench:()=>store.set(activeViewAtom,'workbench'),
+      facts:()=>({view:store.get(activeViewAtom),mode:store.get(appModeAtom),
+        owner:store.get(ownerConversationNavigationAtom), agentId:store.get(currentAgentSessionIdAtom),
+        chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests}),
+    }
+    function App() {
+      const view=useAtomValue(activeViewAtom)
+      return <><ModeSwitcher/><button type="button" onClick={window.fixture.workbench}>打开工作台</button>
+        {view==='workbench' ? <WorkbenchView/> : view==='new-media' ? <NewMediaModuleView/> : <p>当前视图：{view}</p>}</>
+    }
+    createRoot(document.getElementById('root')).render(<Provider store={store}><App/></Provider>)
+  `)
+  await build({
+    entryPoints: [entry], outfile: join(dir, 'entry.js'), bundle: true, platform: 'browser', jsx: 'automatic',
+    loader: { '.mp3': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl' },
+    nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')],
+    alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent',
+  })
+  await Bun.$`${join(root, 'node_modules/.bin/tailwindcss')} -c tailwind.config.js -i src/renderer/styles/globals.css -o ${join(dir, 'app.css')}`.cwd(join(root, 'apps/electron')).quiet()
+  browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
+  page = await browser.newPage()
+}, 30000)
+
+afterAll(async () => {
+  await browser?.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+async function renderWorkbenchFixture(count: number, width: number) {
+  await page.goto('about:blank')
+  await page.setViewportSize({ width, height: 850 })
+  await page.setContent(`<div id="root"></div><script>window.projectCount=${count}</script>`)
+  await page.addStyleTag({ path: join(dir, 'app.css') })
+  await page.addScriptTag({ path: join(dir, 'entry.js') })
+}
+
+for (const count of [1, 10, 30]) {
+  browserTest(`${count} 个真实来源项目可从工作台进入原会话、成果验收和文件 Review`, async () => {
+    const errors: string[] = []
+    const captureError = (error: Error) => { errors.push(error.message) }
+    page.on('pageerror', captureError)
+    page.setDefaultTimeout(5000)
+    try {
+      await renderWorkbenchFixture(count, count === 30 ? 420 : 1280)
+      await page.getByText('当前视图：conversations').waitFor()
+      const workbench = page.getByRole('button', { name: '打开工作台' })
+      await workbench.click()
+      await page.getByText('检查回执', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Owner 已交付成果' }).waitFor()
+      const projects = page.getByRole('region', { name: '项目进展' })
+      await projects.getByText(`项目 ${count - 1}`, { exact: true }).waitFor()
+      expect(await projects.getByRole('listitem').count()).toBe(count)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.getByRole('button', { name: '查看待验收成果 · 审阅成果并验收' }).click()
+      expect(await page.evaluate('window.fixture.facts().owner')).toMatchObject({ projectId: 'p0', focus: 'decisions' })
+      await workbench.click()
+      await page.getByRole('button', { name: '去 Owner 对话 · 回答 Owner 的问题' }).click()
+      expect(await page.evaluate('window.fixture.facts().owner')).toMatchObject({ projectId: 'p0', taskId: 'source-task' })
+
+      await workbench.click()
+      await page.getByRole('button', { name: '文件', exact: true }).click()
+      await page.getByRole('button', { name: '打开文件 Review · 报告.html' }).click()
+      await page.waitForFunction('window.fixture.facts().preview?.filePath === "/original/报告.html"')
+      expect(await page.evaluate('window.fixture.facts()')).toMatchObject({
+        view: 'conversations', agentId: 'agent-1', preview: { readOnly: true, exactPath: true },
+        previewRequests: [{ path: '/original/报告.html', sessionId: 'agent-1', exactPath: true }],
+      })
+
+      await workbench.click()
+      await page.getByRole('button', { name: '打开文件 Review · 已移走.md' }).click()
+      await page.waitForFunction('window.fixture.facts().previewRequests.length === 2')
+      expect(await page.evaluate('window.fixture.facts()')).toMatchObject({
+        view: 'conversations', agentId: 'agent-1', preview: { filePath: '/original/报告.html' },
+      })
+
+      await workbench.click()
+      await page.getByRole('button', { name: '智能体', exact: true }).click()
+      await page.getByText('当前视图：conversations').waitFor()
+      await workbench.click()
+      await page.getByRole('button', { name: '对话', exact: true }).click()
+      await page.getByRole('button', { name: '继续对话 · 原聊天' }).click()
+      expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ mode: 'chat', chatId: 'chat-1', view: 'conversations' })
+      expect(errors).toEqual([])
+    } finally {
+      page.off('pageerror', captureError)
+    }
+  }, 20000)
+}
+
+browserTest('待审批跳到原操作，来源批准后返回工作台时待办消失', async () => {
+  page.setDefaultTimeout(5000)
+  await renderWorkbenchFixture(1, 1280)
+  await page.getByRole('button', { name: '打开工作台' }).click()
+  await page.getByRole('button', { name: '去审批 · 待审发布申请' }).click()
+  const original = page.locator('#outbound-approval-1')
+  await original.getByRole('button', { name: '批准', exact: true }).waitFor()
+  await page.waitForFunction('document.activeElement?.id === "outbound-approval-1"')
+  await original.getByRole('button', { name: '批准', exact: true }).click()
+  await original.getByText('待执行').waitFor()
+  await page.getByRole('button', { name: '打开工作台' }).click()
+  await page.getByRole('button', { name: '去审批 · 待审发布申请' }).waitFor({ state: 'detached' })
+}, 15000)

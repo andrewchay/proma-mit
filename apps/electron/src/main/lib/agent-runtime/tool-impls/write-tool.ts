@@ -82,12 +82,14 @@ export async function executeWriteTool(input: unknown, ctx: ToolContext): Promis
       if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error
       descriptor = openSync(path, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     }
+    let resolvedPath: string
     try {
       const stat = fstatSync(descriptor)
       if (!stat.isFile() || stat.nlink !== 1) throw new Error('Write拒绝符号链接、硬链接和非普通文件')
       // 新建文件无法在打开前 stat，组合两道校验：打开后 stat 预期路径比 inode（捕获
       // "换出去再换回来"），再按规范化路径复核范围（捕获替换后持续指向外部）。
       const expected = join(realpathSync(dirname(path)), basename(path))
+      resolvedPath = expected
       if (ownerGated) gates.assertOwnerCanonicalWorkspacePath(ctx.sessionId, expected)
       assertDescriptorMatchesStat(descriptor, statSync(expected))
       const scope = resolveToolPath(expected, ctx.cwd)
@@ -99,7 +101,7 @@ export async function executeWriteTool(input: unknown, ctx: ToolContext): Promis
     // PH2-A：文件共享事件流（谁改了什么，团队成员可见）
     try {
       const { recordFileEvent } = await import('../../workspace-file-event-service')
-      recordFileEvent(ctx.sessionId, 'write', params.file_path)
+      recordFileEvent(ctx.sessionId, 'write', params.file_path, undefined, resolvedPath)
     } catch {
       // 记录失败静默
     }

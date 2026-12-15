@@ -1,0 +1,265 @@
+import { useEffect } from 'react'
+import type { ReactNode } from 'react'
+import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
+import { ArrowUpRight, Clock3, FileText, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react'
+import { toast } from 'sonner'
+import { activeViewAtom } from '../../atoms/active-view'
+import { agentSessionsAtom } from '../../atoms/agent-atoms'
+import { conversationsAtom } from '../../atoms/chat-atoms'
+import { draftSessionIdsAtom } from '../../atoms/draft-session-atoms'
+import { newMediaApprovalNavigationAtom } from '../../atoms/new-media-navigation'
+import { openMessageFilePreviewAtom, previewFileMapAtom } from '../../atoms/preview-atoms'
+import { ownerConversationNavigationAtom } from '../../atoms/project-owner-management-atoms'
+import { visibleExtendedWorkModulesAtom } from '../../atoms/work-module-registry'
+import { useOpenSession } from '../../hooks/useOpenSession'
+import { cn } from '../../lib/utils'
+import { buildProjectViewModel, projectStatusLabels } from '../projects/project-owner-workbench-model'
+import { useOwnerWorkbench } from '../projects/use-owner-workbench'
+import {
+  nextWorkbenchFollowUp, pendingWorkbenchItems, recentWorkbenchActivity, recentWorkbenchItems,
+  type PendingWorkbenchItem, type RecentWorkbenchItem, type WorkbenchItem, type WorkbenchTarget,
+} from './workbench-model'
+import {
+  refreshWorkbenchApprovalsAtom, refreshWorkbenchFilesAtom, refreshWorkbenchProjectsAtom,
+  workbenchApprovalsAtom, workbenchFilesAtom, workbenchProjectsAtom,
+} from './workbench-sources'
+
+const pendingOptions = [['all', '全部'], ['decision', '待答复'], ['acceptance', '待验收'], ['approval', '待审批']] as const
+const recentOptions = [['all', '全部'], ['conversation', '对话'], ['file', '文件']] as const
+const pendingFilterAtom = atom<'all' | PendingWorkbenchItem['category']>('all')
+const recentFilterAtom = atom<'all' | RecentWorkbenchItem['category']>('all')
+const projectRefreshVersionAtom = atom(0)
+
+const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })
+const dateTime = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const card = 'min-w-0 overflow-hidden rounded-2xl bg-card shadow-sm ring-1 ring-border/40'
+const actionButton = 'shrink-0 rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-primary/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring'
+
+function FilterButtons<T extends string>({ label, options, value, onChange }: {
+  label: string
+  options: readonly (readonly [T, string])[]
+  value: T
+  onChange: (next: T) => void
+}) {
+  return <div className="flex flex-wrap gap-1 px-4 pb-2" role="group" aria-label={label}>
+    {options.map(([id, text]) => <button key={id} type="button" aria-pressed={value === id}
+      className={cn('rounded-md px-2.5 py-1 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring',
+        value === id ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-muted')}
+      onClick={() => onChange(id)}>{text}</button>)}
+  </div>
+}
+
+function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  return <section className={card} aria-label={title}>
+    <h2 className="flex items-center gap-2 px-4 pb-3 pt-4 text-base font-semibold">
+      {title}{count !== undefined && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs text-primary tabular-nums">{count}</span>}
+    </h2>
+    {children}
+  </section>
+}
+
+function ItemRows({ items, onOpen }: { items: Array<PendingWorkbenchItem | RecentWorkbenchItem>; onOpen: (target: WorkbenchTarget) => void }) {
+  return <ul className="max-h-[27rem] divide-y divide-border/40 overflow-y-auto">
+    {items.map(item => {
+      const Icon = item.category === 'conversation' ? MessageSquare : item.category === 'decision' || item.category === 'approval' ? ShieldCheck : FileText
+      const label = item.category === 'acceptance' ? '查看待验收成果'
+        : item.category === 'decision' ? '去 Owner 对话'
+          : item.category === 'approval' ? '去审批'
+            : item.target.kind === 'file' ? '打开文件 Review'
+              : item.category === 'file' ? '回来源会话' : '继续对话'
+      return <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon size={16} /></span>
+        <div className="min-w-[9rem] flex-1">
+          <p className="break-words text-sm font-medium">{item.title}</p>
+          <p className="mt-0.5 break-words text-xs text-muted-foreground">
+            {item.source}{item.at && Number.isFinite(item.at) ? ` · ${dateTime.format(item.at)}` : ''}{item.detail ? ` · ${item.detail}` : ''}
+          </p>
+        </div>
+        <button type="button" className={actionButton} aria-label={`${label} · ${item.title}`} onClick={() => onOpen(item.target)}>{label}</button>
+      </li>
+    })}
+  </ul>
+}
+
+function Empty({ children }: { children: ReactNode }) {
+  return <p className="border-t border-border/40 px-4 py-4 text-sm text-muted-foreground">{children}</p>
+}
+
+export function WorkbenchView(): React.ReactElement {
+  const projectSource = useAtomValue(workbenchProjectsAtom)
+  const fileSource = useAtomValue(workbenchFilesAtom)
+  const approvalSource = useAtomValue(workbenchApprovalsAtom)
+  const loadProjects = useSetAtom(refreshWorkbenchProjectsAtom)
+  const loadFiles = useSetAtom(refreshWorkbenchFilesAtom)
+  const loadApprovals = useSetAtom(refreshWorkbenchApprovalsAtom)
+  const [projectRefresh, setProjectRefresh] = useAtom(projectRefreshVersionAtom)
+  const projectReadings = useOwnerWorkbench(projectSource.data.map(project => project.id), projectRefresh)
+  const projects = projectSource.data.map(project => buildProjectViewModel(project, projectReadings.get(project.id)))
+  const mediaVisible = useAtomValue(visibleExtendedWorkModulesAtom).some(module => module.id === 'new-media')
+  const agents = useAtomValue(agentSessionsAtom)
+  const chats = useAtomValue(conversationsAtom)
+  const drafts = useAtomValue(draftSessionIdsAtom)
+  const previews = useAtomValue(previewFileMapAtom)
+  const [pendingFilter, setPendingFilter] = useAtom(pendingFilterAtom)
+  const [recentFilter, setRecentFilter] = useAtom(recentFilterAtom)
+  const setView = useSetAtom(activeViewAtom)
+  const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
+  const navigateApproval = useSetAtom(newMediaApprovalNavigationAtom)
+  const openPreview = useSetAtom(openMessageFilePreviewAtom)
+  const { openSession } = useOpenSession()
+  const store = useStore()
+
+  useEffect(() => {
+    void loadProjects()
+    void loadFiles()
+    let projectsTimer: ReturnType<typeof setTimeout> | undefined
+    let filesTimer: ReturnType<typeof setTimeout> | undefined
+    const projectApi = window.electronAPI?.paa?.project
+    const offProject = projectApi?.onProjectActivityChanged?.(() => {
+      clearTimeout(projectsTimer)
+      projectsTimer = setTimeout(() => { void loadProjects() }, 250)
+    })
+    const offAgent = window.electronAPI?.onAgentStreamComplete?.(() => {
+      clearTimeout(filesTimer)
+      filesTimer = setTimeout(() => { void loadFiles() }, 250)
+    })
+    return () => {
+      clearTimeout(projectsTimer)
+      clearTimeout(filesTimer)
+      offProject?.()
+      offAgent?.()
+    }
+  }, [loadProjects, loadFiles])
+
+  useEffect(() => {
+    if (mediaVisible) void loadApprovals()
+  }, [loadApprovals, mediaVisible])
+
+  function refresh() {
+    void loadProjects()
+    void loadFiles()
+    if (mediaVisible) void loadApprovals()
+    setProjectRefresh(value => value + 1)
+  }
+
+  function openTarget(target: WorkbenchTarget): void {
+    if (target.kind === 'project') {
+      navigateOwner({ projectId: target.projectId, taskId: target.taskId, focus: target.focus, decision: target.decision, at: Date.now() })
+      setView('projects')
+      return
+    }
+    if (target.kind === 'approval') {
+      navigateApproval({ actionId: target.actionId })
+      setView('new-media')
+      return
+    }
+    const mode = target.kind === 'file' ? 'agent' : target.mode
+    const sessions = mode === 'agent' ? store.get(agentSessionsAtom) : store.get(conversationsAtom)
+    const session = sessions.find(item => item.id === target.sessionId && !item.archived)
+    if (!session) {
+      toast.error('来源会话已不可用')
+      return
+    }
+    openSession(mode, session.id, session.title)
+    if (target.kind === 'file') {
+      void openPreview({ sessionId: session.id, filePath: target.filePath, exactPath: true, readOnly: true })
+        .catch(() => false)
+        .then(opened => { if (opened === false) toast.error('文件已不可读取，已打开来源会话') })
+    }
+  }
+
+  const pending = pendingWorkbenchItems(projects, mediaVisible ? approvalSource.data : [])
+  const pendingShown = pending.filter(item => pendingFilter === 'all' || item.category === pendingFilter)
+  const recent = recentWorkbenchItems(agents, chats, drafts, fileSource.data, previews)
+  const recentShown = recentFilter === 'conversation' ? recent.conversations : recentFilter === 'file' ? recent.files
+    : [...recent.conversations.slice(0, 3), ...recent.files.slice(0, 3)].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+  const activity = recentWorkbenchActivity(projects, recent.fileActivity)
+  const next = nextWorkbenchFollowUp(projects)
+  const projectLoading = projectSource.status === 'idle' || projectSource.status === 'loading' || projects.some(row => row.status === 'loading')
+  const pendingLoading = projectLoading || (mediaVisible && ['idle', 'loading'].includes(approvalSource.status))
+  const errors = [
+    projectSource.status === 'error' || projects.some(row => row.errors.length > 0) ? '项目状态' : null,
+    fileSource.status === 'error' ? '文件记录' : null,
+    mediaVisible && approvalSource.status === 'error' ? '新媒体审批' : null,
+  ].filter(Boolean)
+
+  return <main aria-labelledby="workbench-title" className="min-h-0 flex-1 overflow-y-auto bg-content-area">
+    <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-7">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 id="workbench-title" className="text-3xl font-semibold tracking-tight">工作台</h1>
+          <p className="mt-1 text-sm text-muted-foreground">查看待处理事项、最近工作和项目下一步。</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-muted-foreground">{date.format(new Date())}</span>
+          <button type="button" aria-label="刷新工作台" onClick={refresh}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-primary hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+            <RefreshCw size={14} aria-hidden />刷新
+          </button>
+        </div>
+      </header>
+      {errors.length > 0 && <p role="status" className="rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        部分来源读取失败（{errors.join('、')}），已显示可用记录。
+      </p>}
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(15rem,18rem)]">
+        <div className="min-w-0 space-y-5">
+          <Section title="需要你处理" count={pending.length}>
+            <FilterButtons label="待办筛选" options={mediaVisible ? pendingOptions : pendingOptions.slice(0, 3)} value={pendingFilter} onChange={setPendingFilter} />
+            {pendingShown.length > 0 ? <ItemRows items={pendingShown} onOpen={openTarget} />
+              : <Empty>{pendingLoading ? '正在读取待办…' : errors.length > 0 ? '暂未读取到匹配的待办。' : '当前筛选下没有待办。'}</Empty>}
+          </Section>
+          <Section title="继续工作">
+            <FilterButtons label="最近工作筛选" options={recentOptions} value={recentFilter} onChange={setRecentFilter} />
+            {recentShown.length > 0 ? <ItemRows items={recentShown} onOpen={openTarget} />
+              : <Empty>{recentFilter !== 'conversation' && fileSource.status === 'loading' ? '正在读取文件记录…' : '暂无匹配的会话或文件。'}</Empty>}
+          </Section>
+          <Section title="项目进展">
+            {projects.length > 0 ? <ul className="max-h-[32rem] divide-y divide-border/40 overflow-y-auto">
+              {projects.map(row => <li key={row.project.id}>
+                <button type="button" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-muted/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                  onClick={() => openTarget({ kind: 'project', projectId: row.project.id })}>
+                  <span className="min-w-[8rem] flex-1 break-words text-sm font-medium">{row.project.title}</span>
+                  <span className={cn('rounded-md px-2 py-0.5 text-xs', row.blocker ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-muted text-muted-foreground')}>
+                    {projectStatusLabels[row.status]}
+                  </span>
+                  <span className="basis-full break-words text-xs text-muted-foreground sm:basis-1/2">
+                    {row.status === 'loading' ? '正在读取项目状态…' : row.next ?? row.current ?? '暂无后续安排'}
+                    {row.blocker && row.blocker !== (row.next ?? row.current) ? ` · ${row.blocker}` : ''}
+                  </span>
+                  <ArrowUpRight size={14} className="ml-auto shrink-0 text-muted-foreground" aria-hidden />
+                </button>
+              </li>)}
+            </ul> : <Empty>{projectLoading ? '正在读取项目…' : projectSource.status === 'error' ? '当前无法读取项目。' : '暂无项目。'}</Empty>}
+            <div className="border-t border-border/40 px-4 py-2">
+              <button type="button" className="text-xs text-primary underline-offset-4 hover:underline" onClick={() => {
+                navigateOwner(null)
+                setView('projects')
+              }}>打开项目管理</button>
+            </div>
+          </Section>
+        </div>
+        <aside className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1" aria-label="安排与动态">
+          <section className={cn(card, 'bg-primary/5 p-4')} aria-labelledby="workbench-next-title">
+            <h2 id="workbench-next-title" className="flex items-center gap-2 text-sm font-medium text-primary"><Clock3 size={15} aria-hidden />接下来</h2>
+            {next ? <>
+              <p className="mt-2 text-xl font-semibold tabular-nums">{dateTime.format(next.followUp.dueAt)}</p>
+              <p className="mt-1 break-words text-sm">{next.project.title}</p>
+              <p className="mt-1 break-words text-xs text-muted-foreground">{next.followUp.check}</p>
+              <button type="button" className={cn(actionButton, 'mt-3')} onClick={() => openTarget({ kind: 'project', projectId: next.project.id, taskId: next.followUp.taskId })}>查看项目</button>
+            </> : <p className="mt-2 text-sm text-muted-foreground">{projectLoading ? '正在读取项目安排…' : '暂无可显示的定时检查。'}</p>}
+          </section>
+          <Section title="最近动态">
+            {activity.length > 0 ? <ol className="space-y-3 px-4 pb-4">
+              {activity.map(item => <li key={item.id} className="border-l-2 border-primary/25 pl-3">
+                <p className="text-[11px] tabular-nums text-muted-foreground">{item.at && dateTime.format(item.at)}</p>
+                <button type="button" className="break-words text-left text-sm font-medium text-primary underline-offset-4 hover:underline"
+                  onClick={() => openTarget(item.target)}>{item.title}</button>
+                <p className="break-words text-xs text-muted-foreground">{item.source}</p>
+              </li>)}
+            </ol> : <Empty>暂无近期动态。</Empty>}
+          </Section>
+        </aside>
+      </div>
+    </div>
+  </main>
+}

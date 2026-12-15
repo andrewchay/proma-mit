@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { agentChannelIdAtom, agentModelIdAtom, agentSessionsAtom, agentSessionChannelMapAtom, agentSessionModelMapAtom, agentSessionDraftsAtom, agentPendingPromptAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { useOpenSession } from '@/hooks/useOpenSession'
+import { newMediaApprovalNavigationAtom } from '@/atoms/new-media-navigation'
 import type { EditorialTopic, NewMediaConnectedAccount, NewMediaContentDraft, NewMediaControlledAction, NewMediaEngagementItem, NewMediaListeningQuery, NewMediaMention, NewMediaMetricSnapshot, NewMediaPlatform, NewMediaPublicationJob, NewMediaSocialReport, NewMediaTrendItem, SeriesPlan, XiaohongshuHandoff } from '@gravitas/shared'
 import { CommunityPanel } from './CommunityPanel'
 import { ListeningPanel } from './ListeningPanel'
@@ -85,13 +86,23 @@ export function NewMediaModuleView(): React.ReactElement {
   const { openSession } = useOpenSession()
 
   const actionToFocus = React.useRef<string | null>(null)
+  const approvalNavigation = useAtomValue(newMediaApprovalNavigationAtom)
+  const setApprovalNavigation = useSetAtom(newMediaApprovalNavigationAtom)
+
+  React.useEffect(() => {
+    if (!approvalNavigation) return
+    actionToFocus.current = approvalNavigation.actionId
+    setSubView('outbound')
+    setApprovalNavigation(null)
+  }, [approvalNavigation, setApprovalNavigation, setSubView])
 
   React.useLayoutEffect(() => {
     if (subView !== 'outbound' || !actionToFocus.current) return
     const target = document.getElementById(`outbound-${actionToFocus.current}`)
+    if (!target) return
     actionToFocus.current = null
-    target?.focus()
-  }, [subView])
+    target.focus()
+  }, [subView, actions, approvalNavigation])
 
   const pendingActions = actions.filter(needsAction)
   const pastActions = actions.filter((action) => !needsAction(action))

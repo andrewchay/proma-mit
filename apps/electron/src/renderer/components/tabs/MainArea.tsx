@@ -44,7 +44,7 @@ export function MainArea(): React.ReactElement {
   // 左右两侧贴边规则：
   // - 侧边栏展开时主区左侧无间隔，不留左圆角；折叠（rail）时保留圆角
   // - 右侧文件面板打开时主区右侧无间隔，不留右圆角；否则保留圆角（窗口边缘）
-  const rightPanelActive = appMode === 'agent' && !!currentAgentSessionId && sidePanelOpen
+  const rightPanelActive = activeView !== 'workbench' && appMode === 'agent' && !!currentAgentSessionId && sidePanelOpen
   const mainPanelClassName = cn(
     'bg-content-area shadow-xl',
     sidebarCollapsed ? 'rounded-l-2xl' : 'rounded-l-none',

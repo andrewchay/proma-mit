@@ -98,7 +98,7 @@ test('Given 当前版本已由 Owner 交付 When 用户可选验收或准备发�
       { stepKey: 'brief', title: '简报', acceptanceCriteria: ['范围明确'], content, artifactHash, ownerDecision: '符合标准', reviewerSummary: '通过' },
     ] } })
   const reference = { messageId: message.id, artifactHash, stepKey: 'brief' }
-  expect(read(project.id)).toMatchObject({ delivery: 'delivered', decisions: [] })
+  expect(read(project.id)).toMatchObject({ delivery: 'delivered', latestDeliveryAt: message.createdAt, decisions: [] })
   appendOwnerManagementMessage({ projectId: project.id, eventId: 'workbench-accepted', role: 'user', kind: 'conversation', content: '通过',
     goalRevision: goal.revision, deliveryReference: reference, deliveryReviewDecision: 'accepted' })
   expect(read(project.id).delivery).toBe('accepted')

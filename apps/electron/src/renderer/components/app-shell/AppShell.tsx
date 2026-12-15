@@ -50,7 +50,7 @@ export function AppShell({ contextValue }: AppShellProps): React.ReactElement {
   const activeView = useAtomValue(activeViewAtom)
   const currentSessionId = useAtomValue(currentAgentSessionIdAtom)
   const isPanelOpen = useAtomValue(currentSessionSidePanelOpenAtom)
-  const showRightPanel = appMode === 'agent' && !!currentSessionId && activeView !== 'projects'
+  const showRightPanel = appMode === 'agent' && !!currentSessionId && activeView !== 'projects' && activeView !== 'workbench'
   const isWindows = React.useMemo(() => detectIsWindows(), [])
   const sidebarCollapsed = useAtomValue(sidebarCollapsedAtom)
 

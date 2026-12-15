@@ -1,6 +1,6 @@
 import { atom } from 'jotai'
 import { OWNER_MESSAGE_FILE_BYTES, OWNER_MESSAGE_FILE_LIMIT } from '@gravitas/shared'
-import type { OwnerManagementApi, OwnerManagementDeliveryReference, OwnerManagementView, ProjectOwnerGoalSubject, SendOwnerManagementMessageRequest } from '@gravitas/shared'
+import type { OwnerManagementApi, OwnerManagementDeliveryReference, OwnerManagementView, OwnerWorkbenchDecision, ProjectOwnerGoalSubject, SendOwnerManagementMessageRequest } from '@gravitas/shared'
 import { getOwnerGoalEditor, ownerGoalEditorsAtom, loadOwnerGoalAtom } from './project-owner-goal-atoms'
 import { loadOwnerPlanAtom } from './project-owner-plan-atoms'
 import { loadOwnerRuntimeAtom } from './project-owner-runtime-atoms'
@@ -37,7 +37,7 @@ interface OwnerConversationNotice { messageId: string; title: string; createdAt:
 export const ownerConversationNoticesAtom = atom(new Map<string, OwnerConversationNotice>())
 export const ownerAttentionAlertsAtom = atom(new Map<string, { messageId: string; createdAt: number }>())
 export const ownerAttentionAlertKey = (projectId: string, taskId?: string): string => JSON.stringify([projectId, taskId ?? null])
-export const ownerConversationNavigationAtom = atom<{ projectId: string; taskId?: string; at: number } | null>(null)
+export const ownerConversationNavigationAtom = atom<{ projectId: string; taskId?: string; at: number; focus?: 'decisions'; decision?: OwnerWorkbenchDecision } | null>(null)
 export const getOwnerManagementEditor = (entries: ReadonlyMap<string, OwnerConversationEditor>, projectId: string): OwnerConversationEditor => entries.get(projectId) ?? initial
 export const editOwnerManagementAnswerAtom = atom(null, (get, set, input: { projectId: string; questionId: string; key: string; value: string }) => {
   const entries = new Map(get(ownerManagementEditorsAtom)), old = getOwnerManagementEditor(entries, input.projectId)

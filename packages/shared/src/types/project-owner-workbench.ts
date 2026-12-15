@@ -53,6 +53,7 @@ export interface OwnerWorkbenchSnapshot {
   decisions: OwnerWorkbenchDecision[]
   planChanges: Array<{ version: number; state: string; reason: string; createdAt: number }>
   delivery?: 'delivered' | 'pending' | 'accepted' | 'changes_requested'
+  latestDeliveryAt?: number
   budget?: OwnerWorkbenchBudget
   updatedAt?: number
   errors: string[]

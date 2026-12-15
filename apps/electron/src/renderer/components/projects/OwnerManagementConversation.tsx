@@ -467,6 +467,15 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     || waitingForDecision || hasOpenQuestions || hasPendingChange || acceptanceSchedule
     || executionAttention || originalGoalBlock || waitingOnSchedule || currentSchedule?.endpointApproval || budgetCheckpoint
     || sourcePrompt || toolPrompt || escalatedReviews.length || interruptedReviews.length)
+  const decisionNavigation = useAtomValue(ownerConversationNavigationAtom)
+  const lastDecisionNavigation = useRef<typeof decisionNavigation>(null)
+  useEffect(() => {
+    if (!needsDecision || showProjectDetails || decisionNavigation?.focus !== 'decisions'
+      || decisionNavigation.projectId !== projectId || decisionNavigation.taskId !== taskId
+      || lastDecisionNavigation.current === decisionNavigation) return
+    lastDecisionNavigation.current = decisionNavigation
+    revealOwnerHistoryTarget('owner-project-decisions')
+  }, [decisionNavigation, needsDecision, projectId, showProjectDetails, taskId])
   const proposedPlan = plan.snapshot?.state === 'proposed' ? planDetails : undefined
   const activePane = chosenPane ?? (needsDecision || proposedPlan ? 'decisions' : 'progress')
   const deliverySummary = taskId ? messages : editor.view?.messages ?? []
