@@ -37,6 +37,8 @@ export interface SaveProjectOwnerGoalRequest extends ProjectOwnerGoalSubject {
   /** 0 仅用于首次保存；主进程生成下一版本。 */
   expectedRevision: number
   input: ProjectOwnerGoalInput
+  fileInputs?: import('./project-owner-management').OwnerMessageFileInput[]
+  reprepare?: true
 }
 
 export interface ProjectOwnerGoalSuccess<T> {
@@ -206,6 +208,8 @@ export interface ProjectOwnerPlanSources {
   /** 项目已绑定且启用的知识来源元信息；不表示已经读取原文。 */
   knowledgeSources?: Array<{ id: string; name: string }>
   code?: ProjectOwnerCodeSearchResult
+  goalFiles?: NonNullable<OwnerPlanningConversationContext['fileSources']>
+  awaitedFile?: string
   delivery?: ProjectOwnerDeliveryContext[]
 }
 

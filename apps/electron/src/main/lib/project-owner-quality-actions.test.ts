@@ -38,10 +38,12 @@ const rendererGoal = await import('../../renderer/atoms/project-owner-goal-atoms
 const ipcHandlers = new Map<string, (event: unknown, request: unknown) => unknown>()
 registerProjectOwnerExecutionIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
 registerProjectOwnerGoalIpcHandlers({ handle: (channel, handler) => { ipcHandlers.set(channel, handler) } })
-interface Scenario { pagedSnapshot?: 'read' | 'unread'; externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: true | 'unknown_field'; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean | 'repeat' | 'trial'; trialDifferentOutcome?: boolean; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
+interface Scenario { exactLineLayout?: boolean; pagedSnapshot?: 'read' | 'unread'; externalSourceBlocked?: boolean; sourceFactsOnly?: boolean; citeValidationId?: boolean; truncatedQualityDecision?: boolean; boundFeedbackFault?: 'once' | 'always' | 'late'; boundedText?: boolean; stagedBrowser?: boolean; hostBoundDecisions?: boolean | 'numbered'; incompleteQualityCriteria?: true | 'unknown_field'; useSharedReview?: boolean; singleTextGoal?: boolean; invalidEvidenceReference?: boolean; budgetGoalOnly?: boolean; rosterScenario?: 'final_gate' | 'auto_rework' | 'timing_rework' | 'deadline_rework'; documentRetry?: boolean | 'conflict' | 'provider_stop'; unverifiedReviewerStop?: boolean; counterSupplement?: boolean | 'keyboard'; exactInsertion?: boolean; verificationHandoff?: boolean; developmentRevision?: boolean; acceptWithFindings?: boolean; invalidQualityBinding?: boolean; ordinaryFeedback?: boolean; feedbackOutOfScope?: boolean; answerBlockedQuestion?: boolean; escalate?: boolean; blockedContinuation?: boolean; fencedReview?: boolean; missingReviewQuote?: 'verbatim' | 'paraphrase'; invalidReviewQuote?: boolean; rejectReworkReview?: boolean; queueOnly?: boolean; extraQualityCriteria?: boolean; omitQualityKind?: boolean; invalidQualityQuote?: boolean; indentedQualityQuote?: boolean; rework?: boolean | 'repeat' | 'trial'; trialDifferentOutcome?: boolean; evidenceGap?: boolean; ownerDefect?: boolean; dependent?: boolean; transitiveText?: boolean; hold?: boolean; maxRework?: number; legacy?: boolean; development?: boolean; nestedCode?: boolean; mixedDelivery?: boolean; separateRoles?: boolean; forkedCode?: boolean; checkInherited?: boolean; browserValidation?: boolean; browserWithoutHtml?: boolean; validationFails?: boolean; durableStartIntent?: boolean; emptyReview?: boolean; localConfigurationError?: string; localConfigurationRuntimeResult?: boolean; localConfigurationNonZeroUsage?: boolean }
 const sourceFactsCriterion = '只使用以上事实，不写名额或收费'
 const rosterCriterion = '候补示例与人数一致'
 const boundedTextCriterion = '控制在 120 字内'
+const threeLineCriterion = '三行结构正确且保留原事实'
+const readingNotice = '松塔读书会\n12月20日14:00，青竹厅\n限12人，回复姓名报名。'
 const borrowerNotice = '请于周六 16:30 前将器材归还到北门服务台。请逐项核对编号，缺件请联系值班员。'
 const noticeWithReport = '```text\n' + borrowerNotice + '\n```\n\n## 核对记录\n' + '已核对编号、时间、地点和联系流程。'.repeat(12)
 interface Trace { role: string; taskId: string; round: number; prompt: string }
@@ -189,6 +191,7 @@ beforeAll(async () => {
       if (scenario.sourceFactsOnly && command.role === 'executor') {
         content = command.rework_ordinal ? '读书活动定于12月3日18:30举行。' : '读书活动定于12月3日（星期四）18:30举行。'
       }
+      if (scenario.exactLineLayout && command.role === 'executor') content = command.rework_ordinal ? readingNotice : readingNotice + '\n\n🟢'
       if (scenario.boundedText && command.role === 'executor') content = command.rework_ordinal === 0 ? noticeWithReport : borrowerNotice
       if (scenario.exactInsertion && command.role === 'executor') content = '# 活动信息\n' + content
       if (scenario.exactInsertion && command.role === 'executor' && input.userMessage.includes('<untrusted-prior-delivery>')) {
@@ -266,7 +269,7 @@ beforeAll(async () => {
           const artifact = (await import('./project-owner-text-delivery')).assertOwnerReviewerTextDelivery(execution.ownerCommandId)!
           const change = scenario.rework === 'trial' ? artifact.content.includes('尚未说明受众依据')
             : scenario.rework && !scenario.ownerDefect && (command.rework_ordinal === 0 || scenario.rework === 'repeat')
-          content = JSON.stringify({ schemaVersion: 2, artifactHash: artifact.contentSha256, verdict: change ? 'changes_requested' : 'approved', summary: change ? '缺少受众依据' : '范围清楚', criteria: [{ criterion: scenario.boundedText ? boundedTextCriterion : scenario.sourceFactsOnly ? sourceFactsCriterion : scenario.rosterScenario && scenario.rosterScenario !== 'final_gate' ? rosterCriterion : publicSourceStep ? '核对公众号文章原文' : '明确目标范围与受众依据', status: change ? 'not_met' : 'met', evidence: change ? '未说明受众依据' : '有明确范围', quote: change ? null : scenario.boundedText ? borrowerNotice : artifact.content }], findings: change ? [{ severity: 'high', description: '未说明受众依据', requestedChange: '补充依据与适用范围' }] : [], blockerReason: null })
+          content = JSON.stringify({ schemaVersion: 2, artifactHash: artifact.contentSha256, verdict: change ? 'changes_requested' : 'approved', summary: change ? '缺少受众依据' : '范围清楚', criteria: [{ criterion: scenario.exactLineLayout ? threeLineCriterion : scenario.boundedText ? boundedTextCriterion : scenario.sourceFactsOnly ? sourceFactsCriterion : scenario.rosterScenario && scenario.rosterScenario !== 'final_gate' ? rosterCriterion : publicSourceStep ? '核对公众号文章原文' : '明确目标范围与受众依据', status: change ? 'not_met' : 'met', evidence: change ? '未说明受众依据' : '有明确范围', quote: change ? null : scenario.boundedText ? borrowerNotice : artifact.content }], findings: change ? [{ severity: 'high', description: '未说明受众依据', requestedChange: '补充依据与适用范围' }] : [], blockerReason: null })
         }
       }
       if (scenario.missingReviewQuote && command.role === 'reviewer') {
@@ -376,7 +379,7 @@ beforeAll(async () => {
         decision.findings = [{ severity: 'high', description: '缺少签到交接负责人', requestedChange: '明确活动结束时谁接手签到资料' }]
       }
     }
-    if ((scenario.sourceFactsOnly || (scenario.rosterScenario && scenario.rosterScenario !== 'final_gate')) && delivery?.review) {
+    if ((scenario.exactLineLayout || scenario.sourceFactsOnly || (scenario.rosterScenario && scenario.rosterScenario !== 'final_gate')) && delivery?.review) {
       const review = delivery.review
       decision.verdict = review.verdict === 'approved' ? 'accept' : 'rework'
       decision.reason = review.criteria[0]!.evidence
@@ -442,14 +445,14 @@ async function fixture(scenario: Scenario = {}) {
   const employee = (name: string, profile: 'general' | 'controlled' | 'development') => employees.createAgentEmployee({ name, role: '定位研究与检查', description: '', executionProfile: profile, permissionMode: profile === 'controlled' ? 'safe' : 'auto', runtime: 'ai-sdk', channelId: channel.id, modelId: 'deepseek-flash', workspaceIds: [workspace.id] })
   const owner = employee('Owner', 'controlled'), executor = employee('已有调研员', scenario.development ? 'development' : 'general'), reviewer = employee('已有独立检查员', scenario.development ? 'development' : 'general')
   const writer = scenario.separateRoles ? employee('文字员工', 'controlled') : undefined
-  const objective = scenario.sourceFactsOnly ? `12月3日18:30举行读书活动。${sourceFactsCriterion}。` : scenario.boundedText ? '只给借用者写一段可复制的归还通知，控制在 120 字内。' : scenario.stagedBrowser ? '交付根目录下相互引用的三个页面文件并在浏览器检查。第一阶段 HTML 引用本地样式。HTML按相对路径加载两个文件，禁止远程依赖。' : scenario.rosterScenario === 'deadline_rework' ? '交付活动手册。候补丁13:58到场，确认耗时3分钟，14:00前完成才能正式补位。写清14:01后的处理。' : scenario.rosterScenario ? '交付社区活动手册，包含迟到与候补同到的示例并核对人数。'
+  const objective = scenario.exactLineLayout ? '读书会通知为三行，保留给定名称、时间、地点、人数和报名方法。' : scenario.sourceFactsOnly ? `12月3日18:30举行读书活动。${sourceFactsCriterion}。` : scenario.boundedText ? '只给借用者写一段可复制的归还通知，控制在 120 字内。' : scenario.stagedBrowser ? '交付根目录下相互引用的三个页面文件并在浏览器检查。第一阶段 HTML 引用本地样式。HTML按相对路径加载两个文件，禁止远程依赖。' : scenario.rosterScenario === 'deadline_rework' ? '交付活动手册。候补丁13:58到场，确认耗时3分钟，14:00前完成才能正式补位。写清14:01后的处理。' : scenario.rosterScenario ? '交付社区活动手册，包含迟到与候补同到的示例并核对人数。'
     : scenario.budgetGoalOnly ? '形成定位建议，并写出逐项预算和合计。总预算不超过 240 元。'
     : scenario.singleTextGoal ? '形成定位建议，只交付一份正文。' : '形成定位建议'
   goals.saveProjectOwnerGoalDraft(project.id, 0, { objective, ...(scenario.extraQualityCriteria ? { acceptanceCriteria: ['明确范围'] } : {}) })
   binding.saveOwnerRuntimeBinding(project.id, 0, { ownerName: 'Owner', carrierId: owner.id, workspaceId: workspace.id, changeReason: '测试' })
   const context = plans.getProjectOwnerPlanningContext(project.id), roleKey = context.sources.roles[0]!.key
   const textRoleKey = scenario.separateRoles ? context.sources.roles[1]!.key : roleKey
-  const criterion = scenario.sourceFactsOnly ? sourceFactsCriterion : scenario.boundedText ? boundedTextCriterion : scenario.documentRetry ? '包含分工' : scenario.development ? '代码输出固定42'
+  const criterion = scenario.exactLineLayout ? threeLineCriterion : scenario.sourceFactsOnly ? sourceFactsCriterion : scenario.boundedText ? boundedTextCriterion : scenario.documentRetry ? '包含分工' : scenario.development ? '代码输出固定42'
     : scenario.rosterScenario && scenario.rosterScenario !== 'final_gate' ? rosterCriterion : '明确目标范围与受众依据'
   const steps = scenario.stagedBrowser
     ? [{ key: 'view', title: '创建页面结构与样式', outcome: '交付 src/index.html 与 src/styles.css', acceptanceCriteria: ['页面有按钮并引用本地样式', '样式渲染正常', '无任何远程依赖，样式生效', '交付 src/index.html、src/styles.css、src/counter.js', '本阶段源码只允许加载本地样式'], dependencies: [] as string[], roleKey, deliveryKind: 'development' as const }, { key: 'logic', title: '写入 src/counter.js', outcome: '计数按钮脚本', acceptanceCriteria: ['脚本绑定按钮事件', '点击 increment 计数递增、reset 归零', '脚本通过相对路径正确加载无报错'], dependencies: ['view'], roleKey, deliveryKind: 'development' as const }, { key: 'final', title: '集成与浏览器验证', outcome: '浏览器回执和完整原件', acceptanceCriteria: ['浏览器真实加载三文件'], dependencies: ['logic'], roleKey, deliveryKind: 'development' as const }]
@@ -3317,3 +3320,17 @@ test('Given 两个本地 Owner 名额已占用 When 第三个项目按原授权�
     await f?.stop()
   }
 }, 20000)
+
+test('Given Reviewer 将多一个状态符号的四行通知判为合格 When 按冻结标准核对 Then 原回执保留并返工到三行再交付', async () => {
+  const f = await fixture({ exactLineLayout: true })
+  try {
+    const view = () => managementConversation.getOwnerManagementConversation(f.project.id)
+    await until(() => view().messages.some(message => message.kind === 'delivery'), f.project.id)
+    const review = store.getProjectDb().prepare('SELECT response_json, original_response_text FROM project_owner_technical_reviews WHERE project_id=? ORDER BY rowid').all(f.project.id) as Array<{ response_json: string; original_response_text: string }>
+    expect(review).toHaveLength(2)
+    expect(JSON.parse(review[0]!.original_response_text).verdict).toBe('approved')
+    expect(JSON.parse(review[0]!.response_json)).toMatchObject({ verdict: 'changes_requested', summary: expect.stringContaining('4 个非空行') })
+    expect(view().messages.filter(message => message.kind === 'delivery').map(message => message.delivery?.items[0]?.content)).toEqual([readingNotice])
+    expect(actionRows(f.project.id).map(item => item.state)).toEqual(['rework_authorized', 'accepted'])
+  } finally { await f.stop() }
+}, 30000)

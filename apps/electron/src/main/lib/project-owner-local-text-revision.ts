@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { OwnerManagementDeliveryItem, OwnerManagementMessage, SendOwnerManagementMessageRequest } from '@gravitas/shared'
-import { applyOwnerLocalTextEdit, ownerTextDeliveryCharacterLimit, parseOwnerLocalTextEdit } from './project-owner-delivery-content'
+import { applyOwnerLocalTextEdit, findOwnerTextConstraintIssue, parseOwnerLocalTextEdit } from './project-owner-delivery-content'
 import { ownerExecutionHash } from './project-owner-execution-hash'
 import { getOwnerExecutionGrant } from './project-owner-execution-grant-issue'
 import { getOwnerManagementDelegation } from './project-owner-management-delegation'
@@ -62,9 +62,9 @@ export function tryApplyOwnerLocalTextEdit(input: SendOwnerManagementMessageRequ
   if (revised === null) return saveReply(rule.kind === 'insert'
     ? '请这样写：只在「完整原文行」之后新增一行「新增正文」，原文行需在当前版本中只出现一次。原版本仍可查阅。'
     : '无法在当前版本中唯一定位这项局部修改。请引用只出现一次的原文，并说明准确的改法。原版本仍可查阅。')
-  const limit = ownerTextDeliveryCharacterLimit(item.acceptanceCriteria)
-  if ((limit !== null && Array.from(revised.trim()).length > limit) || Buffer.byteLength(revised, 'utf8') > 65_536)
-    return saveReply('修改后会超过原成果的字数上限。请缩短修改文字，或在对话中调整字数要求。')
+  const formatIssue = findOwnerTextConstraintIssue(item.acceptanceCriteria, revised)
+  if (formatIssue) return saveReply(`修改后会违反原验收标准。原版本保留。\n${formatIssue}`)
+  if (Buffer.byteLength(revised, 'utf8') > 65_536) return saveReply('修改后会超出单份正文的存储上限。请缩短修改文字。')
   const evidence = delivery.items.map(entry => ({
     stepKey: entry.stepKey,
     content: entry === item ? revised : entry.content,

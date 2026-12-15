@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,7 +18,7 @@ const { saveOwnerRuntimeBinding, prepareOwnerPlanning } = await import('./projec
 const { readOwnerPlanningSnapshot } = await import('./project-owner-planning-source')
 const { ownerPlanningAdmissionHash } = await import('./project-owner-planning-provider')
 const { recordOwnerPlanningRun } = await import('./project-owner-planning-run-service')
-const { getOwnerManagementConversation, answerOwnerManagementQuestion, projectOwnerManagementRunResult } = await import('./project-owner-management-questions')
+const { getOwnerManagementConversation, answerOwnerManagementQuestion, answerOwnerManagementQuestionWithFiles, projectOwnerManagementRunResult } = await import('./project-owner-management-questions')
 const { onOwnerManagementChanged } = await import('./project-owner-management-events')
 const { reconcileOwnerManagement, startOwnerManagementLoop } = await import('./project-owner-management-loop')
 const { getOwnerAutonomousScheduleStatus } = await import('./project-owner-autonomous-scheduler')
@@ -210,4 +210,39 @@ test('Given仍开放的必要问题 When同目标下继续普通对话 Then不�
   sendOwnerManagementMessage({ projectId: f.project.id, conversationId: view.manager!.conversationId, requestId: randomUUID(), expectedGoalRevision: 1, content: '可以先解释为什么需要这个信息吗？' })
   reconcileOwnerManagement(f.project.id)
   expect(getOwnerManagementConversation(f.project.id).questions.find(item => item.executionId === f.executionId)?.state).toBe('open')
+})
+
+test('Given 历史问题的冻结提示无法用新版严格重建 When 读取摘要 Then 原消息保留且旧问题不可答', () => {
+  const f = fixture()
+  projectOwnerManagementRunResult(f.project.id, f.executionId, randomUUID())
+  const input = questionInput(f)
+  const db = store.getProjectDb()
+  const row = db.prepare('SELECT payload FROM project_owner_planning_links WHERE planning_task_id=?').get(f.link.planningTaskId) as { payload: string }
+  const payload = JSON.stringify({ ...JSON.parse(row.payload), promptHash: 'e'.repeat(64) })
+  // 源链接输入未变化，仅提示渲染版本不存在。
+  db.prepare('UPDATE project_owner_planning_links SET payload=? WHERE planning_task_id=?').run(payload, f.link.planningTaskId)
+  expect(readOwnerPlanningSnapshot(f.link.planningTaskId, { allowUnknownPromptForHistory: true })?.sourceWarning).toBeTruthy()
+  const view = getOwnerManagementConversation(f.project.id, 'summary')
+  expect(view.messages.some(message => message.questionId === input.questionId)).toBe(true)
+  expect(view.questions.find(question => question.id === input.questionId)?.state).toBe('stale')
+  expect(() => answerOwnerManagementQuestion(input)).toThrow()
+})
+
+test('Given 只有稍后补料的承诺 When 回答澄清 Then 继续等待，附可读文件后固定版本并续跑', async () => {
+  const f = fixture(false, proposal => ({ ...proposal, questions: [{
+    key: 'audience', reasonType: 'missing_information', question: '请提供实际清单', why: '缺少核算输入',
+    options: ['我将在下一条消息中粘贴该HTML文件的内容或关键片段', '我另选范围'],
+  }] }))
+  projectOwnerManagementRunResult(f.project.id, f.executionId, randomUUID())
+  const input = questionInput(f)
+  expect(() => answerOwnerManagementQuestion({ ...input, answers: { audience: '我将在下一条消息中粘贴该HTML文件的内容或关键片段' } })).toThrow('实际资料')
+  expect(getOwnerManagementConversation(f.project.id).questions[0]?.state).toBe('open')
+  const request = { ...input, answers: { audience: '' }, fileQuestionKey: 'audience', fileInputs: [{ filename: 'inventory.csv', data: Buffer.from('松绿,19,7').toString('base64') }] }
+  const saved = await answerOwnerManagementQuestionWithFiles(request)
+  expect(saved.revision).toBe(2)
+  expect(await answerOwnerManagementQuestionWithFiles(request)).toEqual(saved)
+  const sources = getProjectOwnerPlanningContext(f.project.id).sources.goalFiles
+  const answer = getOwnerManagementConversation(f.project.id).messages.findLast(message => message.kind === 'answer')
+  expect(answer).toBeDefined()
+  expect(sources).toEqual([{ messageId: answer!.id, filename: 'inventory.csv', bytes: 11, sha256: createHash('sha256').update('松绿,19,7').digest('hex'), excerpts: [{ line: 1, text: '松绿,19,7' }], complete: true }])
 })

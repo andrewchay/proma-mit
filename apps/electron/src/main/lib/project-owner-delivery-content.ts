@@ -7,11 +7,38 @@ export function ownerTextDeliveryCharacterLimit(criteria: readonly string[]): nu
   const limits = criteria.flatMap(criterion => criterion.normalize('NFKC').split(/[。!?;,\n]+/).flatMap(clause => {
     const standalone = /^\s*(?:控制在|限制在)?\s*(\d+)\s*(?:字|个?字符)\s*(?:内|以内|之内)\s*$/.exec(clause)
     const inside = /(?:全文|完整正文)\s*(?:控制在|限制在)?\s*(\d+)\s*(?:字|个?字符)\s*(?:内|以内|之内)/.exec(clause)
-    const atMost = /(?:^\s*|全文|完整正文)\s*(?:不超过|至多|最多)\s*(\d+)\s*(?:字|个?字符)(?!\d)/.exec(clause)
-    const limit = Number(standalone?.[1] ?? inside?.[1] ?? atMost?.[1])
+    const atMost = /(?:^\s*(?:仍|须|应)?|(?:全文|正文)\s*(?:仍|须|应)?)\s*(?:不超(?:过)?|至多|最多)\s*(\d+)\s*(?:字|个?字符)(?!\d)/.exec(clause)
+    const english = /(?:^|\b(?:body|full text)\s+)(?:at most|no more than|maximum(?: of)?)\s+(\d+)\s+characters?\b/i.exec(clause)
+    const limit = Number(standalone?.[1] ?? inside?.[1] ?? atMost?.[1] ?? english?.[1])
     return Number.isSafeInteger(limit) && limit > 0 ? [limit] : []
   }))
   return limits.length ? Math.min(...limits) : null
+}
+
+const CHINESE_LINE_COUNTS = '一二三四五六七八九十'
+
+/** 对冻结标准中明确约定的非空行数作全文检查。 */
+export function findOwnerTextLineIssue(criteria: readonly string[], content: string): { index: number; detail: string } | null {
+  const lines = content.split(/\r\n|[\r\n]/u).filter(line => line.trim()).length
+  for (const [index, criterion] of criteria.entries()) {
+    const text = criterion.normalize('NFKC')
+    const match = /(?:^\s*|(?:改(?:成|为)|排成|恰好|严格为|分为|正文为|正文共|总共)\s*)(\d{1,3}|[一二三四五六七八九十])\s*(?:个非空)?行(?=\s*(?:$|[。！？，、：,;]|结构|排版|非空))/u.exec(text)
+      ?? /\bexactly\s+(\d{1,3})\s+(?:non[ -]?empty\s+)?lines?\b/i.exec(text)
+    const value = match?.[1]
+    if (!value) continue
+    const expected = /^\d+$/.test(value) ? Number(value) : CHINESE_LINE_COUNTS.indexOf(value) + 1
+    if (expected > 0 && lines !== expected) return { index, detail: `成果正文有 ${lines} 个非空行，要求 ${expected} 行。请按原要求排版，内部状态或自检放在正文以外。` }
+  }
+  return null
+}
+
+export function findOwnerTextConstraintIssue(criteria: readonly string[], content: string): string | null {
+  const limit = ownerTextDeliveryCharacterLimit(criteria)
+  if (limit !== null) {
+    const chars = [...content].length
+    if (chars > limit) return `成果正文有 ${chars} 个字符，超过约定的 ${limit} 字上限。请按原要求精简正文。`
+  }
+  return findOwnerTextLineIssue(criteria, content)?.detail ?? null
 }
 
 export const OWNER_TEXT_HANDOFF_HEADER = 'Owner文本上游成果交接 v2。'

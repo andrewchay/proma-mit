@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { OWNER_MESSAGE_FILE_BYTES, OWNER_MESSAGE_FILE_LIMIT, type OwnerMessageFile, type OwnerMessageFileInput } from '@gravitas/shared'
+import { OWNER_MESSAGE_FILE_BYTES, OWNER_MESSAGE_FILE_LIMIT, type OwnerMessageFile, type OwnerMessageFileInput, type OwnerPlanningConversationContext } from '@gravitas/shared'
 import { isProtectedDevelopmentPath, normalizeRepoRelativePath, pathWithinAllowed } from './development-path-policy'
 import { readStableOwnerSourceFile, redactOwnerSourceLines } from './project-owner-code-locator'
 import { htmlExcerpts } from './project-owner-local-html'
@@ -9,6 +9,63 @@ import { htmlExcerpts } from './project-owner-local-html'
 const OFFICE = new Set(['.pdf', '.doc', '.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp'])
 const TEXT = new Set(['.htm', '.jsx', '.tsx', '.css', '.sql', '.swift', '.rs', '.go', '.java', '.c', '.cpp', '.h', '.vue', '.svelte'])
 const EXCERPT_CHARS = 8000
+
+export interface OwnerMessageFileBatch {
+  files: OwnerMessageFile[]
+  fileRequestHash: string
+}
+
+/** 解析后由调用方同步提交账本。提交失败或重复时删除这轮未被引用的副本。 */
+export async function withOwnerImportedFiles<T>(
+  conversationId: string,
+  input: { raw?: unknown; referenced?: { root: string; path: string } },
+  commit: (batch: OwnerMessageFileBatch) => { result: T; retained: boolean },
+): Promise<T> {
+  const inputs = input.raw === undefined ? [] : parseOwnerMessageFileInputs(input.raw)
+  const { deleteAttachment } = await import('./attachment-service')
+  const files = await prepareOwnerMessageFiles(conversationId, input.referenced?.root, inputs, input.referenced ? [input.referenced.path] : [])
+  let retained = false
+  try {
+    const saved = commit({ files, fileRequestHash: createHash('sha256').update(JSON.stringify({ inputs, referenced: input.referenced?.path, hashes: files.map(file => file.sha256) })).digest('hex') })
+    retained = saved.retained
+    return saved.result
+  } finally {
+    if (!retained) files.forEach(file => deleteAttachment(file.attachment.localPath))
+  }
+}
+
+/** 等待条件和确切相对路径必须来自用户正式目标。 */
+export function ownerAwaitedFilePath(objective: string, constraints: readonly string[]): string | undefined {
+  const matches = [objective, ...constraints.filter(value => !value.startsWith('Owner澄清答复（'))]
+    .flatMap(value => [...value.matchAll(/(?:等(?:待)?|收到|拿到)\s*(?:工作区(?:文件)?\s*)?[「“\x60]([^」”\x60\r\n]+)[」”\x60]\s*(?:送达|到达|到了|出现|上传|入库|后|再)/gu)])
+  if (matches.length !== 1) return undefined
+  try {
+    const rawPath = matches[0]![1]!
+    const path = normalizeRepoRelativePath(rawPath)
+    return path === rawPath && !isProtectedDevelopmentPath(path) && /\.[\p{L}\d]{1,9}$/u.test(path) ? path : undefined
+  } catch { return undefined }
+}
+
+export function parseOwnerFileSources(raw: unknown): NonNullable<OwnerPlanningConversationContext['fileSources']> {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > OWNER_MESSAGE_FILE_LIMIT) throw new Error('Owner文件资料数量无效')
+  return raw.map((item: unknown) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Owner文件资料无效')
+    const value = item as Record<string, unknown>
+    const { messageId, filename, sha256, bytes, complete, excerpts } = value
+    if (Object.keys(value).length !== 6 || typeof messageId !== 'string' || !/^[a-f0-9]{64}$/.test(messageId)
+      || typeof filename !== 'string' || !filename.trim() || filename.length > 255 || /[\\/\u0000-\u001f]/u.test(filename)
+      || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)
+      || typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > OWNER_MESSAGE_FILE_BYTES
+      || typeof complete !== 'boolean' || !Array.isArray(excerpts) || excerpts.length > 8
+      || excerpts.some((excerpt: unknown) => {
+        if (!excerpt || typeof excerpt !== 'object' || Object.keys(excerpt).length !== 2) return true
+        const part = excerpt as Record<string, unknown>
+        return typeof part.line !== 'number' || !Number.isSafeInteger(part.line) || part.line < 1
+          || typeof part.text !== 'string' || !part.text.trim() || part.text.length > EXCERPT_CHARS
+      })) throw new Error('Owner文件资料证据无效')
+    return { messageId, filename, sha256, bytes, complete, excerpts: excerpts as OwnerMessageFile['excerpts'] }
+  })
+}
 
 export function ownerMessageFileReferences(content: string, includePlainPaths = true): string[] {
   const mentions = [...content.matchAll(/@file:(?:"([^"\r\n]+)"|<([^<>\r\n]+)>|([^\s`"<>]+))/gu)]
@@ -89,7 +146,11 @@ export async function prepareOwnerMessageFiles(conversationId: string, rootPath:
   try {
     for (const { filename, bytes } of candidates) {
       const sha256 = createHash('sha256').update(bytes).digest('hex')
-      if (result.some(file => file.sha256 === sha256 && file.filename === filename)) continue
+      const sameName = result.find(file => file.filename === filename)
+      if (sameName) {
+        if (sameName.sha256 === sha256) continue
+        throw new Error(`同一条消息包含两份同名文件 ${filename}。请选择要用的版本或先改名。`)
+      }
       const extension = extname(filename).toLowerCase()
       const mediaType = getMimeType(extension)
       if (!isSupportedDocumentExtension(extension) && !TEXT.has(extension) && !isImageAttachment(mediaType)) throw new Error(`Owner 暂不支持读取附件 ${filename} 的文件格式`)

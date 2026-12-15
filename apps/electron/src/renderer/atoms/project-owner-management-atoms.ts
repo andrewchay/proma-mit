@@ -66,7 +66,7 @@ export const loadOwnerManagementAtom = atom(null, async (get, set, input: string
     if (getOwnerManagementEditor(get(ownerManagementEditorsAtom), projectId).generation === generation) update({ loading: false })
   }
 })
-export const answerOwnerManagementQuestionAtom = atom(null, async (get, set, input: { projectId: string; questionId: string }): Promise<boolean> => {
+export const answerOwnerManagementQuestionAtom = atom(null, async (get, set, input: { projectId: string; questionId: string; fileInputs?: import('@gravitas/shared').OwnerMessageFileInput[]; fileQuestionKey?: string }): Promise<boolean> => {
   const old = getOwnerManagementEditor(get(ownerManagementEditorsAtom), input.projectId)
   const question = old.view?.questions.find(item => item.id === input.questionId && item.state === 'open')
   if (!question || old.savingQuestionId) return false
@@ -75,7 +75,8 @@ export const answerOwnerManagementQuestionAtom = atom(null, async (get, set, inp
   update({ savingQuestionId: question.id, generation: old.generation + 1, loading: false, requestIds: { ...old.requestIds, [question.id]: requestId }, error: '' })
   try {
     const api = get(ownerManagementApiAtom) ?? window.electronAPI.paa.project
-    const result = await api.answerOwnerManagementQuestion({ projectId: input.projectId, questionId: question.id, requestId, expectedGoalRevision: question.goalRevision, expectedContextFingerprint: question.contextFingerprint, answers: old.drafts[question.id] ?? {} })
+    const result = await api.answerOwnerManagementQuestion({ projectId: input.projectId, questionId: question.id, requestId, expectedGoalRevision: question.goalRevision, expectedContextFingerprint: question.contextFingerprint, answers: Object.fromEntries(question.questions.map(item => [item.key, old.drafts[question.id]?.[item.key] ?? ''])),
+      ...(input.fileInputs?.length ? { fileInputs: input.fileInputs, fileQuestionKey: input.fileQuestionKey } : {}) })
     if (!result.ok) throw new Error(result.error.message)
     const subject = { projectId: input.projectId, ...(question.taskId ? { taskId: question.taskId } : {}) }
     await Promise.all([set(loadOwnerManagementAtom, input.projectId), set(loadOwnerGoalAtom, subject), set(loadOwnerPlanAtom, subject), set(loadOwnerRuntimeAtom, subject)])

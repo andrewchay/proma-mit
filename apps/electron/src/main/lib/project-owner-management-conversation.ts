@@ -228,7 +228,10 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
   const manager = getOwnerManager(projectId), message = getOwnerManagementMessage(projectId, messageId)
   const employee = message?.kind === 'employee_interaction' && message.role === 'assistant' ? message.employeeInteraction : undefined
   const fileObservation = message?.kind === 'file_change_observation' && message.role === 'assistant' && message.fileChangeObservationId ? (require('./project-file-change-observations') as typeof import('./project-file-change-observations')).getAuthorizedProjectFileChangeObservation(projectId, message.fileChangeObservationId) : null
-  if (message?.kind === 'file_change_observation' && !fileObservation) throw new Error('文件变化观察的授权已失效')
+  if (message?.kind === 'file_change_observation' && !fileObservation) {
+    const { OwnerPlanningSourceChangedError } = require('./project-owner-planning-source') as typeof import('./project-owner-planning-source')
+    throw new OwnerPlanningSourceChangedError('文件变化观察的授权已失效')
+  }
   const webObservation = message?.kind === 'web_change_observation' && message.role === 'assistant' && message.webChangeObservationId
     ? (require('./project-web-change-observations') as typeof import('./project-web-change-observations')).getAuthorizedProjectWebChangeObservation(projectId, message.webChangeObservationId)
     : null
@@ -281,7 +284,7 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
     const item = getOwnerManagementMessage(projectId, row.id)!
     if (characters + item.content.length > 24000) break
     reachedTrigger ||= item.id === messageId
-    if (reachedTrigger && !attachmentMessage && item.role === 'user' && item.goalRevision === message.goalRevision && item.files?.length) attachmentMessage = item
+    if (reachedTrigger && !attachmentMessage && item.kind === 'conversation' && item.role === 'user' && item.goalRevision === message.goalRevision && item.files?.length) attachmentMessage = item
     messages.push({ id: item.id, role: item.role, content: item.content }); characters += item.content.length
   }
   const plan = getProjectOwnerPlanDraft(projectId, taskId)

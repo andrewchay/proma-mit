@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { AgentSessionMeta, OwnerWorkbenchSnapshot, WorkspaceFileEvent } from '@gravitas/shared'
 import { buildProjectViewModel, type WorkbenchProject } from '../projects/project-owner-workbench-model'
-import { nextWorkbenchFollowUp, pendingWorkbenchItems, recentWorkbenchItems } from './workbench-model'
+import { nextWorkbenchFollowUp, pendingWorkbenchItems, recentWorkbenchActivity, recentWorkbenchItems } from './workbench-model'
 
 const project: WorkbenchProject = { id: 'p1', title: '资料复核', status: 'active', description: '', createdAt: 1, updatedAt: 2 }
 const session: AgentSessionMeta = { id: 's1', title: '整理报告', createdAt: 1, updatedAt: 30, workspaceId: 'ws1' }
@@ -54,4 +54,15 @@ test('接下来使用真实的定时检查，跳过暂停、排队和条件唤�
   ]
   expect(nextWorkbenchFollowUp(projects)?.project.id).toBe(project.id)
   expect(nextWorkbenchFollowUp(projects)?.followUp.dueAt).toBe(dueAt)
+})
+
+test('已交付但没有等待业务验收的项目仅显示最近动态', () => {
+  const row = buildProjectViewModel(project, { snapshot: {
+    projectId: project.id, decisions: [], errors: [], planChanges: [],
+    delivery: 'delivered', latestDeliveryAt: 20,
+    schedule: { projectId: project.id, state: 'archived', deliveryPublished: true, nextAction: 'none',
+      reason: '已交付', committedCostMicros: 0, reservedCostMicros: 0, runReservations: 0 },
+  } })
+  expect(pendingWorkbenchItems([row], [])).toEqual([])
+  expect(recentWorkbenchActivity([row], [])).toMatchObject([{ title: 'Owner 已交付成果', at: 20 }])
 })

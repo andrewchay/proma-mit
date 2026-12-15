@@ -45,13 +45,14 @@ export interface OwnerWorkbenchSnapshot {
   planState?: 'proposed' | 'confirmed' | 'stale'
   paused?: boolean
   followUp?: OwnerScheduledFollowUp
+  waitingForFile?: import('./project-owner-management').OwnerManagementView['waitingForFile']
   schedule?: OwnerExecutionAutonomousScheduleStatus
   scheduleSubjectTaskId?: string
   tasks?: OwnerWorkbenchTask[]
   runs?: OwnerWorkbenchRun[]
   decisions: OwnerWorkbenchDecision[]
   planChanges: Array<{ version: number; state: string; reason: string; createdAt: number }>
-  delivery?: 'pending' | 'accepted' | 'changes_requested'
+  delivery?: 'delivered' | 'pending' | 'accepted' | 'changes_requested'
   latestDeliveryAt?: number
   budget?: OwnerWorkbenchBudget
   updatedAt?: number

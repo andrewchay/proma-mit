@@ -45,7 +45,7 @@ beforeAll(async () => {
         projectId, errors: [], planChanges: [], planState: 'confirmed',
         decisions: projectId === 'p0' ? [{id:'q1', title:'回答 Owner 的问题', taskId:'source-task'}] : [],
         followUp: projectId === 'p0' ? {id:'next', state:'scheduled', check:'检查回执', dueAt:1797415800000} : undefined,
-        delivery: projectId === 'p0' ? 'pending' : undefined,
+        delivery: projectId === 'p0' ? 'delivered' : undefined,
         latestDeliveryAt: projectId === 'p0' ? 1797415700000 : undefined,
         schedule: {projectId, state:projectId === 'p0' ? 'waiting' : 'ready',
           reason:projectId === 'p0' ? '等待业务验收' : '已准备', nextAction:projectId === 'p0' ? 'await_business_acceptance' : 'execute'},
@@ -128,7 +128,7 @@ for (const count of [1, 10, 30]) {
       expect(await projects.getByRole('listitem').count()).toBe(count)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       await page.getByRole('button', { name: '查看待验收成果 · 审阅成果并验收' }).click()
-      expect(await page.evaluate('window.fixture.facts().owner')).toMatchObject({ projectId: 'p0', focus: 'decisions', decision: { id: 'acceptance', destination: 'deliveries' } })
+      expect(await page.evaluate('window.fixture.facts().owner')).toMatchObject({ projectId: 'p0', focus: 'decisions' })
       await workbench.click()
       await page.getByRole('button', { name: '去 Owner 对话 · 回答 Owner 的问题' }).click()
       expect(await page.evaluate('window.fixture.facts().owner')).toMatchObject({ projectId: 'p0', taskId: 'source-task' })

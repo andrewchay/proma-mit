@@ -179,11 +179,12 @@ export const loadOwnerSetupAtom = atom(null, async (get, set, subject: ProjectOw
   finally { update({ loading: false }) }
 })
 
-export const saveOwnerSetupGoalAtom = atom(null, async (get, set, subject: ProjectOwnerGoalSubject) => {
-  await set(saveOwnerGoalAtom, subject)
+export const saveOwnerSetupGoalAtom = atom(null, async (get, set, subject: ProjectOwnerGoalSubject, fileInputs?: import('@gravitas/shared').OwnerMessageFileInput[]) => {
+  const saved = await set(saveOwnerGoalAtom, subject, fileInputs)
   const goal = getOwnerGoalEditor(get(ownerGoalEditorsAtom), subject)
   if (goal.snapshot && !goal.dirty && !goal.error) set(editOwnerSetupAtom, { subject, patch: { editingGoal: false } })
   await set(loadOwnerSetupAtom, subject)
+  return saved
 })
 
 /** 兼容既有显式持续管理授权路径；首次目标对话不再调用此入口。 */

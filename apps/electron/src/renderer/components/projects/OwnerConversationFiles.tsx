@@ -1,10 +1,51 @@
 import { useMemo } from 'react'
-import { atom, useAtom, useSetAtom } from 'jotai'
+import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { OWNER_MESSAGE_FILE_BYTES, OWNER_MESSAGE_FILE_LIMIT, type OwnerMessageFile, type OwnerMessageFileInput, type ProjectOwnerGoalSubject } from '@gravitas/shared'
 import { Paperclip, X } from 'lucide-react'
 import { editOwnerMessageFilesAtom } from '@/atoms/project-owner-management-atoms'
 import { MessageAttachments } from '@/components/ai-elements/message'
 import { buildSelectableDesignPreview } from './design-preview-selection'
+
+async function pickOwnerFiles(): Promise<OwnerMessageFileInput[]> {
+  const result = await window.electronAPI.openFileDialog()
+  if (result.largeFiles?.length) throw new Error('每条消息的文件合计不能超过 8 MiB')
+  if (result.skippedFiles?.length) throw new Error(`无法读取文件 ${result.skippedFiles.map(file => file.filename).join('、')}`)
+  return result.files.map(({ filename, data }) => ({ filename, data }))
+}
+
+const ownerFileDraftsAtom = atom(new Map<string, { files: OwnerMessageFileInput[]; busy?: boolean; error?: string }>())
+const emptyFileDraft: { files: OwnerMessageFileInput[]; busy?: boolean; error?: string } = { files: [] }
+const editOwnerFileDraftAtom = atom(null, (get, set, input: { key: string; patch?: Partial<{ files: OwnerMessageFileInput[]; busy: boolean; error: string }>; remove?: number }) => {
+  const drafts = new Map(get(ownerFileDraftsAtom))
+  const current = drafts.get(input.key) ?? emptyFileDraft
+  if (input.patch) drafts.set(input.key, { ...current, ...input.patch })
+  else if (input.remove !== undefined) drafts.set(input.key, { ...current, files: current.files.filter((_, index) => index !== input.remove) })
+  else drafts.delete(input.key)
+  set(ownerFileDraftsAtom, drafts)
+})
+
+export function useOwnerFileDraft(key: string) {
+  const draft = useAtomValue(useMemo(() => atom(get => get(ownerFileDraftsAtom).get(key) ?? emptyFileDraft), [key]))
+  const edit = useSetAtom(editOwnerFileDraftAtom)
+  return {
+    ...draft,
+    busy: Boolean(draft.busy),
+    clear: () => edit({ key }),
+    remove: (index: number) => edit({ key, remove: index }),
+    pick: async () => {
+      if (draft.busy) return
+      edit({ key, patch: { busy: true, error: '' } })
+      try {
+        const files = [...draft.files, ...await pickOwnerFiles()]
+        const bytes = files.reduce((sum, file) => sum + file.data.length * 3 / 4 - (file.data.match(/=+$/)?.[0].length ?? 0), 0)
+        if (files.length > OWNER_MESSAGE_FILE_LIMIT || bytes > OWNER_MESSAGE_FILE_BYTES) throw new Error('每条消息最多添加 4 个文件，合计不超过 8 MiB')
+        edit({ key, patch: { files } })
+      } catch (cause) {
+        edit({ key, patch: { error: cause instanceof Error ? cause.message : '读取附件失败' } })
+      } finally { edit({ key, patch: { busy: false } }) }
+    },
+  }
+}
 
 export function useOwnerConversationFiles(subject: ProjectOwnerGoalSubject) {
   const update = useSetAtom(editOwnerMessageFilesAtom)
@@ -23,12 +64,7 @@ export function useOwnerConversationFiles(subject: ProjectOwnerGoalSubject) {
   return {
     busy,
     remove: (index: number) => update({ subject, remove: index }),
-    pick: () => collect(async () => {
-      const result = await window.electronAPI.openFileDialog()
-      if (result.largeFiles?.length) throw new Error('每条消息的文件合计不能超过 8 MiB')
-      if (result.skippedFiles?.length) throw new Error(`无法读取文件 ${result.skippedFiles.map(file => file.filename).join('、')}`)
-      return result.files.map(({ filename, data }) => ({ filename, data }))
-    }),
+    pick: () => collect(pickOwnerFiles),
     add: (files: File[]) => collect(async () => {
       if (files.length > OWNER_MESSAGE_FILE_LIMIT || files.reduce((sum, file) => sum + file.size, 0) > OWNER_MESSAGE_FILE_BYTES) throw new Error('每条消息最多添加 4 个文件，合计不超过 8 MiB')
       return Promise.all(files.map(file => new Promise<OwnerMessageFileInput>((resolve, reject) => {

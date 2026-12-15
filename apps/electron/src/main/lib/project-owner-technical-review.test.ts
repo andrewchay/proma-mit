@@ -405,3 +405,13 @@ test('Given 通知两行正文含多个句子 When 提取评审引用提示 Then
   const row = { criterionId: 'C1', status: 'met', evidence: '核对礼貌措辞', evidenceId: 'T3' }
   expect(() => bindOwnerEvidenceRows([row], ['语气礼貌'], { development: false, content })).toThrow()
 })
+
+test('Given 已交付通知多出一个独立状态标记 When 按冻结三行标准检查 Then 不接受第四行', async () => {
+  const { findOwnerTextConstraintIssue } = await import('./project-owner-delivery-content')
+  const body = '松塔读书会\n12月20日14:00，青竹厅\n限12人，回复姓名报名。'
+  const criteria = ['三行结构正确且七项事实逐项齐全', '仍不超100字且无外加信息']
+  expect(findOwnerTextConstraintIssue(criteria, body)).toBeNull()
+  expect(findOwnerTextConstraintIssue(criteria, body + '\n\n🟢')).toContain('4 个非空行')
+  expect(findOwnerTextConstraintIssue(['正文不超过100字'], '字'.repeat(101))).toContain('101 个字符')
+  expect(findOwnerTextConstraintIssue(['保留包含三个步骤的列表'], body + '\n🟢')).toBeNull()
+})

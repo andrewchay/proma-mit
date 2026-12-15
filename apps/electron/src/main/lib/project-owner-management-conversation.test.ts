@@ -16,7 +16,7 @@ const { bindWorkspaceToProject } = await import('./project-workspace-bindings')
 const goals = await import('./project-owner-goal-service')
 const plans = await import('./project-owner-plan-service')
 const { saveOwnerRuntimeBinding } = await import('./project-owner-runtime-binding')
-const { resolveOwnerPlanningSession, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } = await import('./project-owner-planning-source')
+const { OwnerPlanningSourceChangedError, resolveOwnerPlanningSession, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } = await import('./project-owner-planning-source')
 const { claimOwnerPlanningProviderRequest } = await import('./project-owner-planning-provider')
 const { startDelegatedOwnerPlanningTask } = await import('./controlled-project-task-service')
 const delegation = await import('./project-owner-management-delegation')
@@ -885,7 +885,7 @@ test('Given 文件变化请求已准备但尚未启动 When 用户撤销授权 T
   const row = store.getProjectDb().prepare("SELECT planning_task_id FROM project_owner_planning_links WHERE project_id = ? AND json_extract(payload, '$.conversationMessageId') = ?").get(f.project.id, message.id) as { planning_task_id: string }
   expect(resolveOwnerPlanningTask(row.planning_task_id)).toBeTruthy()
   setProjectFileChangePolicy(f.project.id, workspace.id, false)
-  expect(() => resolveOwnerPlanningTask(row.planning_task_id)).toThrow('授权已失效')
+  expect(() => resolveOwnerPlanningTask(row.planning_task_id)).toThrow(OwnerPlanningSourceChangedError)
   expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
 })
 
