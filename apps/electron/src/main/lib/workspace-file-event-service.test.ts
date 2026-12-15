@@ -32,10 +32,12 @@ afterAll(() => {
 
 describe('工作区文件共享事件流（PH2-A）', () => {
   test('recordFileEvent 落盘 + listFileEvents 读回', () => {
-    recordFileEvent('sess-x', 'write', 'notes/a.md', 'ws-1')
+    recordFileEvent('sess-x', 'write', 'notes/a.md', 'ws-1', join(testDir, 'notes/a.md'))
     const events = listFileEvents()
     expect(events.length).toBeGreaterThan(0)
-    expect(events.some((e) => e.filePath === 'notes/a.md' && e.action === 'write')).toBe(true)
+    expect(events.find(e => e.filePath === 'notes/a.md')).toMatchObject({
+      action: 'write', sessionId: 'sess-x', resolvedPath: join(testDir, 'notes/a.md'),
+    })
   })
 
   test('AI 员工会话写入文件 → memberId=agent-<id> 归因', () => {

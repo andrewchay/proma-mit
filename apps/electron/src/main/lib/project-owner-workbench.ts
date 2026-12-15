@@ -59,13 +59,14 @@ function readRuns(projectId: string, planningIds: Set<string>): OwnerWorkbenchRu
     : { ...run, title: run.title || '历史任务执行', error: run.error?.slice(0, 500) })
 }
 
-function readDelivery(projectId: string, goalRevision: number | undefined, planVersion: number | undefined): OwnerWorkbenchSnapshot['delivery'] {
-  if (goalRevision === undefined || planVersion === undefined) return
+function readDelivery(projectId: string, goalRevision: number | undefined, planVersion: number | undefined): Pick<OwnerWorkbenchSnapshot, 'delivery' | 'latestDeliveryAt'> {
   const id = getLatestOwnerDeliveryMessageId(projectId)
-  if (!id) return
+  if (!id) return {}
   const delivery = getOwnerManagementMessage(projectId, id)
-  if (!delivery?.delivery?.items.length || delivery.delivery.planVersion !== planVersion) return
-  if (delivery.goalRevision !== undefined && delivery.goalRevision !== goalRevision) return
+  if (!delivery?.delivery?.items.length) return {}
+  const latestDeliveryAt = delivery.createdAt
+  if (goalRevision === undefined || planVersion === undefined || delivery.delivery.planVersion !== planVersion
+    || (delivery.goalRevision !== undefined && delivery.goalRevision !== goalRevision)) return { latestDeliveryAt }
   const reviews = store.getProjectDb().prepare(`SELECT id FROM project_owner_management_messages WHERE project_id=?
     AND json_extract(payload,'$.deliveryReference.messageId')=? AND json_extract(payload,'$.deliveryReviewDecision') IS NOT NULL
     ORDER BY rowid DESC`).all(projectId, id) as Array<{ id: string }>
@@ -80,8 +81,9 @@ function readDelivery(projectId: string, goalRevision: number | undefined, planV
       && (reference.stepKey === undefined || reference.stepKey === value.stepKey))
     if (item && !byItem.has(item.stepKey)) byItem.set(item.stepKey, decision)
   }
-  if ([...byItem.values()].includes('changes_requested')) return 'changes_requested'
-  return delivery.delivery.items.every(item => byItem.get(item.stepKey) === 'accepted') ? 'accepted' : 'pending'
+  if ([...byItem.values()].includes('changes_requested')) return { delivery: 'changes_requested', latestDeliveryAt }
+  const accepted = delivery.delivery.items.every(item => byItem.get(item.stepKey) === 'accepted')
+  return { delivery: accepted ? 'accepted' : 'pending', latestDeliveryAt }
 }
 
 function readDecisions(projectId: string): { decisions: OwnerWorkbenchDecision[]; paused?: boolean; updatedAt?: number } {
@@ -158,7 +160,9 @@ export function readOwnerWorkbenchSnapshot(projectId: string): OwnerWorkbenchSna
   snapshot.planChanges = history?.slice(-20).reverse().map(plan => ({ version: plan.planVersion, state: plan.state, reason: plan.changeReason, createdAt: plan.savedAt })) ?? []
   const plan = history?.length ? read('当前方案', () => getProjectOwnerPlanDraft(projectId)) : undefined
   snapshot.planState = plan?.state
-  snapshot.delivery = read('成果验收', () => readDelivery(projectId, goal?.revision, plan?.state === 'confirmed' ? plan.planVersion : undefined))
+  const delivery = read('成果验收', () => readDelivery(projectId, goal?.revision, plan?.state === 'confirmed' ? plan.planVersion : undefined))
+  snapshot.delivery = delivery?.delivery
+  snapshot.latestDeliveryAt = delivery?.latestDeliveryAt
   snapshot.budget = read('预算', () => {
     const budget = readOwnerWorkbenchBudget(projectId)
     if (budget) return budget

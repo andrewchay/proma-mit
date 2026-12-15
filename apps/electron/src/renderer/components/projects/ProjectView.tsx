@@ -539,7 +539,10 @@ export function ProjectView(): React.ReactElement {
     if (!ownerNavigation || ownerNavigation === localNavigation.current) return
     let cancelled = false
     void callProjectAPI<Project | null>('getProject', ownerNavigation.projectId).then(item => {
-      if (!cancelled && item?.id === ownerNavigation.projectId) setSelected({ project: item, tab: 'owner' })
+      if (!cancelled && item?.id === ownerNavigation.projectId) {
+        const decision = ownerNavigation.decision
+        setSelected({ project: item, tab: decision?.destination === 'deliveries' ? 'chain' : 'owner', decision })
+      }
     }).catch(cause => console.warn('[Owner对话] 打开项目失败', cause))
     return () => { cancelled = true }
   }, [ownerNavigation, setSelected])

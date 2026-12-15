@@ -22,6 +22,7 @@ export interface WorkspaceFileEvent {
   memberId?: string
   action: FileEventAction
   filePath: string
+  resolvedPath?: string
   workspaceSlug?: string
 }
 
@@ -48,6 +49,7 @@ export function recordFileEvent(
   action: FileEventAction,
   filePath: string,
   workspaceSlug?: string,
+  resolvedPath?: string,
 ): void {
   try {
     let memberId: string | undefined
@@ -64,6 +66,7 @@ export function recordFileEvent(
       ...(memberId ? { memberId } : {}),
       action,
       filePath,
+      ...(resolvedPath ? { resolvedPath } : {}),
       ...(workspaceSlug ? { workspaceSlug } : {}),
     }
     appendFileSync(eventFile(), `${JSON.stringify(event)}\n`, 'utf-8')

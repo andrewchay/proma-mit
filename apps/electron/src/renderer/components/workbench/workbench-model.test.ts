@@ -1,0 +1,57 @@
+import { expect, test } from 'bun:test'
+import type { AgentSessionMeta, OwnerWorkbenchSnapshot, WorkspaceFileEvent } from '@gravitas/shared'
+import { buildProjectViewModel, type WorkbenchProject } from '../projects/project-owner-workbench-model'
+import { nextWorkbenchFollowUp, pendingWorkbenchItems, recentWorkbenchItems } from './workbench-model'
+
+const project: WorkbenchProject = { id: 'p1', title: '资料复核', status: 'active', description: '', createdAt: 1, updatedAt: 2 }
+const session: AgentSessionMeta = { id: 's1', title: '整理报告', createdAt: 1, updatedAt: 30, workspaceId: 'ws1' }
+
+test('只汇总当前项目的待决策、权威验收和待批准的外发记录', () => {
+  const row = buildProjectViewModel(project, { snapshot: {
+    projectId: project.id, planChanges: [],
+    decisions: [{ id: 'q1', title: '确认资料范围', taskId: 'source-task' }],
+    schedule: { projectId: project.id, state: 'waiting', taskId: 'execution-step', nextAction: 'await_business_acceptance',
+      reason: '等待业务验收', committedCostMicros: 0, reservedCostMicros: 0, runReservations: 0 },
+    errors: [],
+  } })
+  const approval = { id: 'approval', targetId: 'draft', kind: 'publish' as const, platform: 'xiaohongshu' as const,
+    summary: '审核发布申请', status: 'pending_approval' as const, requestedAt: 20, attempts: 0 }
+  const items = pendingWorkbenchItems([row, { ...row, project: { ...project, id: 'archived', archivedAt: 2 } }],
+    [approval, { ...approval, id: 'done', status: 'approved' }])
+  expect(items.map(item => item.category)).toEqual(['decision', 'acceptance', 'approval'])
+  expect(items[0]?.target).toEqual({ kind: 'project', projectId: 'p1', taskId: 'source-task', focus: 'decisions' })
+  // 执行步骤 ID 不是 Owner 对话关联的业务任务 ID。
+  expect(items[1]?.target).toEqual({ kind: 'project', projectId: 'p1', taskId: undefined, focus: 'decisions' })
+  expect(items[2]?.target).toEqual({ kind: 'approval', actionId: 'approval' })
+})
+
+test('只用有路径证据的文件打开 Review，旧相对路径回来源会话', () => {
+  const event: WorkspaceFileEvent = {
+    id: 'new', sessionId: session.id, at: 10, action: 'write', filePath: 'output/report.html', resolvedPath: '/original/output/report.html',
+  }
+  const result = recentWorkbenchItems([session, { ...session, id: 'archived', archived: true }], [], new Set(), [
+    event,
+    { ...event, id: 'older', at: 8, resolvedPath: undefined },
+    { ...event, id: 'legacy', at: 9, filePath: 'legacy.md', resolvedPath: undefined },
+    { ...event, id: 'archived-event', at: 11, sessionId: 'archived' },
+    { ...event, id: 'gone', at: 12, action: 'delete', filePath: '/original/gone.md', resolvedPath: undefined },
+  ], new Map([[session.id, { filePath: '/original/gone.md', previewOnly: true }]]))
+  expect(result.files.map(item => item.title)).toEqual(['report.html', 'legacy.md'])
+  expect(result.files[0]?.target).toEqual({ kind: 'file', sessionId: session.id, filePath: '/original/output/report.html' })
+  expect(result.files[1]?.target).toEqual({ kind: 'session', mode: 'agent', sessionId: session.id })
+  expect(result.conversations.map(item => item.title)).toEqual(['整理报告'])
+})
+
+test('接下来使用真实的定时检查，跳过暂停、排队和条件唤醒', () => {
+  const dueAt = 4000
+  const scheduled = { id: 'scheduled', state: 'scheduled' as const, check: '检查回执', dueAt }
+  const snapshot: OwnerWorkbenchSnapshot = { projectId: project.id, decisions: [], errors: [], planChanges: [], followUp: scheduled }
+  const projects = [
+    buildProjectViewModel({ ...project, id: 'paused' }, { snapshot: { ...snapshot, projectId: 'paused', followUp: { ...scheduled, dueAt: 1000 }, paused: true } }),
+    buildProjectViewModel({ ...project, id: 'queued' }, { snapshot: { ...snapshot, projectId: 'queued', followUp: { ...scheduled, dueAt: 2000, state: 'queued' } } }),
+    buildProjectViewModel({ ...project, id: 'conditional' }, { snapshot: { ...snapshot, projectId: 'conditional', followUp: { ...scheduled, dueAt: 3000, waitsForExecution: true } } }),
+    buildProjectViewModel(project, { snapshot }),
+  ]
+  expect(nextWorkbenchFollowUp(projects)?.project.id).toBe(project.id)
+  expect(nextWorkbenchFollowUp(projects)?.followUp.dueAt).toBe(dueAt)
+})

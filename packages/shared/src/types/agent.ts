@@ -1382,6 +1382,8 @@ export interface WorkspaceFileEvent {
   memberId?: string
   action: 'write' | 'edit' | 'delete'
   filePath: string
+  /** 文件操作时核对过的绝对路径，旧事件可能未记录。 */
+  resolvedPath?: string
   workspaceSlug?: string
 }
 

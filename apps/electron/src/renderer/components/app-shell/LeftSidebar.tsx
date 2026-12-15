@@ -12,7 +12,7 @@ import * as React from 'react'
 import { useAtom, useSetAtom, useAtomValue, useStore } from 'jotai'
 import { cleanupRetiredAgentSession } from '@/lib/retired-agent-session'
 import { toast } from 'sonner'
-import { Star, StarOff, Settings, Plus, Trash2, Pencil, ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen, ArrowRightLeft, Search, Archive, ArchiveRestore, ArrowLeft, Hammer, Bot, MessageSquare, MoreHorizontal, Workflow, FolderOpen, FolderPlus, Users, Megaphone, Globe2, Zap, Radio, FlaskConical, ShieldAlert, CircleHelp, StickyNote } from 'lucide-react'
+import { Star, StarOff, Settings, Plus, Trash2, Pencil, ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen, ArrowRightLeft, Search, Archive, ArchiveRestore, ArrowLeft, Hammer, Bot, MessageSquare, MoreHorizontal, Workflow, FolderOpen, FolderPlus, Users, Megaphone, Globe2, Zap, Radio, FlaskConical, ShieldAlert, CircleHelp, StickyNote, LayoutDashboard } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { ModeSwitcher } from './ModeSwitcher'
@@ -1175,6 +1175,22 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
 
         <div className="my-3 h-px w-8 bg-border/70" />
 
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label="打开工作台"
+              aria-current={activeView === 'workbench' ? 'page' : undefined}
+              onClick={() => setActiveView('workbench')}
+              className={cn('size-10 flex items-center justify-center rounded-xl titlebar-no-drag',
+                activeView === 'workbench' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted')}
+            >
+              <LayoutDashboard size={17} />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right">工作台</TooltipContent>
+        </Tooltip>
+
         {/* 模式切换 */}
         <div className="flex flex-col items-center gap-1.5">
           <CollapsedWorkspacePopover>
@@ -1536,6 +1552,19 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
           </TooltipTrigger>
           <TooltipContent side="bottom">搜索 (⌘F)</TooltipContent>
         </Tooltip>
+      </div>
+
+      <div className="px-3 pt-2">
+        <button
+          type="button"
+          aria-current={activeView === 'workbench' ? 'page' : undefined}
+          onClick={() => setActiveView('workbench')}
+          className={cn('flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium titlebar-no-drag',
+            activeView === 'workbench' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted')}
+        >
+          <LayoutDashboard size={16} />
+          工作台
+        </button>
       </div>
 
       {/* Chat 模式：星标对话独立区块（常驻展示，不依赖折叠） */}

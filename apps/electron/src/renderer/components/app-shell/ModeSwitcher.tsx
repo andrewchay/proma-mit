@@ -67,7 +67,10 @@ export function ModeSwitcher(): React.ReactElement {
 
   const handleSwitch = React.useCallback((target: SwitchMode) => {
     setScratchPadOpen(false)
-    if (target === activeMode) return
+    if (target === activeMode) {
+      if (activeView === 'workbench') setActiveView('conversations')
+      return
+    }
     if (target === 'workflow') {
       setActiveView('workflow')
       return
@@ -75,7 +78,7 @@ export function ModeSwitcher(): React.ReactElement {
     // 切到 Agent/Chat 时回到 conversations 视图
     setActiveView('conversations')
     restoreSession(target)
-  }, [activeMode, setActiveView, setScratchPadOpen, restoreSession])
+  }, [activeMode, activeView, setActiveView, setScratchPadOpen, restoreSession])
 
   return (
     <div className="pt-2 titlebar-drag-region select-none">

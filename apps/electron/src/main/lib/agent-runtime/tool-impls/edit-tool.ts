@@ -120,7 +120,7 @@ export async function executeEditTool(input: unknown, ctx: ToolContext): Promise
     // PH2-A：文件共享事件流
     try {
       const { recordFileEvent } = await import('../../workspace-file-event-service')
-      recordFileEvent(ctx.sessionId, 'edit', params.file_path)
+      recordFileEvent(ctx.sessionId, 'edit', params.file_path, undefined, expected)
     } catch {
       // 记录失败静默
     }
