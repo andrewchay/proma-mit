@@ -1,10 +1,11 @@
 import { decideOwnerConversationChange } from './project-owner-management-changes'
 import { sendOwnerManagementMessage, sendOwnerManagementMessageWithFiles } from './project-owner-management-conversation'
-import { ownerMessageFileReferences } from './project-owner-message-files'
+import { ownerMessageFileReferences, withOwnerImportedFiles } from './project-owner-message-files'
+import { randomUUID } from 'node:crypto'
 function managementDelegation(): typeof import('./project-owner-management-delegation') { return require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation') }
-import { setOwnerManagerStatus } from './project-owner-management-store'
+import { getOwnerManager, setOwnerManagerStatus } from './project-owner-management-store'
 import { requestOwnerManagementWake } from './project-owner-management-events'
-import { getOwnerManagementConversation, getOwnerManagementDeliveryDetails, answerOwnerManagementQuestion } from './project-owner-management-questions'
+import { getOwnerManagementConversation, getOwnerManagementDeliveryDetails, answerOwnerManagementQuestion, answerOwnerManagementQuestionWithFiles } from './project-owner-management-questions'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
 import { PROJECT_IPC_CHANNELS, type ProjectOwnerGoalResult } from '@gravitas/shared'
 import { getProjectOwnerGoalDraft, ProjectOwnerGoalConflictError, saveProjectOwnerGoalDraft } from './project-owner-goal-service'
@@ -182,7 +183,12 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
       return result(() => sendOwnerManagementMessage(request))
     } catch (cause) { return result(() => { throw cause }) }
   })
-  ipc.handle(PROJECT_IPC_CHANNELS.ANSWER_OWNER_MANAGEMENT_QUESTION, (_, request) => result(() => answerOwnerManagementQuestion(request)))
+  ipc.handle(PROJECT_IPC_CHANNELS.ANSWER_OWNER_MANAGEMENT_QUESTION, (_, request) => {
+    const input = request as { fileInputs?: unknown; fileQuestionKey?: unknown } | null
+    return input?.fileInputs !== undefined || input?.fileQuestionKey !== undefined
+      ? answerOwnerManagementQuestionWithFiles(request).then(value => ({ ok: true, value }), cause => result(() => { throw cause }))
+      : result(() => answerOwnerManagementQuestion(request))
+  })
   ipc.handle(PROJECT_IPC_CHANNELS.CANCEL_OWNER_SCHEDULED_FOLLOW_UP, (_, request) => result(() => {
     assertLocalActorEnabled()
     const value = requestFields(request, ['projectId', 'id'])
@@ -202,9 +208,18 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
     const value = requestFields(request, ['projectId', 'taskId'])
     return getProjectOwnerGoalDraft(value.projectId as string, value.taskId as string | undefined)
   }))
-  ipc.handle(PROJECT_IPC_CHANNELS.SAVE_OWNER_GOAL_DRAFT, (_, request) => result(() => {
-    const value = requestFields(request, ['projectId', 'taskId', 'expectedRevision', 'input'])
-    if (typeof value.expectedRevision !== 'number') throw new Error('目标草案修订版本无效')
-    return saveProjectOwnerGoalDraft(value.projectId as string, value.expectedRevision, value.input, value.taskId as string | undefined)
-  }))
+  ipc.handle(PROJECT_IPC_CHANNELS.SAVE_OWNER_GOAL_DRAFT, (_, request) => {
+    try {
+      const { projectId, taskId, expectedRevision, input, fileInputs, reprepare } = requestFields(request, ['projectId', 'taskId', 'expectedRevision', 'input', 'fileInputs', 'reprepare'])
+      if (typeof expectedRevision !== 'number') throw new Error('目标草案修订版本无效')
+      if (reprepare !== undefined && (reprepare !== true || fileInputs !== undefined)) throw new Error('重新准备请求无效')
+      if (reprepare) assertLocalActorEnabled()
+      if (fileInputs === undefined) return result(() => saveProjectOwnerGoalDraft(projectId as string, expectedRevision, input, taskId as string | undefined, { reprepare: reprepare === true }))
+      assertLocalActorEnabled()
+      const conversationId = getOwnerManager(projectId as string)?.conversationId ?? randomUUID()
+      return withOwnerImportedFiles(conversationId, { raw: fileInputs }, files => ({
+        result: saveProjectOwnerGoalDraft(projectId as string, expectedRevision, input, taskId as string | undefined, { files }), retained: true,
+      })).then(value => ({ ok: true, value }), cause => result(() => { throw cause }))
+    } catch (cause) { return result(() => { throw cause }) }
+  })
 }

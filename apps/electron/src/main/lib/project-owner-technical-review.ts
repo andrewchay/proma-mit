@@ -1,6 +1,7 @@
 import { findOwnerClosedWorklistConflict } from './project-owner-delivery-content'
 import { OWNER_TEXT_HANDOFF_HEADER } from './project-owner-delivery-content'
 import { findOwnerSourceFactIssue, isOwnerSourceAttributionCriterion } from './project-owner-source-facts'
+import { findOwnerTextLineIssue } from './project-owner-delivery-content'
 import { bindOwnerEvidenceRows } from './project-owner-evidence-reference'
 import { findOwnerItemizedBudgetIssue, findOwnerDeliveredBudgetIssue, isOwnerBudgetCalculationCriterion, ownerGoalRequiresItemizedBudget } from './project-owner-budget-deliverable'
 import { findOwnerDeliveredRosterConflict, findOwnerRosterScenarioConflict } from './project-owner-roster-scenario'
@@ -578,9 +579,10 @@ export function recordOwnerTechnicalReviewEvidence(reviewerCommandId: string, re
     const worklistIssue = goal && !development && worklistCriterion >= 0 ? findOwnerClosedWorklistConflict(goal, artifactContent) : null
     const factsCriterion = criteria.findIndex(isOwnerSourceAttributionCriterion)
     const factsIssue = goal && !development ? findOwnerSourceFactIssue(goal, artifactContent) : null
-    const issue = budgetIssue ?? scenarioIssue ?? worklistIssue ?? factsIssue
+    const formatIssue = !development ? findOwnerTextLineIssue(criteria, artifactContent) : null
+    const issue = formatIssue?.detail ?? budgetIssue ?? scenarioIssue ?? worklistIssue ?? factsIssue
     if (issue) {
-      const criterionIndex = budgetIssue ? budgetCriterion : scenarioIssue ? scenarioCriterion : worklistIssue ? worklistCriterion : factsCriterion
+      const criterionIndex = formatIssue?.index ?? (budgetIssue ? budgetCriterion : scenarioIssue ? scenarioCriterion : worklistIssue ? worklistCriterion : factsCriterion)
       if (criterionIndex < 0) {
         receiptJson = JSON.stringify({ ...response, verdict: 'blocked', summary: issue, blockerReason: issue })
       } else {
@@ -588,7 +590,7 @@ export function recordOwnerTechnicalReviewEvidence(reviewerCommandId: string, re
           criteria: response.criteria.map((item, index) => index === criterionIndex ? {
             ...item, status: 'not_met', evidence: issue, ...(response.schemaVersion !== 1 ? { quote: null } : {}),
           } : item),
-          findings: [{ severity: 'high', description: issue, requestedChange: budgetIssue
+          findings: [{ severity: 'high', description: issue, requestedChange: !formatIssue && budgetIssue
             ? '按原目标核对费用分项、合计及要求的余额；保留核算过程。若用户允许估算，标明各项估算依据。'
             : issue }],
         })

@@ -164,7 +164,10 @@ export function reconcileOwnerScheduledFollowUps(projectId: string, now = Date.n
     }
     if (run?.admitted) continue
     if (!hasCurrentScope(row)) {
-      completeOwnerScheduledFollowUp(projectId, row.id, 'skipped')
+      const authorization = getOwnerManagementDelegation(projectId, row.subject_key || undefined)
+      completeOwnerScheduledFollowUp(projectId, row.id, 'skipped', authorization.state === 'expired'
+        ? '管理授权已到期，本次没有发送模型请求。原目标和已保存的资料都保留，可在项目对话确认新的期限。'
+        : '原跟进条件已变化，本次没有发送模型请求。已保留跟进记录，当前项目会按最新目标与授权处理。', authorization.state === 'expired')
       continue
     }
     if (row.state !== 'scheduled') continue
@@ -191,7 +194,7 @@ export function readOwnerFollowUpObservation(projectId: string, id: string, mess
     ...(row.wake_json ? { wake: JSON.parse(row.wake_json) as OwnerFollowUpWake } : {}) }
 }
 
-export function completeOwnerScheduledFollowUp(projectId: string, id: string, state: 'completed' | 'skipped', detail?: string): boolean {
+export function completeOwnerScheduledFollowUp(projectId: string, id: string, state: 'completed' | 'skipped', detail?: string, requiresAttention = true): boolean {
   const db = getProjectDb()
   let transitioned = false
   db.transaction(() => {
@@ -201,7 +204,7 @@ export function completeOwnerScheduledFollowUp(projectId: string, id: string, st
     transitioned = true
     if (state === 'skipped') {
       appendOwnerManagementMessage({
-        projectId, taskId: row.subject_key || undefined, eventId: 'owner-followup-skipped:' + id, role: 'assistant', kind: 'attention',
+        projectId, taskId: row.subject_key || undefined, eventId: (requiresAttention ? 'owner-followup-skipped:' : 'owner-followup-superseded:') + id, role: 'assistant', kind: requiresAttention ? 'attention' : 'management_progress',
         content: detail ?? '已跳过原定跟进。请核对当前项目状态、目标、方案或管理授权。',
       })
     }

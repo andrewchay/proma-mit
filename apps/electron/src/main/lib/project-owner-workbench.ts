@@ -81,10 +81,10 @@ function readDelivery(projectId: string, goalRevision: number | undefined, planV
     if (item && !byItem.has(item.stepKey)) byItem.set(item.stepKey, decision)
   }
   if ([...byItem.values()].includes('changes_requested')) return 'changes_requested'
-  return delivery.delivery.items.every(item => byItem.get(item.stepKey) === 'accepted') ? 'accepted' : 'pending'
+  return delivery.delivery.items.every(item => byItem.get(item.stepKey) === 'accepted') ? 'accepted' : 'delivered'
 }
 
-function readDecisions(projectId: string): { decisions: OwnerWorkbenchDecision[]; paused?: boolean; updatedAt?: number } {
+function readDecisions(projectId: string): { decisions: OwnerWorkbenchDecision[]; paused?: boolean; updatedAt?: number; waitingForFile?: OwnerWorkbenchSnapshot['waitingForFile'] } {
   const view = getOwnerManagementConversation(projectId, 'notification')
   const updatedAt = view.messages.reduce((latest, message) => Math.max(latest, message.createdAt), view.manager?.updatedAt ?? 0)
   const paused = view.manager?.status === 'paused'
@@ -105,7 +105,7 @@ function readDecisions(projectId: string): { decisions: OwnerWorkbenchDecision[]
     if (change.state === 'pending') decisions.push({ id: change.id, taskId: change.taskId, title: change.change.kind === 'goal_revision' ? '确认项目目标变更' : '审阅答复建议' })
   }
   for (const question of view.questions) {
-    if (question.state === 'open') decisions.push({ id: question.id, taskId: question.taskId, title: '回答 Owner 的问题' })
+    if (question.state === 'open' && question.id !== view.waitingForFile?.questionId) decisions.push({ id: question.id, taskId: question.taskId, title: '回答 Owner 的问题' })
   }
   for (const request of view.actionRequests ?? []) {
     const grant = store.getProjectDb().prepare(`SELECT g.task_id AS subjectTaskId FROM project_owner_action_approvals a
@@ -114,7 +114,7 @@ function readDecisions(projectId: string): { decisions: OwnerWorkbenchDecision[]
       WHERE a.project_id=? AND a.request_id=?`).get(projectId, request.requestId) as { subjectTaskId: string | null } | undefined
     decisions.push({ id: request.requestId, taskId: grant?.subjectTaskId ?? undefined, title: '审阅员工操作' })
   }
-  return { decisions, paused, updatedAt }
+  return { decisions, paused, updatedAt, waitingForFile: view.waitingForFile }
 }
 
 export function readOwnerWorkbenchSnapshot(projectId: string): OwnerWorkbenchSnapshot {
@@ -147,6 +147,7 @@ export function readOwnerWorkbenchSnapshot(projectId: string): OwnerWorkbenchSna
   })
   snapshot.scheduleSubjectTaskId = grant?.taskId ?? undefined
   const management = read('决策', () => readDecisions(projectId))
+  if (management?.waitingForFile) snapshot.waitingForFile = management.waitingForFile
   snapshot.paused = management?.paused
   if (project.archivedAt == null && project.status !== 'completed' && project.status !== 'cancelled') {
     snapshot.followUp = read('跟进状态', () => getNextOwnerProjectFollowUp(projectId))

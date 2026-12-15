@@ -56,9 +56,15 @@ export function getOwnerConversationChange(projectId: string, id: string): Owner
   const prior = readDecision(view)
   return { ...view, state: prior ? prior.decision.action === 'apply' ? 'applied' : 'dismissed' : isCurrent(view) ? 'pending' : 'stale' }
 }
-export function listOwnerConversationChanges(projectId: string): OwnerConversationChangeView[] {
+export function listOwnerConversationChanges(projectId: string, warnings?: string[]): OwnerConversationChangeView[] {
   const rows = store.getProjectDb().prepare("SELECT o.receipt_id FROM project_owner_planning_run_outcomes o JOIN agent_executions e ON e.id=o.execution_id WHERE e.project_id=? AND json_extract(o.payload, '$.changeProposal') IS NOT NULL ORDER BY o.rowid DESC LIMIT 50").all(projectId) as { receipt_id: string }[]
-  return rows.reverse().map(row => getOwnerConversationChange(projectId, row.receipt_id))
+  return rows.reverse().flatMap(row => {
+    try { return [getOwnerConversationChange(projectId, row.receipt_id)] }
+    catch {
+      warnings?.push('有历史变更无法核验，原记录已保留。')
+      return []
+    }
+  })
 }
 function parse(raw: unknown): DecideOwnerConversationChangeRequest {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.getPrototypeOf(raw) !== Object.prototype) throw new Error('Owner理解裁决必须是JSON对象')
@@ -87,7 +93,11 @@ export function decideOwnerConversationChange(raw: unknown): OwnerConversationCh
         const original = source(view.projectId, view.id)
         const change = view.change
         const question = original.frozen.context.conversation!.openQuestions!.find(item => item.id === change.questionId)!
-        goal = answerOwnerManagementQuestion({ projectId: view.projectId, questionId: question.id, requestId: `conversation:${view.id}`, expectedGoalRevision: view.goalRevision, expectedContextFingerprint: question.contextFingerprint, answers: view.change.answers })
+        const files = original.message.files
+        const fileQuestion = question.questions.length === 1 && question.questions[0]?.reasonType === 'missing_information' ? question.questions[0] : undefined
+        const evidence = files?.some(file => file.excerpts.length) && original.message.fileRequestHash && fileQuestion
+          ? { files, fileRequestHash: original.message.fileRequestHash, questionKey: fileQuestion.key } : undefined
+        goal = answerOwnerManagementQuestion({ projectId: view.projectId, questionId: question.id, requestId: `conversation:${view.id}`, expectedGoalRevision: view.goalRevision, expectedContextFingerprint: question.contextFingerprint, answers: view.change.answers }, evidence)
       } else {
         const current = getProjectOwnerGoalDraft(view.projectId, view.taskId)!
         const delegation = getOwnerManagementDelegation(view.projectId, view.taskId).delegation

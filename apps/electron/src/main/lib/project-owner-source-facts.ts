@@ -87,16 +87,24 @@ export function findOwnerUnsupportedSourceAttribution(goal: ProjectOwnerGoalBrie
   if (!records.size) return null
   const rows = readSourceTable(content)
   for (const match of content.replace(/[*`]/g, '').matchAll(INLINE_RECORD)) {
-    const attribution = LABELED_ATTRIBUTION.exec(match[2]!)?.[1]
+    const attribution = LABELED_ATTRIBUTION.exec(match[2]!)?.[1] ?? /^来自\s*([^，,、。；;]+)/u.exec(match[2]!)?.[1]
     if (attribution) rows.push({ ids: [recordKey(match[1]!)], source: attribution })
   }
+  // 对可定位到同一条记录的简短报告方声明也检查来源，避免把语序变化当作新事实。
+  const reported = new RegExp(String.raw`(?:^|[。；;\n])\s*(?:[-*+]\s+)?([^，,。；;\n（(]{1,40}?)\s*(?:反映|报告|提交了?|反馈|指出)(?:了)?[^。；;\n]{0,120}?[（(]\s*(${SOURCE_RECORD_ID})\s*[）)]`, 'giu')
+  for (const match of content.replace(/[*`]/g, '').matchAll(reported)) rows.push({ ids: [recordKey(match[2]!)], source: match[1]! })
   const issues = new Set<string>()
   for (const { ids, source } of rows) {
     const label = source.trim()
     if (!label || UNSPECIFIED_SOURCE.test(label)) continue
     for (const id of ids) {
       const expected = records.get(id)
-      if (!expected) continue
+      if (!expected) {
+        // 只检查与材料使用相同编号前缀的断言。
+        const family = id.replace(/\d+$/u, '')
+        if ([...records.keys()].some(key => key.replace(/\d+$/u, '') === family)) issues.add(id)
+        continue
+      }
       const isRecordReference = new RegExp(String.raw`^(?:(?:原始)?(?:记录|反馈|条目|来源)\s*)?${id}$`, 'i').test(label)
       const isDocumentedRelativeSource = RELATIVE_SOURCE.test(label) && [...expected].some(value => RELATIVE_SOURCE.test(value))
       if (!isRecordReference && !isDocumentedRelativeSource && !expected.has(sourceKey(label))) issues.add(id)

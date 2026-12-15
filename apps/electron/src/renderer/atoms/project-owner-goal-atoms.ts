@@ -94,14 +94,17 @@ export const acknowledgeOwnerGoalComparisonAtom = atom(null, (get, set, subject:
   }
 })
 
-export const saveOwnerGoalAtom = atom(null, async (get, set, subject: ProjectOwnerGoalSubject) => {
+export const saveOwnerGoalAtom = atom(null, async (get, set, subject: ProjectOwnerGoalSubject, fileInputs?: import('@gravitas/shared').OwnerMessageFileInput[], reprepare?: true) => {
   const before = read(get, subject)
-  if (!canSaveOwnerGoal(before)) return
+  const canReprepare = before.loaded && !before.loading && !before.saving && !before.conflict && !before.requiresReview && !before.dirty && Boolean(before.snapshot)
+  if (reprepare ? !canReprepare : !canSaveOwnerGoal(before)) return
   update(get, set, subject, { saving: true, error: '' })
   const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
   try {
     const response = await get(ownerGoalApiAtom).saveOwnerGoalDraft({
       ...subject, expectedRevision: before.snapshot?.revision ?? 0,
+      ...(fileInputs?.length ? { fileInputs } : {}),
+      ...(reprepare ? { reprepare } : {}),
       input: { objective: before.objective, constraints: lines(before.constraintsText), acceptanceCriteria: lines(before.criteriaText), codeSourceAccess: before.codeSourceAccess },
     })
     if (!response.ok) {
@@ -114,6 +117,7 @@ export const saveOwnerGoalAtom = atom(null, async (get, set, subject: ProjectOwn
       snapshot: response.value, loaded: true, dirty: editedWhileSaving, conflict: false, requiresReview: false,
       ...(editedWhileSaving ? {} : textFields(response.value)),
     })
+    return true
   } catch (cause) { update(get, set, subject, { error: errorText(cause) }) }
   finally { update(get, set, subject, { saving: false }) }
 })

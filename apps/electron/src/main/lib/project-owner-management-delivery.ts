@@ -2,6 +2,7 @@ import { findOwnerClosedWorklistConflict } from './project-owner-delivery-conten
 import { ownerGoalRequiresSingleTextDelivery } from './project-owner-criteria-trace'
 import { findOwnerDeliveredBudgetIssue, type OwnerDocumentEvidenceItem } from './project-owner-budget-deliverable'
 import { findOwnerSourceFactIssue } from './project-owner-source-facts'
+import { findOwnerTextConstraintIssue } from './project-owner-delivery-content'
 import { findOwnerDeliveredRosterConflict } from './project-owner-roster-scenario'
 import { readLatestAcceptedArtifact } from './project-owner-accepted-artifact'
 import { listProjectOwnerGoalHistory } from './project-owner-goal-service'
@@ -303,7 +304,9 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
     .map(item => findOwnerClosedWorklistConflict(goal.goal, item.content)).find(Boolean)
   const sourceIssue = documentEvidence.filter(item => !item.fileSnapshot)
     .map(item => findOwnerSourceFactIssue(goal.goal, item.content)).find(Boolean)
-  const originalGoalIssue = singleTextIssue ?? findOwnerDeliveredBudgetIssue(goal.goal, documentEvidence)
+  const formatIssue = items.filter(item => !fileSteps.has(item.stepKey))
+    .map(item => findOwnerTextConstraintIssue(item.acceptanceCriteria, item.content)).find(Boolean)
+  const originalGoalIssue = singleTextIssue ?? formatIssue ?? findOwnerDeliveredBudgetIssue(goal.goal, documentEvidence)
     ?? findOwnerDeliveredRosterConflict(goal.goal, documentEvidence) ?? worklistIssue ?? sourceIssue
   if (originalGoalIssue) {
     appendOwnerManagementMessage({ projectId, eventId: `owner-delivery-original-goal-blocked:${grant.id}`, ...(subject.taskId ? { taskId: subject.taskId } : {}),

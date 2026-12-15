@@ -69,11 +69,13 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
   const failure = snapshot?.runs?.find(run => !schedule?.taskId || run.taskId === schedule.taskId)
   const actionable = !project.archivedAt && project.status !== 'cancelled' && !snapshot?.paused
   const decisions = actionable ? [...(snapshot?.decisions ?? [])] : []
+  const formallyDelivered = snapshot?.delivery === 'accepted' || snapshot?.delivery === 'delivered'
+  const waitingOnFile = Boolean(snapshot?.waitingForFile && schedule?.waitingQuestion && !schedule.waitingQuestion.taskId)
   const awaitingAcceptance = snapshot?.delivery === 'pending' || schedule?.nextAction === 'await_business_acceptance'
   if (actionable && schedule) {
-    if (!decisions.length && schedule.waitingQuestion) {
+    if (!decisions.length && schedule.waitingQuestion && !waitingOnFile) {
       decisions.push({ id: 'question', title: '回答 Owner 的问题', taskId: schedule.waitingQuestion.taskId })
-    } else if (!decisions.length && (schedule.nextAction === 'human_decision' || schedule.state === 'manual' || schedule.state === 'expired')) {
+    } else if (!decisions.length && !waitingOnFile && (schedule.nextAction === 'human_decision' || schedule.state === 'manual' || schedule.state === 'expired')) {
       decisions.push({ id: 'schedule', title: schedule.endpointApproval ? '确认真实接口访问' : '查看待处理事项', taskId: snapshot?.scheduleSubjectTaskId })
     }
     if (awaitingAcceptance && project.status !== 'completed') {
@@ -87,7 +89,7 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
     || (schedule.state === 'waiting' && !schedule.deliveryPublished && ['execute', 'review', 'rework'].includes(schedule.nextAction ?? '')))
   const terminalFailure = failure && ['failed', 'stale'].includes(failure.state) && !running && !queued
     && schedule?.state !== 'ready' && schedule?.state !== 'running'
-    && !schedule?.deliveryPublished && snapshot?.delivery !== 'accepted'
+    && !schedule?.deliveryPublished && !formallyDelivered
   const taskBlocker = task?.blocker ?? (schedule?.state === 'running' || schedule?.state === 'ready' ? undefined : tasks?.find(item => item.blocker)?.blocker)
   const blocker = project.archivedAt || project.status === 'completed' || project.status === 'cancelled' ? undefined : (terminalFailure && failure.error) || (stopped && schedule.reason) || taskBlocker
     || (terminalFailure ? `${failure.title}${failure.state === 'stale' ? '的执行状态待核对' : '执行失败'}` : undefined)
@@ -99,9 +101,9 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
   else if (running) status = 'running'
   else if (awaitingAcceptance && project.status !== 'completed') status = 'acceptance'
   else if (decisions.length) status = 'decision'
-  else if (project.status === 'completed' || snapshot?.delivery === 'accepted') status = 'completed'
+  else if (project.status === 'completed' || formallyDelivered) status = 'completed'
   else if (!schedule) status = read ? 'unavailable' : 'loading'
-  else if (snapshot.planState === 'stale' || snapshot.delivery === 'changes_requested'
+  else if (snapshot.waitingForFile || snapshot.planState === 'stale' || snapshot.delivery === 'changes_requested'
     || schedule.nextAction === 'await_local_resources' || schedule.nextAction === 'await_owner_quality') status = 'waiting'
   else if (queued && !queued.management || schedule.state === 'ready') status = 'ready'
   else if (snapshot.planState !== 'confirmed' && (snapshot.objective || project.status === 'planning' || (schedule.state === 'no_grant' && tasks?.length === 0))) status = 'planning'
@@ -109,6 +111,7 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
 
   const current = running?.title ?? managementRun?.title ?? (schedule?.state === 'running' ? task?.title ?? schedule.reason : undefined)
   const next = (decisions.length ? decisions[0]?.title : undefined)
+    ?? (snapshot?.waitingForFile ? `等待工作区文件 ${snapshot.waitingForFile.path}` : undefined)
     ?? (schedule?.nextAction ? nextActions[schedule.nextAction] : undefined)
     ?? (status === 'ready' && queued ? queued.title : undefined)
     ?? (snapshot?.delivery === 'changes_requested' ? '查看交付修改意见' : undefined)

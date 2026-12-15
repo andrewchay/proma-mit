@@ -281,7 +281,7 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
     const item = getOwnerManagementMessage(projectId, row.id)!
     if (characters + item.content.length > 24000) break
     reachedTrigger ||= item.id === messageId
-    if (reachedTrigger && !attachmentMessage && item.role === 'user' && item.goalRevision === message.goalRevision && item.files?.length) attachmentMessage = item
+    if (reachedTrigger && !attachmentMessage && item.kind === 'conversation' && item.role === 'user' && item.goalRevision === message.goalRevision && item.files?.length) attachmentMessage = item
     messages.push({ id: item.id, role: item.role, content: item.content }); characters += item.content.length
   }
   const plan = getProjectOwnerPlanDraft(projectId, taskId)

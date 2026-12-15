@@ -13,6 +13,7 @@ import { ProjectOwnerPlanPanel } from './ProjectOwnerPlanPanel'
 import { OwnerModuleStatus } from './OwnerModuleStatus'
 import { ProjectOwnerConversationProgress } from './ProjectOwnerConversationProgress'
 import { revealOwnerHistoryTarget } from './OwnerDesignHistory'
+import { OwnerDraftFiles, useOwnerFileDraft } from './OwnerConversationFiles'
 
 const actionClass = 'rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50'
 /** 对话由已保存的目标/配置/Run重建；未保存输入沿用按主体隔离的Jotai草案。 */
@@ -24,6 +25,7 @@ export function ProjectOwnerConversation({ projectId, taskId, showProjectDetails
   const loadSetup = useSetAtom(loadOwnerSetupAtom), editSetup = useSetAtom(editOwnerSetupAtom), confirm = useSetAtom(confirmOwnerSetupAtom), loadPlan = useSetAtom(loadOwnerPlanAtom)
   const loadDelegation = useSetAtom(loadOwnerDelegationAtom)
   const settingsOpen = useAtomValue(settingsOpenAtom), setSettingsOpen = useSetAtom(settingsOpenAtom), setSettingsTab = useSetAtom(settingsTabAtom)
+  const files = useOwnerFileDraft(`goal:${projectId}:${taskId ?? ''}`)
   const id = useId()
   const autoPreparedGoals = useRef(new Set<string>())
   useEffect(() => { void loadGoal(subject) }, [loadGoal, subject])
@@ -44,7 +46,7 @@ export function ProjectOwnerConversation({ projectId, taskId, showProjectDetails
   const needsWorkspaceApproval = setup.newWorkspace || !workspaceBound
   const canConfirm = goalReady && !busy && !setup.needsRefresh && !!selectedModel && (setup.newWorkspace || !!workspace)
     && (!needsWorkspaceApproval || setup.authorizeWorkspace)
-  const canSubmitGoal = !busy && !goal.loading && !goal.conflict && !goal.requiresReview && canSaveOwnerGoal(goal)
+  const canSubmitGoal = !busy && !files.busy && !goal.loading && !goal.conflict && !goal.requiresReview && canSaveOwnerGoal(goal)
   const showSetupSummary = !configured || setup.editingConfiguration
   const canAutoPrepare = goalReady && !configured && Boolean(facts) && !setup.needsRefresh && !setup.dirty && !setup.editingConfiguration
     && !setup.newWorkspace && Boolean(selectedModel && workspace && workspaceBound)
@@ -55,7 +57,9 @@ export function ProjectOwnerConversation({ projectId, taskId, showProjectDetails
     void confirm(subject)
   }, [autoPrepareKey, busy, canAutoPrepare, confirm, subject])
   const change = (patch: Parameters<typeof editSetup>[0]['patch']) => editSetup({ subject, patch })
-  const submitGoal = () => saveGoal(subject)
+  const submitGoal = async () => {
+    if (canSubmitGoal && await saveGoal(subject, files.files)) files.clear()
+  }
   if (showProjectDetails && !currentGoal) {
     return <div ref={onProjectDetailsHost}>{projectDetailsKind === 'chain' && <p className="rounded-xl bg-muted/40 p-4 text-sm text-muted-foreground">{goal.loading || !goal.loaded ? '正在读取成果…' : '项目尚无可查看的交付物。'}</p>}</div>
   }
@@ -84,6 +88,9 @@ export function ProjectOwnerConversation({ projectId, taskId, showProjectDetails
           {([{ key: 'constraintsText', label: '必须遵守的约束' }, { key: 'criteriaText', label: '怎样算完成' }] as const).map(item => <label key={item.key} className="block text-xs" htmlFor={`${id}-${item.key}`}>{item.label}<textarea id={`${id}-${item.key}`} className="mt-1 w-full rounded-lg bg-background p-2 text-sm" rows={2} value={goal[item.key]} onChange={event => editGoal({ subject, patch: { [item.key]: event.target.value } })} /></label>)}
         </div></details>
         {taskId && <label className="flex items-start gap-2 text-xs leading-5"><input type="checkbox" className="mt-1" checked={goal.codeSourceAccess === 'bound_workspace'} onChange={event => editGoal({ subject, patch: { codeSourceAccess: event.target.checked ? 'bound_workspace' : 'none' } })} />允许在当前绑定工作区检索与目标相关的有限源码；只会在已确认的项目资料和费用范围内使用。</label>}
+        <button type="button" disabled={busy || files.busy} onClick={() => void files.pick()} className="text-sm font-medium text-primary underline">添加文件</button>
+        <OwnerDraftFiles files={files.files} disabled={busy || files.busy} onRemove={files.remove} />
+        {files.error && <p role="alert" className="text-xs text-destructive">{files.error}</p>}
         {goal.error && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{goal.error}</p><button type="button" className="text-sm text-primary underline" disabled={busy || goal.loading} onClick={() => void loadGoal(subject)}>重新读取目标（保留输入）</button></div>}
         {(goal.conflict || goal.requiresReview) && <ProjectOwnerGoalPanel projectId={projectId} taskId={taskId} includePlanningPanels={false} />}
         <div className="flex flex-wrap items-center gap-3"><button className={actionClass} type="submit" disabled={!canSubmitGoal}>{goal.snapshot ? '保存目标修改' : '提交目标'}</button><span className="text-xs text-muted-foreground">这里修改的是项目正式目标，会影响后续方案和执行范围；保存后，当前目标与方案会更新，必要时会请你重新确认。</span></div>

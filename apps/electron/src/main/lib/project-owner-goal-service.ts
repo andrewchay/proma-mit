@@ -92,7 +92,7 @@ function sameGoalContent(first: ProjectOwnerGoalBrief, second: ProjectOwnerGoalB
   return first.objective === second.objective
     && JSON.stringify(first.constraints) === JSON.stringify(second.constraints)
     && JSON.stringify(first.acceptanceCriteria) === JSON.stringify(second.acceptanceCriteria)
-    && first.codeSourceAccess === second.codeSourceAccess
+    && (first.codeSourceAccess ?? 'none') === (second.codeSourceAccess ?? 'none')
 }
 
 /**
@@ -104,7 +104,7 @@ export function saveProjectOwnerGoalDraft(
   expectedRevision: number,
   input: unknown,
   taskId?: string,
-  options: { recordManagementMessage?: boolean } = {},
+  options: { recordManagementMessage?: boolean; files?: import('./project-owner-message-files').OwnerMessageFileBatch; reprepare?: boolean } = {},
 ): ProjectOwnerGoalDraft {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('草案版本参数无效')
   let result: ProjectOwnerGoalDraft | undefined
@@ -115,7 +115,8 @@ export function saveProjectOwnerGoalDraft(
     const goalVersion = (current?.goal.goalVersion ?? 0) + 1
     if (!Number.isSafeInteger(goalVersion) || !Number.isSafeInteger(expectedRevision + 1)) throw new Error('草案版本超出安全整数范围')
     const goal = parseGoalInput(input, subject, goalVersion)
-    if (current && sameGoalContent(current.goal, goal)) {
+    if (options.reprepare && (!current || options.files || !sameGoalContent(current.goal, goal))) throw new Error('重新准备仅适用于不变的当前目标，请先加载原目标')
+    if (current && !options.files && !options.reprepare && sameGoalContent(current.goal, goal)) {
       result = current
       recordOwnerManagementGoal(current, options.recordManagementMessage !== false)
       return
@@ -130,7 +131,7 @@ export function saveProjectOwnerGoalDraft(
     }
     getProjectDb().prepare(`INSERT INTO project_owner_revisions (project_id, subject_key, revision, payload)
       VALUES (?, ?, ?, ?)`).run(projectId, subject.subjectKey, result.revision, JSON.stringify(result))
-    recordOwnerManagementGoal(result, options.recordManagementMessage !== false)
+    recordOwnerManagementGoal(result, options.recordManagementMessage !== false && !options.reprepare, options.files)
   })()
   if (!result) throw new Error('目标草案保存失败')
   return result
