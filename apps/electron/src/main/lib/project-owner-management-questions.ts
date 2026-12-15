@@ -25,7 +25,7 @@ function parse<T>(row: PayloadRow): T {
   if (!value || typeof value !== 'object' || digest(value) !== row.integrity_hash) throw new Error('Owner问题记录完整性无效，请保留数据核查')
   return value as T
 }
-function readQuestion(projectId: string, id: string, historical = false): OwnerManagementQuestion {
+function readQuestion(projectId: string, id: string, historical = false) {
   const row = store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_management_questions WHERE project_id = ? AND id = ?').get(projectId, id) as PayloadRow | undefined
   if (!row) throw new Error('Owner问题不存在或不属于当前项目')
   const question = parse<OwnerManagementQuestion>(row)
@@ -39,7 +39,7 @@ function readQuestion(projectId: string, id: string, historical = false): OwnerM
     || question.state !== 'open' || receipt?.projectId !== projectId || receipt.executionId !== question.executionId || receipt.planningTaskId !== question.planningTaskId
     || snapshot?.link.purpose !== 'owner_planning' || snapshot.link.targetTaskId !== question.taskId || snapshot.link.goalRevision !== question.goalRevision || snapshot.context.fingerprint !== question.contextFingerprint
     || outcome?.state !== 'needs_clarification' || outcome.receiptId !== question.receiptId || outcome.clarification?.reason !== question.reason || JSON.stringify(outcome.clarification.questions) !== JSON.stringify(question.questions)) throw new Error('Owner问题与权威来源不一致')
-  return question
+  return { question, snapshot }
 }
 function existingAnswer(question: OwnerManagementQuestion): AnswerReceipt | null {
   const row = store.getProjectDb().prepare('SELECT payload, integrity_hash FROM project_owner_management_answers WHERE question_id = ?').get(question.id) as PayloadRow | undefined
@@ -64,8 +64,9 @@ function visibleQuestionRows(projectId: string, taskId?: string): Array<{ id: st
 export function listOwnerManagementQuestions(projectId: string, warnings?: string[]): OwnerManagementQuestion[] {
   return visibleQuestionRows(projectId).sort((left, right) => left.position - right.position).flatMap(({ id }) => {
     try {
-      const question = readQuestion(projectId, id, true)
+      const { question, snapshot } = readQuestion(projectId, id, true)
       if (existingAnswer(question)) return [{ ...question, state: 'answered' as const }]
+      if (snapshot.sourceWarning) return [{ ...question, state: 'stale' as const }]
       try {
         assertQuestionCurrent(question)
         return [question]
@@ -83,7 +84,9 @@ export function listOwnerManagementQuestions(projectId: string, warnings?: strin
 export function getOpenOwnerManagementQuestion(projectId: string, taskId?: string): OwnerManagementQuestion | undefined {
   for (const { id, answered } of visibleQuestionRows(projectId, taskId)) {
     if (answered) break
-    const question = readQuestion(projectId, id, true)
+    const { question, snapshot } = readQuestion(projectId, id, true)
+    // 历史提示无法重建时保留问题供查看，调度只识别可核验的待答问题。
+    if (snapshot.sourceWarning) continue
     if (getProjectOwnerGoalDraft(projectId, question.taskId)?.revision !== question.goalRevision) continue
     try { assertQuestionCurrent(question); return question }
     catch (error) { if (!(error instanceof OwnerPlanningSourceChangedError)) throw error }
@@ -319,7 +322,7 @@ export async function answerOwnerManagementQuestionWithFiles(raw: unknown): Prom
   if (fileInputs === undefined && fileQuestionKey === undefined) return answerOwnerManagementQuestion(raw)
   assertLocalActorEnabled()
   if (typeof answer.projectId !== 'string' || typeof answer.questionId !== 'string' || typeof fileQuestionKey !== 'string') throw new Error('请指定附件回答的具体问题')
-  const question = readQuestion(answer.projectId, answer.questionId)
+  const { question } = readQuestion(answer.projectId, answer.questionId)
   return withOwnerImportedFiles(question.conversationId, { raw: fileInputs }, files => {
     const previous = existingAnswer(question)
     return { result: answerOwnerManagementQuestion(answer, { ...files, questionKey: fileQuestionKey }), retained: !previous }
@@ -337,7 +340,7 @@ export function answerOwnerManagementQuestion(raw: unknown, fileInput?: OwnerMes
   let result: ProjectOwnerGoalDraft | undefined
   store.getProjectDb().transaction(() => {
     assertLocalActorEnabled()
-    const question = readQuestion(input.projectId, input.questionId)
+    const { question } = readQuestion(input.projectId, input.questionId)
     const keys = question.questions.map(item => item.key)
     const fileAnswer = fileInput && question.questions.find(item => item.key === fileInput.questionKey && item.reasonType === 'missing_information')
     if (fileInput && (!fileAnswer || !fileInput.files.some(file => file.excerpts.length > 0))) throw new Error('附件需关联一个缺资料的问题，并至少包含一份可读正文。')
@@ -381,10 +384,8 @@ export function getOwnerConversationQuestionSources(context: import('@gravitas/s
   const binding = require('./project-owner-runtime-binding') as typeof import('./project-owner-runtime-binding')
   const plan = getProjectOwnerPlanDraft(projectId, taskId), currentBinding = binding.getOwnerRuntimeBinding(projectId)
   for (const row of rows) {
-    const question = readQuestion(projectId, row.id, true)
-    if (existingAnswer(question)) continue
-    const source = readOwnerPlanningSnapshot(question.planningTaskId, { allowUnknownPromptForHistory: true })
-    if (!source?.request) continue
+    const { question, snapshot: source } = readQuestion(projectId, row.id, true)
+    if (existingAnswer(question) || !source.request) continue
     if (source.link.planRevision !== (plan?.revision ?? 0) || source.link.bindingRevision !== currentBinding?.revision) continue
     return [{ id: question.id, goalRevision: question.goalRevision, contextFingerprint: question.contextFingerprint, reason: question.reason, questions: question.questions }]
   }
@@ -394,7 +395,8 @@ export function getOwnerConversationQuestionSources(context: import('@gravitas/s
 /** 相同答复也可解除问题；重验精确回执后准备一次新规划，不重放上次Run。 */
 export function prepareOwnerUnchangedAnswer(event: import('@gravitas/shared').OwnerManagementEvent): void {
   if (event.kind !== 'answer_saved' || !event.sourceId) throw new Error('Owner答复事件缺少来源')
-  const question = readQuestion(event.projectId, event.sourceId), answer = existingAnswer(question)
+  const { question } = readQuestion(event.projectId, event.sourceId)
+  const answer = existingAnswer(question)
   const current = getProjectOwnerGoalDraft(event.projectId, event.taskId)
   if (!answer || question.taskId !== event.taskId || answer.goal.revision !== event.sourceRevision) throw new Error('Owner答复事件与回执不一致')
   if (!current || digest(current) !== digest(answer.goal)) return

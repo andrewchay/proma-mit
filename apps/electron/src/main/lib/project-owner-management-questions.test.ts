@@ -22,6 +22,7 @@ const { getOwnerManagementConversation, answerOwnerManagementQuestion, answerOwn
 const { onOwnerManagementChanged } = await import('./project-owner-management-events')
 const { reconcileOwnerManagement, startOwnerManagementLoop } = await import('./project-owner-management-loop')
 const { getOwnerAutonomousScheduleStatus } = await import('./project-owner-autonomous-scheduler')
+const { readOwnerWorkbenchSnapshot } = await import('./project-owner-workbench')
 beforeAll(async () => { await store.initProjectDb() })
 afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
 const tick = () => new Promise<void>(resolve => queueMicrotask(resolve))
@@ -212,7 +213,7 @@ test('Given仍开放的必要问题 When同目标下继续普通对话 Then不�
   expect(getOwnerManagementConversation(f.project.id).questions.find(item => item.executionId === f.executionId)?.state).toBe('open')
 })
 
-test('Given 历史问题的冻结提示无法用新版严格重建 When 读取摘要 Then 原消息保留且旧问题不可答', () => {
+test('Given 历史问题的冻结提示无法重建 When 读取工作台 Then 调度可读且旧问题只能查看', () => {
   const f = fixture()
   projectOwnerManagementRunResult(f.project.id, f.executionId, randomUUID())
   const input = questionInput(f)
@@ -225,7 +226,13 @@ test('Given 历史问题的冻结提示无法用新版严格重建 When 读取�
   const view = getOwnerManagementConversation(f.project.id, 'summary')
   expect(view.messages.some(message => message.questionId === input.questionId)).toBe(true)
   expect(view.questions.find(question => question.id === input.questionId)?.state).toBe('stale')
-  expect(() => answerOwnerManagementQuestion(input)).toThrow()
+  const snapshot = readOwnerWorkbenchSnapshot(f.project.id)
+  expect(snapshot.errors).toEqual([])
+  expect(snapshot.schedule?.state).toBe('no_grant')
+  expect(snapshot.schedule?.waitingQuestion).toBeUndefined()
+  expect(snapshot.decisions).toEqual([])
+  expect(() => answerOwnerManagementQuestion(input)).toThrow('Owner规划来源记录无效')
+  expect(getProjectOwnerGoalDraft(f.project.id)?.revision).toBe(input.expectedGoalRevision)
 })
 
 test('Given 只有稍后补料的承诺 When 回答澄清 Then 继续等待，附可读文件后固定版本并续跑', async () => {
