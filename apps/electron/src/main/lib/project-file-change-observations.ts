@@ -81,6 +81,8 @@ async function enqueueOwnerFileObservation(observation: ProjectFileChangeObserva
   const manager = management.getOwnerManager(observation.projectId)
   const goal = goals.getProjectOwnerGoalDraft(observation.projectId)
   if (!manager || manager.status !== 'active' || !goal) return
+  const { handleOwnerFollowUpFile } = await import('./project-owner-followups')
+  if (await handleOwnerFollowUpFile(observation.projectId, observation.id)) return
   const { resumeOwnerAwaitedFile } = await import('./project-owner-awaited-file')
   if (await resumeOwnerAwaitedFile(observation.projectId, observation.id)) return
   getProjectDb().transaction(() => {

@@ -2101,7 +2101,7 @@ export interface ElectronAPI {
       getOwnerManagerProfile: import('@gravitas/shared').OwnerManagementApi['getOwnerManagerProfile']
       saveOwnerManagerProfile: import('@gravitas/shared').OwnerManagementApi['saveOwnerManagerProfile']
       deleteOwnerManagerProfile: import('@gravitas/shared').OwnerManagementApi['deleteOwnerManagerProfile']
-      getOwnerWorkbench: (request: { projectId: string }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerWorkbenchSnapshot>>
+      getOwnerWorkbench: (request: { projectId: string; visit?: true }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerWorkbenchSnapshot>>
       getOwnerManagement: import('@gravitas/shared').OwnerManagementApi['getOwnerManagement']
       listOwnerReworkReplays: (request: { projectId: string }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerReworkReplay[]>>
       runOwnerReworkReplay: (request: { projectId: string }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerReworkReplay>>
@@ -2112,7 +2112,11 @@ export interface ElectronAPI {
       previewOwnerDesignSystemInstall: import('@gravitas/shared').OwnerManagementApi['previewOwnerDesignSystemInstall']
       installOwnerDesignSystem: import('@gravitas/shared').OwnerManagementApi['installOwnerDesignSystem']
       confirmOwnerTeamWorkspaceAccess: import('@gravitas/shared').OwnerManagementApi['confirmOwnerTeamWorkspaceAccess']
-      cancelOwnerScheduledFollowUp: (request: { projectId: string; id: string }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<null>>
+      cancelOwnerScheduledFollowUp: (request: { projectId: string; id: string; expectedRevision?: number }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<null>>
+      saveOwnerFollowUp: (request: import('@gravitas/shared').SaveOwnerFollowUpRequest) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerScheduledFollowUp>>
+      openOwnerAgentHandoff: (request: import('@gravitas/shared').OpenOwnerAgentHandoffRequest) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<{ session: import('@gravitas/shared').AgentSessionMeta; handoff: import('@gravitas/shared').OwnerAgentHandoff }>>
+      getOwnerAgentHandoff: (request: { sessionId: string }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerAgentHandoff | null>>
+      returnOwnerAgentHandoff: (request: { sessionId: string; evidence: string }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerManagementMessage>>
       setOwnerManagementStatus: import('@gravitas/shared').OwnerManagementApi['setOwnerManagementStatus']
       getOwnerExternalSources: (projectId: string) => Promise<import('@gravitas/shared').OwnerExternalSourcesView>
       getOwnerExternalObservation: (projectId: string, id: string) => Promise<import('@gravitas/shared').OwnerExternalObservation | null>
@@ -5119,6 +5123,10 @@ const electronAPI: ElectronAPI = {
       installOwnerDesignSystem: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.INSTALL_OWNER_DESIGN_SYSTEM, request),
       confirmOwnerTeamWorkspaceAccess: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CONFIRM_OWNER_TEAM_WORKSPACE_ACCESS, request),
       cancelOwnerScheduledFollowUp: request => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.CANCEL_OWNER_SCHEDULED_FOLLOW_UP, request),
+      saveOwnerFollowUp: request => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_FOLLOW_UP, request),
+      openOwnerAgentHandoff: request => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.OPEN_OWNER_AGENT_HANDOFF, request),
+      getOwnerAgentHandoff: request => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_AGENT_HANDOFF, request),
+      returnOwnerAgentHandoff: request => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.RETURN_OWNER_AGENT_HANDOFF, request),
       setOwnerManagementStatus: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SET_OWNER_MANAGEMENT_STATUS, request),
       getOwnerExternalSources: (projectId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_EXTERNAL_SOURCES, projectId),
       getOwnerExternalObservation: (projectId, id) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_EXTERNAL_OBSERVATION, projectId, id),

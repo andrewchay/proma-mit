@@ -1,5 +1,5 @@
 import { withOwnerImportedFiles, type OwnerMessageFileBatch } from './project-owner-message-files'
-import { completeOwnerScheduledFollowUp, getNextOwnerProjectFollowUp, listOwnerScheduledFollowUps, recordOwnerScheduledFollowUp } from './project-owner-followups'
+import { completeOwnerScheduledFollowUp, getNextOwnerProjectFollowUp, listOwnerScheduledFollowUps, readOwnerFollowUpPreferredTime, recordOwnerScheduledFollowUp } from './project-owner-followups'
 import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
 import { readOwnerReviewHistory } from './project-owner-review-history'
 import { readOwnerInterventionReview } from './project-owner-intervention-review'
@@ -133,6 +133,7 @@ export function getOwnerManagementConversation(projectId: string, detail?: 'summ
     const plan = getProjectOwnerPlanDraft(projectId, message.taskId)
     return plan?.state === 'proposed' && message.eventId === `owner-delivery-scope:${projectId}:${message.taskId ?? 'project'}:${plan.revision}`
   }) : []
+  if (detail === 'summary' && view.manager) view.preferredFollowUpTime = readOwnerFollowUpPreferredTime()
   const nextFollowUp = detail === 'notification' && view.manager ? getNextOwnerProjectFollowUp(projectId) : undefined
   const followUps = detail === 'notification' ? (nextFollowUp ? [nextFollowUp] : [])
     : view.manager ? listOwnerScheduledFollowUps(projectId, taskId) : undefined

@@ -529,7 +529,7 @@ export function ProjectView(): React.ReactElement {
     const item = projects.find(candidate => candidate.id === projectId)
     if (!item) return
     if (!selected) returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const target = decision?.taskId ? { projectId, taskId: decision.taskId, at: Date.now() } : null
+    const target = decision ? { projectId, taskId: decision.taskId, decision, at: Date.now() } : null
     localNavigation.current = target
     navigateToOwner(target)
     setSelected({ project: item, tab, decision })
@@ -986,6 +986,19 @@ function ProjectDetail({
   visitedDetailTabs.current.add(detailTab)
   const primaryTabAtom = useMemo(() => atom<WorkbenchTab>(requestedTab), [project.id, requestedTab])
   const [primaryTab, setPrimaryTab] = useAtom(primaryTabAtom)
+  const visitStateAtom = useMemo(() => atom<{ visit?: import('@gravitas/shared').OwnerWorkbenchSnapshot['visit']; error?: string }>({}), [project.id])
+  const [visitState, setVisitState] = useAtom(visitStateAtom)
+  const visitRequest = React.useRef<ReturnType<typeof window.electronAPI.paa.project.getOwnerWorkbench> | null>(null)
+  useEffect(() => {
+    const getWorkbench = window.electronAPI?.paa?.project?.getOwnerWorkbench
+    if (primaryTab !== 'todos' || !getWorkbench) return
+    let active = true
+    visitRequest.current ??= getWorkbench({ projectId: project.id, visit: true })
+    void visitRequest.current.then(result => {
+      if (active) setVisitState(result.ok ? { visit: result.value.visit } : { error: result.error.message })
+    }).catch(() => { if (active) setVisitState({ error: '无法读取项目变化摘要' }) })
+    return () => { active = false }
+  }, [primaryTab, project.id, setVisitState])
   // 详情区随一级页签直接展示；首次打开后保持挂载，避免看板与表单状态丢失。
   const detailsActive = primaryTab === 'pilot'
   const [detailsHost, setDetailsHost] = useState<HTMLDivElement | null>(null)
@@ -1312,7 +1325,8 @@ function ProjectDetail({
       </nav>
       <main className="min-h-0 flex-1 overflow-auto px-4 py-4 md:px-5">
         <div className="mx-auto w-full max-w-7xl">
-          {preview && <OwnerWorkbenchProjectDetails row={workbenchRow} tab={preview} onDecision={decision => {
+          {preview && <OwnerWorkbenchProjectDetails row={workbenchRow} tab={preview} visit={visitState.visit} visitError={visitState.error}
+            onRuns={() => switchTab('runs')} onChanges={() => switchTab('changes')} onDecision={decision => {
             switchTab(decision.destination === 'deliveries' ? 'chain' : 'owner')
             onWorkbenchDecision(decision)
           }} onTask={(taskId, executionParentId) => {

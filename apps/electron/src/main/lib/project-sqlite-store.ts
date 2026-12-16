@@ -617,6 +617,15 @@ function migrate(database: SqliteCompat): void {
     CREATE INDEX IF NOT EXISTS idx_owner_followup_due
       ON project_owner_followups(due_at, project_id) WHERE state='scheduled';
     CREATE INDEX IF NOT EXISTS idx_owner_followup_project ON project_owner_followups(project_id, subject_key);
+    CREATE TABLE IF NOT EXISTS project_owner_agent_handoffs (
+      session_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      source_key TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      integrity_hash TEXT NOT NULL,
+      returned_message_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_agent_handoff_source ON project_owner_agent_handoffs(project_id, source_key);
     CREATE TABLE IF NOT EXISTS project_owner_followup_notifications (
       message_id TEXT PRIMARY KEY REFERENCES project_owner_management_messages(id) ON DELETE CASCADE,
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -1177,6 +1186,9 @@ function migrate(database: SqliteCompat): void {
   const followUpColumns = readColumnNames(database, 'project_owner_followups')
   if (!followUpColumns.includes('watch_execution_id')) database.exec('ALTER TABLE project_owner_followups ADD COLUMN watch_execution_id TEXT')
   if (!followUpColumns.includes('wake_json')) database.exec('ALTER TABLE project_owner_followups ADD COLUMN wake_json TEXT')
+  if (!followUpColumns.includes('file_watch_json')) database.exec('ALTER TABLE project_owner_followups ADD COLUMN file_watch_json TEXT')
+  if (!followUpColumns.includes('revision')) database.exec('ALTER TABLE project_owner_followups ADD COLUMN revision INTEGER NOT NULL DEFAULT 1')
+  if (!followUpColumns.includes('last_request_id')) database.exec('ALTER TABLE project_owner_followups ADD COLUMN last_request_id TEXT')
 
   // 非代码任务准备只保存幂等回执和一次启动确认，任务/执行仍使用权威表。
   database.exec(`CREATE TABLE IF NOT EXISTS controlled_task_preparations (

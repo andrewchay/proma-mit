@@ -129,6 +129,37 @@ test('Given 回执或origin数据被改 When 历史读取 Then fail closed而非
   store.getProjectDb().prepare("UPDATE project_owner_planning_run_receipts SET payload = '{}' WHERE id = ?").run(outcome.receiptId)
   expect(() => plans.getProjectOwnerPlanDraft(f.project.id)).toThrow('计划记录格式无效')
 })
+test('Given 旧回执未声明交付类型且提示无法重建 When 读取归档方案 Then 原文可读且仍须匹配回执', () => {
+  const f = accepted(prepared())
+  const outcome = runService.recordOwnerPlanningRun(f.executionId, 'ai-sdk', f.result)!
+  const plan = plans.getProjectOwnerPlanDraft(f.project.id)!
+  const receipt = runService.getOwnerPlanningRunReceipt(outcome.receiptId)!
+  const { deliveryKind: _deliveryKind, ...legacyStep } = f.response.proposal.steps[0]!
+  const steps = [legacyStep]
+  const responseText = JSON.stringify({ ...f.response, proposal: { ...f.response.proposal, steps } })
+  const { id: _id, ...body } = receipt
+  const legacyBody = { ...body, responseText, responseHash: hash(responseText), captureHash: hash(responseText + '历史回执'), runtimeResult: { ...f.result, result: responseText } }
+  const legacyReceiptId = hash(legacyBody)
+  const db = store.getProjectDb()
+  db.prepare('INSERT INTO project_owner_planning_run_receipts (id, execution_id, capture_hash, payload) VALUES (?, ?, ?, ?)')
+    .run(legacyReceiptId, f.executionId, legacyBody.captureHash, JSON.stringify({ id: legacyReceiptId, ...legacyBody }))
+  db.prepare('UPDATE project_owner_planning_links SET payload=? WHERE id=?')
+    .run(JSON.stringify({ ...f.link, promptHash: 'e'.repeat(64) }), f.link.id)
+  const saveFixturePlan = (proposal: typeof plan.proposal) => {
+    const { planVersion, goalRevision, contextFingerprint } = plan
+    db.prepare('UPDATE project_owner_plan_revisions SET payload=? WHERE project_id=? AND revision=?').run(JSON.stringify({
+      ...plan, proposal, planFingerprint: hash({ planVersion, goalRevision, contextFingerprint, proposal }),
+      sourceRun: { receiptId: legacyReceiptId, executionId: f.executionId, responseHash: legacyBody.responseHash },
+    }), f.project.id, plan.revision)
+  }
+  const proposal = { ...plan.proposal, steps }
+  saveFixturePlan(proposal)
+  store.archiveProject(f.project.id)
+  expect(source.readOwnerPlanningSnapshot(f.link.planningTaskId, { allowUnknownPromptForHistory: true })?.sourceWarning).toBeTruthy()
+  expect(plans.listProjectOwnerPlanHistory(f.project.id)[0]?.proposal).toEqual(proposal)
+  saveFixturePlan({ ...proposal, summary: '篡改后的摘要' })
+  expect(() => plans.listProjectOwnerPlanHistory(f.project.id)).toThrow('计划记录格式无效')
+})
 test('Given 无效JSON不是版本过时 When parser拒绝 Then failed而非stale，原文仍在', () => {
   const f = accepted(prepared()); const outcome = runService.recordOwnerPlanningRun(f.executionId, 'ai-sdk', { ...f.result, result: 'invalid-json' })!; expect(outcome.state).toBe('failed'); expect(runService.getOwnerPlanningRunReceipt(outcome.receiptId)?.responseText).toBe('invalid-json')
 })

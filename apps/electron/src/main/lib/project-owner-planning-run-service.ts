@@ -387,7 +387,9 @@ export function verifyGeneratedOwnerPlan(sourceRun: { receiptId: string; executi
   if (!receipt || receipt.purpose !== 'owner_planning' || receipt.executionId !== sourceRun.executionId || receipt.responseHash !== sourceRun.responseHash || !receipt.validTerminal || receipt.stopped || receipt.error) throw new Error('Owner生成计划缺少可信Run证据')
   const frozen = readOwnerPlanningSnapshot(receipt.planningTaskId, { allowUnknownPromptForHistory: true })
   if (!frozen || frozen.link.id !== receipt.linkId || frozen.link.goalRevision !== goalRevision || frozen.link.contextFingerprint !== contextFingerprint) throw new Error('Owner生成计划与Run资料不匹配')
-  const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, Date.now(), !frozen.request || frozen.request.systemPrompt.includes('每个步骤必须包含deliveryKind'), usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
+  // 历史提示无法重建时允许旧回执省略交付类型，解析后的提案仍须与冻结提案完全一致。
+  const requiresDeliveryKind = frozen.request?.systemPrompt.includes('每个步骤必须包含deliveryKind') ?? false
+  const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, Date.now(), requiresDeliveryKind, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
   if (response.kind !== 'plan_proposal' || JSON.stringify(response.proposal) !== JSON.stringify(proposal)) throw new Error('Owner计划不是该Run原始提案')
 }
 /** 仅用途检测，不接受此结果作为发送或生成许可；任一持久证据存在即不能降级。 */

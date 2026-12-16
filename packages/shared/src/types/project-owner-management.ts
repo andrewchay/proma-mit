@@ -258,6 +258,7 @@ export interface OwnerManagementView {
   trace?: OwnerManagementTraceEntry[]
   olderMessagesAvailable?: boolean
   followUps?: OwnerScheduledFollowUp[]
+  preferredFollowUpTime?: string
   reviewHistory?: OwnerReviewHistory[]
   reworkReports?: OwnerReworkReport[]
   deliveryValidations?: OwnerDeliveryValidationRecord[]
@@ -593,4 +594,40 @@ export interface OwnerScheduledFollowUp {
   state: 'scheduled' | 'queued' | 'completed' | 'cancelled' | 'skipped'
   waitsForExecution?: true
   wake?: OwnerFollowUpWake
+  revision?: number
+  filePath?: string
+}
+
+export interface SaveOwnerFollowUpRequest {
+  projectId: string
+  taskId?: string
+  id?: string
+  expectedRevision?: number
+  requestId: string
+  dueAt: number
+  check: string
+  filePath?: string
+  rememberTime?: boolean
+}
+
+export interface OpenOwnerAgentHandoffRequest {
+  projectId: string
+  taskId?: string
+  deliveryReference?: OwnerManagementDeliveryReference
+  questionId?: string
+}
+
+export interface OwnerAgentHandoff {
+  sessionId: string
+  projectId: string
+  taskId?: string
+  projectTitle: string
+  taskTitle?: string
+  workspaceId: string
+  workspaceName: string
+  deliveryReference?: OwnerManagementDeliveryReference
+  deliveryTitle?: string
+  questionId?: string
+  questions: string[]
+  returnedMessageId?: string
 }

@@ -20,6 +20,12 @@ export interface OwnerWorkbenchDecision {
   taskId?: string
   destination?: 'owner' | 'deliveries'
   publication?: { reference: OwnerManagementDeliveryReference; destinationId: string }
+  target?: { kind: 'message' | 'question' | 'followup' | 'review'; id: string }
+}
+
+export interface OwnerWorkbenchActivity extends OwnerWorkbenchDecision {
+  kind: 'task' | 'run' | 'plan' | 'delivery' | 'decision'
+  createdAt: number
 }
 
 export interface OwnerWorkbenchRun {
@@ -45,6 +51,7 @@ export interface OwnerWorkbenchSnapshot {
   planState?: 'proposed' | 'confirmed' | 'stale'
   paused?: boolean
   followUp?: OwnerScheduledFollowUp
+  retryAt?: number
   waitingForFile?: import('./project-owner-management').OwnerManagementView['waitingForFile']
   schedule?: OwnerExecutionAutonomousScheduleStatus
   scheduleSubjectTaskId?: string
@@ -54,6 +61,8 @@ export interface OwnerWorkbenchSnapshot {
   planChanges: Array<{ version: number; state: string; reason: string; createdAt: number }>
   delivery?: 'delivered' | 'pending' | 'accepted' | 'changes_requested'
   latestDeliveryAt?: number
+  latestDeliveryId?: string
+  visit?: { previousAt?: number; through: number; changes: OwnerWorkbenchActivity[] }
   budget?: OwnerWorkbenchBudget
   updatedAt?: number
   errors: string[]
