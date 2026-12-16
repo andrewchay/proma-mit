@@ -1,5 +1,5 @@
 import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
-import { assertToolAllowedForSessionPurpose, getOwnerExecutionToolNames, isOwnerWorkspaceFileActionCandidate } from '../project-owner-execution-gates'
+import { currentOwnerPiTools, assertToolAllowedForSessionPurpose, getOwnerExecutionToolNames, isOwnerWorkspaceFileActionCandidate } from '../project-owner-execution-gates'
 import { READ_OWNER_SNAPSHOT_TOOL } from '../project-owner-snapshot-pages'
 /**
  * Pi Agent SDK 适配器。
@@ -31,7 +31,7 @@ import { isImageAttachment } from '../attachment-service'
 import { buildPiHistorySessionEntries, convertPiMessageToSDKMessage, convertSDKMessagesToPiMessages, isAssistantPiMessage, resetPiSessionHistory } from './pi-message-adapter'
 import { registerPiModelFromChannel } from './pi-model-registry'
 import { loadPiCodingAgent } from './pi-sdk-loader'
-import { createPiCodemode } from './pi-codemode'
+import { createPiCodemode, ownerCodemodeReads } from './pi-codemode'
 import { createPendingMcp } from './pi-pending-mcp'
 import { createPiMcpTools, createPiToolBridge, type CreatePiToolBridgeOptions, type PiCanUseToolCallback } from './pi-tool-bridge'
 import { createPiRequestBudgetGate } from './pi-request-budget-gate'
@@ -480,7 +480,25 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
       }))
     }
-    if (ownerToolNames !== null) customTools = customTools.filter((tool) => ownerToolNames.has(tool.name))
+    const budgetGate = runtimeBudgetLimitUsd === undefined ? undefined : createPiRequestBudgetGate(runtimeBudgetLimitUsd)
+    if (ownerToolNames !== null) {
+      customTools = customTools.filter(tool => ownerToolNames.has(tool.name))
+      const reads = ownerCodemodeReads(ownerToolNames)
+      if (ownerCommand && !isDelegationSession && bridgeOptions.canUseTool && reads.length
+        && reads.every(name => customTools.some(tool => tool.name === name))) {
+        customTools.push(createPiCodemode(toolAbortSignal, async () => {
+          assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
+          await awaitOwnerExecutionRequestsSettled(sessionId)
+          assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
+          assertControlledPermissionChange(sessionId, actualProvider().permissionMode)
+          budgetGate?.assertComplete()
+          const current = currentOwnerPiTools(sessionId)
+          if (current.size !== ownerToolNames.size || [...ownerToolNames].some(name => !current.has(name))) {
+            throw new Error('Owner 资料权限已变化，请重新发起任务')
+          }
+        }, reads))
+      }
+    }
 
     const settingsManager = SettingsManager.inMemory({
       // 压缩由 Gravitas 在恢复会话前统一管理；关闭 Pi 原生双重压缩所有权。
@@ -606,7 +624,6 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       piTrace?.piResponse(response.status)
       await previousResponse?.(response, requestModel)
     }
-    const budgetGate = runtimeBudgetLimitUsd === undefined ? undefined : createPiRequestBudgetGate(runtimeBudgetLimitUsd)
     if (budgetGate) {
       const loadedExtensions = resourceLoader.getExtensions()
       if (loadedExtensions.extensions.length > 0 || loadedExtensions.errors.length > 0

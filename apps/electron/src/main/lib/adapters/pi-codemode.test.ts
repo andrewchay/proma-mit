@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent'
 import { buildPiHistorySessionEntries } from './pi-message-adapter'
-import { createPiCodemode, runPiCodemode } from './pi-codemode'
+import { createPiCodemode, ownerCodemodeReads, runPiCodemode } from './pi-codemode'
 import type { ExtensionToolContext } from '@earendil-works/pi-coding-agent'
 
 const rows = Array.from({ length: 100 }, (_, i) => ({ id: i, review: i % 10 === 0, title: '合成任务' + i }))
@@ -103,4 +103,33 @@ test('真实 Pi 会话的嵌套调用经过权限桥且带父调用 ID', async (
     else process.env.PROMA_TEST_CONFIG_DIR = previous
     rmSync(cwd, { recursive: true, force: true })
   }
+})
+
+test('Owner 只读任务只能使用当前资料工具，空权限和写入任务不启用脚本', async () => {
+  for (const extra of ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Mcp']) {
+    expect(ownerCodemodeReads(new Set(['SearchKnowledge', extra]))).toEqual([])
+  }
+  expect(ownerCodemodeReads(new Set(['AskUserQuestion']))).toEqual([])
+  const scope = ownerCodemodeReads(new Set(['ReadOwnerSnapshot', 'AskUserQuestion']))
+  calls.length = 0
+  const result = await runPiCodemode('return JSON.parse(await tools.ReadOwnerSnapshot({})).length', execute, signal, scope)
+  expect(result.text).toBe('100')
+  for (const tool of ['Read', 'Grep', 'Write', 'AskUserQuestion', 'SearchKnowledge']) {
+    await expect(runPiCodemode(`await tools.${tool}({})`, execute, signal, scope)).rejects.toThrow('does not exist')
+  }
+  expect(calls).toEqual(['ReadOwnerSnapshot'])
+  await expect(runPiCodemode('return await tools.Read({})', execute, signal, [])).rejects.toThrow()
+})
+
+test('Owner 读取期间撤销授权后丢弃脚本结果', async () => {
+  let revoked = false
+  const tool = createPiCodemode(signal, async () => {
+    if (revoked) throw new Error('授权已撤销')
+  }, ['SearchKnowledge'])
+  const ctx = { executeTool: async (...args: Parameters<typeof execute>) => {
+    revoked = true
+    return execute(...args)
+  } } as unknown as ExtensionToolContext
+  await expect(tool.execute('owner', { code: 'await tools.SearchKnowledge({}); return 42' }, signal, undefined, ctx))
+    .rejects.toThrow('授权已撤销')
 })

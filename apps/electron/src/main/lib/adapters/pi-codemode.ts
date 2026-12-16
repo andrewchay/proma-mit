@@ -7,8 +7,16 @@ const parameters = Type.Object({ code: Type.String({ minLength: 1, maxLength: 81
 const maxCalls = 12
 const maxText = 16_384
 
+const ownerReads = ['SearchKnowledge', 'ReadKnowledgeSource', 'ReadOwnerSnapshot'] as const
+type OwnerRead = typeof ownerReads[number]
+
+export function ownerCodemodeReads(names: ReadonlySet<string>): OwnerRead[] {
+  const reads = ownerReads.filter(name => names.has(name))
+  return names.size === reads.length + Number(names.has('AskUserQuestion')) ? reads : []
+}
+
 /** 每次运行使用独立的 QuickJS Worker。只将经过 Pi 和 Gravitas 校验的只读工具交给脚本。 */
-export async function runPiCodemode(code: string, execute: ExtensionToolContext['executeTool'], signal: AbortSignal) {
+export async function runPiCodemode(code: string, execute: ExtensionToolContext['executeTool'], signal: AbortSignal, scope?: readonly OwnerRead[]) {
   signal.throwIfAborted()
   if (!code.trim() || code.length > 8192) throw new Error('Codemode 脚本长度必须为 1 至 8192 个字符')
   const { loadPiCodemode } = await import('./pi-sdk-loader')
@@ -22,7 +30,7 @@ export async function runPiCodemode(code: string, execute: ExtensionToolContext[
     ...(worker && existsSync(worker) ? { workerUrl: worker } : {}),
     timeoutMs: 60_000,
     memoryLimitBytes: 32 * 1024 * 1024,
-    tools: ['Read', 'Grep'].map(name => ({
+    tools: (scope ? ownerReads.filter(name => scope.includes(name)) : ['Read', 'Grep']).map(name => ({
       name,
       async execute(args: unknown, context: { signal: AbortSignal }) {
         if (failure) throw new Error(failure)
@@ -59,20 +67,22 @@ export async function runPiCodemode(code: string, execute: ExtensionToolContext[
   }
 }
 
-export function createPiCodemode(sessionSignal: AbortSignal, assertSession: () => void): ToolDefinition {
+export function createPiCodemode(sessionSignal: AbortSignal, assertSession: () => void | Promise<void>, scope?: readonly OwnerRead[]): ToolDefinition {
   const tool: ToolDefinition<typeof parameters> = {
     name: 'Codemode',
     label: '只读数据处理',
-    description: '在隔离的 JavaScript 中处理工作区文本，适合多文件比较、过滤和计算。code 是 async 函数体。仅可逐次 await tools.Read({file_path, offset?, limit?}) 或 tools.Grep({regex, path?})，返回字符串，每次均需权限检查。最多 12 次调用，60 秒，使用 return 返回精简结果。无网络、写入、Shell 或模块导入。',
+    description: scope
+      ? `在隔离的 JavaScript 中筛选、比较和统计已授权资料。code 是 async 函数体，仅可逐次 await ${scope.map(name => 'tools.' + name).join('、')}，参数与同名工具一致，返回文本。最多 12 次调用，60 秒。用 return 返回精简结果并保留来源，缺失资料须标明。无网络或文件系统访问。`
+      : '在隔离的 JavaScript 中处理工作区文本，适合多文件比较、过滤和计算。code 是 async 函数体。仅可逐次 await tools.Read({file_path, offset?, limit?}) 或 tools.Grep({regex, path?})，返回字符串，每次均需权限检查。最多 12 次调用，60 秒，使用 return 返回精简结果。无网络、写入、Shell 或模块导入。',
     parameters,
     async execute(_id, { code }, signal, _update, ctx) {
-      assertSession()
+      await assertSession()
       const abort = signal ? AbortSignal.any([sessionSignal, signal]) : sessionSignal
-      const { text, calls } = await runPiCodemode(code, (name, args, options) => {
-        assertSession()
+      const { text, calls } = await runPiCodemode(code, async (name, args, options) => {
+        await assertSession()
         return ctx.executeTool(name, args, options)
-      }, abort)
-      assertSession()
+      }, abort, scope)
+      await assertSession()
       return { content: [{ type: 'text', text }], details: { calls } }
     },
   }

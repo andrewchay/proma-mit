@@ -166,6 +166,30 @@ export function getOwnerExecutionToolNames(sessionId: string): ReadonlySet<strin
   const context = resolveOwnerExecutionGateSession(sessionId)
   if (context.kind === 'unrestricted') return null
   if (context.kind !== 'owner_business') return new Set()
+  return ownerToolsForContext(context)
+}
+
+/** 组合工具在脚本开始、每次读取和交回结果时都重新核验运行授权。 */
+export function currentOwnerPiTools(sessionId: string): ReadonlySet<string> {
+  const context = resolveOwnerExecutionGateSession(sessionId)
+  if (context.kind !== 'owner_business' || !context.gate?.providerAdmittedAt || context.record.source.runtime !== 'pi') {
+    throw new Error('Owner Pi 会话尚未准入或已失效')
+  }
+  const commandId = store.getAgentExecution(context.executionId)?.ownerCommandId
+  const grant = commandId && store.getProjectDb().prepare(`SELECT c.grant_id, g.dispatch_mode FROM project_owner_execution_commands c
+    JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id
+    WHERE c.id=? AND c.execution_id=? AND c.project_id=? AND c.state='running'
+      AND g.state='active' AND g.runtime='pi' AND g.expires_at>?`).get(
+    commandId, context.executionId, context.subject.projectId, Date.now(),
+  ) as { grant_id: string; dispatch_mode: 'manual' | 'autonomous' } | undefined
+  if (!grant) throw new Error('Owner Pi 命令或授权已失效')
+  const dispatch = require('./project-owner-dispatch-control') as typeof import('./project-owner-dispatch-control')
+  if (grant.dispatch_mode === 'autonomous') dispatch.assertOwnerDispatchManagementCurrent(context.subject.projectId, grant.grant_id)
+  dispatch.assertOwnerDispatchNotPaused(context.subject.projectId, grant.grant_id)
+  return ownerToolsForContext(context)
+}
+
+function ownerToolsForContext(context: OwnerBusinessChain): ReadonlySet<string> {
   const files: string[] = []
   if (!context.reviewer) {
     if (!hasTextDeliveryForExecution(context)) files.push('Write', 'Edit')

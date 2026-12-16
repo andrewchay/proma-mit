@@ -22,7 +22,7 @@ mock.module('../controlled-provider-boundary', () => ({
   createControlledProviderFetch: () => globalThis.fetch,
   guardControlledPiToolContext: (_sessionId: string, context: unknown) => context,
   guardControlledPiModelRuntime: () => {},
-  hasOwnerCommandExecutionSession: (sessionId: string) => sessionId === 's-owner-pi-request-gate',
+  hasOwnerCommandExecutionSession: (sessionId: string) => sessionId === 's-owner-pi-request-gate' || sessionId === 's-owner-pi-code',
   isControlledProviderSession: () => false,
 }))
 
@@ -420,6 +420,26 @@ describe('PiAgentAdapter', () => {
     expect(getCapturedSystemPrompt()).not.toContain('WebBridgeNavigate')
     ownerToolNamesForTest = null
     adapter.dispose()
+  })
+
+  test('Owner Pi 命令仅在有只读资料权限时注册 Codemode', async () => {
+    for (const extra of [[], ['Write'], ['Read']]) {
+      ownerToolNamesForTest = new Set(['SearchKnowledge', 'ReadKnowledgeSource', ...extra])
+      const adapter = new PiAgentAdapter()
+      capturedSessionOptions = undefined
+      try {
+        for await (const _message of adapter.query({
+          sessionId: 's-owner-pi-code', prompt: '汇总资料', agentRuntime: 'pi',
+          provider: 'deepseek', apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp',
+          canUseTool: async () => ({ allowed: true }),
+        })) { /* 使用离线会话 */ }
+        const names = getCapturedSessionOptions()?.customTools?.map(tool => tool.name).sort()
+        expect(names).toEqual(['SearchKnowledge', 'ReadKnowledgeSource', ...(extra.length ? extra : ['Codemode'])].sort())
+      } finally {
+        ownerToolNamesForTest = null
+        adapter.dispose()
+      }
+    }
   })
 
   test('Owner工作区写入候选进入逐次权限回调', async () => {
