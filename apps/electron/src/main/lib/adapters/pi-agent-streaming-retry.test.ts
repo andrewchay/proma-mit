@@ -28,6 +28,7 @@ mock.module('../attachment-service', () => ({
   saveAttachment: async () => ({ path: '/tmp/mock', fileName: 'mock.png', mimeType: 'image/png', size: 1 }),
 }))
 mock.module('../document-parser', () => ({
+  isSupportedDocumentExtension: () => false,
   isDocumentAttachment: () => false,
   extractTextFromAttachment: async () => '',
 }))

@@ -51,7 +51,7 @@ const DIRECTOR_TOOL_NAMES = new Set([
   'nm_director_brand', 'nm_director_plan', 'nm_director_confirm_plan',
   'nm_director_xhs_draft_takeover',
   'nm_director_delegate', 'nm_director_list_role_results', 'nm_director_save_xiaohongshu_copy', 'nm_director_save_wechat_copy',
-  'nm_director_save_douyin_draft', 'nm_director_save_editorial_storyboard', 'nm_director_start_editorial_production', 'nm_director_save_design',
+  'nm_director_save_douyin_draft', 'nm_director_save_design',
 ])
 
 /** Pi runtime 的渐进能力开关。只有显式开启的能力才会注册到 Pi。 */
@@ -525,16 +525,7 @@ export function createPiToolBridge(inputOptions: CreatePiToolBridgeOptions): Too
       promptSnippet: `${PI_PROMA_GOAL_CHECKPOINT_TOOL_NAME}: 向 Proma GoalCoordinator 提交可审计检查点。`,
     }, getRequiredTool(coreTools, GOAL_CHECKPOINT_TOOL_NAME), options))
   }
-  if (PI_RUNTIME_TOOL_CAPABILITIES.mcp) {
-    for (const mcpTool of options.mcpTools ?? []) {
-      tools.push(createBridgeTool({
-        piName: mcpTool.name,
-        runtimeName: mcpTool.name,
-        parameters: Type.Unsafe(mcpTool.parameters),
-        promptSnippet: `${mcpTool.name}: 通过 Proma 工作区 MCP 连接调用。`,
-      }, mcpTool, options))
-    }
-  }
+  tools.push(...createPiMcpTools(options))
   for (const runtimeTool of coreTools) {
     const isWebBridge = runtimeTool.name.startsWith('WebBridge')
     const isComputerUse = runtimeTool.name.startsWith('ComputerUse')
@@ -550,6 +541,21 @@ export function createPiToolBridge(inputOptions: CreatePiToolBridgeOptions): Too
       parameters: Type.Unsafe(parameters),
       promptSnippet: `${runtimeTool.name}: 通过 Proma 受管自动化边界执行。`,
     }, runtimeTool, options))
+  }
+  return tools
+}
+
+export function createPiMcpTools(options: CreatePiToolBridgeOptions): ToolDefinition[] {
+  const tools: ToolDefinition[] = []
+  if (PI_RUNTIME_TOOL_CAPABILITIES.mcp) {
+    for (const mcpTool of options.mcpTools ?? []) {
+      tools.push(createBridgeTool({
+        piName: mcpTool.name,
+        runtimeName: mcpTool.name,
+        parameters: Type.Unsafe(mcpTool.parameters),
+        promptSnippet: `${mcpTool.name}: 通过 Proma 工作区 MCP 连接调用。`,
+      }, mcpTool, options))
+    }
   }
   return tools
 }

@@ -75,3 +75,12 @@ test('Given 尚无诊断目录 When 回顾卡顿 Then 返回空结果且不创�
   expect(result.incidents).toEqual([])
   expect(result.skippedSnapshots).toBe(0)
 })
+
+test('卡顿只关联附近的 Pi 活动，忽略超窗和未识别字段', async () => {
+  await write('performance-diagnostics/performance-123.json', JSON.stringify({
+    version: 1, capturedAt: time + 5000, main: [{ timestamp: time, delayMs: 300 }], renderer: [],
+    pi: [{ timestamp: time, kind: 'pi-retry', secret: 'private' }, { timestamp: time - 5000, kind: 'pi-error' }, { timestamp: time, kind: 'invalid' }],
+  }))
+  const result = await reviewPerformanceHistory(snapshots, root)
+  expect(result.incidents[0]?.stalls[0]?.activities).toEqual([{ timestamp: time, kind: 'pi-retry' }])
+})

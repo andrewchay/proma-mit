@@ -18,6 +18,12 @@ describe('渠道上下文窗口', () => {
   test('代理返回的别名可使用该端点返回的元数据', async () => {
     expect(await resolveChannelContextWindow({ provider: 'custom', modelId: 'relay-alias', channelId: 'relay' })).toEqual({ contextWindow: 750_000, source: 'api' })
   })
+  test('升级 Pi 后保留旧渠道的精确窗口，新型号使用最新目录', () => {
+    expect(resolveCatalogContextWindow('custom', 'anthropic/claude-sonnet-4-5-20250929')).toEqual({ contextWindow: 200_000, source: 'catalog' })
+    expect(resolveCatalogContextWindow('openai', 'gpt-4')).toEqual({ contextWindow: 8192, source: 'catalog' })
+    expect(resolveCatalogContextWindow('openai', 'gpt-6.3-astra')).toEqual({ contextWindow: 272_000, source: 'catalog' })
+    expect(resolveCatalogContextWindow('openai', 'gpt-4-unknown').source).toBe('fallback')
+  })
   test('按模型厂商精确查询，不把协议 provider 当成模型厂商', () => {
     expect(resolveCatalogContextWindow('custom', 'openai/gpt-4o')).toEqual({ contextWindow: 128_000, source: 'catalog' })
     expect(resolveCatalogContextWindow('custom', 'claude-opus-4-5')).toEqual({ contextWindow: 200_000, source: 'catalog' })

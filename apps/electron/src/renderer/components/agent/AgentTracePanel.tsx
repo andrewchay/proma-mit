@@ -57,9 +57,15 @@ export function AgentTracePanel({ sessionId }: { sessionId: string }): React.Rea
       {data?.runs.map((run) => (
         <details key={run.traceId} className="rounded-lg bg-background/70 p-2.5">
           <summary className="cursor-pointer tabular-nums">
-            {new Date(run.startedAt).toLocaleString()} · {CAPTURE_LABEL[run.captureStatus]} · {run.calls.length} 次模型调用
+            {new Date(run.startedAt).toLocaleString()} · {CAPTURE_LABEL[run.captureStatus]} · {run.calls.length ? `${run.calls.length} 次请求记录` : '无逐次请求记录'}
           </summary>
           <p className="mt-2 break-all text-muted-foreground">{run.runtime} · {run.toolCount} 条工具调用 · {run.assetCount} 个资产指纹 · {run.traceId}</p>
+          {run.pi && (
+            <div className="mt-2 break-words text-muted-foreground tabular-nums">
+              <p>Pi HTTP {run.pi.httpStatuses.join(' → ') || '未观测'} · 重试 {run.pi.retries} 次（含 HTTP {run.pi.httpRetries} 次，已知计划等待 {run.pi.retryDelayMs} ms） · 失败消息 {run.pi.errors} 条</p>
+              {run.pi.messages > 0 && <p>用量记录 {run.pi.messages} 条（含扩展 {run.pi.extra} 条） · 输入 / 输出 {run.pi.inputTokens} / {run.pi.outputTokens} · 缓存读 / 写 {run.pi.cacheRead} / {run.pi.cacheWrite} · 已知估算费用 {run.pi.messages > run.pi.unpriced ? '$' + run.pi.knownCostUsd.toFixed(6) : '未知'}{run.pi.unpriced > 0 && `（${run.pi.unpriced} 条未计价）`}</p>}
+            </div>
+          )}
           {run.calls.map((call) => (
             <div key={call.callId} className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
               <code className="break-all text-muted-foreground">{call.callId}</code>

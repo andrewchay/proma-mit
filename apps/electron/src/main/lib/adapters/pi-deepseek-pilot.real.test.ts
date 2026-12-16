@@ -32,6 +32,7 @@ mock.module('../attachment-service', () => ({
   openFileDialog: async () => null,
 }))
 mock.module('../document-parser', () => ({
+  isSupportedDocumentExtension: () => false,
   isDocumentAttachment: () => false,
   extractTextFromAttachment: async () => '',
 }))

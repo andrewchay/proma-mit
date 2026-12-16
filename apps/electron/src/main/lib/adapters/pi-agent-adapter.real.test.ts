@@ -34,6 +34,7 @@ mock.module('../attachment-service', () => ({
 }))
 
 mock.module('../document-parser', () => ({
+  isSupportedDocumentExtension: (extension: string) => extension === '.txt',
   isDocumentAttachment: (mediaType: string) => mediaType === 'text/plain',
   extractTextFromAttachment: async (localPath: string) => `文档内容：${localPath}`,
 }))

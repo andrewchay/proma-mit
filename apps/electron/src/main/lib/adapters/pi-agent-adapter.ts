@@ -16,6 +16,7 @@ import { assertControlledPermissionChange, createControlledProviderFetch, guardC
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { getFetchFn } from '../proxy-fetch'
 import { getAgentTrace, traceHash } from '../agent-trace'
+import { markPiActivity } from '../pi-performance'
 import { traceModelFetch } from '../agent-trace-fetch'
 import { Type } from 'typebox'
 import { allowsKeylessChannel } from '@gravitas/shared'
@@ -30,7 +31,9 @@ import { isImageAttachment } from '../attachment-service'
 import { buildPiHistorySessionEntries, convertPiMessageToSDKMessage, convertSDKMessagesToPiMessages, isAssistantPiMessage, resetPiSessionHistory } from './pi-message-adapter'
 import { registerPiModelFromChannel } from './pi-model-registry'
 import { loadPiCodingAgent } from './pi-sdk-loader'
-import { createPiToolBridge, type PiCanUseToolCallback } from './pi-tool-bridge'
+import { createPiCodemode } from './pi-codemode'
+import { createPendingMcp } from './pi-pending-mcp'
+import { createPiMcpTools, createPiToolBridge, type CreatePiToolBridgeOptions, type PiCanUseToolCallback } from './pi-tool-bridge'
 import { createPiRequestBudgetGate } from './pi-request-budget-gate'
 import type { ToolContext } from '../agent-runtime/types'
 import { ElectronRuntimeMcpService, type RuntimeMcpService } from '../agent-runtime/runtime-mcp-service'
@@ -357,8 +360,12 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     const { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } = await loadPiCodingAgent()
     const ownerToolNames = getOwnerExecutionToolNames(sessionId)
     let mcpTools: import('../agent-runtime/types').RuntimeToolDefinition[] = []
-    if (ownerToolNames === null && mcpServers && workspaceSlug && Object.keys(mcpServers).length > 0) {
-      const acquired = await this.mcpService.acquireClientManager({ workspaceSlug, mcpServers, cwd, onMcpAuthRequired })
+    const mcpInput = ownerToolNames === null && mcpServers && workspaceSlug && Object.values(mcpServers).some(server => server.enabled)
+      ? { workspaceSlug, mcpServers, cwd, onMcpAuthRequired } : undefined
+    // 受控和限额会话必须在执行前核验完整工具集合。外部连接池不假定支持分服务租用。
+    const deferredMcp = !controlled && !requestGated && this.mcpService instanceof ElectronRuntimeMcpService ? mcpInput : undefined
+    if (mcpInput && !deferredMcp) {
+      const acquired = await this.mcpService.acquireClientManager(mcpInput)
       resources.release = acquired.release
       mcpTools = await acquired.manager.listAllTools()
     }
@@ -375,7 +382,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     // 自引用：工具入口从 ctx.boundSession 读回「运行时时绑定的那个会话对象」再校验身份。
     guardedToolContext.boundSession = guardedToolContext
     guardedToolContext.runtime = 'pi'
-    let customTools = createPiToolBridge({
+    const bridgeOptions: CreatePiToolBridgeOptions = {
       toolContext: guardedToolContext,
       allowSubAgent: !controlled,
       allowOwnerSnapshot: ownerToolNames?.has(READ_OWNER_SNAPSHOT_TOOL),
@@ -407,7 +414,10 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         return result ?? { allowed: false, message: '未配置权限回调' }
       } : undefined,
       mcpTools,
-    })
+    }
+    let customTools = createPiToolBridge(bridgeOptions)
+    const pendingMcp = deferredMcp && createPendingMcp(this.mcpService, deferredMcp, toolAbortSignal,
+      tools => createPiMcpTools({ ...bridgeOptions, mcpTools: tools }))
     // 内置 collaboration 协作子会话工具：workspaceId 为空时 fallback 默认/最近工作区；子会话自身不再注入
     const collaborationWorkspaceId = resolveCollaborationWorkspaceId(workspaceId)
     const collaborationAvailable = !controlled && !!collaborationWorkspaceId && !!input.channelId && !isDelegationSession
@@ -463,6 +473,12 @@ export class PiAgentAdapter implements AgentProviderAdapter {
           }
         },
       } as unknown as ToolDefinition)
+    }
+    if (!controlled && !requestGated && ownerToolNames === null && !isDelegationSession && canUseTool) {
+      customTools.push(createPiCodemode(toolAbortSignal, () => {
+        assertNoOwnerBusinessSession(sessionId)
+        assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
+      }))
     }
     if (ownerToolNames !== null) customTools = customTools.filter((tool) => ownerToolNames.has(tool.name))
 
@@ -531,6 +547,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       agentDir: registration.agentDir,
       settingsManager,
       noExtensions: true,
+      extensionFactories: pendingMcp ? [pendingMcp] : [],
       // 只加载 Proma 工作区 skills 目录内的 Skill；SDK 默认会扫描用户全局/项目目录，
       // 用 skillsOverride 白名单过滤，防止外部 Skill 混入。
       noSkills: true,
@@ -546,6 +563,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         : `${effectiveSystemPrompt}\n\n<pi_proma_tools>\n只能使用以下完全一致的工具名称；不得声称工具缺失，也不得调用小写 Pi 内置工具。\n\n绝大多数网页信息需求（天气、新闻、资料、价格等）使用 WebSearch 或 WebFetch，不要为此开启 Web Bridge。只有当用户明确需要爬取特定网站、或代为操作浏览器（点击、填表、下单、登录等有状态操作）时，才使用 Web Bridge；识别到这类意图后，先向用户说明将开启受管浏览器代为操作并征求同意，再调用 WebBridgeNavigate，导航、点击、输入会触发权限确认，等待用户批准后再继续。\n\n若已使用 Web Bridge，请遵守强制顺序：WebBridgeNavigate({ url }) 成功后，才能调用 WebBridgeSnapshot、WebBridgeScreenshot、WebBridgeClick、WebBridgeType 或 WebBridgeScroll。尤其是“打开网页并截图/理解内容”任务，绝不能先调用 WebBridgeScreenshot；若尚未导航，立即调用 WebBridgeNavigate，而不是结束回答。快照返回后，点击或输入必须使用其中的 element_id。除非实际工具结果报错，否则不得声称工具缺失。\n\n记忆能力：RecallMemory / AddMemory 是个人跨会话云端记忆；SearchProjectMemory / ReadProjectMemory 是当前会话授权范围内的本地长期记忆。需要回溯时优先按任务相关性选择合适工具，自然运用，不提及“记忆系统”内部概念。\n${toolPrompt}\n</pi_proma_tools>`,
     })
     await resourceLoader.reload()
+    if (pendingMcp && resourceLoader.getExtensions().errors.length) throw new Error('MCP 动态工具注册失败')
 
     // Pi 0.87 起 SessionManager 是会话唯一事实源：历史必须在创建 AgentSession 前
     // 作为初始 entries 注入 inMemory manager；事后赋值 session.state.messages 不会
@@ -574,6 +592,20 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     resources.pendingSession = session
     // 网页导航、快照与点击必须按模型决策顺序执行，禁止 Pi 并发交叉多个有状态操作。
     session.agent.toolExecution = 'sequential'
+    const piTrace = getAgentTrace(sessionId)
+    let receivedError = false
+    const previousResponse = session.agent.onResponse
+    session.agent.onResponse = async (response, requestModel) => {
+      // 同一 payload 的错误响应后再次收到 HTTP 回执，才算一次可观测的传输层重试。
+      if (receivedError) {
+        markPiActivity('pi-retry')
+        piTrace?.piRetry('http')
+      }
+      receivedError = response.status >= 400
+      markPiActivity(receivedError ? 'pi-error' : 'pi-response')
+      piTrace?.piResponse(response.status)
+      await previousResponse?.(response, requestModel)
+    }
     const budgetGate = runtimeBudgetLimitUsd === undefined ? undefined : createPiRequestBudgetGate(runtimeBudgetLimitUsd)
     if (budgetGate) {
       const loadedExtensions = resourceLoader.getExtensions()
@@ -630,6 +662,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     const priorPayload = session.agent.onPayload
     session.agent.onPayload = async (payload, requestModel) => {
       assertNoOwnerBusinessSession(sessionId)
+      receivedError = false
       const amended = await priorPayload?.(payload, requestModel)
       assertNoOwnerBusinessSession(sessionId)
       return amended
@@ -707,6 +740,10 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       if (converted) queue.push(converted)
     }, PI_PARTIAL_UPDATE_INTERVAL_MS)
     const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
+      if (event.type === 'entry_appended' && event.entry.type === 'usage') {
+        piTrace?.piUsage(event.entry.usage, 'extra')
+        return
+      }
       if (event.type === 'message_update' && isAssistantPiMessage(event.message)) {
         // 原生 retry 前的 error assistant 只是暂态；不能先显示再等待 agent_end.willRetry。
         if (event.message.stopReason === 'error') return
@@ -717,6 +754,8 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       if (event.type === 'message_end') {
         if (isAssistantPiMessage(event.message)) {
           touchModelActivity()
+          if (event.message.stopReason === 'error') markPiActivity('pi-error')
+          piTrace?.piUsage(event.message.usage, event.message.stopReason === 'error' ? 'error' : 'assistant')
           budgetGate?.afterResponse(event.message)
         } else touchActivity()
         partialAssistantCoalescer.flush()
@@ -744,6 +783,8 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         return
       }
       if (event.type === 'auto_retry_start') {
+        markPiActivity('pi-retry')
+        piTrace?.piRetry('sdk', event.delayMs)
         touchActivity()
         onAgentEvent?.({
           type: 'retrying',
@@ -778,6 +819,10 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         touchActivity()
         turnHadToolExecution = true
         inFlightToolCalls += 1
+        if (event.parentToolCallId) piTrace?.observe({ kind: 'agent_event', event: {
+          type: 'tool_start', toolUseId: event.toolCallId, parentToolUseId: event.parentToolCallId,
+          toolName: event.toolName, input: event.args as Record<string, unknown>,
+        } })
         // tool span：begin 入内存；inputKeys 只存参数键名（脱敏，不存值）。
         Promise.resolve(spanSink?.begin({
           tenantId: 'local',
@@ -785,7 +830,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
           traceId: sessionId,
           sessionId,
           taskId: taskSpanId ?? sessionId,
-          parentSpanId: taskSpanId,
+          parentSpanId: event.parentToolCallId ?? taskSpanId,
           spanId: event.toolCallId,
           kind: 'tool',
           name: `tool:${event.toolName}`,
@@ -797,6 +842,10 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       if (event.type === 'tool_execution_end') {
         touchActivity()
         inFlightToolCalls = Math.max(0, inFlightToolCalls - 1)
+        if (event.parentToolCallId) piTrace?.observe({ kind: 'agent_event', event: {
+          type: 'tool_result', toolUseId: event.toolCallId, parentToolUseId: event.parentToolCallId,
+          result: JSON.stringify(event.result), isError: event.isError || event.result?.details?.isError === true,
+        } })
         Promise.resolve(spanSink?.end(event.toolCallId, {
           status: event.isError ? 'error' : 'ok',
           ...(event.isError ? { error: `工具 ${event.toolName} 执行失败` } : {}),
@@ -1019,6 +1068,8 @@ export class PiAgentAdapter implements AgentProviderAdapter {
             if (!isTransientNetworkError(message) || attempts >= MAX_PROMPT_RETRIES) throw error
             attempts += 1
             const delayMs = 1000 * attempts
+            markPiActivity('pi-retry')
+            piTrace?.piRetry('stream', delayMs)
             console.warn(`[Pi Runtime] 断流重试 ${attempts}/${MAX_PROMPT_RETRIES}（${delayMs}ms）: ${message}`)
             logWarn(sessionId, `[Pi Runtime] 断流重试 ${attempts}/${MAX_PROMPT_RETRIES}（${delayMs}ms）: ${message.slice(0, 200)}`)
             onAgentEvent?.({
