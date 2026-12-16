@@ -41,7 +41,7 @@ export interface ProjectViewModel {
   blocker?: string
   updatedAt: number
   errors: string[]
-  notice?: { messageId: string; title: string; createdAt: number; taskId?: string }
+  notice?: { messageId: string; title: string; createdAt: number; taskId?: string; target?: OwnerWorkbenchDecision['target'] }
 }
 
 const nextActions = {

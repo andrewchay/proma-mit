@@ -33,7 +33,7 @@ export const confirmOwnerTeamWorkspaceAccessAtom = atom(null, async (get, set, i
   }
 })
 export const ownerManagementApiAtom = atom<(Pick<OwnerManagementApi, 'getOwnerManagement' | 'answerOwnerManagementQuestion'> & Partial<Pick<OwnerManagementApi, 'sendOwnerManagementMessage' | 'decideOwnerConversationChange' | 'retakeOwnerAssignment'>>) | null>(null)
-interface OwnerConversationNotice { messageId: string; title: string; createdAt: number; taskId?: string }
+interface OwnerConversationNotice { messageId: string; title: string; createdAt: number; taskId?: string; target?: OwnerWorkbenchDecision['target'] }
 export const ownerConversationNoticesAtom = atom(new Map<string, OwnerConversationNotice>())
 export const ownerAttentionAlertsAtom = atom(new Map<string, { messageId: string; createdAt: number }>())
 export const ownerAttentionAlertKey = (projectId: string, taskId?: string): string => JSON.stringify([projectId, taskId ?? null])

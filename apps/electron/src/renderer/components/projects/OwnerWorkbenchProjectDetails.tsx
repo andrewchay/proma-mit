@@ -1,4 +1,4 @@
-import type { OwnerWorkbenchDecision, OwnerWorkbenchRun, OwnerWorkbenchTask } from '@gravitas/shared'
+import type { OwnerWorkbenchDecision, OwnerWorkbenchRun, OwnerWorkbenchSnapshot, OwnerWorkbenchTask } from '@gravitas/shared'
 import { OwnerTodoScanPanel } from './OwnerTodoScanPanel'
 import { projectStatusLabels, type ProjectViewModel } from './project-owner-workbench-model'
 
@@ -22,11 +22,15 @@ function TaskGroup({ title, tasks, onOpen }: { title: string; tasks: OwnerWorkbe
   </section>
 }
 
-export function OwnerWorkbenchProjectDetails({ row, tab, onTask, onDecision }: {
+export function OwnerWorkbenchProjectDetails({ row, tab, visit, visitError, onTask, onDecision, onChanges, onRuns }: {
   row?: ProjectViewModel
   tab: 'todos' | 'runs' | 'changes'
+  visit?: OwnerWorkbenchSnapshot['visit']
+  visitError?: string
   onTask: (taskId: string, executionParentId?: string) => void
   onDecision: (decision: OwnerWorkbenchDecision) => void
+  onChanges: () => void
+  onRuns: () => void
 }) {
   if (!row || row.status === 'loading') return <p role="status" className="text-sm text-muted-foreground">正在读取项目详情…</p>
   const snapshot = row.snapshot
@@ -41,6 +45,33 @@ export function OwnerWorkbenchProjectDetails({ row, tab, onTask, onDecision }: {
     </div>
     {row.errors.map(error => <p key={error} className="text-sm text-destructive">{error}</p>)}
     {tab === 'todos' && <>
+      <section className="space-y-2 rounded-lg bg-card px-3 py-3 shadow-sm ring-1 ring-border/60" aria-label="项目接续摘要">
+        <h3 className="text-sm font-semibold">{visit?.previousAt ? '自上次查看后的变化' : '最近变化'}</h3>
+        {visitError && <p role="alert" className="text-sm text-destructive">{visitError}</p>}
+        {!visitError && !visit && <p role="status" className="text-sm text-muted-foreground">正在读取变化…</p>}
+        {visit && (visit.changes.length > 0 ? <ul className="divide-y divide-border/60 text-sm">{visit.changes.map(item => <li key={`${item.kind}:${item.id}`} className="flex items-baseline justify-between gap-3 py-1.5">
+          <button type="button" className="min-w-0 text-left text-primary hover:underline" onClick={() => {
+            if (item.kind === 'task' && item.taskId) {
+              const task = snapshot?.tasks?.find(candidate => candidate.id === item.taskId)
+              onTask(item.taskId, task?.executionSubTask ? task.parentId : undefined)
+            } else if (item.kind === 'run') onRuns()
+            else if (item.kind === 'plan') onChanges()
+            else onDecision(item)
+          }}>{item.title}</button>
+          <time className="shrink-0 text-xs text-muted-foreground" dateTime={new Date(item.createdAt).toISOString()}>{new Date(item.createdAt).toLocaleString()}</time>
+        </li>)}</ul> : <p className="text-sm text-muted-foreground">目前没有新的变化。</p>)}
+        {snapshot?.waitingForFile && <button type="button" className="block text-left text-sm text-primary hover:underline"
+          onClick={() => onDecision({ id: snapshot.waitingForFile!.questionId, title: '等待工作区资料', target: { kind: 'question', id: snapshot.waitingForFile!.questionId } })}>
+          等待文件 {snapshot.waitingForFile.path}
+        </button>}
+        {snapshot?.followUp && <button type="button" className="block text-left text-sm text-primary hover:underline"
+          onClick={() => onDecision({ id: snapshot.followUp!.id, title: snapshot.followUp!.check, taskId: snapshot.followUp!.taskId, target: { kind: 'followup', id: snapshot.followUp!.id } })}>
+          {snapshot.paused ? '跟进已暂停' : `下次核对 ${new Date(snapshot.followUp.dueAt).toLocaleString()}`} · {snapshot.followUp.check}
+        </button>}
+        {snapshot?.retryAt && <p className="text-sm text-muted-foreground">正在等待自动重试 · <time dateTime={new Date(snapshot.retryAt).toISOString()}>{new Date(snapshot.retryAt).toLocaleString()}</time></p>}
+        {snapshot?.latestDeliveryId && <button type="button" className="block text-left text-sm text-primary hover:underline"
+          onClick={() => onDecision({ id: snapshot.latestDeliveryId!, title: '审阅最近交付', target: { kind: 'message', id: snapshot.latestDeliveryId! } })}>审阅最近交付</button>}
+      </section>
       {row.decisions.length > 0 && <section>
         <h3 className="text-sm font-semibold">需要你决策</h3>
         <ul className="mt-1 space-y-1 text-sm">{row.decisions.map(item => <li key={item.id}>

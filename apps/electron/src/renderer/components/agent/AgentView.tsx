@@ -1,3 +1,4 @@
+import { OwnerAgentHandoffBanner } from '../projects/OwnerAgentHandoff'
 /**
  * AgentView — Agent 模式主视图容器
  *
@@ -2397,6 +2398,7 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
       <div className="flex flex-col h-full flex-1 min-w-0 max-w-[min(72rem,100%)] mx-auto">
         {/* Agent Header */}
         <AgentHeader sessionId={sessionId} />
+        {sessionMeta?.ownerHandoff && <OwnerAgentHandoffBanner sessionId={sessionId} streaming={streaming} />}
 
         {activeGoal && (
           <div className="mx-3 mt-2 flex items-center gap-3 rounded-xl bg-primary/10 px-3 py-2 text-sm text-foreground shadow-sm">

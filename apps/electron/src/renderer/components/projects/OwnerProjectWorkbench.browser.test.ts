@@ -42,13 +42,13 @@ const snapshot=projectId=>{
 };
 const api={
   listProjects:async()=>projects,
-  getOwnerWorkbench:async({projectId})=>{
+  getOwnerWorkbench:async({projectId,visit})=>{
     reads.set(projectId,(reads.get(projectId)||0)+1);
     peak=Math.max(peak,++inFlight);
     await new Promise(resolve=>setTimeout(resolve,15));
     --inFlight;
     if(projectId==='8')return {ok:false,error:{message:'读取状态失败'}};
-    return {ok:true,value:snapshot(projectId)};
+    return {ok:true,value:{...snapshot(projectId),...(visit?{visit:{previousAt:stamp-1,through:stamp,changes:[{kind:'plan',id:'new-plan',title:'最近确认了方案 v2',createdAt:stamp}]}}:{})}};
   },
   archiveProject:async id=>Object.assign(projects.find(project=>project.id===id),{archivedAt:stamp}),
   restoreProject:async id=>Object.assign(projects.find(project=>project.id===id),{archivedAt:undefined}),
@@ -121,7 +121,8 @@ test.each([1, 10, 30])('Given %i 个项目 When 切换视图、筛选并打开�
     expect(panelLayers.content).toBeGreaterThanOrEqual(panelLayers.overlay)
     await details.getByRole('heading', { name: 'Owner 执行待办' }).waitFor()
     await details.getByRole('button', { name: /人员业务任务/ }).waitFor()
-    await details.getByRole('tab', { name: '方案变化' }).click()
+    await details.getByRole('heading', { name: '自上次查看后的变化' }).waitFor()
+    await details.getByRole('button', { name: '最近确认了方案 v2', exact: true }).click()
     await details.getByText('调整研究路径').waitFor()
     await page.keyboard.press('Escape')
     await details.waitFor({ state: 'hidden' })

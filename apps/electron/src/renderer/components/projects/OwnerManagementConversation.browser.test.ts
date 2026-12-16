@@ -31,6 +31,7 @@ let plan={projectId:'p',schemaVersion:1,revision:1,planVersion:1,goalRevision:1,
 let historicalPlans=[{...plan,revision:9,planVersion:3,state:'confirmed',actor:'local-user',proposal:{...plan.proposal,summary:'历史已确认方案'}}], historicalGrants=[{projectId:'p',grantId:'old-grant',state:'archived',issuedAt:1,revokedAt:2,dispatchMode:'autonomous',budget:{maxCostMicros:1000000,expiresAt:9999999999999}}];
 window.electronAPI={respondPermission:async input=>{approvals.push(input)},paa:{project:{listOwnerDispatchControlEvents:async()=>ok([]),retryOwnerMarkdownReview:async input=>{markdownRetries.push(input);return ok({reviewerCommandId:'new-reviewer'})},getOwnerManagement:async({projectId})=>ok({manager:manager(projectId),messages:messages.filter(item=>item.projectId===projectId),questions:[],pendingEvents:0,followUps:projectId==='p'?followUps:[],actionRequests:projectId==='p'?actionRequests:[],trace:projectId==='p'?trace:[],reviewHistory:projectId==='p'?[...(blockedReview==='resolved'?[{id:'new-review',businessTaskId:'task-1',title:'定位调研',reworkOrdinal:1,qualityState:'accepted',steps:[]}]:[]),{id:'review-round',title:'定位调研',reworkOrdinal:0,...(blockedReview?{businessTaskId:'task-1',qualityState:blockedReview==='escalated'||blockedReview==='markdown'?'escalated':'blocked',...(blockedReview==='markdown'?{markdownRetryReviewerId:'old-reviewer'}:{})}:{}),steps:[{label:'员工交付',detail:'成果版本已保存。'},{label:'独立评审',detail:'评审运行或费用待核对。'},{label:'Owner 决定',detail:'等待独立评审及成果证据通过核对。'}]}]:[]}),confirmOwnerTeamWorkspaceAccess:async input=>{workspaceApprovals.push(input);const item={id:'approval-'+workspaceApprovals.length,projectId:input.projectId,conversationId:'conversation-'+input.projectId,eventId:'approval-event-'+workspaceApprovals.length,role:'user',kind:'conversation',teamWorkspaceApproval:{sourceMessageId:input.messageId,workspaceId:input.workspaceId,scopeFingerprint:input.scopeFingerprint},content:'我确认将工作区纳入本项目。',createdAt:7};messages.push(item);listeners.forEach(cb=>cb({projectId:input.projectId,messageId:item.id}));return ok(undefined)},
 cancelOwnerScheduledFollowUp:async({projectId,id})=>{if(projectId!=='p'||id!=='scheduled-currency-check')throw Error('跟进身份不符');followUps=[];return ok(undefined)},
+saveOwnerFollowUp:async input=>{window.savedFollowUp=input;followUps=[{id:'scheduled-currency-check',check:input.check,dueAt:input.dueAt,filePath:input.filePath,state:'scheduled',revision:(input.expectedRevision||0)+1}];return ok(followUps[0])},
 onOwnerManagementChanged:cb=>{listeners.add(cb);return()=>listeners.delete(cb)},
 sendOwnerManagementMessage:async input=>{calls.push(input);let message=messages.find(item=>item.eventId===input.requestId);if(!message){message={id:'m-'+calls.length,projectId:input.projectId,conversationId:input.conversationId,eventId:input.requestId,goalRevision:input.expectedGoalRevision,role:'user',kind:'conversation',content:input.content,...(input.deliveryReference?{deliveryReference:input.deliveryReference}:{}),...(input.deliveryReviewDecision?{deliveryReviewDecision:input.deliveryReviewDecision}:{}),createdAt:2};messages.push(message)}if(lose){lose=false;throw Error('模拟回包丢失')}return ok(message)},
 getOwnerPlanDraft:async()=>{const captured=structuredClone(plan);if(readGate){const gate=readGate;readGate=null;await gate}return ok(captured)},getOwnerPlanningContext:async()=>ok({goal:goal('p'),sources,fingerprint:'ctx'}),listOwnerPlanHistory:async()=>ok(historicalPlans),getOwnerExecutionGrant:async()=>ok(null),listOwnerExecutionGrantHistory:async()=>ok(historicalGrants),previewOwnerExecutionGrantIssue:async()=>ok({}),confirmOwnerExecutionGrantIssue:async()=>ok({}),previewOwnerExecutionGrantRevoke:async()=>ok({}),confirmOwnerExecutionGrantRevoke:async()=>ok({}),saveOwnerPlanDraft:async()=>{throw Error("禁止手工修改")},
@@ -68,6 +69,22 @@ window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',project
     await page.getByLabel('给项目 Owner 的消息').waitFor()
     await page.waitForTimeout(200)
     expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('收起讨论')
+    const conversation = page.getByLabel('给项目 Owner 的消息')
+    await conversation.fill('等 `库存.csv` 到了就继续，周五前没有就提醒我')
+    await page.getByRole('button', { name: '发送给 Owner', exact: true }).click()
+    const reminderForm = page.getByRole('form', { name: '持续跟进' })
+    await reminderForm.waitFor()
+    expect(await reminderForm.getByLabel('工作区相对路径').inputValue()).toBe('库存.csv')
+    await reminderForm.getByRole('button', { name: '保存跟进' }).click()
+    await ownerStatus.getByText(/等待文件 库存.csv/).waitFor()
+    await ownerStatus.getByRole('button', { name: '修改跟进' }).click()
+    await reminderForm.getByLabel('工作区相对路径').fill('确认版.csv')
+    await reminderForm.getByRole('button', { name: '保存跟进' }).click()
+    await ownerStatus.getByText(/等待文件 确认版.csv/).waitFor()
+    expect(await page.evaluate('window.savedFollowUp')).toMatchObject({ expectedRevision: 1, filePath: '确认版.csv' })
+    await followUp.click()
+    await followUp.waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: '收起讨论' }).focus()
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.activeElement?.textContent === '与 Owner 讨论')
     expect(await discussion.isVisible()).toBe(false)

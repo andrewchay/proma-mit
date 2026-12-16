@@ -38,7 +38,7 @@ export function drainOwnerFollowUpNotices(deliver: Deliver, now = Date.now()): v
           title: row.outcome === 'reviewed' ? 'Owner 已完成跟进核对' : 'Owner 跟进未完成',
           body: '在项目对话中查看核对结果。',
           force: true,
-          callbackId: 'owner-followup:' + JSON.stringify([row.project_id, row.task_id]),
+          callbackId: 'owner-followup:' + JSON.stringify([row.project_id, row.task_id, row.message_id]),
         })
       } catch (cause) {
         result = 'unknown'

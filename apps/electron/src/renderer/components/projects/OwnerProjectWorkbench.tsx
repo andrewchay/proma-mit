@@ -87,7 +87,7 @@ export function WorkbenchProjectRow({ row, layout, onOpen, onArchive, onDelete, 
         {followUp && <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-1.5">
           <dt className="text-muted-foreground">跟进</dt>
           <dd>
-            <button type="button" onClick={() => onOpen(project.id, 'owner', { id: followUp.id, title: followUp.check, taskId: followUp.taskId })}
+            <button type="button" onClick={() => onOpen(project.id, 'owner', { id: followUp.id, title: followUp.check, taskId: followUp.taskId, target: { kind: 'followup', id: followUp.id } })}
               className="block w-full truncate text-left text-primary hover:underline" title={followUp.check}>
               {followUpStatus} · {followUp.check}
             </button>
@@ -97,7 +97,7 @@ export function WorkbenchProjectRow({ row, layout, onOpen, onArchive, onDelete, 
         {blocker && <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-1.5 text-destructive"><dt>阻塞</dt><dd>{activityText(blocker)}</dd></div>}
       </dl>
       <div className={`flex flex-wrap items-center gap-1 ${card ? 'border-t border-border/60 pt-2' : 'sm:justify-end'}`}>
-        <button type="button" onClick={() => onOpen(project.id, 'owner', row.notice ? { id: row.notice.messageId, title: row.notice.title, taskId: row.notice.taskId } : undefined)} aria-label={`与 ${project.title} 的 Owner 对话`} className={`${buttonClass} text-primary`}>{row.notice && <span className="mr-1.5 inline-block size-1.5 rounded-full bg-current" aria-label={row.notice.title} />}Owner 对话</button>
+        <button type="button" onClick={() => onOpen(project.id, 'owner', row.notice ? { id: row.notice.messageId, title: row.notice.title, taskId: row.notice.taskId, target: row.notice.target } : undefined)} aria-label={`与 ${project.title} 的 Owner 对话`} className={`${buttonClass} text-primary`}>{row.notice && <span className="mr-1.5 inline-block size-1.5 rounded-full bg-current" aria-label={row.notice.title} />}Owner 对话</button>
         <details className="relative">
           <summary className={`${buttonClass} cursor-pointer list-none`} aria-label={`${project.title} 的项目操作`}>操作</summary>
           <div className="absolute right-0 z-10 min-w-24 rounded-lg border bg-popover p-1 shadow-md">

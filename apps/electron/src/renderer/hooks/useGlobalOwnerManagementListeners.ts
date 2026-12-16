@@ -2,9 +2,9 @@ import { useEffect } from 'react'
 import { useStore } from 'jotai'
 import { toast } from 'sonner'
 import { activeViewAtom } from '../atoms/active-view'
-import { notificationsEnabledAtom, sendDesktopNotification } from '../atoms/notifications'
+import { notificationsEnabledAtom } from '../atoms/notifications'
 import { ownerAttentionAlertKey, ownerAttentionAlertsAtom, ownerConversationNavigationAtom, ownerConversationNoticesAtom } from '../atoms/project-owner-management-atoms'
-import type { OwnerManagementMessage } from '@gravitas/shared'
+import type { OwnerManagementMessage, OwnerWorkbenchDecision } from '@gravitas/shared'
 
 const ownerNotices: Partial<Record<OwnerManagementMessage['kind'], { title: string; description: string }>> = {
   attention: { title: '项目 Owner 发现需要留意的事项', description: 'Owner 已保留原因和下一步建议，请在项目对话中查看。' },
@@ -43,19 +43,22 @@ export function useGlobalOwnerManagementListeners(): void {
     let stopped = false
     const seen = new Set<string>()
     const seenAttention = new Set<string>()
-    const notify = (projectId: string, key: string, title: string, description: string, taskId?: string, messageId = key, messageCreatedAt = Date.now(), durable = false): void => {
+    const notify = (projectId: string, key: string, title: string, description: string, taskId?: string, messageId = key, messageCreatedAt = Date.now(), durable = false, target: OwnerWorkbenchDecision['target'] = { kind: 'message', id: messageId }): void => {
       if (seen.has(key)) return
       seen.add(key)
       if (seen.size > 200) seen.delete(seen.values().next().value!)
       const navigate = () => {
-        store.set(ownerConversationNavigationAtom, { projectId, ...(taskId ? { taskId } : {}), at: Date.now() })
+        store.set(ownerConversationNavigationAtom, { projectId, taskId, decision: { id: target.id, title, taskId, target }, at: Date.now() })
         store.set(activeViewAtom, 'projects')
       }
       // 即使系统通知被关闭，应用内提示和入口记录也必须在，用户才能顺着红点回到对话。
       // 入口时间一律用来源消息的 createdAt：与下方“恢复最近可见更新”的比较保持同一时钟，否则实时推送会被自己刚写入的 Date.now() 顶死。
-      store.set(ownerConversationNoticesAtom, previous => { const next = new Map(previous); next.set(projectId, { messageId, title, createdAt: messageCreatedAt, ...(taskId ? { taskId } : {}) }); return next })
+      store.set(ownerConversationNoticesAtom, previous => { const next = new Map(previous); next.set(projectId, { messageId, title, createdAt: messageCreatedAt, taskId, target }); return next })
       toast(title, { description, action: { label: '打开对话', onClick: navigate }, duration: 10000 })
-      if (store.get(notificationsEnabledAtom) && !durable) sendDesktopNotification(title, description, true, { onNavigate: navigate })
+      if (store.get(notificationsEnabledAtom) && !durable && !document.hasFocus()) {
+        void Promise.resolve(window.electronAPI.sendSystemNotification({ title, body: description,
+          callbackId: 'owner-target:' + JSON.stringify([projectId, taskId ?? null, target.kind, target.id, title]) })).catch(report)
+      }
     }
     const receive = async (projectId: string, messageId?: string, reviewerCommandId?: string): Promise<void> => {
       const loaded = await api.getOwnerManagement({ projectId, detail: reviewerCommandId ? 'rework' : 'notification', ...(!reviewerCommandId && messageId ? { messageId } : {}) })
@@ -67,7 +70,7 @@ export function useGlobalOwnerManagementListeners(): void {
           const evidence = report.patterns.find(item => !item.accepted && item.failures.length === 2
             && item.failures[1]?.reviewerCommandId === reviewerCommandId)?.failures[1]
           if (!evidence) continue
-          notify(projectId, `owner-rework:${reviewerCommandId}`, 'Owner 交付有一项标准再次未通过', '打开项目进展中的交付返工复盘，查看原评审和下一轮检查建议。', report.scopeTaskId, reviewerCommandId, evidence.at)
+          notify(projectId, `owner-rework:${reviewerCommandId}`, 'Owner 交付有一项标准再次未通过', '打开项目进展中的交付返工复盘，查看原评审和下一轮检查建议。', report.scopeTaskId, reviewerCommandId, evidence.at, false, { kind: 'review', id: evidence.roundId })
           break
         }
         return
@@ -89,7 +92,8 @@ export function useGlobalOwnerManagementListeners(): void {
           const current = previous.get(projectId)
           if (current?.messageId === latestNotice.id || (current && current.createdAt > latestNotice.createdAt)) return previous
           const next = new Map(previous)
-          next.set(projectId, { messageId: latestNotice.id, title: ownerNotice(latestNotice)!.title, createdAt: latestNotice.createdAt, ...(latestNotice.taskId ? { taskId: latestNotice.taskId } : {}) })
+          next.set(projectId, { messageId: latestNotice.id, title: ownerNotice(latestNotice)!.title, createdAt: latestNotice.createdAt, taskId: latestNotice.taskId,
+            target: latestNotice.questionId ? { kind: 'question', id: latestNotice.questionId } : { kind: 'message', id: latestNotice.id } })
           return next
         })
       }
@@ -104,7 +108,7 @@ export function useGlobalOwnerManagementListeners(): void {
       // 启动恢复时没有具体消息，也要把已落库的待决问题提醒补回来；进展类提醒仍需要准确消息。
       for (const question of view?.questions ?? []) {
         if (question.state !== 'open' || question.id === view?.waitingForFile?.questionId || (message && question.id !== message.questionId)) continue
-        notify(projectId, JSON.stringify([projectId, question.taskId, 'questions', question.questions.map(item => item.question.trim())]), '项目 Owner 有问题需要你确认', '问题和建议已保存在项目对话中。', question.taskId, message?.id, message?.createdAt)
+        notify(projectId, JSON.stringify([projectId, question.taskId, 'questions', question.questions.map(item => item.question.trim())]), '项目 Owner 有问题需要你确认', '问题和建议已保存在项目对话中。', question.taskId, message?.id, message?.createdAt, false, { kind: 'question', id: question.id })
       }
       if (!message) return
       if (message?.kind === 'attention' && !seenAttention.has(message.id)) {
@@ -122,12 +126,25 @@ export function useGlobalOwnerManagementListeners(): void {
       if (change?.projectId) void receive(change.projectId, change.messageId, change.reviewerCommandId).catch(report)
     })
     const offClick = window.electronAPI.onSystemNotificationClicked?.(({ callbackId }) => {
-      if (!callbackId?.startsWith('owner-followup:')) return
+      if (!callbackId?.startsWith('owner-followup:') && !callbackId?.startsWith('owner-target:')) return
       try {
+        if (callbackId.startsWith('owner-target:')) {
+          const target: unknown = JSON.parse(callbackId.slice('owner-target:'.length))
+          if (!Array.isArray(target) || typeof target[0] !== 'string' || typeof target[3] !== 'string' || typeof target[4] !== 'string') return
+          const [projectId, rawTaskId, kind, id, title] = target as [string, unknown, unknown, string, string]
+          if (kind !== 'message' && kind !== 'question' && kind !== 'review' && kind !== 'followup') return
+          const taskId = typeof rawTaskId === 'string' ? rawTaskId : undefined
+          store.set(ownerConversationNavigationAtom, { projectId, taskId, decision: { id, title, taskId, target: { kind, id } }, at: Date.now() })
+          store.set(activeViewAtom, 'projects')
+          return
+        }
         const target: unknown = JSON.parse(callbackId.slice('owner-followup:'.length))
         if (!Array.isArray(target) || typeof target[0] !== 'string') return
-        const [projectId, taskId] = target as [string, unknown]
-        store.set(ownerConversationNavigationAtom, { projectId, ...(typeof taskId === 'string' ? { taskId } : {}), at: Date.now() })
+        const [projectId, rawTaskId, messageId] = target as [string, unknown, unknown]
+        const taskId = typeof rawTaskId === 'string' ? rawTaskId : undefined
+        const decision: OwnerWorkbenchDecision | undefined = typeof messageId === 'string' && /^[a-f0-9]{64}$/.test(messageId)
+          ? { id: messageId, title: 'Owner 跟进核对', taskId, target: { kind: 'message', id: messageId } } : undefined
+        store.set(ownerConversationNavigationAtom, { projectId, taskId, decision, at: Date.now() })
         store.set(activeViewAtom, 'projects')
       } catch (cause) { report(cause) }
     })

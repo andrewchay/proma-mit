@@ -1,5 +1,7 @@
 import { OwnerReworkReplayPanel } from './OwnerReworkReplayPanel'
 import { OwnerPublicationPanel } from './OwnerPublicationPanel'
+import { OwnerFollowUpEditor, readFollowUpDraft } from './OwnerFollowUpEditor'
+import { OwnerAgentHandoffButton } from './OwnerAgentHandoff'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ownerDeliveryValidationBlocker, type OwnerManagementDeliveryReference, type OwnerManagementTraceEntry } from '@gravitas/shared'
@@ -428,13 +430,15 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
       && ['reply', 'conversation', 'clarification', 'answer', 'plan_proposal', 'change_proposal', 'change_decision', 'delivery'].includes(message.kind)
       && message.createdAt >= ownerResponseTrace.createdAt))
   const nextFollowUp = editor.view?.followUps?.find(item => item.taskId === taskId && (item.state === 'scheduled' || item.state === 'queued'))
+  const followUpEditorAtom = useMemo(() => atom<{ original?: string; current?: import('@gravitas/shared').OwnerScheduledFollowUp } | null>(null), [projectId, taskId])
+  const [followUpEditor, setFollowUpEditor] = useAtom(followUpEditorAtom)
   const followUpAction = useMemo(() => atom({ busy: false, error: '' }), [projectId, taskId, nextFollowUp?.id])
   const [followUpStatus, setFollowUpStatus] = useAtom(followUpAction)
   async function cancelFollowUp() {
     if (!nextFollowUp || followUpStatus.busy) return
     setFollowUpStatus({ busy: true, error: '' })
     try {
-      const response = await window.electronAPI.paa.project.cancelOwnerScheduledFollowUp({ projectId, id: nextFollowUp.id })
+      const response = await window.electronAPI.paa.project.cancelOwnerScheduledFollowUp({ projectId, id: nextFollowUp.id, expectedRevision: nextFollowUp.revision })
       if (!response.ok) throw new Error(response.error.message)
       await load(subject)
       setFollowUpStatus({ busy: false, error: '' })
@@ -469,6 +473,42 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     || sourcePrompt || toolPrompt || escalatedReviews.length || interruptedReviews.length)
   const decisionNavigation = useAtomValue(ownerConversationNavigationAtom)
   const lastDecisionNavigation = useRef<typeof decisionNavigation>(null)
+  const noticeTarget = !showProjectDetails && decisionNavigation?.projectId === projectId && decisionNavigation.taskId === taskId
+    ? decisionNavigation.decision?.target : undefined
+  const noticeStateAtom = useMemo(() => atom<{ message?: import('@gravitas/shared').OwnerManagementMessage; error?: string }>({}), [projectId, taskId])
+  const [noticeState, setNoticeState] = useAtom(noticeStateAtom)
+  useEffect(() => {
+    if (!noticeTarget) { setNoticeState({}); return }
+    if (noticeTarget.kind === 'question') { setPane('decisions'); return }
+    if (noticeTarget.kind !== 'message') { setPane('progress'); return }
+    let active = true
+    setNoticeState({})
+    setPane('progress')
+    void window.electronAPI.paa.project.getOwnerManagement({ projectId, detail: 'notification', messageId: noticeTarget.id }).then(result => {
+      if (!active) return
+      if (!result.ok) throw new Error(result.error.message)
+      const message = result.value.messages.find(item => item.id === noticeTarget.id && item.taskId === taskId)
+      if (!message) throw new Error('原通知内容已不可用')
+      setNoticeState({ message })
+      if (message.delivery?.items.length === 1) {
+        const item = message.delivery.items[0]!
+        setPane('deliveries')
+        setSelectedDelivery({ messageId: message.id, stepKey: item.stepKey, artifactHash: item.artifactHash })
+      }
+    }).catch(cause => { if (active) setNoticeState({ error: cause instanceof Error ? cause.message : '无法读取原通知' }) })
+    return () => { active = false }
+  }, [noticeTarget, projectId, taskId, setNoticeState, setPane])
+  useEffect(() => {
+    if (noticeTarget?.kind === 'question') {
+      setPane(editor.view?.waitingForFile?.questionId === noticeTarget.id ? 'progress' : 'decisions')
+      revealOwnerHistoryTarget(`owner-question-${noticeTarget.id}`)
+    }
+    if (noticeTarget?.kind === 'followup') revealOwnerHistoryTarget(`owner-followup-${noticeTarget.id}`)
+    if (noticeTarget?.kind === 'review') revealOwnerHistoryTarget(ownerReviewRoundAnchor(noticeTarget.id))
+    if (noticeTarget?.kind === 'message' && noticeState.message && noticeState.message.delivery?.items.length !== 1) {
+      revealOwnerHistoryTarget('owner-notification-source')
+    }
+  }, [noticeTarget, noticeState.message, editor.view?.questions, editor.view?.followUps, editor.view?.waitingForFile, editor.view?.reviewHistory, setPane])
   useEffect(() => {
     if (!needsDecision || showProjectDetails || decisionNavigation?.focus !== 'decisions'
       || decisionNavigation.projectId !== projectId || decisionNavigation.taskId !== taskId
@@ -482,6 +522,9 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const deliverySummaryIds = new Set(deliverySummary.map(message => message.id))
   const deliveryMessages = [...(history.view?.messages ?? []).filter(message => (!taskId || message.taskId === taskId)
     && !deliverySummaryIds.has(message.id) && (message.kind === 'delivery' || message.deliveryReference)), ...deliverySummary]
+  if (noticeState.message?.delivery && !deliveryMessages.some(message => message.id === noticeState.message!.id)) {
+    deliveryMessages.push(noticeState.message)
+  }
   const deliveryItems = ownerDeliveryItems(deliveryMessages)
   const executionArtifacts = ownerExecutionArtifacts(currentCommands, deliveryItems.filter(({ message }) => message.taskId === taskId))
   const budget = delegation.view?.delegation
@@ -549,6 +592,16 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
       if (text) edit({ subject, text })
     }
     focusReplyComposer()
+  }
+  const submitDiscussion = () => {
+    if (composer.sending) return
+    if (composer.pending) { void send(subject); return }
+    if (!taskId && !composer.deliveryReference && !composer.fileInputs?.length && readFollowUpDraft(composer.text)) {
+      const original = composer.text
+      setFollowUpEditor({ original, current: nextFollowUp?.state === 'scheduled' ? nextFollowUp : undefined })
+      return
+    }
+    void send(subject)
   }
   const referencedDelivery = composer.deliveryReference
     ? findReferencedDelivery(editor.view?.messages ?? [], taskId, composer.deliveryReference)
@@ -637,6 +690,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const artifactWorkspace = <>
       {selectedDelivery && selectedArtifact && <section ref={artifactWorkspaceRef} tabIndex={-1} className="rounded-xl bg-muted/40 p-4" aria-label="成果工作区">
         <div className="mb-3 flex items-center justify-between gap-3"><h3 className="font-semibold">成果工作区</h3><button type="button" className="text-sm text-primary underline" onClick={() => setSelectedDelivery(null)}>关闭成果</button></div>
+        <OwnerAgentHandoffButton request={{ projectId, taskId: selectedTaskId, deliveryReference: selectedDelivery }} />
         {selectedTaskId && selectedTaskId !== taskId && <button type="button" className="mb-3 text-sm text-primary underline" onClick={() => navigateToOwner({ projectId, taskId: selectedTaskId, at: Date.now() })}>在任务 Owner 中审阅</button>}
         {canReviewSelected && <div className="mb-4 rounded-lg bg-background/70 p-3" aria-label="审阅这个成果版本">
           <p className="text-sm font-medium">记录你的审阅决定</p><p className="mt-1 text-xs text-muted-foreground">决定只关联当前成果版本，发送后进入 Owner 对话；不会自动完成任务或批准发布。</p>
@@ -664,16 +718,20 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           {currentStatus.action && <button type="button" className="mt-2 text-sm font-medium text-primary underline underline-offset-4" onClick={() => revealOwnerHistoryTarget(currentStatus.target ?? 'owner-project-decisions')}>{currentStatus.action}</button>}
         </div>
         {waitingForFile && <p className="break-words border-t border-border/60 px-4 py-3 text-sm sm:px-6">等待工作区文件 {waitingForFile.path}。到达后 Owner 会按现有授权继续。</p>}
-        {nextFollowUp && <div className="flex flex-wrap items-start justify-between gap-2 border-t border-border/60 px-4 py-3 text-sm sm:px-6">
+        {nextFollowUp && <div id={`owner-followup-${nextFollowUp.id}`} tabIndex={-1} className="flex flex-wrap items-start justify-between gap-2 border-t border-border/60 px-4 py-3 text-sm sm:px-6">
           <div className="min-w-0 space-y-1">
             <p className="font-medium">{nextFollowUp.waitsForExecution ? '最晚核对时间' : '下一次跟进'} <time dateTime={new Date(nextFollowUp.dueAt).toISOString()}>{formatMessageTime(nextFollowUp.dueAt)}</time></p>
             <p className="break-words text-muted-foreground">{nextFollowUp.check}</p>
+            {nextFollowUp.filePath && <p className="break-all text-xs text-muted-foreground">等待文件 {nextFollowUp.filePath} · 收到后在原授权内续跑</p>}
             {nextFollowUp.state === 'scheduled' && nextFollowUp.waitsForExecution && <p className="text-xs text-muted-foreground">运行返回结果后提前核对</p>}
             {nextFollowUp.state === 'queued' && <p className="text-xs text-muted-foreground">{nextFollowUp.wake?.reason === 'execution_terminal' ? '运行已结束，等待 Owner 核对' : '已到期，等待 Owner 核对'}</p>}
             {editor.view?.manager?.status === 'paused' && <p className="text-xs text-muted-foreground">恢复 Owner 后检查这条跟进。</p>}
             {followUpStatus.error && <p role="alert" className="text-xs text-destructive">{followUpStatus.error}</p>}
           </div>
-          <button type="button" className="text-xs text-primary underline" disabled={followUpStatus.busy} onClick={() => void cancelFollowUp()}>取消跟进</button>
+          <div className="flex gap-3">
+            {nextFollowUp.state === 'scheduled' && <button type="button" className="text-xs text-primary underline" onClick={() => setFollowUpEditor({ current: nextFollowUp })}>修改跟进</button>}
+            <button type="button" className="text-xs text-primary underline" disabled={followUpStatus.busy} onClick={() => void cancelFollowUp()}>取消跟进</button>
+          </div>
         </div>}
         <dl className="grid grid-cols-2 gap-px border-t border-border/60 bg-border/50 sm:grid-cols-3">
           <div className="bg-card px-4 py-3 sm:px-6"><dt className="text-xs text-muted-foreground">已交付版本</dt><dd className="mt-1 text-2xl font-semibold tabular-nums">{editor.error || !editor.view ? '—' : deliveryItems.length}</dd></div>
@@ -682,7 +740,27 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
         </dl>
       </section>
       {counterSupplementNotice && <p role="status" className="rounded-xl bg-muted/40 p-3 text-sm">{counterSupplementNotice}</p>}
+      {editor.view?.manager && !nextFollowUp && !followUpEditor && <button type="button" className="text-sm text-primary underline" onClick={() => setFollowUpEditor({})}>安排持续跟进</button>}
+      {followUpEditor && <OwnerFollowUpEditor projectId={projectId} taskId={taskId} original={followUpEditor.original} current={followUpEditor.current}
+        preferredTime={editor.view?.preferredFollowUpTime} onClose={() => setFollowUpEditor(null)} onSaved={() => {
+          if (followUpEditor.original && composer.text === followUpEditor.original) edit({ subject, text: '' })
+          setFollowUpEditor(null)
+          void load(subject)
+        }} />}
       <SegmentedControl label="Owner 工作台视图" options={OWNER_PANES} value={activePane} onChange={setPane} />
+      {noticeTarget?.kind === 'message' && noticeState.error && <p role="alert" className="text-sm text-destructive">{noticeState.error}</p>}
+      {noticeTarget?.kind === 'question' && editor.view?.questions.filter(question => question.id === noticeTarget.id && question.state !== 'open').map(question =>
+        <section key={question.id} id={`owner-question-${question.id}`} tabIndex={-1} aria-label="历史问题" className="space-y-1 rounded-xl bg-muted/40 p-3 text-sm">
+          <p className="font-medium">{question.state === 'answered' ? '这个问题已答复' : '这个问题的原条件已变化'}</p>
+          <p>{question.reason}</p>
+          <ul className="list-disc pl-5">{question.questions.map(item => <li key={item.key}>{item.question}</li>)}</ul>
+        </section>)}
+      {noticeTarget?.kind === 'message' && noticeState.message && noticeState.message.delivery?.items.length !== 1 && <section id="owner-notification-source" tabIndex={-1} aria-label="通知原文" className="space-y-2 rounded-xl bg-card p-3 ring-1 ring-border/60">
+        <h3 className="text-sm font-semibold">{decisionNavigation?.decision?.title}</h3>
+        <p className="whitespace-pre-wrap break-words text-sm">{noticeState.message.content}</p>
+        {noticeState.message.delivery?.items.map(item => <button className="block text-sm text-primary hover:underline" type="button" key={item.stepKey}
+          onClick={() => selectDelivery({ messageId: noticeState.message!.id, stepKey: item.stepKey, artifactHash: item.artifactHash })}>{item.title}</button>)}
+      </section>}
       <section aria-label="Owner 交付" data-owner-pane="deliveries" hidden={activePane !== 'deliveries'} className="space-y-4">
         {!showProjectDetails && activePane === 'deliveries' && <>
           <OwnerDeliveryCatalog {...catalogProps} compact={!history.view} onSelect={selectDelivery} onShowAll={onShowDeliveries} />
@@ -849,12 +927,12 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
         <div className="mt-3 space-y-3 text-sm">{deliveryMessages.filter(message => message.kind === 'delivery' && message.delivery).map(message => <section key={message.id} className="rounded-lg bg-muted/40 p-3"><p className="font-medium">Owner 质量检查后的交付 · 方案 v{message.delivery?.planVersion}</p><p className="mt-1 text-xs text-muted-foreground">{message.delivery?.items.map(item => item.title).join('、')}。Owner 质量检查不等于人类业务认可或发布批准。</p><button type="button" className="mt-2 text-xs text-primary underline" onClick={() => revealOwnerHistoryTarget(`owner-message-${message.id}`)}>查看准确成果与评审</button></section>)}</div>
       </details>}</div></details>}
     </section>
-    {editor.view?.manager && <form className="sticky bottom-0 z-10 px-2.5 pb-2.5 md:px-[18px] md:pb-[18px]" aria-label="向Owner发送消息" onSubmit={event => { event.preventDefault(); if (canSendMessage) void send(subject) }}
+    {editor.view?.manager && <form className="sticky bottom-0 z-10 px-2.5 pb-2.5 md:px-[18px] md:pb-[18px]" aria-label="向Owner发送消息" onSubmit={event => { event.preventDefault(); if (canSendMessage) submitDiscussion() }}
       onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }}
       onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); if (!composer.sending && !composer.pending) void attachmentInput.add(Array.from(event.dataTransfer.files)) }}>
       <div className="rounded-[10px] border border-solid border-border/80 bg-muted/30 backdrop-blur-sm transition-all duration-200 focus-within:border-ring focus-within:bg-muted/50" data-input-mode="chat">
         {composer.fileInputs?.length ? <OwnerDraftFiles files={composer.fileInputs} disabled={composer.sending || Boolean(composer.pending)} onRemove={attachmentInput.remove} /> : null}
-        <RichTextInput ariaLabel="给项目 Owner 的消息" autoFocus={false} value={composer.text} onChange={text => edit({ subject, text: text.slice(0, 4000) })} onSubmit={() => { if (canSendMessage) void send(subject) }} placeholder={workspacePath ? '给 Owner 发消息，输入 @ 引用工作区文件…' : '给 Owner 发消息，或拖入文件…'} disabled={composer.sending || Boolean(composer.pending)} sendWithCmdEnter={sendWithCmdEnter}
+        <RichTextInput ariaLabel="给项目 Owner 的消息" autoFocus={false} value={composer.text} onChange={text => edit({ subject, text: text.slice(0, 4000) })} onSubmit={() => { if (canSendMessage) submitDiscussion() }} placeholder={workspacePath ? '给 Owner 发消息，输入 @ 引用工作区文件…' : '给 Owner 发消息，或拖入文件…'} disabled={composer.sending || Boolean(composer.pending)} sendWithCmdEnter={sendWithCmdEnter}
           enableMentions fileMentionsOnly workspacePath={workspacePath} onPasteFiles={files => { void attachmentInput.add(files) }} />
         {composerBlocker && !composer.pending && <p role="alert" className="px-[15px] pb-2 text-xs text-destructive">{composerBlocker}可取消认可选择或先核对证据。</p>}
         {composer.deliveryReference && <div className={`flex items-center gap-2 px-[15px] pb-2 text-xs ${referencedDelivery ? 'text-muted-foreground' : 'text-destructive'}`}><p role={referencedDelivery ? 'status' : 'alert'}>{referencedDelivery ? `本条意见将关联已交付成果《${referencedDelivery.title}》及其准确版本。${composer.deliveryReviewDecision ? composer.deliveryReviewDecision === 'accepted' ? ' 审阅决定：认可。' : ' 审阅决定：需要修改。' : ''}` : '关联成果版本已无法核对；这条消息不会发送，请从当前交付卡重新选择成果。'}</p><button type="button" className="shrink-0 text-primary underline disabled:opacity-50" disabled={composer.sending || Boolean(composer.pending)} onClick={() => edit({ subject, text: composer.text, deliveryReference: null })}>取消关联</button></div>}

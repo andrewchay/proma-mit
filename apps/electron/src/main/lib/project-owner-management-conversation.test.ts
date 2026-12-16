@@ -50,12 +50,13 @@ function fixture(taskScoped = false, rootPath?: string) {
   reconcileOwnerManagement(project.id)
   const subject = { projectId: project.id, ...(taskId ? { taskId } : {}) }
   const message = (content: string) => ({ ...subject, conversationId: getOwnerManager(project.id)!.conversationId, requestId: randomUUID(), expectedGoalRevision: 1, content })
-  const issue = () => {
-    const input = { ...subject, requestId: randomUUID(), maxRequests: 6, maxCostMicros: 20_000_000, expiresAt: Date.now() + 3600000 }
+  const issue = (autonomous = false) => {
+    const input = { ...subject, requestId: randomUUID(), maxRequests: 6, maxCostMicros: 20_000_000, expiresAt: Date.now() + 3600000,
+      ...(autonomous ? { autonomousExecution: true as const } : {}) }
     const preview = delegation.previewOwnerManagementDelegation(input)
     return delegation.confirmOwnerManagementDelegation({ input, previewHash: preview.previewHash })
   }
-  return { project, taskId, subject, message, issue }
+  return { project, taskId, subject, message, issue, workspace }
 }
 async function until(predicate: () => boolean) { for (let i = 0; i < 100; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)) } throw new Error('等待后台对话超时') }
 function active(f: ReturnType<typeof fixture>) { return store.listAgentExecutionsByProject(f.project.id).find(item => item.status === 'running' && callbacks.has(item.sessionId!)) }
@@ -271,7 +272,7 @@ test('跟进结果已落盘时只补发失败的桌面通知，重启后保留�
   const attempts: string[] = []
   const deliver = (input: { callbackId?: string }) => {
     const callbackId = input.callbackId ?? ''
-    const current = 'owner-followup:' + JSON.stringify([projectId, null])
+    const current = 'owner-followup:' + JSON.stringify([projectId, null, message.id])
     if (callbackId !== current) return 'suppressed'
     attempts.push(callbackId)
     return attempts.length === 1 ? 'failed' : 'submitted'
@@ -934,6 +935,101 @@ test('Given 文件变化请求已准备 When 忽略范围改变又恢复 Then �
   rmSync(join(root, '.gravitasignore'))
   expect(() => resolveOwnerPlanningTask(row.planning_task_id)).toThrow('授权已失效')
   expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
+})
+
+test('Given 指定文件及提醒时间 When 修改、取消、到期或收到新版 Then 只消费当前跟进的实际资料', async () => {
+  const { saveOwnerFollowUp, listOwnerScheduledFollowUps, readOwnerFollowUpPreferredTime } = await import('./project-owner-followups')
+  const { setProjectFileChangePolicy } = await import('./project-file-change-policy')
+  const { scanProjectFileChanges } = await import('./project-file-changes')
+  const { reconcileProjectFileChangeObservations } = await import('./project-file-change-observations')
+  const root = realpathSync(mkdtempSync(join(directory, 'followup-file-')))
+  const f = fixture(false, root)
+  const projectId = f.project.id
+  f.issue(true)
+  await scanProjectFileChanges(f.workspace.id, root)
+  setProjectFileChangePolicy(projectId, f.workspace.id, true)
+  const dueAt = Date.now() + 120_000
+  const check = '文件到达后核对报告；到期未到就提醒我'
+  const original = saveOwnerFollowUp({ projectId, requestId: randomUUID(), check, dueAt, filePath: '旧报告.md' })
+  const edit = { projectId, requestId: randomUUID(), id: original.id, expectedRevision: original.revision, check, dueAt: dueAt + 1000, filePath: '新报告.md', rememberTime: true }
+  const edited = saveOwnerFollowUp(edit)
+  expect(saveOwnerFollowUp(edit)).toEqual(edited)
+  expect(edited).toMatchObject({ id: original.id, revision: 2, state: 'scheduled', filePath: '新报告.md' })
+  expect(readOwnerFollowUpPreferredTime()).toMatch(/^\d{2}:\d{2}$/)
+  expect(() => saveOwnerFollowUp({ ...edit, requestId: randomUUID() })).toThrow('跟进已更新')
+  cancelOwnerScheduledFollowUp(projectId, edited.id)
+  reconcileOwnerScheduledFollowUps(projectId, edit.dueAt)
+  expect(listOwnerScheduledFollowUps(projectId)[0]?.state).toBe('cancelled')
+  expect(getOwnerManagementView(projectId).messages.some(message => message.eventId === 'owner-followup-skipped:' + edited.id)).toBe(false)
+
+  const expired = saveOwnerFollowUp({ projectId, requestId: randomUUID(), check, dueAt, filePath: '迟到.md' })
+  reconcileOwnerScheduledFollowUps(projectId, dueAt)
+  reconcileOwnerScheduledFollowUps(projectId, dueAt + 1)
+  expect(getOwnerManagementView(projectId).messages.filter(item => item.eventId === 'owner-followup-skipped:' + expired.id)).toHaveLength(1)
+  const waiting = saveOwnerFollowUp({ projectId, requestId: randomUUID(), check, dueAt: dueAt + 5000, filePath: '新版.md' })
+  store.closeProjectDb()
+  await store.initProjectDb()
+  expect(listOwnerScheduledFollowUps(projectId)[0]).toMatchObject({ id: waiting.id, state: 'scheduled', filePath: '新版.md' })
+  await new Promise(resolve => setTimeout(resolve, 5))
+  writeFileSync(join(root, '新版.md'), '本批数据共十二条')
+  await scanProjectFileChanges(f.workspace.id, root)
+  await reconcileProjectFileChangeObservations(f.workspace.id, root)
+  await until(() => listOwnerScheduledFollowUps(projectId).find(item => item.id === waiting.id)?.state === 'completed')
+  const returned = getOwnerManagementView(projectId).messages.filter(item => item.eventId.endsWith('followup-file:' + waiting.id))
+  expect(returned).toHaveLength(1)
+  expect(returned[0]?.files?.[0]?.excerpts[0]?.text).toContain('本批数据共十二条')
+  expect(preparePendingOwnerConversation(projectId)).toBe(true)
+  const link = store.getProjectDb().prepare("SELECT planning_task_id AS id FROM project_owner_planning_links WHERE project_id=? AND json_extract(payload, '$.conversationMessageId')=?")
+    .get(projectId, returned[0]!.id) as { id: string }
+  expect(resolveOwnerPlanningTask(link.id)?.context.conversation?.fileSources?.[0]).toMatchObject({ filename: '新版.md', complete: true })
+})
+
+test('Given 成果由用户在 Agent 接手 When 一轮成功并交回 Then 原目标、准确成果版本和运行证据一起回到 Owner', async () => {
+  const { openOwnerAgentHandoff, ownerAgentHandoffInstruction, returnOwnerAgentHandoff } = await import('./project-owner-agent-handoff')
+  const { appendSDKMessages } = await import('./agent-session-manager')
+  const f = fixture(true)
+  const projectId = f.project.id
+  const content = '第一版定位报告'
+  const artifactHash = createHash('sha256').update(content).digest('hex')
+  const delivery = appendOwnerManagementMessage({ projectId, taskId: f.taskId, eventId: randomUUID(), role: 'assistant',
+    kind: 'delivery', goalRevision: 1, content: '已交付', delivery: { schemaVersion: 1, planVersion: 1, items: [
+      { stepKey: 'brief', title: '定位报告', content, artifactHash, acceptanceCriteria: ['注明数据出处'], ownerDecision: '交付', reviewerSummary: '已检查' },
+    ] } })
+  const deliveryReference = { messageId: delivery.id, stepKey: 'brief', artifactHash }
+  expect(() => openOwnerAgentHandoff({ ...f.subject, deliveryReference: { ...deliveryReference, artifactHash: 'b'.repeat(64) } })).toThrow('所选交付版本')
+  const { session, handoff } = openOwnerAgentHandoff({ ...f.subject, deliveryReference })
+  expect(handoff).toMatchObject({ workspaceId: f.workspace.id, taskId: f.taskId, deliveryReference })
+  expect(openOwnerAgentHandoff({ ...f.subject, deliveryReference }).session.id).toBe(session.id)
+  const prompt = ownerAgentHandoffInstruction(session.id, f.workspace.id)?.prompt
+  expect(prompt).toContain('第一版定位报告')
+  expect(prompt).toContain('注明数据出处')
+  expect(() => ownerAgentHandoffInstruction(session.id, 'other-workspace')).toThrow('交接时的工作区')
+  await expect(returnOwnerAgentHandoff(session.id, '')).rejects.toThrow('成功结束')
+  appendSDKMessages(session.id, [
+    { type: 'user', uuid: randomUUID(), parent_tool_use_id: null, message: { content: [{ type: 'text', text: '核对来源' }] } },
+    { type: 'result', subtype: 'success', finish_reason: 'stop', usage: { input_tokens: 1, output_tokens: 1 }, result: '核对结果来自访谈记录第 5 页。' },
+  ])
+  f.issue()
+  const saved = await returnOwnerAgentHandoff(session.id, '报告版本 2，来源访谈记录第 5 页')
+  expect(await returnOwnerAgentHandoff(session.id, '')).toEqual(saved)
+  expect(saved.deliveryReference).toEqual(deliveryReference)
+  expect(saved.files?.[0]?.excerpts[0]?.text).toContain('报告版本 2')
+  expect(saved.files?.[0]?.excerpts[0]?.text).toContain('成功终态')
+  expect(saved.content).toContain('核对结果来自访谈记录第 5 页')
+  expect(preparePendingOwnerConversation(projectId, f.taskId)).toBe(true)
+  const link = store.getProjectDb().prepare("SELECT planning_task_id AS id FROM project_owner_planning_links WHERE project_id=? AND json_extract(payload, '$.conversationMessageId')=?")
+    .get(projectId, saved.id) as { id: string }
+  const context = resolveOwnerPlanningTask(link.id)?.context.conversation
+  expect(context?.deliveryFeedback).toMatchObject({ messageId: delivery.id, artifactHash, content })
+  expect(context?.fileSources?.[0]?.filename).toStartWith('Agent-交回-')
+  const stop = startOwnerManagementLoop()
+  try {
+    await until(() => Boolean(active(f)))
+    expect(resolveOwnerPlanningSession(active(f)!.sessionId!)?.context.conversation?.throughMessageId).toBe(saved.id)
+    finish(f, 'plan')
+    await until(() => Boolean(plans.getProjectOwnerPlanDraft(projectId, f.taskId)))
+    expect(plans.getProjectOwnerPlanDraft(projectId, f.taskId)?.proposal.summary).toBe('按反馈收敛方案')
+  } finally { await stop() }
 })
 
 test('Given 外部变化观察需要用户了解 When 投递 Then 只写一条系统来源消息且不调用模型', async () => {
