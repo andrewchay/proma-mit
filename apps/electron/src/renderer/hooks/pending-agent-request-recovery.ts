@@ -32,3 +32,17 @@ export function mergePendingAgentRequestSnapshot<T extends PendingAgentRequest>(
   for (const [sessionId, requests] of snapshotBySession) next.set(sessionId, requests)
   return next
 }
+
+/** 快照中的执行状态只对未收到实时更新的会话有效。 */
+export function mergeExecutingSessions(
+  current: ReadonlySet<string>,
+  snapshot: readonly string[],
+  changed: ReadonlySet<string>,
+): Set<string> {
+  const next = new Set(snapshot)
+  for (const id of changed) {
+    if (current.has(id)) next.add(id)
+    else next.delete(id)
+  }
+  return next
+}

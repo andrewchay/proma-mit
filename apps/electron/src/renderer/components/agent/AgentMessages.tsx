@@ -30,7 +30,7 @@ import { formatMessageTime } from '@/components/chat/ChatMessageItem'
 import { getModelLogo, resolveModelDisplayName } from '@/lib/model-logo'
 import { userProfileAtom } from '@/atoms/user-profile'
 import { channelsAtom } from '@/atoms/chat-atoms'
-import { hasSavedScrollPosition, ScrollPositionManager } from '@/hooks/useScrollPositionMemory'
+import { ScrollPositionManager } from '@/hooks/useScrollPositionMemory'
 import { cn } from '@/lib/utils'
 import { formatAgentRuntimeDisplayLabel } from '@/lib/agent-runtime-display'
 import { Spinner } from '@/components/ui/spinner'
@@ -656,14 +656,9 @@ export const AgentMessages = React.memo(function AgentMessages({ readOnly = fals
   }, [allSDKMessages, sessionModelId, streaming])
 
   // 切换会话时先挂载最近的消息，再逐帧补齐更早的消息。
-  // 恢复历史阅读位置需要完整高度，因此该场景直接渲染完整列表。
   const [renderBatch, setRenderBatch] = React.useState({ sessionId, count: MESSAGE_RENDER_BATCH_SIZE })
   const visibleCount = renderBatch.sessionId === sessionId ? renderBatch.count : MESSAGE_RENDER_BATCH_SIZE
-  const historyPositionRef = React.useRef({ sessionId, restore: hasSavedScrollPosition(sessionId) })
-  if (historyPositionRef.current.sessionId !== sessionId) {
-    historyPositionRef.current = { sessionId, restore: hasSavedScrollPosition(sessionId) }
-  }
-  const visibleGroups = historyPositionRef.current.restore ? allGroups : allGroups.slice(-visibleCount)
+  const visibleGroups = allGroups.slice(-visibleCount)
   const isRenderingHistory = visibleGroups.length < allGroups.length
 
   React.useEffect(() => {

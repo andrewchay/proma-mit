@@ -2475,6 +2475,8 @@ export const COMPANION_IPC_CHANNELS = {
  * 待处理交互请求快照（用于渲染进程重载后恢复状态）
  */
 export interface PendingRequestsSnapshot {
+  /** 窗口重载时恢复仍在执行的会话指示灯。 */
+  executingSessionIds?: string[]
   /** 待处理的权限请求 */
   permissions: PermissionRequest[]
   /** 待处理的 AskUser 请求 */

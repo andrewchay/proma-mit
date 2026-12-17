@@ -12,7 +12,6 @@
 
 import { dirname } from 'node:path'
 import { writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs'
-import { BrowserWindow } from 'electron'
 import { getMainWindow } from '../main-window'
 import { resolveAgentStreamTarget } from './agent-stream-target'
 import type { WebContents } from 'electron'
@@ -97,8 +96,8 @@ eventBus.on((sessionId, payload) => {
 
 goalCoordinator.setContinuationRunner(async ({ goal, prompt }) => {
   if (!goal.channelId) throw new Error('Goal 缺少渠道信息，无法自动续跑')
-  const win = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed())
-  if (!win) return false
+  const win = getMainWindow()
+  if (!win || win.isDestroyed()) return false
   await runAgent({
     sessionId: goal.sessionId,
     // 自动续跑不是用户新发的一条消息；将调度提示作为内部运行时上下文，避免展示在对话中。
@@ -325,7 +324,9 @@ function registerWebContents(sessionId: string, wc: WebContents): void {
 // ===== EventBus IPC 转发中间件 =====
 
 eventBus.use((sessionId, payload, next) => {
-  const wc = sessionWebContents.get(sessionId)
+  // 窗口重建后原映射可能已销毁，仍需让新主窗口收到执行结束状态。
+  const mapped = sessionWebContents.get(sessionId)
+  const wc = payload.kind === 'queue_state' ? resolveAgentStreamTarget(getMainWindow()?.webContents, mapped) : mapped
   if (wc && !wc.isDestroyed()) {
     try {
       if (payload.kind === 'queue_state') {
@@ -587,6 +588,10 @@ export async function rewindAgentSession(
  */
 export function isAgentSessionActive(sessionId: string): boolean {
   return orchestrator.isActive(sessionId)
+}
+
+export function getExecutingAgentSessionIds(): string[] {
+  return orchestrator.getExecutingSessionIds()
 }
 
 /** 中止所有活跃的 Agent 会话（应用退出时调用） */

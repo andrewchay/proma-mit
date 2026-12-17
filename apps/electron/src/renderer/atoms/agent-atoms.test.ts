@@ -2,6 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import { createStore } from 'jotai'
 import {
   agentDiffPanelTabAtom,
+  agentSessionIndicatorMapAtom,
+  agentStreamingStatesAtom,
+  allPendingExitPlanRequestsAtom,
+  executingAgentSessionIdsAtom,
+  unviewedCompletedSessionIdsAtom,
   agentRightWorkspaceSplitAtom,
   agentSidePanelOpenAtom,
   agentSidePanelWidthAtom,
@@ -143,4 +148,20 @@ describe('聊天文件预览工作台', () => {
       ratio: 0.5,
     })
   })
+})
+
+test('Given 后台续跑且旧流已结束 When 主进程仍执行 Then 呼吸灯优先于旧完成标记并保留阻塞提示', () => {
+  const store = createStore()
+  const status = () => store.get(agentSessionIndicatorMapAtom).get('s')
+  store.set(agentStreamingStatesAtom, new Map([['s', { running: false, content: '', toolActivities: [] }]]))
+  store.set(unviewedCompletedSessionIdsAtom, new Set(['s']))
+  store.set(executingAgentSessionIdsAtom, new Set(['s']))
+  expect(status()).toBe('running')
+  store.set(allPendingExitPlanRequestsAtom, new Map([['s', [
+    { sessionId: 's', requestId: 'p', toolInput: {}, allowedPrompts: [] },
+  ]]]))
+  expect(status()).toBe('blocked')
+  store.set(allPendingExitPlanRequestsAtom, new Map())
+  store.set(executingAgentSessionIdsAtom, new Set<string>())
+  expect(status()).toBe('completed')
 })
