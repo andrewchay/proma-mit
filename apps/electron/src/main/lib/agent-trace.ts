@@ -159,6 +159,22 @@ export class AgentTrace {
     })
   }
 
+  piResponse(status: number): void {
+    if (Number.isInteger(status) && status >= 100 && status < 600) this.record('pi_response', { status })
+  }
+
+  piRetry(source: 'sdk' | 'stream' | 'http', delayMs?: number): void {
+    this.record('pi_retry', { source, delayMs })
+  }
+
+  piUsage(usage: import('@earendil-works/pi-ai').Usage, source: 'assistant' | 'error' | 'extra'): void {
+    // 仅保存计数，不保存响应头、报错正文或模型输出。目录价为零时费用未知。
+    this.record('pi_usage', {
+      source, input: usage?.input, output: usage?.output,
+      cacheRead: usage?.cacheRead, cacheWrite: usage?.cacheWrite, cost: usage?.cost?.total,
+    })
+  }
+
   input(text: string): void {
     if (text) this.record('user_input', { inputHash: traceHash(text) })
   }
@@ -396,6 +412,28 @@ async function readTraceSummary(path: string): Promise<AgentTraceRunSummary | un
     } else if (summary && row.traceId === summary.traceId) {
       if (row.kind === 'run_ended' && typeof row.at === 'number') { summary.endedAt = row.at; truncated ||= row.truncated === true }
       if (row.kind === 'user_input' || row.kind === 'assistant_message') sessionEvidence = true
+      if (row.kind === 'pi_response' || row.kind === 'pi_retry' || row.kind === 'pi_usage') {
+        const pi = summary.pi ??= { httpStatuses: [] as number[], retries: 0, httpRetries: 0, extra: 0, retryDelayMs: 0, errors: 0,
+          inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, knownCostUsd: 0, unpriced: 0, messages: 0 }
+        const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+        if (row.kind === 'pi_response' && typeof row.status === 'number') pi.httpStatuses.push(row.status)
+        if (row.kind === 'pi_retry') {
+          pi.retries++
+          if (row.source === 'http') pi.httpRetries++
+          pi.retryDelayMs += count(row.delayMs)
+        }
+        if (row.kind === 'pi_usage') {
+          pi.messages++
+          if (row.source === 'error') pi.errors++
+          if (row.source === 'extra') pi.extra++
+          pi.inputTokens += count(row.input)
+          pi.outputTokens += count(row.output)
+          pi.cacheRead += count(row.cacheRead)
+          pi.cacheWrite += count(row.cacheWrite)
+          if (count(row.cost)) pi.knownCostUsd += count(row.cost)
+          else pi.unpriced++
+        }
+      }
       if (row.kind === 'tool_use') summary.toolCount++
       if (row.kind === 'asset_observed') summary.assetCount++
       if (row.kind === 'call_started' && typeof row.callId === 'string' && typeof row.startedAt === 'number') {

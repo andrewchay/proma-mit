@@ -189,13 +189,25 @@ export async function registerPiModelFromChannel(input: PiModelRegistrationInput
     ...(proxyEnv ? { env: proxyEnv } : {}),
   })
 
+  const channelModel = buildPiModelConfig(input, api, baseUrl, await resolvePiModelCost(input.provider, baseUrl, input.modelId), capability.contextWindow)
+  // 同名中转或不同协议的思考参数可能不同，只继承匹配的官方目录约束。
+  const official = PROVIDER_DEFAULT_URLS[input.provider]
+  if (official && baseUrl === resolvePiBaseUrl(input.provider, official)) {
+    const catalogProvider = input.provider === 'openai-responses' ? 'openai'
+      : input.provider === 'deepseek-openai' ? 'deepseek'
+      : input.provider === 'zhipu' ? 'zai' : input.provider
+    const builtin = modelRuntime.getModel(catalogProvider, input.modelId)
+    if (builtin?.thinkingLevelMap && (builtin.api === api || catalogProvider === 'openai')) {
+      channelModel.thinkingLevelMap = builtin.thinkingLevelMap
+    }
+  }
   const config: PiProviderConfigInput = {
     name: `Proma ${input.provider}`,
     baseUrl,
     api,
     apiKey,
     authHeader: shouldUsePiAuthHeader(input.provider),
-    models: [buildPiModelConfig(input, api, baseUrl, await resolvePiModelCost(input.provider, baseUrl, input.modelId), capability.contextWindow)],
+    models: [channelModel],
   }
 
   modelRuntime.registerProvider(providerId, config)

@@ -13,11 +13,11 @@ import type { McpServerEntry } from '@gravitas/shared'
 import { McpClientManager, type McpAuthRequiredPayload } from './mcp-client'
 
 interface CachedEntry {
-  workspaceSlug: string
+  key: string
   manager: McpClientManager
   configsHash: string
-  lastUsedAt: number
-  ttlTimer: ReturnType<typeof setTimeout>
+  leases: number
+  ttlTimer?: ReturnType<typeof setTimeout>
 }
 
 const cache = new Map<string, CachedEntry>()
@@ -29,19 +29,27 @@ function hashConfigs(configs: Record<string, McpServerEntry>): string {
   return JSON.stringify(entries)
 }
 
-function makeKey(workspaceSlug: string): string {
-  return workspaceSlug
-}
-
-function resetTtl(entry: CachedEntry): void {
+/** 使用期间不计空闲时间，最后一个会话归还后才开始倒计时。 */
+function acquireLease(entry: CachedEntry) {
   clearTimeout(entry.ttlTimer)
-  entry.lastUsedAt = Date.now()
-  entry.ttlTimer = setTimeout(() => {
-    entry.manager.disconnect().catch((err: unknown) => {
-      console.warn('[MCP 客户端缓存] 断开连接失败:', err)
-    })
-    cache.delete(makeKey(entry.workspaceSlug))
-  }, TTL_MS)
+  entry.leases++
+  let released = false
+  return {
+    manager: entry.manager,
+    release() {
+      if (released) return
+      released = true
+      entry.leases--
+      if (entry.leases || cache.get(entry.key) !== entry) return
+      entry.ttlTimer = setTimeout(() => {
+        if (entry.leases || cache.get(entry.key) !== entry) return
+        cache.delete(entry.key)
+        void entry.manager.disconnect().catch((error: unknown) => {
+          console.warn('[MCP 客户端缓存] 断开连接失败:', error)
+        })
+      }, TTL_MS)
+    },
+  }
 }
 
 /**
@@ -58,18 +66,13 @@ export async function acquireMcpClientManager(
     onMcpAuthRequired?: (payload: McpAuthRequiredPayload) => void
   },
 ): Promise<{ manager: McpClientManager; release: () => void }> {
-  const key = makeKey(workspaceSlug)
+  // Pi 按服务并行租用，工作目录或服务集合不同的连接不能相互替换。
+  const key = JSON.stringify([workspaceSlug, cwd, Object.keys(configs).sort()])
   const configsHash = hashConfigs(configs)
   const existing = cache.get(key)
 
   if (existing && existing.configsHash === configsHash) {
-    resetTtl(existing)
-    return {
-      manager: existing.manager,
-      release: () => {
-        resetTtl(existing)
-      },
-    }
+    return acquireLease(existing)
   }
 
   // 配置变化时先清理旧缓存
@@ -96,26 +99,19 @@ export async function acquireMcpClientManager(
     return { manager, release: () => { void manager.disconnect().catch(() => undefined) } }
   }
 
-  const entry: CachedEntry = {
-    workspaceSlug,
-    manager,
-    configsHash,
-    lastUsedAt: Date.now(),
-    ttlTimer: setTimeout(() => {
-      manager.disconnect().catch((err: unknown) => {
-        console.warn('[MCP 客户端缓存] TTL 断开连接失败:', err)
-      })
-      cache.delete(key)
-    }, TTL_MS),
+  // 并发初始化可能已有会话先完成，不能覆盖正在使用的管理器。
+  const current = cache.get(key)
+  if (current) {
+    if (current.configsHash !== configsHash) {
+      void manager.disconnect().catch(() => undefined)
+      throw new Error('MCP 连接期间配置发生变化，请重试')
+    }
+    void manager.disconnect().catch(() => undefined)
+    return acquireLease(current)
   }
+  const entry: CachedEntry = { key, manager, configsHash, leases: 0 }
   cache.set(key, entry)
-
-  return {
-    manager,
-    release: () => {
-      resetTtl(entry)
-    },
-  }
+  return acquireLease(entry)
 }
 
 /** 清空所有缓存并断开连接（主要用于测试或退出） */

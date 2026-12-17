@@ -25,6 +25,21 @@ export interface AgentTraceRunSummary {
   calls: AgentTraceCallSummary[]
   toolCount: number
   assetCount: number
+  pi?: {
+    httpStatuses: number[]
+    retries: number
+    httpRetries: number
+    extra: number
+    retryDelayMs: number
+    errors: number
+    inputTokens: number
+    outputTokens: number
+    cacheRead: number
+    cacheWrite: number
+    knownCostUsd: number
+    unpriced: number
+    messages: number
+  }
 }
 
 export interface AgentTraceList {

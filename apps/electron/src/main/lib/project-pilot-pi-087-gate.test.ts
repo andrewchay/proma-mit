@@ -75,7 +75,7 @@ async function harness(costs: Array<number | undefined>, limit: number, withTool
     get projected() { return projected }, get priorToolHook() { return priorToolHook } }
 }
 
-test('0.87.1 最终 payload 审查拒绝时不发送 Provider HTTP 请求', async () => {
+test('Pi 最终 payload 审查拒绝时不发送 Provider HTTP 请求', async () => {
   let sent = 0
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => { sent++; return new Response('unexpected') } })
   const cwd = mkdtempSync(join(root, 'payload-'))
@@ -115,26 +115,27 @@ test('0.87.1 最终 payload 审查拒绝时不发送 Provider HTTP 请求', asyn
   } finally { server.stop(true) }
 }, 30_000)
 
-test('0.87.1 SettingsManager：有限费用配置禁 Provider HTTP 重试与 cache warming', () => {
+test('Pi SettingsManager：有限费用配置禁 Provider HTTP 重试与 cache warming', () => {
   const settings = SettingsManager.inMemory({ retry: { enabled: false, maxRetries: 2, provider: { maxRetries: 0 } }, cacheWarming: 'off' })
   expect(settings.getProviderRetrySettings().maxRetries).toBe(0)
   expect(settings.getCacheWarmingMode()).toBe('off')
-  expect(SettingsManager.inMemory().getCacheWarmingMode()).toBe('streaming')
+  expect(SettingsManager.inMemory().getCacheWarmingMode()).toBe('idle')
+  expect(SettingsManager.inMemory({ cacheWarming: 'streaming' }).getCacheWarmingMode()).toBe('streaming')
 })
 
-test('0.87.1 AgentSession：首轮与工具续轮均走请求前钩子，累计达到阈值后禁止第三次请求', async () => {
+test('Pi AgentSession：首轮与工具续轮均走请求前钩子，累计达到阈值后禁止第三次请求', async () => {
   const h = await harness([0.2, 0.3], 0.5)
   try {
     await h.session.prompt('离线执行')
     expect(h.requests).toBe(2)
-    expect(h.projected).toBe(2) // 0.87 的 terminate 工具屏障直接结束本批，无第三次请求
+    expect(h.projected).toBe(2) // terminate 工具屏障直接结束本批，无第三次请求
     expect(h.tools).toBe(1)
     expect(h.priorToolHook).toBe(1)
     expect(h.budget.reportedUsd).toBe(0.5)
   } finally { h.unsubscribe(); h.session.dispose() }
 }, 30_000)
 
-test('0.87.1 AgentSession：单轮超额或费用缺失不执行工具，且不再请求 Provider', async () => {
+test('Pi AgentSession：单轮超额或费用缺失不执行工具，且不再请求 Provider', async () => {
   for (const cost of [0.7, undefined]) {
     const h = await harness([cost, 0.1], 0.5)
     try {
@@ -146,7 +147,7 @@ test('0.87.1 AgentSession：单轮超额或费用缺失不执行工具，且不�
   }
 }, 30_000)
 
-test('0.87.1 AgentSession：有 token 但本地价格为零时不得冒充免费并执行工具', async () => {
+test('Pi AgentSession：有 token 但本地价格为零时不得冒充免费并执行工具', async () => {
   const h = await harness([0, 0.1], 0.5)
   try {
     await h.session.prompt('离线执行')
@@ -156,7 +157,7 @@ test('0.87.1 AgentSession：有 token 但本地价格为零时不得冒充免费
   } finally { h.unsubscribe(); h.session.dispose() }
 }, 30_000)
 
-test('0.87.1 AgentSession：失败回复的已报告费用计入占额；本夹具不证明原生重试路径', async () => {
+test('Pi AgentSession：失败回复的已报告费用计入占额；本夹具不证明原生重试路径', async () => {
   const h = await harness([0.4, 0.2], 0.3, false, true)
   try {
     await h.session.prompt('离线执行')
@@ -166,7 +167,7 @@ test('0.87.1 AgentSession：失败回复的已报告费用计入占额；本夹�
   } finally { h.unsubscribe(); h.session.dispose() }
 }, 30_000)
 
-test('0.87.1 AgentSession：本地预算状态被标记 stop 后再次 prompt 在首请求前被拒绝', async () => {
+test('Pi AgentSession：本地预算状态被标记 stop 后再次 prompt 在首请求前被拒绝', async () => {
   const h = await harness([0.1, 0.1], 0.5, false)
   try {
     await h.session.prompt('离线首轮')
@@ -178,7 +179,7 @@ test('0.87.1 AgentSession：本地预算状态被标记 stop 后再次 prompt �
   } finally { h.unsubscribe(); h.session.dispose() }
 }, 30_000)
 
-test('0.87.1 AgentSession：费用未知时首轮虽已花费但不能冒充零费用', async () => {
+test('Pi AgentSession：费用未知时首轮虽已花费但不能冒充零费用', async () => {
   const h = await harness([undefined], 0.5, false)
   try {
     await h.session.prompt('离线执行')

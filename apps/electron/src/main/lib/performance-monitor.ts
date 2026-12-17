@@ -1,3 +1,4 @@
+import { piActivities } from './pi-performance'
 import { app, dialog, ipcMain, shell } from 'electron'
 import { mkdir, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -77,7 +78,7 @@ export function registerPerformanceMonitor(automaticReview = false, openReview?:
     if ((!rendererStall && !mainStall) || Date.now() - lastAutoSave < 60_000) return
     lastAutoSave = Date.now()
     const capturedAt = lastAutoSave
-    const snapshot = JSON.stringify({ version: 1, appVersion: app.getVersion(), capturedAt, reason, windowSeconds: 30, main: samples, renderer })
+    const snapshot = JSON.stringify({ version: 1, appVersion: app.getVersion(), capturedAt, reason, windowSeconds: 30, pi: piActivities(capturedAt), main: samples, renderer })
     await mkdir(directory, { recursive: true })
     const snapshotPath = join(directory, `performance-${capturedAt}.json`)
     await writeFile(`${snapshotPath}.tmp`, snapshot, 'utf8')
@@ -94,7 +95,7 @@ export function registerPerformanceMonitor(automaticReview = false, openReview?:
     const capturedAt = Date.now()
     const result = await dialog.showSaveDialog(window, { title: '保存性能记录', defaultPath: `gravitas-performance-${Date.now()}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] })
     if (result.canceled || !result.filePath) return { saved: false }
-    await writeFile(result.filePath, JSON.stringify({ version: 1, appVersion: app.getVersion(), capturedAt, windowSeconds: 30, main, renderer }, null, 2), 'utf8')
+    await writeFile(result.filePath, JSON.stringify({ version: 1, appVersion: app.getVersion(), capturedAt, windowSeconds: 30, pi: piActivities(capturedAt), main, renderer }, null, 2), 'utf8')
     return { saved: true, path: result.filePath }
   })
   if (automaticReview) {

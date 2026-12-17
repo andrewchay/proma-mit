@@ -34,6 +34,8 @@ asar: true
 asarUnpack:
   - "node_modules/@anthropic-ai/**"
   - "node_modules/@earendil-works/pi-tui/native/**"
+  - "node_modules/@earendil-works/pi-codemode/**"
+  - "node_modules/quickjs-wasi/**"
   - "node_modules/@silvia-odwyer/photon-node/**"
   - "node_modules/node-pty/**"
   - "node_modules/better-sqlite3/**"
@@ -64,6 +66,7 @@ files:
   - node_modules/@anthropic-ai/claude-agent-sdk-win32-arm64/**/*
   # Pi Agent SDK runtime（主进程 external，运行时按 Node 解析）
   - node_modules/@earendil-works/**/*
+  - node_modules/quickjs-wasi/**/*
   - node_modules/@silvia-odwyer/photon-node/**/*
   # Playwright CDP 后端仅连接用户已有 Chrome，不携带浏览器二进制；主进程 external 后
   # 运行时仍需按 Node 模块解析 playwright-core。

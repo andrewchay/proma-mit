@@ -161,3 +161,20 @@ describe('会话 Trace 取证', () => {
     await expect(readdir(join(config, 'agent-trace-originals', traceHash(identity.sessionId)))).rejects.toThrow()
   })
 })
+
+test('Pi 重试和扩展用量按来源记录，零价不冒充免费，不重复叠加最终汇总', async () => {
+  await runWithAgentTrace(identity, async trace => {
+    trace?.piResponse(429)
+    trace?.piRetry('http')
+    trace?.piResponse(200)
+    trace?.piRetry('stream', 1000)
+    const usage = { input: 10, output: 5, cacheRead: 2, cacheWrite: 3, totalTokens: 20,
+      cost: { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0, total: 0.03 } }
+    trace?.piUsage(usage, 'assistant')
+    trace?.piUsage({ ...usage, cost: { ...usage.cost, total: 0 } }, 'extra')
+  })
+  const { runs } = await listAgentTraces(identity.sessionId)
+  expect(runs[0]?.pi).toMatchObject({ httpStatuses: [429, 200], retries: 2, httpRetries: 1, retryDelayMs: 1000,
+    inputTokens: 20, outputTokens: 10, cacheRead: 4, cacheWrite: 6, extra: 1, knownCostUsd: 0.03, unpriced: 1 })
+  expect(runs[0]?.calls).toEqual([])
+})

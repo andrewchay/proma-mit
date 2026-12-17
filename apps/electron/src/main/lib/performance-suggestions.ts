@@ -5,6 +5,7 @@ export const PERFORMANCE_NOTICE_LOOKBACK_MS = 24 * 60 * 60_000
 
 const checks: { activities: PerformanceActivityKind[]; title: string; action: string }[] = [
   { activities: ['write', 'edit'], title: '核对 Agent 写入链路', action: '分别测量文件预检、摘要计算和实际写入耗时。用同一组文件对比改动前后的主进程峰值，再调整最慢的步骤。' },
+  { activities: ['pi-error', 'pi-retry'], title: '核对 Pi 请求与重试', action: '查看同一时段的会话 Trace，核对 HTTP 状态和重试间隔。时间相近只能说明事件同时发生，仍需检查主进程和渲染耗时。' },
   { activities: ['agent-progress'], title: '核对 Agent 输出链路', action: '对比同一个长回复在当前会话可见和后台运行时的延迟。分别检查运行日志写盘、IPC 消息频率和界面重绘。' },
   { activities: ['agent-start', 'agent-end'], title: '核对 Agent 启停时的工作', action: '分别测量 Agent 启动准备和结束时的状态保存。用空任务与正常任务对比，找出在哪个阶段出现延迟。' },
   { activities: ['settings'], title: '核对设置保存', action: '复现同一项设置的连续变更，分别测量配置写盘与审计写盘，再对比合并保存前后的峰值。' },
