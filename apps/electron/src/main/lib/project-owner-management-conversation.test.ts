@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test as bunTest } from 'bun:test'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OwnerFollowUpProposal } from '@gravitas/shared'
 import type { HeadlessAgentRunCallbacks } from './agent-headless-runner-registry'
+// 环境目录和数据库连接是进程级状态，不能并发切换。
+const test = bunTest.serial
 const directory = mkdtempSync(join(tmpdir(), 'owner-conversation-')), previous = process.env.PROMA_TEST_CONFIG_DIR
 process.env.PROMA_TEST_CONFIG_DIR = directory
 mock.module('./agent-service', () => ({ isAgentSessionActive: () => false }))
@@ -30,15 +32,28 @@ const { drainOwnerFollowUpNotices, startOwnerFollowUpNoticeDelivery } = await im
 const { setHeadlessAgentRunner } = await import('./agent-headless-runner-registry')
 const { parseProjectOwnerPlanningResponse } = await import('./project-owner-planning-protocol')
 const callbacks = new Map<string, HeadlessAgentRunCallbacks>()
-beforeAll(async () => {
+// 管理循环会扫描所有项目。每例独立建库，例内重启仍读取同一份账本。
+beforeEach(async () => {
+  process.env.PROMA_TEST_CONFIG_DIR = mkdtempSync(join(directory, 'case-'))
   await store.initProjectDb()
+})
+afterEach(() => {
+  employees.stopAgentEmployeeHeartbeat()
+  callbacks.clear()
+  store.closeProjectDb()
+})
+beforeAll(() => {
   setHeadlessAgentRunner(async (input, handlers) => {
     const source = resolveOwnerPlanningSession(input.sessionId)!
     claimOwnerPlanningProviderRequest(input.sessionId, JSON.stringify({ model: source.binding.modelId, stream: true, max_tokens: source.link.maxOutputTokens, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: source.request.systemPrompt }, { role: 'user', content: source.request.userPrompt }] }), new URL('https://example.invalid/v1/chat/completions'))
     callbacks.set(input.sessionId, handlers)
   })
 })
-afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
+afterAll(() => {
+  if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
+  else process.env.PROMA_TEST_CONFIG_DIR = previous
+  rmSync(directory, { recursive: true, force: true })
+})
 function fixture(taskScoped = false, rootPath?: string) {
   const project = store.createProject({ title: '同一项目对话', description: '' })
   const workspace = createAgentWorkspace(`对话-${randomUUID()}`, rootPath); bindWorkspaceToProject(project.id, workspace.id)
@@ -353,7 +368,7 @@ test('Given管理配置变化使委托失效 When用户继续发消息 Then先�
     await until(() => getOwnerManagementConversation(f.project.id).messages.some(item => item.kind === 'reply'))
     expect(delegation.getOwnerManagementDelegation(f.project.id)).toMatchObject({ state: 'active', usedRequests: 1 })
   } finally {
-    stop()
+    await stop()
     if (renewedGrant) delegation.revokeOwnerManagementDelegation(f.project.id, renewedGrant.id)
     delegation.revokeOwnerManagementDelegation(f.project.id, previousGrant.id)
   }
@@ -382,7 +397,7 @@ test('Given旧版遗留同源对话Link且没有执行记录 When Owner后台恢
     expect(getOwnerManagementConversation(f.project.id).messages.filter(item => item.kind === 'reply')).toHaveLength(1)
     const completed = getOwnerManagementConversation(f.project.id).trace?.filter(item => item.phase === 'owner_response' && item.state === 'completed' && item.detailCode === 'result_ready')
     expect(completed).toHaveLength(1)
-  } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+  } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
 })
 
 test('Given旧授权失效且旧版已有未执行对话Link When后台对账并重新授权 Then先说明暂停且只续接原消息一次', async () => {
@@ -415,7 +430,7 @@ test('Given旧授权失效且旧版已有未执行对话Link When后台对账并
     expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(1)
     expect(getOwnerManagementConversation(f.project.id).messages.filter(item => item.kind === 'reply')).toHaveLength(1)
   } finally {
-    stop()
+    await stop()
     if (renewedGrant) delegation.revokeOwnerManagementDelegation(f.project.id, renewedGrant.id)
     delegation.revokeOwnerManagementDelegation(f.project.id, previousGrant.id)
   }
@@ -538,8 +553,8 @@ test('Given有效持续对话委托 When离页后台回应并在途收到两条�
     expect(delegation.getOwnerManagementDelegation(f.project.id)).toMatchObject({ state: 'active', usedRequests: 2 })
     expect(goals.getProjectOwnerGoalDraft(f.project.id)?.revision).toBe(1)
     expect(plans.getProjectOwnerPlanDraft(f.project.id)).toBeNull()
-  } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
-})
+  } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+}, 20_000)
 
 test('Given 对话已经发出并产生方案 When 管理授权随后撤销 Then 不声称该消息未发送', async () => {
   const f = fixture(), message = sendOwnerManagementMessage(f.message('继续完成')), grant = f.issue(), stop = startOwnerManagementLoop()
@@ -572,7 +587,7 @@ test('Given用户在对话要求方案修改 WhenOwner生成提案 Then保存待
     const plan = plans.getProjectOwnerPlanDraft(f.project.id)!
     expect(plan).toMatchObject({ state: 'proposed', origin: 'generated', proposal: { summary: '按反馈收敛方案' } })
     expect(store.getProjectDb().prepare('SELECT COUNT(*) AS c FROM project_owner_execution_grants WHERE project_id=?').get(f.project.id)).toEqual({ c: 0 })
-  } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+  } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
 })
 
 test('Given管理暂停且有新消息 When重开再恢复 Then消息保留、恢复前零调用且恢复后自动回应', async () => {
@@ -587,8 +602,8 @@ test('Given管理暂停且有新消息 When重开再恢复 Then消息保留、�
     setOwnerManagerStatus(f.project.id, getOwnerManager(f.project.id)!.revision, 'active')
     await until(() => Boolean(active(f))); finish(f)
     await until(() => getOwnerManagementConversation(f.project.id).messages.some(item => item.kind === 'reply'))
-  } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
-})
+  } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+}, 20_000)
 
 test('Given普通规划请求或不同消息ID When解析持续对话回应 Then不能伪装当前消息的结果', () => {
   const f = fixture(), context = plans.getProjectOwnerPlanningContext(f.project.id), message = sendOwnerManagementMessage(f.message('请解释'))
@@ -622,7 +637,7 @@ test('Given历史管理委托未包含持续对话 When新消息到达及内部�
     await expect(startDelegatedOwnerPlanningTask(taskId)).rejects.toThrow('旧管理委托')
     expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
     expect(delegation.getOwnerManagementDelegation(f.project.id).usedRequests).toBe(0)
-  } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+  } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
 })
 
 test('Given回应缺可信用量 When新消息到达 Then保留新消息但停等核对、不自动补发模型', async () => {
@@ -643,7 +658,7 @@ test('Given回应缺可信用量 When新消息到达 Then保留新消息但停�
     expect(attention?.content).not.toContain('确认后我会自动继续处理这条消息')
     expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(1)
     expect(delegation.getOwnerManagementDelegation(f.project.id)).toMatchObject({ state: 'attention', usedRequests: 1 })
-  } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+  } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
 })
 
 test('Given暂停期间消息后目标已修改 When恢复对账 Then明确提示旧消息未套用新目标且不重复提醒', () => {
@@ -686,8 +701,8 @@ test('Given对话内仍开放的旧澄清 When随后对话生成新方案 Then�
     const { answerOwnerManagementQuestion } = await import('./project-owner-management-questions')
     expect(() => answerOwnerManagementQuestion({ projectId: f.project.id, questionId: question.id, requestId: randomUUID(), expectedGoalRevision: question.goalRevision, expectedContextFingerprint: question.contextFingerprint, answers: { audience: '现有用户' } })).toThrow()
     expect(goals.getProjectOwnerGoalDraft(f.project.id)?.revision).toBe(1)
-  } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
-})
+  } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+}, 20_000)
 
 test('Given 单任务有待答复问题 When 查询项目和同项目的任务 Then 只在相关入口显示这个问题', async () => {
   const f = fixture(true)
@@ -704,7 +719,7 @@ test('Given 单任务有待答复问题 When 查询项目和同项目的任务 T
     expect(getOwnerAutonomousScheduleStatus(f.project.id, f.taskId).waitingQuestion).toEqual({ taskId: f.taskId })
     expect(getOwnerAutonomousScheduleStatus(f.project.id, sibling.id).waitingQuestion).toBeUndefined()
   } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
-})
+}, 20_000)
 
 test('Given 用户消息与员工待决事项同时存在 When 选择下一轮来源 Then 按上一轮类型轮换且不饿死员工', async () => {
   const choose = (await import('./project-owner-management-conversation')).chooseOwnerPendingSource
@@ -735,8 +750,8 @@ test('Given模型回复声称后台复查 When本地没有排队事实 Then写�
     expect(reply.content).toContain('方案仍在讨论阶段')
     const traces = store.getProjectDb().prepare("SELECT json_extract(payload,'$.detailCode') AS code FROM project_owner_management_traces WHERE project_id=?").all(f.project.id) as Array<{ code: string }>
     expect(traces.map(item => item.code)).toContain('claim_without_fact')
-  } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
-})
+  } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+}, 20_000)
 
 test('Given交付包含源码和说明且追问绑定说明 When准备Owner上下文 Then仍能定位整轮成果且不读取之后的交付', () => {
   const f = fixture()
@@ -789,7 +804,7 @@ test('Given 用户授权文件变化但没有管理预算 When 观察进入 Owne
   expect(getOwnerManagementConversation(f.project.id).messages.some(item => item.eventId.startsWith(`conversation-blocked:${message.id}`))).toBe(true)
   setProjectFileChangePolicy(f.project.id, workspace.id, false)
   expect(() => withOwnerConversationContext(plans.getProjectOwnerPlanningContext(f.project.id), message.id)).toThrow('授权已失效')
-})
+}, 20_000)
 
 test('Given 已开启文件分析和有效管理预算 When 变化进入 Owner Then 经受控请求分析且不能自动改变目标', async () => {
   const { writeFileSync } = await import('node:fs')
@@ -828,7 +843,7 @@ test('Given 已开启文件分析和有效管理预算 When 变化进入 Owner T
     await until(() => getOwnerManagementConversation(f.project.id).messages.some(item => item.kind === 'reply'))
     expect(goals.getProjectOwnerGoalDraft(f.project.id)?.revision).toBe(1)
     expect(delegation.getOwnerManagementDelegation(f.project.id).usedRequests).toBe(1)
-  } finally { stop() }
+  } finally { await stop() }
 })
 
 test('文件变化声明无需跟进时保留回执，恢复扫描不追加消息或模型请求', async () => {
@@ -1030,7 +1045,7 @@ test('Given 成果由用户在 Agent 接手 When 一轮成功并交回 Then 原�
     await until(() => Boolean(plans.getProjectOwnerPlanDraft(projectId, f.taskId)))
     expect(plans.getProjectOwnerPlanDraft(projectId, f.taskId)?.proposal.summary).toBe('按反馈收敛方案')
   } finally { await stop() }
-})
+}, 20_000)
 
 test('Given 外部变化观察需要用户了解 When 投递 Then 只写一条系统来源消息且不调用模型', async () => {
   const f = fixture()

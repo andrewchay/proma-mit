@@ -25,7 +25,6 @@ import { ScrollMinimap } from '@/components/ai-elements/scroll-minimap'
 import type { MinimapItem } from '@/components/ai-elements/scroll-minimap'
 import { StickyUserMessage } from '@/components/ai-elements/sticky-user-message'
 import { useSmoothStream } from '@gravitas/ui'
-import { useStickToBottomContext } from 'use-stick-to-bottom'
 import { formatMessageTime } from '@/components/chat/ChatMessageItem'
 import { getModelLogo, resolveModelDisplayName } from '@/lib/model-logo'
 import { userProfileAtom } from '@/atoms/user-profile'
@@ -41,38 +40,6 @@ import type { AgentStreamState } from '@/atoms/agent-atoms'
 import { createMessageGroupRenderCache, groupMessagesForRendering } from './message-group-rendering'
 
 const MESSAGE_RENDER_BATCH_SIZE = 20
-
-/** 补入更早的消息时，保持用户正在阅读的位置。 */
-function PreserveHistoryScroll({ start }: { start: number }): null {
-  const { scrollRef, stopScroll, scrollToBottom } = useStickToBottomContext()
-  const previous = React.useRef<{ start: number; height: number; top: number; atBottom: boolean } | null>(null)
-  React.useEffect(() => {
-    const el = scrollRef.current
-    if (!el || start === 0) return
-    const stop = (): void => { stopScroll() }
-    el.addEventListener('wheel', stop, { passive: true })
-    el.addEventListener('touchstart', stop, { passive: true })
-    el.addEventListener('pointerdown', stop, { passive: true })
-    return () => { el.removeEventListener('wheel', stop); el.removeEventListener('touchstart', stop); el.removeEventListener('pointerdown', stop) }
-  }, [start, scrollRef, stopScroll])
-  React.useLayoutEffect(() => {
-    const el = scrollRef.current
-    const saved = previous.current
-    if (el && saved && start < saved.start) {
-      if (saved.atBottom) {
-        scrollToBottom('instant')
-      } else {
-        stopScroll()
-        el.scrollTop = saved.top + el.scrollHeight - saved.height
-      }
-    }
-    return () => {
-      const current = scrollRef.current
-      if (current) previous.current = { start, height: current.scrollHeight, top: current.scrollTop, atBottom: current.scrollHeight - current.clientHeight - current.scrollTop <= 5 }
-    }
-  }, [start, scrollRef, stopScroll, scrollToBottom])
-  return null
-}
 
 function stableStringify(value: unknown): string {
   if (value == null || typeof value !== 'object') return JSON.stringify(value) ?? String(value)
@@ -736,9 +703,8 @@ export const AgentMessages = React.memo(function AgentMessages({ readOnly = fals
 
   return (
     <MessageFileScopeProvider sessionId={sessionId} basePaths={fileBasePaths}>
-    <Conversation resize={ready && !transitioning && !isRenderingHistory ? 'smooth' : 'instant'} className={ready ? (skipFadeIn ? 'opacity-100' : 'opacity-100 transition-opacity duration-200') : 'opacity-0'}>
-      <ScrollPositionManager id={sessionId} ready={ready} />
-      <PreserveHistoryScroll key={sessionId} start={allGroups.length - visibleGroups.length} />
+    <Conversation key={sessionId} resize={ready && !transitioning && !isRenderingHistory ? 'smooth' : 'instant'} className={ready ? (skipFadeIn ? 'opacity-100' : 'opacity-100 transition-opacity duration-200') : 'opacity-0'}>
+      <ScrollPositionManager id={sessionId} ready={ready} historyStart={allGroups.length - visibleGroups.length} />
       <ConversationContent>
         {!hasContent && !streaming ? (
           <EmptyState />
