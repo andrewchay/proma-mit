@@ -24,7 +24,8 @@ const messages = Array.from({length: 60}, (_, i) => new Proxy({type:'user',uuid:
 const root = createRoot(document.getElementById('root'));
 function Fixture({id, records}) { const [draft, setDraft] = React.useState(''); return <><input aria-label="草稿" value={draft} onChange={e => setDraft(e.target.value)}/><AgentMessages sessionId={id} messagesLoaded={true} persistedSDKMessages={records} streaming={false}/></> }
 window.show = (id, records) => root.render(<Provider><Fixture id={id} records={records}/></Provider>);
-window.show('batch', messages);
+window.showBatch = () => window.show('batch', messages);
+window.showBatch();
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.png': 'dataurl', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' }, logLevel: 'silent' })
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'entry.js'))) } })
@@ -55,6 +56,27 @@ window.show('batch', messages);
     await page.getByText('新会话消息', { exact: true }).waitFor({ state: 'attached' })
     await page.evaluate('window.tick()')
     expect(await page.getByText('历史消息 59', { exact: true }).count()).toBe(0)
+    // 切回长会话时每一帧都补入历史，不给滚动动画预留额外帧。
+    await page.evaluate('window.showBatch()')
+    await page.getByText('历史消息 59', { exact: true }).waitFor({ state: 'attached' })
+    await scroll.evaluate(el => {
+      (el.parentElement as HTMLElement).style.height = '320px'
+      el.style.overflow = 'auto'
+    })
+    await page.evaluate('window.tick()')
+    await page.getByText('历史消息 39', { exact: true }).waitFor({ state: 'attached' })
+    await page.evaluate('window.tick()')
+    await page.getByText('历史消息 00', { exact: true }).waitFor({ state: 'attached' })
+    const distance = () => scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
+    expect(await distance()).toBeLessThan(5)
+
+    // 模拟草稿或附件稍后撑高输入区，内容自身高度并未变化。
+    await scroll.evaluate(el => { (el.parentElement as HTMLElement).style.height = '160px' })
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[role="log"] > div')
+      return el && el.clientHeight === 160 && el.scrollHeight - el.clientHeight - el.scrollTop < 5
+    }, undefined, { polling: 30, timeout: 2000 })
+    expect(await distance()).toBeLessThan(5)
     expect(errors).toEqual([])
   } finally { await browser.close(); server.stop(true) }
 }, 30000)
