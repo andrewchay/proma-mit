@@ -12,6 +12,7 @@ import { unstable_batchedUpdates } from 'react-dom'
 import { useStore } from 'jotai'
 import {
   agentStreamingStatesAtom,
+  executingAgentSessionIdsAtom,
   queuedAgentMessagesAtom,
   agentStreamErrorsAtom,
   agentSessionsAtom,
@@ -63,7 +64,7 @@ import { resolveModelContextCapability } from '@gravitas/shared'
 import type { AgentStreamEvent, AgentStreamCompletePayload, AgentEvent, AgentStreamPayload, SDKAssistantMessage, SDKUserMessage, SDKSystemMessage, SDKContentBlock, SDKUserContentBlock } from '@gravitas/shared'
 import { createAgentStreamEventBatcher } from '@/lib/agent-stream-event-batcher'
 import { deriveFollowUpSuggestions } from '@/components/agent/follow-up-suggestions'
-import { mergePendingAgentRequestSnapshot } from './pending-agent-request-recovery'
+import { mergeExecutingSessions, mergePendingAgentRequestSnapshot } from './pending-agent-request-recovery'
 import { openSessionInStore } from '@/lib/open-session'
 import { receiveAgentRetryReviewAtom } from '@/atoms/agent-retry-review'
 import { agentRetryBlockers } from '../../types/agent-retry-review'
@@ -1188,7 +1189,16 @@ export function useGlobalAgentListeners(): void {
 
     // Agent 发送队列状态订阅：主进程按 FIFO 驱动排队消息执行时同步队列长度，
     // 前端用它校正乐观渲染的排队贴片（主进程出队/入队会广播 queuedCount）。
+    const changedBeforeSnapshot = new Set<string>()
     const cleanupQueueState = window.electronAPI.onAgentQueueMessageStatus((event) => {
+      if (!pendingRequestSnapshotLoaded) changedBeforeSnapshot.add(event.sessionId)
+      store.set(executingAgentSessionIdsAtom, (current) => {
+        if (current.has(event.sessionId) === event.executing) return current
+        const next = new Set(current)
+        if (event.executing) next.add(event.sessionId)
+        else next.delete(event.sessionId)
+        return next
+      })
       store.set(queuedAgentMessagesAtom, (prev) => {
         const cur = prev.get(event.sessionId) ?? []
         if (event.queuedCount === cur.length) return prev
@@ -1204,6 +1214,10 @@ export function useGlobalAgentListeners(): void {
     void window.electronAPI.getPendingRequests().then((snapshot) => {
       if (disposed) return
       pendingRequestSnapshotLoaded = true
+      // 快照等待期间已经开始或结束的会话以实时事件为准。
+      store.set(executingAgentSessionIdsAtom, (current) =>
+        mergeExecutingSessions(current, snapshot.executingSessionIds ?? [], changedBeforeSnapshot))
+      changedBeforeSnapshot.clear()
       store.set(allPendingPermissionRequestsAtom, (prev) => mergePendingAgentRequestSnapshot(
         prev, snapshot.permissions, resolvedBeforeSnapshot.permissions,
       ))

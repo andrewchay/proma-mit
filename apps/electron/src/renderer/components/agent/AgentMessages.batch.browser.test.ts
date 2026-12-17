@@ -59,13 +59,13 @@ window.show('batch', messages);
   } finally { await browser.close(); server.stop(true) }
 }, 30000)
 
-browserTest('Given 用户已滚到历史位置 When 切换并返回会话 Then 恢复相同的距底部位置', async () => {
+browserTest('Given 用户已滚到历史位置 When 切换并返回会话 Then 定位最新消息', async () => {
   writeFileSync(join(directory, 'scroll-entry.tsx'), `
 import React from 'react'; import {createRoot} from 'react-dom/client';
 import {Conversation, ConversationContent} from ${JSON.stringify(join(renderer, 'components/ai-elements/conversation.tsx'))};
 import {ScrollPositionManager} from ${JSON.stringify(join(renderer, 'hooks/useScrollPositionMemory.ts'))};
-function View({id}) { const [ready, setReady] = React.useState(false); React.useEffect(() => { setReady(true) }, []); return <Conversation style={{height: 200}}><ScrollPositionManager id={id} ready={ready}/><ConversationContent>{Array.from({length: 50}, (_, i) => <div key={i} style={{height: 30}}>消息 {i}</div>)}</ConversationContent></Conversation> }
-const root = createRoot(document.getElementById('root')); window.show = id => root.render(<View key={id} id={id}/>); window.show('first');
+function View({id}) { const [ready, setReady] = React.useState(false); React.useEffect(() => { setReady(true) }, []); return <Conversation style={{height: 200}}><ScrollPositionManager id={id} ready={ready}/><ConversationContent>{Array.from({length: 50}, (_, i) => <div key={i} style={{height: 30}}>{id} 消息 {i}</div>)}</ConversationContent></Conversation> }
+const root = createRoot(document.getElementById('root')); window.show = id => root.render(<View id={id}/>); window.show('first');
 `)
   await build({ entryPoints: [join(directory, 'scroll-entry.tsx')], outfile: join(directory, 'scroll-entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'scroll-entry.js'))) } })
@@ -74,14 +74,18 @@ const root = createRoot(document.getElementById('root')); window.show = id => ro
   try {
     await page.goto(`http://127.0.0.1:${server.port}`)
     const scroll = page.locator('[role="log"] > div')
-    await page.getByText('消息 49', { exact: true }).waitFor()
+    await page.getByText('first 消息 49', { exact: true }).waitFor()
     await page.waitForTimeout(100)
     const distance = await scroll.evaluate(el => { el.scrollTop = 300; el.dispatchEvent(new Event('scroll')); return el.scrollHeight - el.clientHeight - el.scrollTop })
+    expect(distance).toBeGreaterThan(100)
     await page.evaluate("window.show('second')")
-    await page.getByText('消息 49', { exact: true }).waitFor()
-    await page.evaluate("window.show('first')")
-    await page.getByText('消息 49', { exact: true }).waitFor()
+    await page.getByText('second 消息 49', { exact: true }).waitFor()
     await page.waitForTimeout(100)
-    expect(Math.abs(await scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop) - distance)).toBeLessThan(5)
+    expect(await scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(5)
+    await scroll.evaluate(el => { el.scrollTop = 200 })
+    await page.evaluate("window.show('first')")
+    await page.getByText('first 消息 49', { exact: true }).waitFor()
+    await page.waitForTimeout(100)
+    expect(Math.abs(await scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThan(5)
   } finally { await browser.close(); server.stop(true) }
 }, 30000)

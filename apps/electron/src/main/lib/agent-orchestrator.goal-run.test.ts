@@ -158,6 +158,7 @@ describe('真实Orchestrator Goal闭包边界（离线adapter）', () => {
       await expect(old.checkpoint!(complete)).rejects.toThrow('已失效')
       old.release()
       await first
+      expect(w.o.getExecutingSessionIds()).toEqual([w.input.sessionId])
       expect(clearRequests).not.toHaveBeenCalled()
       expect(w.c.get(w.goal.id)?.activeRunId).toBe(runId)
       await next.checkpoint!(complete)
@@ -266,6 +267,8 @@ test('Given 协作任务从后台启动 When 模型仍在运行 Then 用户任�
   const running = w.o.sendMessage(input, callbacks)
   const pending = await entry(w, 0)
   try {
+    expect(w.o.getExecutingSessionIds()).toEqual([input.sessionId])
+    expect(events[0]).toMatchObject({ kind: 'queue_state', event: { executing: true } })
     const sent = events.find((event) => event.kind === 'sdk_message' && event.message.type === 'user')
     expect(sent).toMatchObject({ runStartedAt: input.startedAt, message: { message: { content: [{ type: 'text', text: input.userMessage }] } } })
     if (sent?.kind !== 'sdk_message') throw new Error('未收到子会话用户消息')
@@ -274,4 +277,6 @@ test('Given 协作任务从后台启动 When 模型仍在运行 Then 用户任�
     pending.release()
     await running
   }
+  expect(w.o.getExecutingSessionIds()).toEqual([])
+  expect(events.at(-1)).toMatchObject({ kind: 'queue_state', event: { executing: false } })
 })

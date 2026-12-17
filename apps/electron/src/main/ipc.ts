@@ -287,7 +287,7 @@ import {
   searchAgentSessionMessages,
   searchAgentSessionReferences,
 } from './lib/agent-session-manager'
-import { runAgent, stopAgent, generateAgentTitle, saveFilesToAgentSession, saveFilesToWorkspaceFiles, isAgentSessionActive, queueAgentMessage, cancelQueuedAgentMessage, promoteQueuedAgentMessage, createAgentCollabDelegations, splitAndCreateCollabDelegations, updateAgentPermissionMode, rewindAgentSession, forkAgentSession, listAgentGoals, updateAgentGoalStatus, bindAgentGoalCompletionGate, createProactiveSchedule, updateProactiveSchedule, listProactiveSchedules, pauseProactiveSchedule, resumeProactiveSchedule, deleteProactiveSchedule, runProactiveScheduleNow, listProactiveTaskRuns } from './lib/agent-service'
+import { runAgent, stopAgent, generateAgentTitle, saveFilesToAgentSession, saveFilesToWorkspaceFiles, isAgentSessionActive, getExecutingAgentSessionIds, queueAgentMessage, cancelQueuedAgentMessage, promoteQueuedAgentMessage, createAgentCollabDelegations, splitAndCreateCollabDelegations, updateAgentPermissionMode, rewindAgentSession, forkAgentSession, listAgentGoals, updateAgentGoalStatus, bindAgentGoalCompletionGate, createProactiveSchedule, updateProactiveSchedule, listProactiveSchedules, pauseProactiveSchedule, resumeProactiveSchedule, deleteProactiveSchedule, runProactiveScheduleNow, listProactiveTaskRuns } from './lib/agent-service'
 import { webBridgeService } from './lib/web-bridge-service'
 import { computerUseService } from './lib/computer-use-service'
 import { exportAgentAuditEvents, listAgentAuditEvents } from './lib/agent-audit-service'
@@ -2846,6 +2846,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     AGENT_IPC_CHANNELS.GET_PENDING_REQUESTS,
     async (): Promise<import('@gravitas/shared').PendingRequestsSnapshot> => {
       return {
+        executingSessionIds: getExecutingAgentSessionIds(),
         permissions: permissionService.getPendingRequests(),
         askUsers: askUserService.getPendingRequests(),
         exitPlans: exitPlanService.getPendingRequests(),

@@ -593,9 +593,12 @@ export const agentStartedAtAtom = atom<number | undefined>((get) => {
   return get(agentStreamingStatesAtom).get(currentId)?.startedAt
 })
 
+/** 主进程执行状态独立于文本流，重试及后台续跑期间也能显示指示灯。 */
+export const executingAgentSessionIdsAtom = atom<ReadonlySet<string>>(new Set<string>())
+
 export const agentRunningSessionIdsAtom = atom<Set<string>>((get) => {
   const states = get(agentStreamingStatesAtom)
-  const ids = new Set<string>()
+  const ids = new Set(get(executingAgentSessionIdsAtom))
   for (const [id, state] of states) {
     if (state.running) ids.add(id)
   }
@@ -626,7 +629,7 @@ export const dockBadgeCountAtom = atom<number>((get) => {
  * 优先级：blocked > running > completed > idle
  */
 export const agentSessionIndicatorMapAtom = atom<Map<string, SessionIndicatorStatus>>((get) => {
-  const streamStates = get(agentStreamingStatesAtom)
+  const runningIds = get(agentRunningSessionIdsAtom)
   const pendingPerms = get(allPendingPermissionRequestsAtom)
   const pendingAskUser = get(allPendingAskUserRequestsAtom)
   const pendingExitPlan = get(allPendingExitPlanRequestsAtom)
@@ -634,8 +637,7 @@ export const agentSessionIndicatorMapAtom = atom<Map<string, SessionIndicatorSta
 
   const map = new Map<string, SessionIndicatorStatus>()
 
-  for (const [id, state] of streamStates) {
-    if (!state.running) continue
+  for (const id of runningIds) {
     const hasBlock = (pendingPerms.get(id)?.length ?? 0) > 0
       || (pendingAskUser.get(id)?.length ?? 0) > 0
       || (pendingExitPlan.get(id)?.length ?? 0) > 0

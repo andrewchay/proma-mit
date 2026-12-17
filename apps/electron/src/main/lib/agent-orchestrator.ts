@@ -2264,6 +2264,7 @@ export class AgentOrchestrator {
     this.activeSessions.set(sessionId, runGeneration)
     const runToken = Symbol('agent-run')
     this.activeRunTokens.set(sessionId, runToken)
+    this.broadcastQueueState(sessionId)
     let goalRun: AgentGoalRunCallbacks | undefined
 
     try {
@@ -3780,6 +3781,7 @@ export class AgentOrchestrator {
       if (ownsRun) {
         this.activeSessions.delete(sessionId)
         this.activeRunTokens.delete(sessionId)
+        this.broadcastQueueState(sessionId)
         this.sessionPermissionModes.delete(sessionId)
         this.queuedMessageUuids.delete(sessionId)
       }
@@ -3950,6 +3952,7 @@ export class AgentOrchestrator {
     if (this.sessionSendQueue.delete(sessionId)) {
       console.log(`[Agent 编排] 已清空会话 ${sessionId} 的待发送队列`)
     }
+    this.broadcastQueueState(sessionId)
     console.log(`[Agent 编排] 已接受会话中止请求: ${sessionId}, generation=${activeGeneration}`)
     return {
       sessionId,
@@ -3965,6 +3968,11 @@ export class AgentOrchestrator {
   /** 检查指定会话是否正在处理中 */
   isActive(sessionId: string): boolean {
     return this.activeSessions.has(sessionId)
+  }
+
+  /** 仅包含正常会话执行，排除独立的 Owner 规划请求。 */
+  getExecutingSessionIds(): string[] {
+    return [...this.activeRunTokens.keys()]
   }
 
   getActiveRunToken(sessionId: string): symbol | undefined {
@@ -4106,6 +4114,7 @@ export class AgentOrchestrator {
     // 即便 activeSessions 为空，也要调 dispose 清理可能残留的 pidMap / 子进程
     this.adapter.dispose()
     this.activeSessions.clear()
+    this.activeRunTokens.clear()
     this.sessionPermissionModes.clear()
     this.queuedMessageUuids.clear()
   }

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { PermissionRequest } from '@gravitas/shared'
-import { mergePendingAgentRequestSnapshot } from './pending-agent-request-recovery'
+import { mergeExecutingSessions, mergePendingAgentRequestSnapshot } from './pending-agent-request-recovery'
 
 function request(requestId: string, sessionId: string): PermissionRequest {
   return { requestId, sessionId, toolName: 'Write', toolInput: {}, description: 'test', dangerLevel: 'normal' }
@@ -43,4 +43,10 @@ test('Given快照读取期间较新的实时权限事件已到达 When恢复快�
   )
 
   expect(result).toEqual(new Map([['session-a', [older, newer]]]))
+})
+
+test('Given 窗口重载时有任务开始和结束 When 旧快照迟到 Then 只恢复未发生变化的执行状态', () => {
+  expect(mergeExecutingSessions(
+    new Set(['新任务']), ['已结束', '继续执行'], new Set(['新任务', '已结束']),
+  )).toEqual(new Set(['继续执行', '新任务']))
 })
