@@ -1012,6 +1012,7 @@ export interface AgentContextUsageObservation {
  * 类似 ConversationMeta，独立存储。
  */
 export interface AgentSessionMeta {
+  ownerHandoff?: true
   /** IPC按Owner权威用途派生；不作为可写元数据或执行许可。 */
   ownerReadOnly?: boolean
   /** 由 IPC 根据 Owner 规划任务关联派生，仅用于导航。 */

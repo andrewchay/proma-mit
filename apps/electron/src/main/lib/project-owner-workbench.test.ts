@@ -56,6 +56,27 @@ test('Given 1、10、30 个项目 When 读取真实 SQLite 摘要 Then 任务和
   expect(readIpc(null, { projectId: 'p', taskId: 'unsupported' }).ok).toBe(false)
 })
 
+test('Given 已查看项目 When 新任务落盘、后台刷新并重启 Then 摘要只包含上次查看之后的本项目变化', async () => {
+  const project = store.createProject({ title: '项目变化', description: '' })
+  const other = store.createProject({ title: '其他项目', description: '' })
+  const original = store.createTask(project.id, { title: '原任务', description: '' })
+  const first = readIpc(null, { projectId: project.id, visit: true })
+  expect(first.ok).toBe(true)
+  if (!first.ok) throw new Error(first.error.message)
+  expect(first.value.visit?.changes.map(item => item.id)).toContain(original.id)
+  await new Promise(resolve => setTimeout(resolve, 4))
+  const recent = store.createTask(project.id, { title: '新任务', description: '' })
+  store.createTask(other.id, { title: '另一个项目的任务', description: '' })
+  expect(read(project.id).visit).toBeUndefined()
+  store.closeProjectDb()
+  await store.initProjectDb()
+  const second = readIpc(null, { projectId: project.id, visit: true })
+  expect(second.ok).toBe(true)
+  if (!second.ok) throw new Error(second.error.message)
+  expect(second.value.visit?.previousAt).toBe(first.value.visit?.through)
+  expect(second.value.visit?.changes.map(item => item.id)).toEqual([recent.id])
+})
+
 test('Given 自定义完成状态和历史内部规划 When 读取任务 Then 进度以业务任务为准并保留归档数据', () => {
   const project = store.createProject({ title: '业务任务', description: '' })
   const task = store.createTask(project.id, { title: '业务', description: '' })

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { applyOwnerClarificationAnswers, ownerClarificationHasSourceInputOptions, type OwnerManagementQuestion } from '@gravitas/shared'
 import { OwnerDraftFiles, useOwnerFileDraft } from './OwnerConversationFiles'
+import { OwnerAgentHandoffButton } from './OwnerAgentHandoff'
 import { answerOwnerManagementQuestionAtom, editOwnerManagementAnswerAtom, getOwnerManagementEditor, loadOwnerManagementAtom, ownerManagementEditorsAtom } from '../../atoms/project-owner-management-atoms'
 
 /** 问题及答复均来自持久会话；保存后由后台推进，不依赖当前组件继续挂载。 */
@@ -44,8 +45,9 @@ function OwnerQuestionForm({ question, drafts, saving, disabled, authorizationSt
     if (!canSubmit || disabled) return
     if (await answer({ projectId, questionId: question.id, fileQuestionKey, fileInputs: files.files })) files.clear()
   }
-  return <form className="space-y-4 rounded-xl bg-card p-4 ring-1 ring-border/50" onSubmit={event => { event.preventDefault(); void submit() }}>
+  return <form id={`owner-question-${question.id}`} tabIndex={-1} className="space-y-4 rounded-xl bg-card p-4 ring-1 ring-border/50" onSubmit={event => { event.preventDefault(); void submit() }}>
       <h3 className="font-medium">{waitingPath ? '等待工作区资料' : '有件事需要和你确认'}</h3><p className="text-sm leading-6">{question.reason}</p>
+      <OwnerAgentHandoffButton request={{ projectId, taskId: question.taskId, questionId: question.id }} />
       <p className="text-xs text-muted-foreground">{waitingPath ? `Owner 会在 ${waitingPath} 到达后按现有授权续跑。也可以在这里直接附上资料。` : authorizationState && authorizationState !== 'active' ? '答复会保存。管理授权恢复后，Owner 会继续处理。' : '答复全部问题后，Owner 会继续处理。'}</p>
       <fieldset disabled={disabled} className="space-y-4">
         {question.questions.map(item => {

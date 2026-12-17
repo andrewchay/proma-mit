@@ -2073,12 +2073,13 @@ export class AgentOrchestrator {
         await this.runOwnerPlanningAgent(input, callbacks, owner)
         return
       }
+
     } catch (error) {
       callbacks.onError(error instanceof Error ? error.message : String(error))
       callbacks.onComplete([], { startedAt: input.startedAt })
       return
     }
-    const { sessionId, userMessage, runtimeInstruction, channelId, modelId, agentRuntime, runtimeBudgetLimitUsd, workspaceId, additionalDirectories, customMcpServers, permissionModeOverride, worktreeScopedWrite, mentionedSkills, mentionedMcpServers, mentionedSessionIds, mentionedAgentEmployees, attachments, workflowCapabilityPolicy, triggeredBy } = input
+    const { sessionId, triggeredBy } = input
     const stderrChunks: string[] = []
 
     // 0. 并发保护 + 会话级发送排队
@@ -2100,6 +2101,22 @@ export class AgentOrchestrator {
       callbacks.onComplete([], { startedAt: input.startedAt })
       return
     }
+
+    if (!ownerBusinessRun && getAgentSessionMeta(sessionId)?.ownerHandoff) {
+      try {
+        const { ownerAgentHandoffInstruction } = await import('./project-owner-agent-handoff')
+        const handoff = ownerAgentHandoffInstruction(input.sessionId, input.workspaceId)
+        if (handoff) {
+          if (input.triggeredBy && input.triggeredBy !== 'user') throw new Error('Owner 接手会话需要用户发起本轮工作')
+          input = { ...input, workspaceId: handoff.workspaceId, runtimeInstruction: [input.runtimeInstruction, handoff.prompt].filter(Boolean).join('\n\n') }
+        }
+      } catch (error) {
+        callbacks.onError(error instanceof Error ? error.message : String(error))
+        callbacks.onComplete([], { startedAt: input.startedAt })
+        return
+      }
+    }
+    const { userMessage, runtimeInstruction, channelId, modelId, agentRuntime, runtimeBudgetLimitUsd, workspaceId, additionalDirectories, customMcpServers, permissionModeOverride, worktreeScopedWrite, mentionedSkills, mentionedMcpServers, mentionedSessionIds, mentionedAgentEmployees, attachments, workflowCapabilityPolicy } = input
 
     // 0.5 清除上一轮中断标记
     try { updateAgentSessionMeta(sessionId, { stoppedByUser: false }) } catch { /* 会话可能已删除 */ }

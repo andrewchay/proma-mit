@@ -39,6 +39,14 @@ function result<T>(operation: () => T): ProjectOwnerGoalResult<T> {
   }
 }
 
+function readAgentHandoffRequest(request: unknown, returning: boolean): { sessionId: string; evidence: string } {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) throw new Error('Owner 交接请求无效')
+  const { sessionId, evidence, ...other } = request as Record<string, unknown>
+  if (Object.keys(other).length || typeof sessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(sessionId)
+    || (returning ? typeof evidence !== 'string' || evidence.length > 4000 : evidence !== undefined)) throw new Error('Owner 交接会话或证据无效')
+  return { sessionId, evidence: typeof evidence === 'string' ? evidence : '' }
+}
+
 /** 仅供应用 IPC；无运行工具注册，不调用模型、任务/派发或授权服务。 */
 export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void {
   ipc.handle(PROJECT_IPC_CHANNELS.PREVIEW_OWNER_MANAGEMENT_DELEGATION, (_, request) => result(() => managementDelegation().previewOwnerManagementDelegation(request)))
@@ -79,9 +87,10 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
     return null
   }))
   ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_WORKBENCH, (_, request) => result(() => {
-    const { projectId } = requestFields(request, ['projectId'])
-    const { readOwnerWorkbenchSnapshot } = require('./project-owner-workbench') as typeof import('./project-owner-workbench')
-    return readOwnerWorkbenchSnapshot(projectId as string)
+    const { projectId, visit } = requestFields(request, ['projectId', 'visit'])
+    if (visit !== undefined && visit !== true) throw new Error('Owner 工作台访问参数无效')
+    const workbench = require('./project-owner-workbench') as typeof import('./project-owner-workbench')
+    return visit ? workbench.visitOwnerWorkbench(projectId as string) : workbench.readOwnerWorkbenchSnapshot(projectId as string)
   }))
   ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT, (_, request) => result(() => {
     const { projectId, detail, deliveryReference, messageId, taskId } = requestFields(request, ['projectId', 'detail', 'deliveryReference', 'messageId', 'taskId'])
@@ -191,12 +200,50 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
   })
   ipc.handle(PROJECT_IPC_CHANNELS.CANCEL_OWNER_SCHEDULED_FOLLOW_UP, (_, request) => result(() => {
     assertLocalActorEnabled()
-    const value = requestFields(request, ['projectId', 'id'])
-    if (typeof value.id !== 'string' || !/^[a-f0-9]{64}$/.test(value.id)) throw new Error('计划跟进身份无效')
+    const value = requestFields(request, ['projectId', 'id', 'expectedRevision'])
+    if (typeof value.id !== 'string' || !/^[a-f0-9]{64}$/.test(value.id)
+      || (value.expectedRevision !== undefined && !Number.isSafeInteger(value.expectedRevision))) throw new Error('计划跟进身份无效')
     const { cancelOwnerScheduledFollowUp } = require('./project-owner-followups') as typeof import('./project-owner-followups')
-    cancelOwnerScheduledFollowUp(value.projectId as string, value.id)
+    cancelOwnerScheduledFollowUp(value.projectId as string, value.id, value.expectedRevision as number | undefined)
     return null
   }))
+  ipc.handle(PROJECT_IPC_CHANNELS.SAVE_OWNER_FOLLOW_UP, (_, request) => result(() => {
+    assertLocalActorEnabled()
+    const value = requestFields(request, ['projectId', 'taskId', 'id', 'expectedRevision', 'requestId', 'dueAt', 'check', 'filePath', 'rememberTime'])
+    if (typeof value.requestId !== 'string' || typeof value.dueAt !== 'number' || typeof value.check !== 'string'
+      || (value.taskId !== undefined && (typeof value.taskId !== 'string' || !value.taskId.trim() || value.taskId.length > 128))
+      || (value.id !== undefined && (typeof value.id !== 'string' || !/^[a-f0-9]{64}$/.test(value.id) || !Number.isSafeInteger(value.expectedRevision)))
+      || (value.filePath !== undefined && typeof value.filePath !== 'string')
+      || (value.rememberTime !== undefined && typeof value.rememberTime !== 'boolean')) throw new Error('持续跟进请求无效')
+    const { saveOwnerFollowUp } = require('./project-owner-followups') as typeof import('./project-owner-followups')
+    return saveOwnerFollowUp(value as unknown as import('@gravitas/shared').SaveOwnerFollowUpRequest)
+  }))
+  ipc.handle(PROJECT_IPC_CHANNELS.OPEN_OWNER_AGENT_HANDOFF, (_, request) => result(() => {
+    const value = requestFields(request, ['projectId', 'taskId', 'deliveryReference', 'questionId'])
+    if (value.questionId !== undefined && (typeof value.questionId !== 'string' || !/^[a-f0-9]{64}$/.test(value.questionId))) throw new Error('交接问题身份无效')
+    if (value.deliveryReference !== undefined) {
+      if (!value.deliveryReference || typeof value.deliveryReference !== 'object' || Array.isArray(value.deliveryReference)) throw new Error('交接交付版本无效')
+      const { messageId, artifactHash, stepKey, ...other } = value.deliveryReference as Record<string, unknown>
+      if (Object.keys(other).length || typeof messageId !== 'string' || !/^[a-f0-9]{64}$/.test(messageId)
+        || typeof artifactHash !== 'string' || !/^[a-f0-9]{64}$/.test(artifactHash) || typeof stepKey !== 'string' || !stepKey.trim()) throw new Error('交接交付版本无效')
+    }
+    const { openOwnerAgentHandoff } = require('./project-owner-agent-handoff') as typeof import('./project-owner-agent-handoff')
+    return openOwnerAgentHandoff(value as unknown as import('@gravitas/shared').OpenOwnerAgentHandoffRequest)
+  }))
+  ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_AGENT_HANDOFF, (_, request) => result(() => {
+    const { sessionId } = readAgentHandoffRequest(request, false)
+    const { getOwnerAgentHandoff } = require('./project-owner-agent-handoff') as typeof import('./project-owner-agent-handoff')
+    return getOwnerAgentHandoff(sessionId)
+  }))
+  ipc.handle(PROJECT_IPC_CHANNELS.RETURN_OWNER_AGENT_HANDOFF, async (_, request) => {
+    try {
+      const { sessionId, evidence } = readAgentHandoffRequest(request, true)
+      const { returnOwnerAgentHandoff } = await import('./project-owner-agent-handoff')
+      return { ok: true, value: await returnOwnerAgentHandoff(sessionId, evidence) }
+    } catch (error) {
+      return { ok: false, error: { code: 'failed', message: error instanceof Error ? error.message : 'Agent 结果交回失败' } }
+    }
+  })
   ipc.handle(PROJECT_IPC_CHANNELS.SET_OWNER_MANAGEMENT_STATUS, (_, request) => result(() => {
     const value = requestFields(request, ['projectId', 'expectedRevision', 'status'])
     assertLocalActorEnabled()

@@ -32,13 +32,27 @@ import {Toaster} from ${JSON.stringify(join(renderer, 'components/ui/sonner.tsx'
 import {ProjectView} from ${JSON.stringify(join(renderer, 'components/projects/ProjectView.tsx'))};
 import {useGlobalOwnerManagementListeners} from ${JSON.stringify(join(renderer, 'hooks/useGlobalOwnerManagementListeners.ts'))};
 import {activeViewAtom} from ${JSON.stringify(join(renderer, 'atoms/active-view.ts'))};
+import {currentAgentSessionIdAtom} from ${JSON.stringify(join(renderer, 'atoms/agent-atoms.ts'))};
+import {OwnerAgentHandoffBanner} from ${JSON.stringify(join(renderer, 'components/projects/OwnerAgentHandoff.tsx'))};
 const store=createStore(),project={id:'project-a',title:'准确目标项目',description:'测试项目'};let listener,ready=false;const messages=[];
 const manager={schemaVersion:1,projectId:project.id,ownerId:'owner-a',conversationId:'conversation-a',revision:1,status:'active',createdAt:1,updatedAt:1};
-const view=()=>({manager,pendingEvents:0,messages:[...messages],questions:[],changes:[]});
-const api={listProjects:async()=>[project],getProject:async id=>id===project.id?project:null,getOwnerManagement:async input=>input.projectId===project.id?{ok:true,value:view()}:{ok:false,error:{message:'项目不匹配'}},onOwnerManagementChanged:callback=>{listener=callback;ready=true;return()=>{listener=null;ready=false}},getOwnerGoalDraft:async()=>({ok:false,error:{message:'目标未建立'}}),getOwnerRuntimeBinding:async()=>({ok:true,value:null}),getOwnerManagementDelegation:async()=>({ok:true,value:{delegation:null,state:'none',usedRequests:0,reservedCostMicros:0}})};
-window.electronAPI={getSettings:async()=>({}),listChannels:async()=>[],listAgentWorkspaces:async()=>[],paa:{project:api,projectWorkspace:{listByProject:async()=>[]},agentEmployees:{list:async()=>[]}},sendSystemNotification:async()=>{},onSystemNotificationClicked:()=>()=>{}};
-window.fixture={isReady:()=>ready,push:message=>{messages.push(message);listener?.({projectId:project.id,messageId:message.id})},facts:()=>({activeView:store.get(activeViewAtom),title:document.querySelector('[role=dialog] header h2')?.textContent,owner:document.querySelector('[aria-label="Owner 项目对话"]')?.getAttribute('data-project-id')})};
-function Harness(){useGlobalOwnerManagementListeners();const activeView=useAtomValue(activeViewAtom);return <>{activeView==='projects'?<ProjectView/>:<main>其他页面</main>}<Toaster/></>}
+const view=()=>({manager,pendingEvents:0,messages:[...messages],questions:[],changes:[],interventionReview:{deliveryNotices:true}});
+const api={listProjects:async()=>[project],getProject:async id=>id===project.id?project:null,getOwnerManagement:async input=>input.projectId===project.id?{ok:true,value:view()}:{ok:false,error:{message:'项目不匹配'}},onOwnerManagementChanged:callback=>{listener=callback;ready=true;return()=>{listener=null;ready=false}},getOwnerGoalDraft:async()=>({ok:true,value:{schemaVersion:1,projectId:project.id,revision:1,state:'draft',actor:'local-user',savedAt:1,goal:{projectId:project.id,goalVersion:1,objective:'核对项目材料',constraints:[],acceptanceCriteria:[]}}}),getOwnerPlanDraft:async()=>({ok:true,value:null}),getOwnerRuntimeBinding:async()=>({ok:true,value:null}),getOwnerManagementDelegation:async()=>({ok:true,value:{delegation:null,state:'none',usedRequests:0,reservedCostMicros:0}})};
+let apiNotice, handoff, opened, returned;
+api.openOwnerAgentHandoff=async request=>{
+  opened=request;
+  handoff={projectId:project.id,projectTitle:project.title,sessionId:'session-a',workspaceId:'workspace-a',workspaceName:'定位工作区',
+    deliveryReference:request.deliveryReference,deliveryTitle:'定位报告第一版',questions:['需要核对哪一份来源？']};
+  return {ok:true,value:{session:{id:'session-a',title:'接手报告',workspaceId:'workspace-a',ownerHandoff:true},handoff}};
+};
+api.getOwnerAgentHandoff=async()=>({ok:true,value:handoff});
+api.returnOwnerAgentHandoff=async input=>{
+  returned=input;const message={id:'c'.repeat(64),projectId:project.id,conversationId:manager.conversationId,eventId:'agent-return',kind:'conversation',role:'user',content:'已交回报告和本轮证据',createdAt:6};
+  messages.push(message);return {ok:true,value:message};
+};
+window.electronAPI={getSettings:async()=>({}),updateSettings:async()=>({}),listChannels:async()=>[],listAgentWorkspaces:async()=>[],paa:{project:api,projectWorkspace:{listByProject:async()=>[]},agentEmployees:{list:async()=>[]}},sendSystemNotification:async()=>{},onSystemNotificationClicked:fn=>{apiNotice=fn;return()=>{}}};
+window.fixture={isReady:()=>ready,clickNotice:callbackId=>apiNotice({callbackId}),push:message=>{messages.push(message);listener?.({projectId:project.id,messageId:message.id})},facts:()=>({activeView:store.get(activeViewAtom),title:document.querySelector('[role=dialog] header h2')?.textContent,owner:document.querySelector('[aria-label="Owner 项目对话"]')?.getAttribute('data-project-id'),opened,returned})};
+function Harness(){useGlobalOwnerManagementListeners();const activeView=useAtomValue(activeViewAtom),session=useAtomValue(currentAgentSessionIdAtom);return <>{activeView==='projects'?<ProjectView/>:session?<OwnerAgentHandoffBanner sessionId={session} streaming={false}/>:<main>其他页面</main>}<Toaster/></>}
 createRoot(document.getElementById('root')).render(<Provider store={store}><Harness/></Provider>);
 `)
   await build({ entryPoints: [entry], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.mp3': 'dataurl', '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
@@ -59,6 +73,29 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Harn
     await page.getByRole('heading', { name: '准确目标项目', exact: true }).waitFor()
     await page.getByLabel('Owner 项目对话').waitFor()
     expect(await page.evaluate(() => (window as unknown as { fixture: { facts: () => { activeView: string; title?: string; owner?: string } } }).fixture.facts())).toMatchObject({ activeView: 'projects', title: '准确目标项目', owner: 'project-a' })
+    const exact = page.getByRole('region', { name: '通知原文' })
+    await exact.getByText('需要你确认下一步安排。', { exact: true }).waitFor()
+    const first = 'a'.repeat(64), second = 'b'.repeat(64)
+    await page.evaluate(({ first, second }) => {
+      const fixture = (window as unknown as { fixture: { push: (message: unknown) => void; clickNotice: (callback: string) => void } }).fixture
+      for (const [id, label] of [[first, '第一版'], [second, '第二版']]) fixture.push({ id, projectId: 'project-a', conversationId: 'conversation-a', eventId: id,
+        role: 'assistant', kind: 'delivery', content: '已交付' + label, createdAt: id === first ? 3 : 4,
+        delivery: { schemaVersion: 1, planVersion: 1, items: [{ stepKey: 'brief', title: '定位报告' + label, content: '内容' + label, artifactHash: id, acceptanceCriteria: [], ownerDecision: '已交付', reviewerSummary: '已核对' }] } })
+      fixture.clickNotice('owner-target:' + JSON.stringify(['project-a', null, 'message', first, '第一版交付']))
+    }, { first, second })
+    const workspace = page.getByRole('region', { name: '成果工作区' })
+    await workspace.getByText('内容第一版', { exact: true }).waitFor()
+    expect(await workspace.getByText('内容第二版', { exact: true }).count()).toBe(0)
+    await workspace.getByRole('button', { name: '在 Agent 中接手' }).click()
+    const handoff = page.getByRole('region', { name: 'Owner 接手与回传' })
+    await handoff.getByText('定位工作区', { exact: true }).waitFor()
+    await handoff.getByLabel('补充证据（选填）').fill('CI #123 与报告来源第 5 页')
+    await handoff.getByRole('button', { name: '将本轮结果交回 Owner' }).click()
+    await exact.getByText('已交回报告和本轮证据', { exact: true }).waitFor()
+    expect(await page.evaluate('window.fixture.facts()')).toMatchObject({
+      opened: { projectId: 'project-a', deliveryReference: { messageId: first, stepKey: 'brief', artifactHash: first } },
+      returned: { sessionId: 'session-a', evidence: 'CI #123 与报告来源第 5 页' },
+    })
     expect(errors).toEqual([])
   } catch (error) {
     throw new Error(`${String(error)}\n${await page.locator('body').innerText()}`, { cause: error })

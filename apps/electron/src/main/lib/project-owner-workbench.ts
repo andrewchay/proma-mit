@@ -1,13 +1,17 @@
-import type { OwnerWorkbenchDecision, OwnerWorkbenchRun, OwnerWorkbenchSnapshot, OwnerWorkbenchTask } from '@gravitas/shared'
+import { join } from 'node:path'
+import type { OwnerWorkbenchActivity, OwnerWorkbenchDecision, OwnerWorkbenchRun, OwnerWorkbenchSnapshot, OwnerWorkbenchTask } from '@gravitas/shared'
+import { getProjectsDir } from './config-paths'
+import { readJsonFileSafe, writeJsonFileAtomic } from './safe-file'
 import { getOwnerAutonomousScheduleStatus } from './project-owner-autonomous-scheduler'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { readOwnerWorkbenchBudget } from './project-owner-management-delegation'
 import { getNextOwnerProjectFollowUp } from './project-owner-followups'
 import { getOwnerManagementConversation } from './project-owner-management-questions'
-import { getLatestOwnerDeliveryMessageId, getOwnerManagementMessage } from './project-owner-management-store'
+import { getLatestOwnerDeliveryMessageId, getOwnerManagementMessage, getOwnerManagementView } from './project-owner-management-store'
 import { getProjectOwnerPlanDraft, listProjectOwnerPlanHistory } from './project-owner-plan-service'
 import { listPendingOwnerPublications } from './project-owner-publication'
 import { readOwnerGrantUsage } from './project-owner-execution-settlement'
+import { readOwnerManagementFailure } from './project-owner-management-failures'
 import * as store from './project-sqlite-store'
 import { resolveStateGroup } from './task-status-logic'
 import type { Task } from './project-types'
@@ -59,14 +63,15 @@ function readRuns(projectId: string, planningIds: Set<string>): OwnerWorkbenchRu
     : { ...run, title: run.title || '历史任务执行', error: run.error?.slice(0, 500) })
 }
 
-function readDelivery(projectId: string, goalRevision: number | undefined, planVersion: number | undefined): Pick<OwnerWorkbenchSnapshot, 'delivery' | 'latestDeliveryAt'> {
+function readDelivery(projectId: string, goalRevision: number | undefined, planVersion: number | undefined): Pick<OwnerWorkbenchSnapshot, 'delivery' | 'latestDeliveryAt' | 'latestDeliveryId'> {
   const id = getLatestOwnerDeliveryMessageId(projectId)
   if (!id) return {}
   const delivery = getOwnerManagementMessage(projectId, id)
   if (!delivery?.delivery?.items.length) return {}
   const latestDeliveryAt = delivery.createdAt
+  const latest = { latestDeliveryAt, latestDeliveryId: id }
   if (goalRevision === undefined || planVersion === undefined || delivery.delivery.planVersion !== planVersion
-    || (delivery.goalRevision !== undefined && delivery.goalRevision !== goalRevision)) return { latestDeliveryAt }
+    || (delivery.goalRevision !== undefined && delivery.goalRevision !== goalRevision)) return latest
   const reviews = store.getProjectDb().prepare(`SELECT id FROM project_owner_management_messages WHERE project_id=?
     AND json_extract(payload,'$.deliveryReference.messageId')=? AND json_extract(payload,'$.deliveryReviewDecision') IS NOT NULL
     ORDER BY rowid DESC`).all(projectId, id) as Array<{ id: string }>
@@ -81,9 +86,9 @@ function readDelivery(projectId: string, goalRevision: number | undefined, planV
       && (reference.stepKey === undefined || reference.stepKey === value.stepKey))
     if (item && !byItem.has(item.stepKey)) byItem.set(item.stepKey, decision)
   }
-  if ([...byItem.values()].includes('changes_requested')) return { delivery: 'changes_requested', latestDeliveryAt }
+  if ([...byItem.values()].includes('changes_requested')) return { delivery: 'changes_requested', ...latest }
   const accepted = delivery.delivery.items.every(item => byItem.get(item.stepKey) === 'accepted')
-  return { delivery: accepted ? 'accepted' : 'delivered', latestDeliveryAt }
+  return { delivery: accepted ? 'accepted' : 'delivered', ...latest }
 }
 
 function readDecisions(projectId: string): { decisions: OwnerWorkbenchDecision[]; paused?: boolean; updatedAt?: number; waitingForFile?: OwnerWorkbenchSnapshot['waitingForFile'] } {
@@ -97,17 +102,17 @@ function readDecisions(projectId: string): { decisions: OwnerWorkbenchDecision[]
     ...(view.toolPromptMessageIds ?? []).map(id => [id, '决定受阻任务的执行方式'] as const),
     ...(view.scopePromptMessageIds ?? []).map(id => [id, '确认新的交付范围'] as const),
   ])
-  const decisions = view.messages.flatMap(message => {
+  const decisions: OwnerWorkbenchDecision[] = view.messages.flatMap(message => {
     const title = pending.get(message.id)
     if (!title) return []
     const checkpoint = message.eventId.startsWith('owner-budget:') ? message.eventId.split(':').at(-1) : undefined
-    return [{ id: message.id, taskId: message.taskId, title: checkpoint === '50' || checkpoint === '75' ? `确认继续使用预算（${checkpoint}%）` : title }]
+    return [{ id: message.id, taskId: message.taskId, target: { kind: 'message' as const, id: message.id }, title: checkpoint === '50' || checkpoint === '75' ? `确认继续使用预算（${checkpoint}%）` : title }]
   })
   for (const change of view.changes ?? []) {
     if (change.state === 'pending') decisions.push({ id: change.id, taskId: change.taskId, title: change.change.kind === 'goal_revision' ? '确认项目目标变更' : '审阅答复建议' })
   }
   for (const question of view.questions) {
-    if (question.state === 'open' && question.id !== view.waitingForFile?.questionId) decisions.push({ id: question.id, taskId: question.taskId, title: '回答 Owner 的问题' })
+    if (question.state === 'open' && question.id !== view.waitingForFile?.questionId) decisions.push({ id: question.id, taskId: question.taskId, title: '回答 Owner 的问题', target: { kind: 'question', id: question.id } })
   }
   for (const request of view.actionRequests ?? []) {
     const grant = store.getProjectDb().prepare(`SELECT g.task_id AS subjectTaskId FROM project_owner_action_approvals a
@@ -153,6 +158,8 @@ export function readOwnerWorkbenchSnapshot(projectId: string): OwnerWorkbenchSna
   snapshot.paused = management?.paused
   if (project.archivedAt == null && project.status !== 'completed' && project.status !== 'cancelled') {
     snapshot.followUp = read('跟进状态', () => getNextOwnerProjectFollowUp(projectId))
+    const failure = read('重试状态', () => readOwnerManagementFailure(projectId))
+    if (!snapshot.paused && failure && failure.retryUntil > Date.now()) snapshot.retryAt = failure.retryUntil
   }
   snapshot.updatedAt = management?.updatedAt
   const goal = read('目标', () => getProjectOwnerGoalDraft(projectId))
@@ -164,6 +171,7 @@ export function readOwnerWorkbenchSnapshot(projectId: string): OwnerWorkbenchSna
   const delivery = read('成果验收', () => readDelivery(projectId, goal?.revision, plan?.state === 'confirmed' ? plan.planVersion : undefined))
   snapshot.delivery = delivery?.delivery
   snapshot.latestDeliveryAt = delivery?.latestDeliveryAt
+  snapshot.latestDeliveryId = delivery?.latestDeliveryId
   snapshot.budget = read('预算', () => {
     const budget = readOwnerWorkbenchBudget(projectId)
     if (budget) return budget
@@ -191,6 +199,50 @@ export function readOwnerWorkbenchSnapshot(projectId: string): OwnerWorkbenchSna
       })
       snapshot.decisions.push(...(taskPlans ?? []), ...(read('发布审批', () => listPendingOwnerPublications(projectId)) ?? []))
     }
+  }
+  return snapshot
+}
+
+/** 打开单个项目才推进阅读时间。后台批量刷新和读取失败均保留原进度。 */
+export function visitOwnerWorkbench(projectId: string, through = Date.now()): OwnerWorkbenchSnapshot {
+  const snapshot = readOwnerWorkbenchSnapshot(projectId)
+  const path = join(getProjectsDir(), 'owner-workbench-visits.json')
+  const stored = readJsonFileSafe<Record<string, number>>(path)
+  const visits = Object.fromEntries(Object.entries(stored ?? {}).filter(([, at]) => Number.isSafeInteger(at) && at > 0))
+  const previousAt = Object.hasOwn(visits, projectId) ? visits[projectId] : undefined
+  const changes: OwnerWorkbenchActivity[] = [
+    ...(snapshot.tasks ?? []).map(task => ({ kind: 'task' as const, id: task.id, title: `${task.title} · ${task.statusLabel}`, taskId: task.id, createdAt: task.updatedAt })),
+    ...(snapshot.runs ?? []).map(run => ({ kind: 'run' as const, id: run.id, title: `${run.title} · ${run.state === 'completed' ? '执行结束' : run.state === 'failed' ? '执行失败' : run.state === 'running' ? '开始执行' : run.state === 'queued' ? '等待执行' : run.state === 'stale' ? '待核对' : '已取消'}`, taskId: run.management ? undefined : run.taskId, createdAt: run.updatedAt })),
+    ...snapshot.planChanges.map(plan => ({ kind: 'plan' as const, id: `${plan.version}:${plan.state}:${plan.createdAt}`, title: `方案 v${plan.version} · ${plan.reason}`, createdAt: plan.createdAt })),
+  ]
+  if (snapshot.latestDeliveryAt && snapshot.latestDeliveryId) changes.push({
+    kind: 'delivery', id: snapshot.latestDeliveryId, title: 'Owner 已交付成果', createdAt: snapshot.latestDeliveryAt,
+    target: { kind: 'message', id: snapshot.latestDeliveryId },
+  })
+  try {
+    for (const message of getOwnerManagementView(projectId, 'notification').messages) {
+      if (message.createdAt <= (previousAt ?? 0) || changes.some(item => item.id === message.id)) continue
+      const decision = snapshot.decisions.find(item => item.id === message.id || item.id === message.questionId)
+      const titles: Partial<Record<typeof message.kind, string>> = {
+        clarification: 'Owner 提出了需要核对的问题', change_proposal: 'Owner 提出了项目变更',
+        attention: 'Owner 更新了关注事项', delivery: 'Owner 已交付成果',
+      }
+      const title = decision?.title ?? titles[message.kind]
+        ?? (message.eventId.startsWith('owner-followup-reviewed:') ? 'Owner 已核对跟进事项'
+          : message.eventId.startsWith(`conversation:${projectId}:agent-return:`) ? 'Agent 已交回本轮结果' : undefined)
+      if (!title) continue
+      changes.push({ id: message.id, taskId: message.taskId, title, createdAt: message.createdAt,
+        kind: message.kind === 'delivery' ? 'delivery' : 'decision',
+        target: message.questionId ? { kind: 'question', id: message.questionId } : { kind: 'message', id: message.id } })
+    }
+  } catch (error) {
+    snapshot.errors.push(`会话动态读取失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+  snapshot.visit = { previousAt, through, changes: changes
+    .filter(item => item.createdAt > (previousAt ?? 0) && item.createdAt <= through)
+    .sort((a, b) => b.createdAt - a.createdAt).slice(0, 12) }
+  if (!snapshot.errors.length) {
+    writeJsonFileAtomic(path, { ...visits, [projectId]: Math.max(through, previousAt ?? 0) })
   }
   return snapshot
 }
