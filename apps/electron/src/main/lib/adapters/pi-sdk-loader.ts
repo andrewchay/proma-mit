@@ -12,3 +12,7 @@ const importEsm = new Function('specifier', 'return import(specifier)') as <T>(s
 export function loadPiCodingAgent(): Promise<PiCodingAgentModule> {
   return importEsm<PiCodingAgentModule>('@earendil-works/pi-coding-agent')
 }
+
+export function loadPiCodemode(): Promise<typeof import('@earendil-works/pi-codemode')> {
+  return importEsm<typeof import('@earendil-works/pi-codemode')>('@earendil-works/pi-codemode')
+}

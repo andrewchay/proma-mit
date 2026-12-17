@@ -15,7 +15,7 @@ export const PERFORMANCE_LATEST_REVIEW_CHANNEL = 'performance-monitor:latest-rev
 export const PERFORMANCE_REVIEW_UPDATED_CHANNEL = 'performance-monitor:review-updated'
 export const PERFORMANCE_REVIEW_NOTIFICATION = 'performance-review'
 
-export type PerformanceActivityKind = 'write' | 'edit' | 'agent-progress' | 'agent-start' | 'agent-end' | 'settings' | 'workspace' | 'input'
+export type PerformanceActivityKind = 'pi-response' | 'pi-error' | 'pi-retry' | 'write' | 'edit' | 'agent-progress' | 'agent-start' | 'agent-end' | 'settings' | 'workspace' | 'input'
 export type PerformanceLogSource = 'runs' | 'file-mutations' | 'config-audit'
 
 export interface PerformanceActivity {

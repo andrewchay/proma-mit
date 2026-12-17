@@ -5,6 +5,9 @@ import type { PerformanceActivityKind, PerformanceLogSource, PerformanceStall } 
 const activityLabels: Record<PerformanceActivityKind, string> = {
   write: 'Agent 准备写文件',
   edit: 'Agent 准备编辑文件',
+  'pi-response': 'Pi 收到模型响应',
+  'pi-error': 'Pi 模型请求异常',
+  'pi-retry': 'Pi 模型重试',
   'agent-progress': 'Agent 运行进展',
   'agent-start': 'Agent 开始运行',
   'agent-end': 'Agent 结束运行',

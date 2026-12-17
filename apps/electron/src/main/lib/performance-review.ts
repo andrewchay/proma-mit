@@ -59,6 +59,14 @@ function parseSnapshot(value: unknown): Snapshot | undefined {
 
   const stalls: PerformanceStall[] = []
   const inputs: PerformanceActivity[] = []
+  for (const item of Array.isArray(snapshot.pi) ? snapshot.pi : []) {
+    const activity = record(item)
+    const time = timestamp(activity?.timestamp)
+    const kind = activity?.kind
+    if (time && time <= capturedAt && time >= capturedAt - 30_000 && (kind === 'pi-response' || kind === 'pi-error' || kind === 'pi-retry')) {
+      inputs.push({ kind, timestamp: time })
+    }
+  }
   for (const [kind, samples] of [['main', snapshot.main], ['renderer', snapshot.renderer]] as const) {
     for (const item of samples) {
       const sample = record(item)

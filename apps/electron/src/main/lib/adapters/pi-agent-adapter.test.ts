@@ -22,7 +22,7 @@ mock.module('../controlled-provider-boundary', () => ({
   createControlledProviderFetch: () => globalThis.fetch,
   guardControlledPiToolContext: (_sessionId: string, context: unknown) => context,
   guardControlledPiModelRuntime: () => {},
-  hasOwnerCommandExecutionSession: (sessionId: string) => sessionId === 's-owner-pi-request-gate',
+  hasOwnerCommandExecutionSession: (sessionId: string) => sessionId === 's-owner-pi-request-gate' || sessionId === 's-owner-pi-code',
   isControlledProviderSession: () => false,
 }))
 
@@ -70,6 +70,7 @@ mock.module('@gravitas/core', () => ({
 }))
 
 mock.module('../document-parser', () => ({
+  isSupportedDocumentExtension: (extension: string) => extension === '.txt',
   isDocumentAttachment: (mediaType: string) => mediaType === 'text/plain',
   extractTextFromAttachment: async (localPath: string) => `文档内容：${localPath}`,
 }))
@@ -421,6 +422,26 @@ describe('PiAgentAdapter', () => {
     adapter.dispose()
   })
 
+  test('Owner Pi 命令仅在有只读资料权限时注册 Codemode', async () => {
+    for (const extra of [[], ['Write'], ['Read']]) {
+      ownerToolNamesForTest = new Set(['SearchKnowledge', 'ReadKnowledgeSource', ...extra])
+      const adapter = new PiAgentAdapter()
+      capturedSessionOptions = undefined
+      try {
+        for await (const _message of adapter.query({
+          sessionId: 's-owner-pi-code', prompt: '汇总资料', agentRuntime: 'pi',
+          provider: 'deepseek', apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp',
+          canUseTool: async () => ({ allowed: true }),
+        })) { /* 使用离线会话 */ }
+        const names = getCapturedSessionOptions()?.customTools?.map(tool => tool.name).sort()
+        expect(names).toEqual(['SearchKnowledge', 'ReadKnowledgeSource', ...(extra.length ? extra : ['Codemode'])].sort())
+      } finally {
+        ownerToolNamesForTest = null
+        adapter.dispose()
+      }
+    }
+  })
+
   test('Owner工作区写入候选进入逐次权限回调', async () => {
     ownerToolNamesForTest = new Set(['SearchKnowledge', 'ReadKnowledgeSource', 'Write', 'Edit'])
     ownerWriteCandidateForTest = true
@@ -719,7 +740,7 @@ describe('PiAgentAdapter', () => {
     if (!sessionOptions) throw new Error('Pi session 未创建')
     expect(sessionOptions.noTools).toBe('builtin')
     expect(sessionOptions.customTools?.map((tool) => tool.name)).toEqual(expect.arrayContaining([
-      'Read', 'Write', 'Edit', 'Grep', 'Bash',
+      'Read', 'Write', 'Edit', 'Grep', 'Bash', 'Codemode',
       'EnterPlanMode', 'ExitPlanMode', 'AskUserQuestion', 'Agent',
       'WebSearch', 'WebFetch',
       'RecallMemory', 'AddMemory',
@@ -748,9 +769,10 @@ describe('PiAgentAdapter', () => {
       for await (const _message of adapter.query({
         sessionId: 's-pi-budget-hooks', prompt: '离线预算', agentRuntime: 'pi',
         provider: 'deepseek', apiKey: 'test-key', baseUrl: 'https://example.test',
-        model: 'test-model', cwd: '/tmp', runtimeBudgetLimitUsd: 0.5,
+        model: 'test-model', cwd: '/tmp', runtimeBudgetLimitUsd: 0.5, canUseTool: async () => ({ allowed: true }),
       })) { /* mock 不触发真实 Provider */ }
     }).toThrow('Pi 有限费用执行待对账')
+    expect(getCapturedSessionOptions()?.customTools?.some(tool => tool.name === 'Codemode')).toBe(false)
     expect(capturedAgent?.prepareRequest).toBeDefined()
     expect(getCapturedSettings()?.retry?.enabled).toBe(false)
     expect(getCapturedSettings()?.retry?.provider?.maxRetries).toBe(0)
