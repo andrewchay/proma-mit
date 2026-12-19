@@ -1,0 +1,19 @@
+{
+  "version": 2, "mode": "workspace",
+  "title": "内容触达全景", "unit": "次",
+  "source": "合成演示数据 · 每项为当周触达次数，跨周加总不去重。",
+  "periods": ["第 1 周","第 2 周","第 3 周","第 4 周"],
+  "rows": [
+    {"label":"专题长文","group":"深度内容","values":[320,380,410,490],"note":"统计打开专题页面的次数。"},
+    {"label":"方法手册","group":"深度内容","values":[180,210,260,350],"note":"统计打开手册的次数。"},
+    {"label":"数据图解","group":"轻量内容","values":[420,510,520,610],"note":"按图解详情页打开次数统计。"},
+    {"label":"每周简讯","group":"轻量内容","values":[150,280,240,320],"note":"按简讯阅读次数统计。"},
+    {"label":"公开课","group":"活动","values":[100,180,140,210],"note":"统计进入直播间的次数。"},
+    {"label":"线上研讨","group":"活动","values":[80,60,140,180],"note":"统计进入会议室的次数。"}
+  ],
+  "pages": [
+    {"title":"触达全景","blocks":["kpi","compass","trend","matrix"]},
+    {"title":"渠道对照","blocks":["bars","flow","scatter","table"]},
+    {"title":"变化轨迹","blocks":["timeline","trend","table"]}
+  ]
+}

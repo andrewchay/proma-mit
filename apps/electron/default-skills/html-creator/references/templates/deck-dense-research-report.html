@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>［填入：研究汇报］</title>
+<style>
+:root { --paper:#ffffff; --ink:#17263f; --accent:#0059cb }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font:17px/1.8 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; overflow-wrap:anywhere }
+main { width:min(92%,1100px); margin:auto; padding:clamp(24px,6vw,84px) 0 }
+h1,h2,h3,p { margin:0 0 1rem }
+h1,h2,h3 { line-height:1.3; text-wrap:balance }
+h1 { font-size:clamp(2rem,5vw,4rem) }
+h2 { font-size:clamp(1.4rem,3vw,2rem) }
+small,footer { font-size:.92rem }
+header,section,footer { padding-block:clamp(18px,3vw,40px) }
+b,a { color:var(--accent) }
+button,input { font:inherit; accent-color:var(--accent) }
+button { padding:.45em 1em; border:0; background:var(--accent); color:white; cursor:pointer }
+:focus-visible { outline:3px solid var(--accent); outline-offset:4px }
+.split { display:grid; gap:clamp(16px,4vw,56px); grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)) }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
+th,td { text-align:left; padding:.6em; border-bottom:1px solid #b9c4cb }
+@media (max-width:560px) { table { font-size:15px } th,td { padding:.4em } }
+@media print { body { background:white; color:black; font-size:11pt } main { width:100%; padding:0 } nav,button,[data-controls] { display:none } tr,h2 { break-inside:avoid } h2 { break-after:avoid } }
+main { max-width:1440px; padding:0 }
+[data-slide] { border-top:6px solid var(--accent); padding:clamp(20px,5vw,76px) 4%; font-size:clamp(20px,2vw,32px) }
+[data-slide] h2 { font-size:clamp(28px,4vw,56px) }
+nav { padding:.6rem; text-align:center }
+@media screen and (min-width:900px) {
+  main.play [data-slide] { min-height:calc(100svh - 84px); display:flex; flex-direction:column; justify-content:center }
+  main.play [data-slide]:not(.current) { display:none }
+}
+@media print {
+  @page { size:A4 landscape; margin:12mm }
+  [data-slide] { break-before:page; font-size:16pt; padding:8mm }
+  [data-slide]:first-child { break-before:auto }
+}
+th { color:var(--accent); background:#eff5ff }
+footer { font-size:18px }
+</style>
+</head>
+<body>
+<main>
+<section data-slide><b>［填入：研究类型 · 数据版本］</b><h1>［填入：研究问题］</h1><p>［填入：主要发现与适用人群］</p></section>
+<section data-slide><h2>［填入：主要结果及其不确定性］</h2>
+  <table><thead><tr><th>指标</th><th>样本量</th><th>估计与区间</th></tr></thead>
+  <tbody><tr><th scope="row">［填入：终点与单位］</th><td>［填入：分母］</td><td>［填入：估计、区间类型和数值］</td></tr></tbody></table>
+  <footer>［填入：分析方法、时间点和来源位置］</footer>
+</section>
+<section data-slide><b>讨论</b><h2>［填入：结论边界］</h2><p>［填入：偏倚与下一项验证］</p></section>
+<nav hidden aria-label="演示翻页">
+  <button data-prev>上一页</button> <output aria-live="polite"></output> <button data-next>下一页</button>
+</nav>
+</main>
+<script>
+const slides = [...document.querySelectorAll('[data-slide]')]
+const nav = document.querySelector('nav')
+const wide = matchMedia('(min-width:900px)')
+let current = 0
+function show(index) {
+  current = Math.max(0, Math.min(slides.length - 1, index))
+  slides.forEach((slide, i) => slide.classList.toggle('current', i === current))
+  nav.querySelector('output').textContent = (current + 1) + ' / ' + slides.length
+  nav.querySelector('[data-prev]').disabled = current === 0
+  nav.querySelector('[data-next]').disabled = current === slides.length - 1
+}
+function resize() {
+  nav.hidden = !wide.matches
+  document.querySelector('main').classList.toggle('play', wide.matches)
+}
+nav.querySelector('[data-prev]').onclick = () => show(current - 1)
+nav.querySelector('[data-next]').onclick = () => show(current + 1)
+document.addEventListener('keydown', event => {
+  if (!wide.matches || event.target.matches('input,textarea,select,[contenteditable]')) return
+  if (event.key === 'ArrowRight') show(current + 1)
+  if (event.key === 'ArrowLeft') show(current - 1)
+})
+wide.addEventListener('change', resize)
+show(0)
+resize()
+</script>
+</body>
+</html>

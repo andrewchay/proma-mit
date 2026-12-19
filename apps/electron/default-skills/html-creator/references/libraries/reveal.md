@@ -1,6 +1,6 @@
 # Reveal.js 最小用法
 
-何时使用：仅新建 deck（网页版 PPT / 翻页演示）时需要，同时加载 Reveal CSS 与 JS，使用 `.reveal > .slides > section` 结构并调用 `Reveal.initialize()`；连续滚动网页不得加载。
+何时使用：仅在选择 Reveal.js 制作 deck 时需要，同时加载 Reveal CSS 与 JS，使用 `.reveal > .slides > section` 结构并调用 `Reveal.initialize()`；连续滚动网页不得加载。
 
 使用固定画布和语义 section：
 

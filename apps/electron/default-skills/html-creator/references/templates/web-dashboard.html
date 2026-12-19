@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>［填入：监测主题］</title>
+<style>
+:root { --paper:#f1f5fa; --ink:#132743; --accent:#184f9d }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font:17px/1.8 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; overflow-wrap:anywhere }
+main { width:min(92%,1100px); margin:auto; padding:clamp(24px,6vw,84px) 0 }
+h1,h2,h3,p { margin:0 0 1rem }
+h1,h2,h3 { line-height:1.3; text-wrap:balance }
+h1 { font-size:clamp(2rem,5vw,4rem) }
+h2 { font-size:clamp(1.4rem,3vw,2rem) }
+small,footer { font-size:.92rem }
+header,section,footer { padding-block:clamp(18px,3vw,40px) }
+b,a { color:var(--accent) }
+button,input { font:inherit; accent-color:var(--accent) }
+button { padding:.45em 1em; border:0; background:var(--accent); color:white; cursor:pointer }
+:focus-visible { outline:3px solid var(--accent); outline-offset:4px }
+.split { display:grid; gap:clamp(16px,4vw,56px); grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)) }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
+th,td { text-align:left; padding:.6em; border-bottom:1px solid #b9c4cb }
+@media (max-width:560px) { table { font-size:15px } th,td { padding:.4em } }
+@media print { body { background:white; color:black; font-size:11pt } main { width:100%; padding:0 } nav,button,[data-controls] { display:none } tr,h2 { break-inside:avoid } h2 { break-after:avoid } }
+header { border-top:5px solid var(--accent) }
+section { background:white; padding:clamp(14px,3vw,36px) }
+strong { display:block; font:700 clamp(2rem,5vw,4rem)/1.4 system-ui; font-variant-numeric:tabular-nums }
+tbody tr:nth-child(odd) { background:#f1f5fa }
+@media print { tbody tr[hidden] { display:table-row !important } }
+input { padding:.4rem; max-width:100% }
+output { display:block }
+</style>
+</head>
+<body>
+<main>
+<header><b>［填入：周期 · 数据快照］</b><h1>［填入：主要变化］</h1><p>［填入：总体口径与异常原因］</p></header>
+<section class="split" aria-label="全量指标">
+  <div>［填入：核心指标］<strong>［填入：数值与单位］</strong>［填入：分母和比较基期］</div>
+  <div>［填入：异常指标］<strong>［填入：数值与单位］</strong>［填入：触发条件与影响］</div>
+</section>
+<section>
+  <h2>明细</h2>
+  <div data-controls hidden><label>筛选明细 <input id="search" data-filter-rows type="search"></label><output id="count" aria-live="polite"></output></div>
+  <table>
+    <thead><tr><th>对象</th><th>当前值</th><th>基期值</th><th>说明</th></tr></thead>
+    <tbody><tr><th scope="row">［填入：对象］</th><td>［填入：当前值］</td><td>［填入：基期值］</td><td>［填入：差异及原因］</td></tr></tbody>
+  </table>
+</section>
+<footer>［填入：数据来源与更新时间］</footer>
+</main>
+<script>
+const field = document.querySelector('#search')
+const rows = [...document.querySelectorAll('tbody tr')]
+function filterRows() {
+  const term = field.value.trim().toLowerCase()
+  for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(term)
+  document.querySelector('#count').textContent = '显示 ' + rows.filter(row => !row.hidden).length + ' / ' + rows.length + ' 行，上方指标为全量'
+}
+field.addEventListener('input', filterRows)
+filterRows()
+document.querySelector('[data-controls]').hidden = false
+</script>
+</body>
+</html>

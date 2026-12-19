@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>［填入：研究问题］</title>
+<style>
+:root { --paper:#faf9f5; --ink:#202e32; --accent:#236154 }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font:17px/1.8 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; overflow-wrap:anywhere }
+main { width:min(92%,1100px); margin:auto; padding:clamp(24px,6vw,84px) 0 }
+h1,h2,h3,p { margin:0 0 1rem }
+h1,h2,h3 { line-height:1.3; text-wrap:balance }
+h1 { font-size:clamp(2rem,5vw,4rem) }
+h2 { font-size:clamp(1.4rem,3vw,2rem) }
+small,footer { font-size:.92rem }
+header,section,footer { padding-block:clamp(18px,3vw,40px) }
+b,a { color:var(--accent) }
+button,input { font:inherit; accent-color:var(--accent) }
+button { padding:.45em 1em; border:0; background:var(--accent); color:white; cursor:pointer }
+:focus-visible { outline:3px solid var(--accent); outline-offset:4px }
+.split { display:grid; gap:clamp(16px,4vw,56px); grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)) }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
+th,td { text-align:left; padding:.6em; border-bottom:1px solid #b9c4cb }
+@media (max-width:560px) { table { font-size:15px } th,td { padding:.4em } }
+@media print { body { background:white; color:black; font-size:11pt } main { width:100%; padding:0 } nav,button,[data-controls] { display:none } tr,h2 { break-inside:avoid } h2 { break-after:avoid } }
+header { border-bottom:3px double var(--accent) }
+h1,h2 { font-family:"Songti SC",Georgia,serif }
+aside { padding:1rem; background:#e7eee6 }
+li { margin-block:.75em }
+sup { font-size:1rem }
+</style>
+</head>
+<body>
+<main>
+<header><b>证据综述 · ［填入：检索日期］</b><h1>［填入：研究问题］</h1><p>［填入：证据支持的结论］<sup><a href="#ref1">[1]</a></sup></p></header>
+<section class="split">
+  <div><h2>纳入范围</h2><p>［填入：数据库、检索式、纳排标准与筛选数量］</p></div>
+  <aside><strong>证据局限</strong><p>［填入：偏倚、异质性与不可外推的对象］</p></aside>
+</section>
+<table>
+  <caption>纳入研究及可比性</caption>
+  <thead><tr><th>研究</th><th>设计与人群</th><th>效应与不确定性</th><th>局限</th></tr></thead>
+  <tbody><tr><th scope="row"><a href="#ref1">［填入：作者、年份］</a></th><td>［填入：设计与样本量］</td><td>［填入：指标、单位与区间］</td><td>［填入：偏倚风险］</td></tr></tbody>
+</table>
+<section><h2>［填入：一致或分歧之处］</h2><p>［填入：综合判断及其依据］</p></section>
+<footer><h2>参考文献</h2><ol><li id="ref1">［填入：完整引文、DOI 与具体页码］</li></ol></footer>
+</main>
+</body>
+</html>
