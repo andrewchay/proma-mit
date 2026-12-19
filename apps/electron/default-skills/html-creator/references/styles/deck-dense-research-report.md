@@ -10,3 +10,7 @@
 - 视觉DNA:配色=白底+品牌色(BOND/CB Insights亮蓝#0066FF)阶梯单色高亮其余灰化，几乎零留白。字体=结论式句子标题，每页1图密度，极小来源脚注。母版=①结论句标题+满页单图②logo网格market map③大数字KPI卡④密集多图网格+脚注。标志=结论句标题、零留白研报感、单色阶梯高亮、logo市场地图、来源脚注规范
 - HTML实现:密集数值图表全用 Chart.js canvas 画（柱/折线/堆叠/散点）；logo market map用Grid+文字/SVG占位格；KPI卡CSS；脚注小字。极致信息密度正是HTML擅长，零素材
 - 字体映射：默认使用系统字体栈实现。参考气质：Inter + IBM Plex Sans + 数字tabular Geist Mono
+
+## 起点
+
+使用[单文件模板](../templates/deck-dense-research-report.html)。保留可独立阅读的正文，替换所有占位符和示例，按材料删减模块；技术选型以主指令为准。

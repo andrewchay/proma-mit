@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>［填入：决策标题］</title>
+<style>
+:root { --paper:#f8f7f2; --ink:#212221; --accent:#2456d8 }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font:17px/1.8 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; overflow-wrap:anywhere }
+main { width:min(92%,1100px); margin:auto; padding:clamp(24px,6vw,84px) 0 }
+h1,h2,h3,p { margin:0 0 1rem }
+h1,h2,h3 { line-height:1.3; text-wrap:balance }
+h1 { font-size:clamp(2rem,5vw,4rem) }
+h2 { font-size:clamp(1.4rem,3vw,2rem) }
+small,footer { font-size:.92rem }
+header,section,footer { padding-block:clamp(18px,3vw,40px) }
+b,a { color:var(--accent) }
+button,input { font:inherit; accent-color:var(--accent) }
+button { padding:.45em 1em; border:0; background:var(--accent); color:white; cursor:pointer }
+:focus-visible { outline:3px solid var(--accent); outline-offset:4px }
+.split { display:grid; gap:clamp(16px,4vw,56px); grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)) }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
+th,td { text-align:left; padding:.6em; border-bottom:1px solid #b9c4cb }
+@media (max-width:560px) { table { font-size:15px } th,td { padding:.4em } }
+@media print { body { background:white; color:black; font-size:11pt } main { width:100%; padding:0 } nav,button,[data-controls] { display:none } tr,h2 { break-inside:avoid } h2 { break-after:avoid } }
+section { border-top:1px solid #a9a99f }
+section > div { padding-inline-start:1.5rem; border-inline-start:1px solid #bbbcb4 }
+footer { border-block:4px solid var(--accent) }
+@media(max-width:740px) { section > div { padding:0; border:none } }
+</style>
+</head>
+<body>
+<main>
+<header><b>［填入：项目 · 版本］</b><h1>［填入：需要做出的决定］</h1><p>［填入：建议和适用前提］</p></header>
+<section class="split">
+  <h2>01　［填入：判断］</h2>
+  <div><h3>依据</h3><p>［填入：证据与出处］</p><h3>约束</h3><p>［填入：风险及替代方案］</p></div>
+</section>
+<section class="split">
+  <h2>02　［填入：实施路径］</h2>
+  <div><ol><li>［填入：首个动作与责任人］</li><li>［填入：验收条件和时间］</li></ol></div>
+</section>
+<footer><b>请求决策</b>　［填入：选项、截止时间与不决策的影响］</footer>
+</main>
+</body>
+</html>

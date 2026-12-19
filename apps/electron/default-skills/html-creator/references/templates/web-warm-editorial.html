@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>［填入：文章标题］</title>
+<style>
+:root { --paper:#f5f0e8; --ink:#191919; --accent:#994329 }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font:17px/1.8 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; overflow-wrap:anywhere }
+main { width:min(92%,1100px); margin:auto; padding:clamp(24px,6vw,84px) 0 }
+h1,h2,h3,p { margin:0 0 1rem }
+h1,h2,h3 { line-height:1.3; text-wrap:balance }
+h1 { font-size:clamp(2rem,5vw,4rem) }
+h2 { font-size:clamp(1.4rem,3vw,2rem) }
+small,footer { font-size:.92rem }
+header,section,footer { padding-block:clamp(18px,3vw,40px) }
+b,a { color:var(--accent) }
+button,input { font:inherit; accent-color:var(--accent) }
+button { padding:.45em 1em; border:0; background:var(--accent); color:white; cursor:pointer }
+:focus-visible { outline:3px solid var(--accent); outline-offset:4px }
+.split { display:grid; gap:clamp(16px,4vw,56px); grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)) }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
+th,td { text-align:left; padding:.6em; border-bottom:1px solid #b9c4cb }
+@media (max-width:560px) { table { font-size:15px } th,td { padding:.4em } }
+@media print { body { background:white; color:black; font-size:11pt } main { width:100%; padding:0 } nav,button,[data-controls] { display:none } tr,h2 { break-inside:avoid } h2 { break-after:avoid } }
+main { max-width:760px }
+header { border-top:6px solid #cc785c; border-bottom:1px solid #bca99a }
+h1,h2,blockquote { font-family:Georgia,"Songti SC",serif }
+blockquote { margin:2rem 0; padding:1em 0; font-size:1.5rem; color:var(--accent); border-block:1px solid #cc785c }
+article { font-size:1.12rem; line-height:1.9 }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <b>［填入：栏目 · 日期］</b>
+  <h1>［填入：文章标题］</h1>
+  <p>［填入：引出争议的事实与文章判断］</p>
+</header>
+<article>
+  <section><h2>［填入：问题从哪里来］</h2><p>［填入：具体场景和证据］</p>
+    <blockquote>［填入：有出处的引语或摘出的关键判断］</blockquote>
+    <p>［填入：解释与反例］</p>
+  </section>
+  <section><h2>［填入：对读者的影响］</h2><p>［填入：适用条件和建议］</p></section>
+</article>
+<footer>［填入：署名与来源］</footer>
+</main>
+</body>
+</html>
