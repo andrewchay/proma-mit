@@ -2006,6 +2006,13 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
       return map
     })
 
+    // 和正常发送一样立即加入用户轮次，避免新工具流拼进上一轮错误气泡。
+    const retryMessage = {
+      type: 'user', uuid: crypto.randomUUID(), parent_tool_use_id: null,
+      message: { content: [{ type: 'text', text: lastUserMessage }] },
+      _createdAt: streamStartedAt,
+    } as SDKMessage
+    setPersistedSDKMessages(previous => [...previous, retryMessage])
     window.electronAPI.sendAgentMessage({
       sessionId,
       userMessage: lastUserMessage,
@@ -2015,7 +2022,15 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
       workspaceId: currentWorkspaceId || undefined,
       startedAt: streamStartedAt,
       permissionModeOverride: permissionMode,
-    }).catch(console.error)
+    }).catch((error) => {
+      console.error('[AgentView] 重试发送失败', error)
+      setPersistedSDKMessages(previous => previous.filter(item => item !== retryMessage))
+      setStreamingStates(previous => {
+        const state = previous.get(sessionId)
+        if (!state || state.startedAt !== streamStartedAt) return previous
+        return new Map(previous).set(sessionId, { ...state, running: false })
+      })
+    })
   }, [persistedSDKMessages, sessionId, agentChannelId, agentModelId, sessionAgentRuntime, currentWorkspaceId, streaming, setAgentStreamErrors, setStreamingStates, permissionMode])
 
   /** 在新对话继续：创建新会话 + 切换 tab + 使用 &session 引用旧会话 */

@@ -12,7 +12,7 @@
  * orchestrator 识别为可重试，表现为 Pi runtime 断流而 AI SDK 正常。
  */
 /** 明确的上下文窗口超限错误；用于一次性压缩恢复，不进入网络重试。 */
-export const CONTEXT_OVERFLOW_PATTERN = /context_length_exceeded|maximum context (?:length|window)|context (?:length|window).*exceed|prompt is too long|input is too long|too many tokens/i
+export const CONTEXT_OVERFLOW_PATTERN = /ContextWindowExceededError|context_length_exceeded|maximum context (?:length|window)|context (?:length|window).*exceed|prompt is too long|input is too long|too many tokens/i
 
 export function isContextOverflowError(message?: string, stderr?: string): boolean {
   if (!message && !stderr) return false
