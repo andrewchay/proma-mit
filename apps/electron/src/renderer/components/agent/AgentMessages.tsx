@@ -720,6 +720,7 @@ export const AgentMessages = React.memo(function AgentMessages({ readOnly = fals
               const isErrorGroup = group.type === 'assistant-turn'
                 && group.assistantMessages.some((m) => !!m.error)
               const shouldDisableActions = readOnly || (isLive && !isErrorGroup)
+              const canRetry = !shouldDisableActions && !streaming && idx === visibleGroups.length - 1
               // 仅在最后一个 assistant-turn 上显示"已被用户中断" badge
               const isLastAssistantTurn = !streaming && stoppedByUser
                 && group.type === 'assistant-turn'
@@ -735,8 +736,8 @@ export const AgentMessages = React.memo(function AgentMessages({ readOnly = fals
                   basePath={sessionPath || undefined}
                   onFork={shouldDisableActions ? undefined : onFork}
                   onRewind={shouldDisableActions ? undefined : onRewind}
-                  onRetry={shouldDisableActions ? undefined : onRetry}
-                  onRetryInNewSession={shouldDisableActions ? undefined : onRetryInNewSession}
+                  onRetry={canRetry ? onRetry : undefined}
+                  onRetryInNewSession={canRetry ? onRetryInNewSession : undefined}
                   onCompact={shouldDisableActions ? undefined : onCompact}
                   isStreaming={(streaming && isLive) || undefined}
                   stoppedByUser={isLastAssistantTurn || undefined}

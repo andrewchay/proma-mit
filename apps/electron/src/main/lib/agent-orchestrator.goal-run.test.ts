@@ -35,7 +35,7 @@ afterAll(async () => {
 const complete: AgentGoalCheckpoint = { outcome: 'complete', summary: 'fixture完成', completed: [], evidence: [] }
 const callbacks = { onError: () => {}, onComplete: () => {}, onTitleUpdated: () => {} }
 
-function fixture(runtime: Extract<AgentRuntime, 'ai-sdk' | 'pi'> = 'ai-sdk') {
+function fixture(runtime: Extract<AgentRuntime, 'ai-sdk' | 'pi'> = 'ai-sdk', terminal?: SDKMessage) {
   const channel = createChannel({ name: '离线fixture', provider: 'openai', baseUrl: 'https://fixture.invalid', apiKey: 'not-a-real-key', models: [], enabled: true })
   const workspace = createAgentWorkspace(`Goal fixture ${channel.id}`)
   const session = createAgentSession('Goal调用测试', channel.id, workspace.id, 'fixture-model', runtime)
@@ -52,7 +52,7 @@ function fixture(runtime: Extract<AgentRuntime, 'ai-sdk' | 'pi'> = 'ai-sdk') {
       return {
         async *[Symbol.asyncIterator]() {
           await gate.promise
-          yield { type: 'result', subtype: 'success' } as SDKMessage
+          yield terminal ?? ({ type: 'result', subtype: 'success' } as SDKMessage)
         },
       }
     },
@@ -79,6 +79,25 @@ async function entry(w: ReturnType<typeof fixture>, index: number) {
 }
 
 describe('真实Orchestrator Goal闭包边界（离线adapter）', () => {
+  test('Pi 正常结束迭代但末条 assistant 为错误时，回调报告失败', async () => {
+    const w = fixture('pi', {
+      type: 'assistant', message: { content: [], stop_reason: 'error' }, parent_tool_use_id: null,
+      error: { message: '400: litellm.ContextWindowExceededError' },
+    })
+    let subtype: string | undefined
+    const running = w.o.sendMessage({ ...w.input, userMessage: '分析' }, {
+      ...callbacks, onComplete: (_, options) => { subtype = options?.resultSubtype },
+    })
+    const e = await entry(w, 0)
+    e.release()
+    await running
+    expect(subtype).toBe('error_during_execution')
+    const { listAgentTraces, readAgentTraceLedger } = await import('./agent-trace')
+    const { runs } = await listAgentTraces(w.input.sessionId)
+    const { rows } = await readAgentTraceLedger(w.input.sessionId, runs[0]!.traceId)
+    expect(rows.at(-1)).toMatchObject({ kind: 'run_ended', outcome: 'failed' })
+  })
+
   for (const runtime of ['ai-sdk', 'pi'] as const) {
     test(`${runtime}普通运行在query前签发身份，并传入同一固定检查点闭包`, async () => {
       const w = fixture(runtime)

@@ -46,6 +46,10 @@ function escapeXmlContent(value: string): string {
     .replace(/>/g, '&gt;')
 }
 
+function documentBlock(filename: string, text: string): string {
+  return `\n<file name="${escapeXmlAttribute(filename)}">\n${escapeXmlContent(text)}\n</file>`
+}
+
 async function extractDocumentText(localPath: string, filename: string): Promise<string> {
   try {
     const text = await extractTextFromAttachment(localPath)
@@ -73,7 +77,7 @@ export async function enrichMessageWithDocuments(
   const parts: string[] = [messageText]
   for (const att of docAttachments) {
     const text = await extractDocumentText(att.localPath, att.filename)
-    parts.push(`\n<file name="${escapeXmlAttribute(att.filename)}">\n${escapeXmlContent(text)}\n</file>`)
+    parts.push(documentBlock(att.filename, text))
   }
   return parts.join('')
 }
@@ -95,4 +99,45 @@ export async function enrichHistoryWithDocuments(history: ChatMessage[]): Promis
     enriched.push(msg)
   }
   return enriched
+}
+
+/** Pi 的附件已由 AgentView 保存并在原消息中标出路径。限制提取前的读取量和转义后的总量。 */
+export async function preparePiDocuments(prompt: string, attachments: readonly FileAttachment[] = []) {
+  const documents = attachments.filter(file => isDocumentAttachment(file.mediaType))
+  if (!documents.length) return { text: prompt, referenceText: undefined }
+  const references = new Set(prompt.split('\n'))
+  const canReference = (file: FileAttachment): boolean =>
+    !!file.localPath && references.has(`- ${file.filename}: ${file.localPath}`)
+  const guidance = '\n部分附件仅提供路径。请在已有权限内用工具按需读取，数据文件优先在本地分块处理，避免输出完整文件。'
+  const required: string[] = []
+  const optional: string[] = []
+  let remaining = 128 * 1024
+  for (const file of documents) {
+    const referenced = canReference(file)
+    const dataFile = /\.(jsonl|ndjson|csv|tsv|parquet|arrow)$/i.test(file.filename)
+    if (referenced && (dataFile || file.size > remaining)) continue
+    let text: string | null
+    try {
+      text = await extractTextFromAttachment(file.localPath, remaining)
+    } catch {
+      if (referenced) continue
+      throw new Error(`附件无法读取，请重新添加：${file.filename}`)
+    }
+    if (text !== null) {
+      const block = documentBlock(file.filename, text.trim() || '[文件内容为空]')
+      const size = Buffer.byteLength(block)
+      if (size <= remaining) {
+        remaining -= size
+        if (referenced) optional.push(block)
+        else required.push(block)
+        continue
+      }
+    }
+    if (!referenced) throw new Error(`附件过大且缺少可用路径，请通过工作区引用：${file.filename}`)
+  }
+  const base = prompt + required.join('')
+  return {
+    text: base + optional.join('') + (optional.length + required.length < documents.length ? guidance : ''),
+    referenceText: optional.length ? base + guidance : undefined,
+  }
 }

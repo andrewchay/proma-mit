@@ -20,13 +20,13 @@ import { markPiActivity } from '../pi-performance'
 import { traceModelFetch } from '../agent-trace-fetch'
 import { Type } from 'typebox'
 import { allowsKeylessChannel } from '@gravitas/shared'
-import type { AgentEvent, AgentProviderAdapter, AgentQueryInput, AgentThinkingLevel, McpServerEntry, PromaPermissionMode, RuntimeSpanSink, SDKMessage, SDKUserMessageInput, SendQueuedMessageOptions } from '@gravitas/shared'
+import type { AgentEvent, AgentProviderAdapter, AgentQueryInput, AgentThinkingLevel, McpServerEntry, PromaPermissionMode, RuntimeSpanSink, SDKAssistantMessage, SDKMessage, SDKUserMessageInput, SendQueuedMessageOptions } from '@gravitas/shared'
 import type { AssistantMessage as PiAssistantMessage } from '@earendil-works/pi-ai'
 import type { AgentSession, AgentSessionEvent, ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { createPromaSkillsOverride, preparePromptWithPromaSkills } from './pi-skill-loader'
 import { resolveCollaborationWorkspaceId } from '../agent-collaboration-tools'
 import { logWarn } from '../file-logger'
-import { enrichMessageWithDocuments, getImageAttachmentData } from '../agent-runtime/attachment-enrichment'
+import { preparePiDocuments, getImageAttachmentData } from '../agent-runtime/attachment-enrichment'
 import { isImageAttachment } from '../attachment-service'
 import { buildPiHistorySessionEntries, convertPiMessageToSDKMessage, convertSDKMessagesToPiMessages, isAssistantPiMessage, resetPiSessionHistory } from './pi-message-adapter'
 import { registerPiModelFromChannel } from './pi-model-registry'
@@ -42,7 +42,7 @@ import { inspectImageWithVisionRelay, isVisionRelayConfigured, getVisionRelayRou
 import { isVisionRelayEligibleForModel, resolveDeepSeekImageSupport } from '../../../types/vision-relay'
 import { isContextOverflowError, isTransientNetworkError } from '../error-patterns'
 import { getAgentSessionMeta } from '../agent-session-manager'
-import { compactSessionNow, maybeAutoCompact, estimateOutgoingContextTokens } from '../agent-runtime/context-compaction'
+import { compactSessionNow, maybeAutoCompact, resolveAutoCompactionTrigger } from '../agent-runtime/context-compaction'
 import { awaitOwnerExecutionRequestsSettled } from '../project-owner-execution-request-exit'
 import { isOwnerAutoAllowedWorkspaceWrite } from '../project-owner-execution-gates'
 
@@ -531,35 +531,6 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       ? '\n当前模型无法查看工具生成的截图。网页操作可使用 WebBridgeSnapshot 的文本结果。若任务依赖截图，请告知用户切换到支持图片的模型。'
       : ''
     const effectiveSystemPrompt = `${systemPrompt ?? ''}\n${ownerToolGuidance}${goalGuidance}${screenshotGuidance}`
-    if (effectiveHistoryMessages.length > 0 && !requestGated && provider !== 'openai-codex') {
-      // 统一压缩走独立 Provider 请求路径，暂未接此门禁；有限费用模式直接
-      // 保留原始历史，由模型上下文检查自然失败，不可静默触发额外计费。
-      const auto = await runWithCompactionAbort((signal) => maybeAutoCompact({
-        sessionId,
-        provider,
-        apiKey,
-        baseUrl: baseUrl ?? '',
-        model,
-        historyMessages: effectiveHistoryMessages,
-        contextWindowOverride: registration.model.contextWindow,
-        observedUsage: getAgentSessionMeta(sessionId)?.lastContextUsage,
-        currentPrompt: prompt,
-        systemPrompt: effectiveSystemPrompt,
-        tools: customTools.map((tool) => ({
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters,
-        })),
-        signal,
-        onLifecycle: (event) => onAgentEvent?.({ type: 'compaction_status', ...event }),
-        ...(controlledFetch ? { fetchFn: controlledFetch } : {}),
-        audit: { sessionId, runtime: 'pi', trigger: 'automatic' },
-      }))
-      if (auto.history !== effectiveHistoryMessages) {
-        effectiveHistoryMessages = auto.history
-        console.log(`[Pi Runtime] 已在恢复会话前治理上下文: sessionId=${sessionId}, 策略=${auto.compacted ? 'summary' : 'tool_result_pruning'}, 摘要 ${auto.summary?.length ?? 0} chars`)
-      }
-    }
     const resourceLoader = new DefaultResourceLoader({
       cwd,
       agentDir: registration.agentDir,
@@ -583,6 +554,63 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     await resourceLoader.reload()
     if (pendingMcp && resourceLoader.getExtensions().errors.length) throw new Error('MCP 动态工具注册失败')
 
+    let enrichedPrompt = prompt
+    if (imageAttachments.length > 0 && (textOnlyDeepSeek || visionRelayAvailable)) {
+      const visualInstructions = visionRelayAvailable
+        ? '需要通过视觉中转分析图片时，请用 VisionRelay 按附件 ID 查看。'
+        : '当前模型无法读取图片。需要分析图片时，请告知用户可切换到支持图片的模型。'
+      const references = imageAttachments.map(({ id, filename }) => ({ id, filename }))
+      enrichedPrompt += `\n\n${visualInstructions}\n图片附件：${JSON.stringify(references)}`
+    }
+    const promptImages = (textOnlyDeepSeek ? [] : getImageAttachmentData(attachments)).map((image) => ({
+      type: 'image' as const,
+      data: image.data,
+      mimeType: image.mediaType,
+    }))
+    // 按需展开用户请求的 Skill 全文（/skill:xxx 或 skillMentions），注入 prompt 头部；
+    // 同步注入 od: 声明的 craft / design-system 上下文（OpenDesign 语义）。
+    const trace = getAgentTrace(sessionId)
+    const expandedPrompt = await preparePromptWithPromaSkills(resourceLoader, enrichedPrompt, input.skillMentions, {
+      workspaceSlug, cwd,
+      onExpanded: trace ? (slug, block, raw) => trace.asset('skill', `${slug}/SKILL.md`, traceHash(block), traceHash(raw)) : undefined,
+    })
+
+    const documents = await preparePiDocuments(expandedPrompt, attachments)
+    let promptWithSkills = documents.text
+    const budgetTools = customTools.map(({ name, description, parameters }) => ({ name, description, parameters }))
+    const measure = (system: string) => resolveAutoCompactionTrigger({
+      provider, modelId: model, contextWindowOverride: registration.model.contextWindow,
+      historyMessages: effectiveHistoryMessages, currentPrompt: promptWithSkills,
+      systemPrompt: system, tools: budgetTools,
+    })
+    if (documents.referenceText && measure(effectiveSystemPrompt).shouldCompact) {
+      promptWithSkills = documents.referenceText
+    }
+    if (effectiveHistoryMessages.length > 0 && !requestGated && provider !== 'openai-codex') {
+      // 统一压缩走独立 Provider 请求路径，暂未接此门禁；有限费用模式直接
+      // 保留原始历史，由模型上下文检查自然失败，不可静默触发额外计费。
+      const auto = await runWithCompactionAbort((signal) => maybeAutoCompact({
+        sessionId,
+        provider,
+        apiKey,
+        baseUrl: baseUrl ?? '',
+        model,
+        historyMessages: effectiveHistoryMessages,
+        contextWindowOverride: registration.model.contextWindow,
+        observedUsage: getAgentSessionMeta(sessionId)?.lastContextUsage,
+        currentPrompt: promptWithSkills,
+        systemPrompt: effectiveSystemPrompt,
+        tools: budgetTools,
+        signal,
+        onLifecycle: (event) => onAgentEvent?.({ type: 'compaction_status', ...event }),
+        ...(controlledFetch ? { fetchFn: controlledFetch } : {}),
+        audit: { sessionId, runtime: 'pi', trigger: 'automatic' },
+      }))
+      if (auto.history !== effectiveHistoryMessages) {
+        effectiveHistoryMessages = auto.history
+        console.log(`[Pi Runtime] 已在恢复会话前治理上下文: sessionId=${sessionId}, 策略=${auto.compacted ? 'summary' : 'tool_result_pruning'}, 摘要 ${auto.summary?.length ?? 0} chars`)
+      }
+    }
     // Pi 0.87 起 SessionManager 是会话唯一事实源：历史必须在创建 AgentSession 前
     // 作为初始 entries 注入 inMemory manager；事后赋值 session.state.messages 不会
     // 进入模型上下文（0.82 的行为断点）。
@@ -728,7 +756,13 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     // agent_end 后再从 state 回放，否则工具结果和最终总结会在 UI 中表现为断流。
     const queue = createAsyncQueue<SDKMessage>()
     let assistantUuid: string | undefined
-    let deferredRetryError: SDKMessage | undefined
+    let turnHadToolExecution = false
+    let interrupted = false
+    let deferredRetryError: SDKAssistantMessage | undefined
+    let pendingOverflow: SDKAssistantMessage | undefined
+    let overflowRecoveryAttempted = false
+    const canRecoverOverflow = (): boolean => !overflowRecoveryAttempted && !requestGated
+      && !controlled && provider !== 'openai-codex' && !turnHadToolExecution && !interrupted && !abortSignal?.aborted
     // 「流活动」时间戳：任意 Pi 生命周期事件都会刷新，避免长工具执行被误判为死流。
     // 首模型响应单独记录；工具/重试事件不能冒充首 token、提前缩短 prefill 宽限。
     let lastActivityAt = Date.now()
@@ -737,7 +771,6 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     // 执行期间 Pi 不会发任何生命周期事件，但会话并非挂起；看门狗必须跳过这段静默，
     // 否则 120s 后误杀 → AbortError 被当瞬时错误重试 → 「重试中(1/3)」且会话状态错乱。
     let inFlightToolCalls = 0
-    let turnHadToolExecution = false
     const touchActivity = (): void => { lastActivityAt = Date.now() }
     const touchModelActivity = (): void => {
       currentPromptHasModelActivity = true
@@ -782,9 +815,9 @@ export class PiAgentAdapter implements AgentProviderAdapter {
           ...(isAssistantPiMessage(event.message) ? { uuid: assistantUuidFor() } : {}),
         })
         const isRetryableError = isAssistantPiMessage(event.message) && event.message.stopReason === 'error'
-        if (isRetryableError && message) {
+        if (isRetryableError && message?.type === 'assistant') {
           // Pi 会在 agent_end.willRetry 确认前先发送失败 assistant；暂不把它显示成终态。
-          deferredRetryError = message
+          deferredRetryError = message as SDKAssistantMessage
         } else if (message) {
           queue.push(message)
         }
@@ -794,7 +827,17 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       if (event.type === 'agent_end') {
         touchActivity()
         inFlightToolCalls = 0
-        if (!event.willRetry && deferredRetryError) queue.push(deferredRetryError)
+        if (!event.willRetry && deferredRetryError) {
+          // Pi 也会用正常 resolve + error assistant 返回 400。在决定是否恢复前不展示旧错误。
+          const hasInline = documents.referenceText && promptWithSkills !== documents.referenceText
+          if (isContextOverflowError(deferredRetryError.error?.message ?? '')
+            && canRecoverOverflow() && (hasInline || effectiveHistoryMessages.length > 0)) {
+            pendingOverflow = deferredRetryError
+          } else {
+            queryHadError = true
+            queue.push(deferredRetryError)
+          }
+        }
         deferredRetryError = undefined
         if (!event.willRetry) resetAssistantUuid()
         return
@@ -893,36 +936,17 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     else abortSignal?.addEventListener('abort', onCallerAbort, { once: true })
 
     try {
-      let enrichedPrompt = await enrichMessageWithDocuments(prompt, attachments)
-      if (imageAttachments.length > 0 && (textOnlyDeepSeek || visionRelayAvailable)) {
-        const visualInstructions = visionRelayAvailable
-          ? '需要通过视觉中转分析图片时，请用 VisionRelay 按附件 ID 查看。'
-          : '当前模型无法读取图片。需要分析图片时，请告知用户可切换到支持图片的模型。'
-        const references = imageAttachments.map(({ id, filename }) => ({ id, filename }))
-        enrichedPrompt += `\n\n${visualInstructions}\n图片附件：${JSON.stringify(references)}`
+      // 使用最终系统提示、工具定义、展开后的技能和压缩后的历史复核预算。
+      let budget = measure(session.systemPrompt ?? effectiveSystemPrompt)
+      if (documents.referenceText && budget.estimatedInputTokens > budget.inputBudgetTokens) {
+        promptWithSkills = documents.referenceText
+        budget = measure(session.systemPrompt ?? effectiveSystemPrompt)
       }
-      const promptImages = (textOnlyDeepSeek ? [] : getImageAttachmentData(attachments)).map((image) => ({
-        type: 'image' as const,
-        data: image.data,
-        mimeType: image.mediaType,
-      }))
-      // 按需展开用户请求的 Skill 全文（/skill:xxx 或 skillMentions），注入 prompt 头部；
-      // 同步注入 od: 声明的 craft / design-system 上下文（OpenDesign 语义）。
-      const trace = getAgentTrace(sessionId)
-      const promptWithSkills = await preparePromptWithPromaSkills(resourceLoader, enrichedPrompt, input.skillMentions, {
-        workspaceSlug, cwd,
-        onExpanded: trace ? (slug, block, raw) => trace.asset('skill', `${slug}/SKILL.md`, traceHash(block), traceHash(raw)) : undefined,
-      })
-
-      // 首 token 宽限按本回合上下文规模自适应；此时 compaction 已完成，effectiveHistoryMessages 为最终历史。
-      const firstTokenTimeoutMs = resolveFirstTokenTimeoutMs(
-        estimateOutgoingContextTokens({
-          historyMessages: effectiveHistoryMessages,
-          currentPrompt: prompt,
-          systemPrompt: effectiveSystemPrompt,
-          tools: customTools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
-        }),
-      )
+      if (budget.estimatedInputTokens > budget.inputBudgetTokens) {
+        queryHadError = true
+        throw new Error(`本轮预计输入 ${budget.estimatedInputTokens} tokens，超过可用预算 ${budget.inputBudgetTokens}。请缩短输入或压缩历史。`)
+      }
+      const firstTokenTimeoutMs = resolveFirstTokenTimeoutMs(budget.estimatedInputTokens)
 
       /**
        * 带空闲看门狗的 Pi prompt 执行。
@@ -1013,6 +1037,8 @@ export class PiAgentAdapter implements AgentProviderAdapter {
           const active = this.activeSessions.get(sessionId)
           const pending = active?.pendingInterruptPrompts.shift()
           if (pending) {
+            interrupted = true
+            pendingOverflow = undefined
             nextPrompt = pending.content
             pending.resolveAccepted()
             continue
@@ -1029,13 +1055,13 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       // 上下文超限走独立的一次性恢复：压缩历史后重建 in-memory 会话再重跑本回合。
       // Pi 原生压缩已关闭（见上方 compaction.enabled=false），没有这条兜底时，
       // 一旦请求前漏判就只剩 Provider 报错。
-      let overflowRecoveryAttempted = false
       const retryablePromptChain = async (): Promise<void> => {
         let attempts = 0
         const MAX_PROMPT_RETRIES = 3
         for (;;) {
           try {
             await runPromptChain()
+            if (pendingOverflow) throw new Error(pendingOverflow.error?.message)
             return
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
@@ -1047,15 +1073,18 @@ export class PiAgentAdapter implements AgentProviderAdapter {
             if (budgetGate) throw error
 
             // 上下文超限：只恢复一次，避免无限重试。
-            if (
-              !overflowRecoveryAttempted
-              && !requestGated
-              && provider !== 'openai-codex'
-              && !turnHadToolExecution
-              && effectiveHistoryMessages.length > 0
-              && isContextOverflowError(message)
-            ) {
+            if (canRecoverOverflow() && isContextOverflowError(message)) {
               overflowRecoveryAttempted = true
+              const currentUserMessageId = (currentUserMessage as { uuid?: string } | undefined)?.uuid
+              if (documents.referenceText && promptWithSkills !== documents.referenceText) {
+                promptWithSkills = documents.referenceText
+                resetPiSessionHistory(sessionManager, effectiveHistoryMessages, currentUserMessageId)
+                pendingOverflow = undefined
+                pendingInitialImages = promptImages
+                onAgentEvent?.({ type: 'retrying', attempt: 1, maxAttempts: 1, delaySeconds: 0, reason: '上下文超限，改用附件路径重试' })
+                continue
+              }
+              if (!effectiveHistoryMessages.length) throw error
               console.warn(`[Pi Runtime] 上下文超限，压缩后重跑本回合: sessionId=${sessionId}`)
               logWarn(sessionId, `[Pi Runtime] 上下文超限恢复: ${message.slice(0, 200)}`)
               const recovered = await runWithCompactionAbort((signal) => compactSessionNow({
@@ -1071,18 +1100,20 @@ export class PiAgentAdapter implements AgentProviderAdapter {
                 onLifecycle: (event) => onAgentEvent?.({ type: 'compaction_status', ...event }),
               }))
               // 压缩无法降低上下文时不再重跑，原样抛出原始溢出错误。
-              if (!recovered.compacted) throw error
-              // boundary 已落盘；Pi 的 in-memory SessionManager 仍是压缩前的条目，
-              // 必须重建，否则下一次 prepareRequest 依旧投影出超限历史。
-              const currentUserMessageId = currentUserMessage
-                ? (currentUserMessage as SDKMessage & { uuid?: string }).uuid
-                : undefined
+              if (!recovered.compacted) {
+                if (!pendingOverflow) throw error
+                queryHadError = true
+                queue.push(pendingOverflow)
+                return
+              }
+              pendingOverflow = undefined
+              pendingInitialImages = promptImages
               resetPiSessionHistory(sessionManager, recovered.history, currentUserMessageId)
               effectiveHistoryMessages = recovered.history
               continue
             }
 
-            if (!isTransientNetworkError(message) || attempts >= MAX_PROMPT_RETRIES) throw error
+            if (isContextOverflowError(message) || !isTransientNetworkError(message) || attempts >= MAX_PROMPT_RETRIES) throw error
             attempts += 1
             const delayMs = 1000 * attempts
             markPiActivity('pi-retry')

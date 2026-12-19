@@ -1236,15 +1236,21 @@ export class AgentOrchestrator {
 
       const durationMs = startedAt ? Date.now() - startedAt : 0
       logInfo(sessionId, `[Pi Runtime] 会话完成 模型=${modelId ?? '-'} 耗时=${durationMs}ms 消息=${accumulatedMessages.length}`)
-      trackSessionFinished(sessionId, durationMs, { runtime: 'pi' })
+      // Pi 的 HTTP 错误有时仅作为终态 assistant 返回，不能将迭代结束等同于成功。
+      const terminal = accumulatedMessages.findLast((item): item is SDKAssistantMessage | SDKResultMessage => item.type === 'assistant' || item.type === 'result')
+      const failed = terminal?.type === 'assistant'
+        ? Boolean(terminal.error || terminal.message?.stop_reason === 'error')
+        : terminal?.type === 'result' && terminal.subtype !== 'success'
       // 某些 Provider 会将 abort 收敛为正常返回；完成终态仍以已接受的停止事实为准。
       const stoppedByUser = this.stoppedBySessions.delete(sessionId)
+      trackSessionFinished(sessionId, durationMs, { runtime: 'pi', failed: failed && !stoppedByUser })
       if (stoppedByUser) {
         try { updateAgentSessionMeta(sessionId, { stoppedByUser: true }) } catch { /* 会话可能已删除 */ }
       }
       callbacks.onComplete(accumulatedMessages as unknown as AgentMessage[], {
         startedAt,
         stoppedByUser,
+        ...(failed && !stoppedByUser ? { resultSubtype: terminal?.type === 'result' ? terminal.subtype : 'error_during_execution' } : {}),
         runtimeResult: [...accumulatedMessages].reverse().find((message): message is SDKResultMessage => message.type === 'result'),
       })
     } catch (error) {

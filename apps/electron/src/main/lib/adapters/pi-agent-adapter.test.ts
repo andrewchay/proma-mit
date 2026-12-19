@@ -1,5 +1,5 @@
 import { beforeAll, afterAll } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 const boundaryTestDir = mkdtempSync(join(tmpdir(), 'gravitas-pi-boundary-'))
@@ -67,12 +67,6 @@ mock.module('@gravitas/core', () => ({
     })
     opts.onEvent({ type: 'done' })
   },
-}))
-
-mock.module('../document-parser', () => ({
-  isSupportedDocumentExtension: (extension: string) => extension === '.txt',
-  isDocumentAttachment: (mediaType: string) => mediaType === 'text/plain',
-  extractTextFromAttachment: async (localPath: string) => `文档内容：${localPath}`,
 }))
 
 let capturedSessionOptions: { noTools?: 'builtin'; customTools?: Array<{ name: string }> } | undefined
@@ -533,6 +527,104 @@ describe('PiAgentAdapter', () => {
 
     expect(() => adapter.abort('s-pi')).not.toThrow()
     expect(() => adapter.dispose()).not.toThrow()
+  })
+
+  const overflowEvent = {
+    type: 'message_end',
+    message: {
+      role: 'assistant', content: [], model: 'test-model', timestamp: Date.now(),
+      usage: { input: 0, output: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: 'error', errorMessage: '400: litellm.ContextWindowExceededError',
+    },
+  }
+
+  async function sendDocuments(files: Record<string, string>, batches: MockPiEvent[][] = [], task = '分析') {
+    capturedPrompts = []
+    promptEvents = []
+    promptEventBatches = batches
+    const attachments = Object.entries(files).map(([filename, content]) => {
+      const localPath = join(boundaryTestDir, filename)
+      writeFileSync(localPath, content)
+      // 故意低报文件大小，确保读取前以磁盘大小为准。
+      return { id: filename, filename, localPath, size: 1, mediaType: 'text/plain' }
+    })
+    const refs = attachments.map(file => `- ${file.filename}: ${file.localPath}`).join('\n')
+    const adapter = new PiAgentAdapter()
+    const messages: SDKMessage[] = []
+    try {
+      for await (const message of adapter.query({
+        sessionId: 's-pi-docs', agentRuntime: 'pi', provider: 'deepseek', model: 'test-model',
+        baseUrl: 'https://example.test', apiKey: 'test-key', cwd: boundaryTestDir, attachments,
+        prompt: `<attached_files>\n${refs}\n</attached_files>\n${task}`,
+        canUseTool: async () => ({ allowed: true }),
+      })) messages.push(message)
+      return messages
+    } finally {
+      promptEventBatches = []
+      adapter.dispose()
+    }
+  }
+
+  test('Pi 保留大文件和数据集路径，仅内联小文档', async () => {
+    await sendDocuments({
+      'sample.jsonl': '{"data":42}\n'.repeat(442000), 'small.csv': 'tiny-data',
+      'large.txt': 'large-content'.repeat(12000), 'note.md': 'note-content',
+    })
+    expect(capturedPrompts).toHaveLength(1)
+    const text = capturedPrompts[0]!.text
+    expect(text).toContain(join(boundaryTestDir, 'sample.jsonl'))
+    expect(text).toContain('note-content')
+    expect(text).not.toContain('tiny-data')
+    expect(text).not.toContain('large-content')
+    expect(text.length).toBeLessThan(1024)
+  })
+
+  test('Pi 附件使请求超预算时先改用路径，首次请求就不带正文', async () => {
+    await sendDocuments({ 'note.md': '附件'.repeat(21000) }, [], '中'.repeat(134000))
+    expect(capturedPrompts).toHaveLength(1)
+    expect(capturedPrompts[0]!.text).toContain(join(boundaryTestDir, 'note.md'))
+    expect(capturedPrompts[0]!.text).not.toContain('附件附件')
+  })
+
+  test('Pi 抛出超限异常时也仅用路径重试，重建的历史不含首次请求', async () => {
+    promptErrors = [new Error('400: litellm.ContextWindowExceededError')]
+    try {
+      await sendDocuments({ 'note.md': 'note-content' })
+      expect(capturedPrompts).toHaveLength(2)
+      expect(capturedPrompts[1]!.text).not.toContain('note-content')
+      expect(getCapturedPiSessionManager()?.messages).toHaveLength(1)
+      expect(JSON.stringify(getCapturedPiSessionManager()?.messages)).not.toContain('note-content')
+    } finally {
+      promptErrors = []
+    }
+  })
+
+  test('Pi 以错误消息返回超限时隐藏中间错误，仅用路径重试一次', async () => {
+    const messages = await sendDocuments({ 'note.md': 'note-content' }, [[overflowEvent], []])
+    expect(capturedPrompts).toHaveLength(2)
+    expect(capturedPrompts[0]!.text).toContain('note-content')
+    expect(capturedPrompts[1]!.text).not.toContain('note-content')
+    expect(capturedPrompts[1]!.text).toContain(join(boundaryTestDir, 'note.md'))
+    expect(messages.filter(item => item.type === 'assistant')).toHaveLength(0)
+  })
+
+  test('Pi 连续超限只报告最后一次失败', async () => {
+    const messages = await sendDocuments({ 'note.md': 'note-content' }, [[overflowEvent], [overflowEvent]])
+    expect(capturedPrompts).toHaveLength(2)
+    expect(messages.filter(item => item.type === 'assistant')).toHaveLength(1)
+  })
+
+  test('Pi 已启动工具时不得因超限重放本轮', async () => {
+    const messages = await sendDocuments({ 'note.md': 'note-content' }, [[
+      { type: 'tool_execution_start', toolCallId: 'write-1', toolName: 'Write', args: {} }, overflowEvent,
+    ]])
+    expect(capturedPrompts).toHaveLength(1)
+    expect(messages.some(item => item.type === 'assistant')).toBe(true)
+  })
+
+  test('Pi 用户正文自身超预算时不发起请求', async () => {
+    await expect(sendDocuments({}, [], '中'.repeat(900000))).rejects.toThrow('超过可用预算')
+    expect(capturedPrompts).toHaveLength(0)
   })
 
   test('Given Pi 回合因上下文超限失败 When 有历史可压 Then 压缩后重跑本回合', async () => {
