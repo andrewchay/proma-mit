@@ -58,3 +58,28 @@ test('超限、截断、类型错配、来源不符和取消不留半成品', as
     await rm(root, { recursive: true })
   }
 })
+
+test('流中断不泄漏签名，提前拒收停止下载', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'broken-'))
+  try {
+    let stopped = false
+    const stream = new ReadableStream<Uint8Array>({
+      cancel() {
+        stopped = true
+      },
+    })
+    await expect(
+      saveAsset(root, new Response(stream, { headers: { 'content-length': '200' } }), policy),
+    ).rejects.toThrow()
+    expect(stopped).toBe(true)
+    const broken = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new Error(url))
+      },
+    })
+    await expect(saveAsset(root, new Response(broken), policy)).rejects.toThrow('媒体传输中断')
+    expect(await readdir(root)).toEqual([])
+  } finally {
+    await rm(root, { recursive: true })
+  }
+})

@@ -79,6 +79,14 @@ export async function saveAsset(
   policy: AssetPolicy,
   signal?: AbortSignal,
 ): Promise<AssetRef> {
+  try {
+    return await writeAsset(root, response, policy, signal)
+  } finally {
+    if (response.body && !response.body.locked) void response.body.cancel().catch(() => {})
+  }
+}
+
+async function writeAsset(root: string, response: Response, policy: AssetPolicy, signal?: AbortSignal) {
   const { kind, maxBytes } = policy
   const expected = response.headers.get('content-length')
   if (
@@ -103,7 +111,10 @@ export async function saveAsset(
     try {
       while (true) {
         signal?.throwIfAborted()
-        const { value, done } = await reader.read()
+        const { value, done } = await reader.read().catch(() => {
+          signal?.throwIfAborted()
+          throw new Error('媒体传输中断')
+        })
         if (done) break
         size += value.byteLength
         if (size > maxBytes) throw new Error('素材超限')
@@ -125,8 +136,11 @@ export async function saveAsset(
     }
     return ref
   } finally {
-    await file.close()
-    await unlink(temp)
+    try {
+      await file.close()
+    } finally {
+      await unlink(temp)
+    }
   }
 }
 
