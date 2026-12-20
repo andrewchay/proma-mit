@@ -1,0 +1,45 @@
+# Gravitas 2.0 媒体专项台账
+
+2026-12-20 · 基线 0b5a6e61 · 独立分支 codex/gravitas-media-foundation
+
+本表只维护 G29–G42。14 项中 5 项的协议子集待复核，3 项已调研，6 项待集成或待设计。真实供应商与安装版验收均为 0。G01–G28 以修复分支的主台账为准，本表不修改其状态或放行标准。
+
+## 进度与交接
+
+| ID | 范围 | 当前证据 | 下一步与前置 |
+|---|---|---|---|
+| G29 | 能力目录 | 视频子集待复核。按模式提供时长、分辨率、比例、素材角色与数量校验 | G01/G02 后对接实际渠道和模型启用状态，复测旧配置与 UI |
+| G30 | 任务与费用 | 待集成。当前只提供单次提交、查询及可序列化任务标识 | 复用 G05/G06/G10 的授权、占额、持久化、未知结果对账及取消策略，禁止另建账本 |
+| G31 | 素材与版本 | 待集成。只接受 HTTPS 素材引用 | G07 后绑定素材摘要、外发范围、内容规格与结果下载，临时 URL 不算交付 |
+| G32 | HappyWan | 协议待复核。标准版与 Token Plan 分离，支持文生、首尾帧、多参考、编辑与延长 | 分账户核对套餐权益和自动化限制，验证 45 秒边界、音画及费用 |
+| G33 | Seedance 2.5 | 协议待复核。文生、首帧、首尾帧、图音视频参考 | 保留旧引擎，复测旧渠道、真实素材、音轨与历史任务 |
+| G34 | MiniMax H3 | 协议待复核。沿用仓库 V2 文生和首帧，5/10 秒、768P | 核实账户端点、规格、回执 ID 和无 ID 的关联策略 |
+| G35 | Kling 2.6 | 协议待复核。新加坡 API Key 版文生、首帧、原生音频及批量查询 | 核验地区、权限和真实回执。动作控制、人物参考与多镜头未实现 |
+| G36 | Agent 与工作台 | 待集成 | G11/G16 后统一工具和选模入口，保留现有双引擎兼容映射和回滚 |
+| G37 | Owner 交付 | 待集成 | G08/G10/G11 后验证单镜返工、取消迟到、硬要求与人工审核，发布另走 G22 |
+| G38 | Google | 已调研 | Gemini Omni 对话式编辑需保存交互标识。Google Cloud Veo 另核账户、区域和长任务权限 |
+| G39 | Runway | 已调研 | 单列 API 版本、视频转视频任务、查询和积分消耗，先以同源片对照 |
+| G40 | 图片与音频 | 待设计 | 分模态注册图片、语音、音乐、音效，用生成图和配音验证短片合成 |
+| G41 | 实测选模 | 待设计 | G18/G19/G25 后比较可用率、总成本和人工返工。样本不足不排名 |
+| G42 | 本地推理 | 已调研 | ComfyUI 用 /prompt 与 /history 关联任务，Wan、LTX 分别验证许可、硬件与离线运行，失败不转云 |
+
+## 协议边界
+
+从 @gravitas/core/media 导入 catalog、videoOptions、validateVideo。createVideoProvider 只接收注入的传输，createHttpVideoProvider 为可选的 HTTP 实现。当前没有应用入口、启动任务或后台定时器。仅在主进程执行授权、外发和费用检查后才可以接线。Token Plan 不默认启用无人值守调用。固定端点禁止重定向，凭据不写入任务引用。
+
+提交只调用一次。保留 channelId、endpoint、model、taskId 供恢复，凭据轮换或身份变更需由渠道层复核。提交结果未知时保留占额并对账，不能重新创建。取消后收到创建回执仍保留 ID，取消后迟到的查询不交付。MiniMax 缺少回传 ID 时标注 request-only，不能当作已独立核实身份。视频地址只代表供应商输出，下载前还需检查来源、重定向、大小与文件内容。
+
+## 验证记录
+
+- d7d5fd5d 建立视频目录及参数校验。c0287c75 加入四家协议与传输。Core 0.2.27，无新增依赖。
+- 在 packages/core 下分别执行 bun test ./src/media/catalog.test.ts、bun test ./src/media/provider.test.ts、bun test ./src/media/http.test.ts。7 + 15 + 3 项通过，共 102 条断言。覆盖 70 份参考上限、跨渠道错配、回执缺片、断网与取消。所有供应商请求均使用模拟传输。
+- packages/core 的 bun run typecheck、仓库根目录的 node_modules/.bin/biome lint packages/core/src/media 通过，包自引用导入通过。
+- 额外回归 src/providers 的三个测试文件共 19 通过、1 未通过。ai-sdk-bridge.test.ts:39 的 Bun.serve 在 127.0.0.1 动态端口返回 EADDRINUSE，单独启动最小服务器同样失败。旧 Provider 代码无改动，需在可监听环境复测。
+- 真实验收仍需分渠道授权。用同一授权简报对比整片和分镜，覆盖重启、错版、预算不足、取消、单镜返工，核对最终文件、费用与人工审阅。真实结果与模拟记录分列。
+
+## 接口依据
+
+- [HappyWan](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)、[Token Plan](https://help.aliyun.com/zh/model-studio/token-plan-video-generation)、[Seedance](https://docs.volcengine.com/docs/ark/create-video-generation-task-api)、[MiniMax 控制台](https://solutions.minimaxi.com/debug/video)
+- [Kling 文生](https://kling.ai/document-api/api/video/2-6/text-to-video)、[首帧](https://kling.ai/document-api/api/video/2-6/image-to-video)、[任务查询](https://kling.ai/document-api/apiReference/model/textToVideo)
+- [Gemini Omni](https://aistudio.google.com/docs/omni)、[Veo](https://docs.cloud.google.com/gemini/platform/models/veo/3-1-generate)、[Runway](https://docs.dev.runwayml.com/api/)
+- [ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes)、[Wan](https://github.com/Wan-Video/Wan2.2)、[LTX](https://github.com/Lightricks/LTX-2)
