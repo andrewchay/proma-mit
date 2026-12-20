@@ -6,7 +6,7 @@ import { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { assertAsset, saveAsset, type AssetRef } from './assets.ts'
 
-interface StudioTools {
+export interface StudioTools {
   ffmpeg: string
   ffprobe: string
 }
