@@ -21,14 +21,21 @@ interface DownloadPolicy extends AssetPolicy {
   allowedHosts: readonly string[]
 }
 
-function extension(data: Buffer, kind: AssetKind) {
-  const start = data.toString('latin1', 0, 12)
-  if (
-    kind === 'video' &&
-    start.slice(4, 8) === 'ftyp' &&
-    /^(isom|iso[2-9]|mp4[12]|avc1|M4V |dash)/.test(start.slice(8))
+export function mp4Header(data: Buffer, size = data.length) {
+  if (data.length < 12) return false
+  const box = data.readUInt32BE(0)
+  return (
+    box >= 16 &&
+    box <= size &&
+    box % 4 === 0 &&
+    data.toString('latin1', 4, 8) === 'ftyp' &&
+    /^(isom|iso[2-9]|mp4[12]|avc1|M4V |dash)/.test(data.toString('latin1', 8, 12))
   )
-    return 'mp4'
+}
+
+function extension(data: Buffer, kind: AssetKind, size: number) {
+  const start = data.toString('latin1', 0, 12)
+  if (kind === 'video' && mp4Header(data, size)) return 'mp4'
   if (kind === 'image') {
     if (start.startsWith('\x89PNG\r\n\x1a\n')) return 'png'
     if (start.startsWith('\xff\xd8\xff')) return 'jpg'
@@ -48,7 +55,7 @@ async function describe(file: FileHandle, kind: AssetKind, maxBytes: number): Pr
   if (size < 12 || size > maxBytes) throw new Error('媒体文件大小不符')
   const header = Buffer.alloc(12)
   await file.read(header, 0, 12, 0)
-  const ext = extension(header, kind)
+  const ext = extension(header, kind, size)
   const hash = createHash('sha256')
   for await (const chunk of file.createReadStream({ start: 0, end: size - 1, autoClose: false }))
     hash.update(chunk)

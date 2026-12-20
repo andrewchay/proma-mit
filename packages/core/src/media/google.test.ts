@@ -66,3 +66,23 @@ test('Veo 只查询同项目长任务，完成时解析内嵌视频', async () =
   expect((await api.query(task)).status).toBe('succeeded')
   expect((await api.query(task)).status).toBe('unknown')
 })
+
+test('本机取消不能证明供应商已取消，截断 MP4 不能交付', async () => {
+  const controller = new AbortController()
+  const api = createOmni({
+    ...options,
+    fetcher: async () => {
+      controller.abort()
+      return Response.json({
+        id: 'v1_1',
+        model,
+        status: 'completed',
+        steps: [{ type: 'model_output', content: [{ ...content[0], data: clip.slice(0, 16) }] }],
+      })
+    },
+  })
+  const result = await api.generate(prompt, undefined, controller.signal)
+  expect(result.status).toBe('unknown')
+  expect(result.task.id).toBe('v1_1')
+  expect((await api.query(result.task)).status).toBe('unknown')
+})

@@ -1,3 +1,4 @@
+import { mp4Header } from './assets.ts'
 import { cloud, object, requireText, seconds, type CloudOptions } from './cloud.ts'
 import { VideoSubmissionError } from './provider.ts'
 import { validTaskId } from './receipts.ts'
@@ -35,8 +36,7 @@ function inline(data: unknown, mime: unknown): ClipResult {
   )
     return { status: 'unknown' }
   const bytes = Buffer.from(data, 'base64')
-  if (bytes.toString('ascii', 4, 8) !== 'ftyp' || bytes.toString('base64') !== data)
-    return { status: 'unknown' }
+  if (!mp4Header(bytes) || bytes.toString('base64') !== data) return { status: 'unknown' }
   return { status: 'succeeded', bytes }
 }
 function omniResult(data: Record<string, unknown>): ClipResult {
@@ -76,7 +76,7 @@ export function createOmni(options: CloudOptions) {
       )
       if (!validTaskId(data.id) || data.model !== model) throw new VideoSubmissionError('invalid-response')
       const task = { channelId, model, id: data.id }
-      return { task, ...(signal?.aborted ? { status: 'cancelled' as const } : omniResult(data)) }
+      return { task, ...(signal?.aborted ? { status: 'unknown' as const } : omniResult(data)) }
     },
     async query(task: Interaction, signal?: AbortSignal): Promise<ClipResult> {
       check(task)

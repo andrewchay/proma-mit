@@ -57,3 +57,5 @@ Runway 依据 [官方请求与任务协议](https://docs.dev.runwayml.com/api/)�
 Google 核对 [Omni REST](https://aistudio.google.com/docs/omni) 和 [Cloud 长任务](https://docs.cloud.google.com/gemini/platform/models/video/generate-videos-from-an-image)。当前仅支持内嵌 MP4，Omni 使用 API Key，Veo 固定 us-central1 并使用调用方提供的 OAuth 访问令牌。跨项目、无结果及未识别的存储引用不作成功。
 
 - Core 0.2.31 · G38 三项模拟测试，验证交互归属、输出来源和跨项目拒绝。
+
+- Core 0.2.32 · G31/G38 统一 MP4 首部检查，补测本地取消与迟到回执，未确认的远端终态保留未知。
