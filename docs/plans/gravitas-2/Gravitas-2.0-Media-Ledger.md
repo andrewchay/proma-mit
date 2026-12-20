@@ -2,7 +2,7 @@
 
 2026-12-20 · 基线 0b5a6e61 · 独立分支 codex/gravitas-media-foundation
 
-本表只维护 G29–G42。14 项中 5 项的协议子集待复核，3 项已调研，6 项待集成或待设计。真实供应商与安装版验收均为 0。G01–G28 以修复分支的主台账为准，本表不修改其状态或放行标准。
+本表只维护 G29–G42。共 14 项，按下表区分独立实现和集成缺口。真实供应商与安装版验收均为 0。G01–G28 以修复分支的主台账为准，本表不修改其状态或放行标准。
 
 ## 进度与交接
 
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | G29 | 能力目录 | 视频子集待复核。按模式提供时长、分辨率、比例、素材角色与数量校验 | G01/G02 后对接实际渠道和模型启用状态，复测旧配置与 UI |
 | G30 | 任务与费用 | 待集成。当前只提供单次提交、查询及可序列化任务标识 | 复用 G05/G06/G10 的授权、占额、持久化、未知结果对账及取消策略，禁止另建账本 |
-| G31 | 素材与版本 | 待集成。只接受 HTTPS 素材引用 | G07 后绑定素材摘要、外发范围、内容规格与结果下载，临时 URL 不算交付 |
+| G31 | 素材与版本 | 独立下载和版本校验待复核。精确来源、字节上限、文件头与摘要检查，按内容复用并阻止覆盖。 | G07 后绑定素材摘要、外发范围、内容规格与结果下载，临时 URL 不算交付 |
 | G32 | HappyWan | 协议待复核。标准版与 Token Plan 分离，支持文生、首尾帧、多参考、编辑与延长 | 分账户核对套餐权益和自动化限制，验证 45 秒边界、音画及费用 |
 | G33 | Seedance 2.5 | 协议待复核。文生、首帧、首尾帧、图音视频参考 | 保留旧引擎，复测旧渠道、真实素材、音轨与历史任务 |
 | G34 | MiniMax H3 | 协议待复核。沿用仓库 V2 文生和首帧，5/10 秒、768P | 核实账户端点、规格、回执 ID 和无 ID 的关联策略 |
@@ -43,3 +43,7 @@
 - [Kling 文生](https://kling.ai/document-api/api/video/2-6/text-to-video)、[首帧](https://kling.ai/document-api/api/video/2-6/image-to-video)、[任务查询](https://kling.ai/document-api/apiReference/model/textToVideo)
 - [Gemini Omni](https://aistudio.google.com/docs/omni)、[Veo](https://docs.cloud.google.com/gemini/platform/models/veo/3-1-generate)、[Runway](https://docs.dev.runwayml.com/api/)
 - [ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes)、[Wan](https://github.com/Wan-Video/Wan2.2)、[LTX](https://github.com/Lightricks/LTX-2)
+
+## 分批交付
+
+- Core 0.2.28 · G31 新增 2 项离线测试，覆盖截断、越界、取消和历史版本。文件头只能作初筛，解码验证单列。
