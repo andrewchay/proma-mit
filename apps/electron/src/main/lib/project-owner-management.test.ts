@@ -67,6 +67,35 @@ test('Given 新目标 When 保存与后台处理 Then 产生稳定Owner及同一
   } finally { stop() }
 })
 
+test('Given 历史配置提醒 When 后续绑定工作区和模型 Then 工作台实时更新且不改写历史、不派工', async () => {
+  const p = project()
+  const stop = startOwnerManagementLoop()
+  try {
+    saveProjectOwnerGoalDraft(p.id, 0, { objective: '核对历史附件' })
+    await waitForEvents(p.id)
+  } finally { stop() }
+  const view = getOwnerManagementView(p.id)
+  expect(view.messages.at(-1)?.kind).toBe('configuration_required')
+  const before = [count('agent_executions'), count('project_owner_management_delegations')]
+  // 旧消息只说明当时的配置，工作台必须反映后来补齐的工作区和渠道。
+  const { readOwnerWorkbenchSnapshot } = await import('./project-owner-workbench')
+  const reason = () => readOwnerWorkbenchSnapshot(p.id).schedule?.reason
+  const workspace = createAgentWorkspace('补齐资料空间')
+  bindWorkspaceToProject(p.id, workspace.id)
+  expect(reason()).toContain('当前没有可用于规划的已启用 AI 服务')
+  expect(reason()).not.toContain('专用资料空间')
+  const channel = createChannel({ name: '隔离可选模型', provider: 'openai', baseUrl: 'https://example.invalid', apiKey: 'fake', enabled: true, models: [{ id: 'test', name: 'test', enabled: true }] })
+  expect(reason()).toContain('请选择 Owner')
+  expect(getOwnerRuntimeBinding(p.id)).toBeNull()
+  expect(getOwnerManagementView(p.id).messages).toEqual(view.messages)
+  const { deleteChannel } = await import('./channel-manager')
+  deleteChannel(channel.id)
+  const binding = bind(p.id)
+  expect(reason()).toContain('项目管理尚未授权')
+  expect(getOwnerRuntimeBinding(p.id)).toEqual(binding)
+  expect([count('agent_executions'), count('project_owner_management_delegations')]).toEqual(before)
+})
+
 test('Given 新目标/默认模型和既有项目工作区授权 When Owner后台接手 Then 生成待确认规划且不收费或派发', async () => {
   const p = project()
   const workspace = createAgentWorkspace(`管理-${randomUUID()}`)

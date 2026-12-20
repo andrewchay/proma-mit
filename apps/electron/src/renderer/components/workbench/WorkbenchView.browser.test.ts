@@ -131,7 +131,7 @@ for (const count of [1, 10, 30]) {
       expect(await page.evaluate('window.fixture.facts().owner')).toMatchObject({ projectId: 'p0', focus: 'decisions' })
       await workbench.click()
       await page.getByRole('button', { name: '去 Owner 对话 · 回答 Owner 的问题' }).click()
-      expect(await page.evaluate('window.fixture.facts().owner')).toMatchObject({ projectId: 'p0', taskId: 'source-task' })
+      expect(await page.evaluate('window.fixture.facts().owner')).toMatchObject({ projectId: 'p0', taskId: 'source-task', focus: 'discussion' })
 
       await workbench.click()
       await page.getByRole('button', { name: '文件', exact: true }).click()

@@ -37,7 +37,7 @@ interface OwnerConversationNotice { messageId: string; title: string; createdAt:
 export const ownerConversationNoticesAtom = atom(new Map<string, OwnerConversationNotice>())
 export const ownerAttentionAlertsAtom = atom(new Map<string, { messageId: string; createdAt: number }>())
 export const ownerAttentionAlertKey = (projectId: string, taskId?: string): string => JSON.stringify([projectId, taskId ?? null])
-export const ownerConversationNavigationAtom = atom<{ projectId: string; taskId?: string; at: number; focus?: 'decisions'; decision?: OwnerWorkbenchDecision } | null>(null)
+export const ownerConversationNavigationAtom = atom<{ projectId: string; taskId?: string; at: number; focus?: 'decisions' | 'discussion'; decision?: OwnerWorkbenchDecision } | null>(null)
 export const getOwnerManagementEditor = (entries: ReadonlyMap<string, OwnerConversationEditor>, projectId: string): OwnerConversationEditor => entries.get(projectId) ?? initial
 export const editOwnerManagementAnswerAtom = atom(null, (get, set, input: { projectId: string; questionId: string; key: string; value: string }) => {
   const entries = new Map(get(ownerManagementEditorsAtom)), old = getOwnerManagementEditor(entries, input.projectId)

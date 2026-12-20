@@ -9,7 +9,7 @@ import type { OwnerManagementEvent, OwnerManagementTracePhase } from '@gravitas/
 import { prepareOwnerUnchangedAnswer, projectOwnerManagementRunResult } from './project-owner-management-questions'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { confirmProjectOwnerPlanDraftForOwner, getCurrentBoundRevisionRetrySource, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, matchesCurrentBoundRevisionRetry, ownerPlanNeedsDeliveryScopeConfirmation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
-import { getOwnerRuntimeBinding, prepareOwnerPlanning, resolveOwnerRuntimeBindingFromDefaults, OWNER_BOUND_REVISION_RETRY_PREFIX, OWNER_INITIAL_PLAN_RETRY_PREFIX, OWNER_QUALITY_RETRY_PREFIX, ownerInitialPlanRetryRequestId } from './project-owner-runtime-binding'
+import { getOwnerRuntimeBinding, ownerConfigurationReason, prepareOwnerPlanning, resolveOwnerRuntimeBindingFromDefaults, OWNER_BOUND_REVISION_RETRY_PREFIX, OWNER_INITIAL_PLAN_RETRY_PREFIX, OWNER_QUALITY_RETRY_PREFIX, ownerInitialPlanRetryRequestId } from './project-owner-runtime-binding'
 import { onOwnerManagementChanged, onOwnerManagementWake, type OwnerManagementChanged } from './project-owner-management-events'
 import { appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManagementMessage, getOwnerManager, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentRecheck, recordOwnerManagementRenewalRecheck, recordStaleOwnerManagementTrace } from './project-owner-management-store'
 import * as store from './project-sqlite-store'
@@ -214,7 +214,7 @@ function handle(event: OwnerManagementEvent): void {
   const binding = getOwnerRuntimeBinding(event.projectId) ?? resolveOwnerRuntimeBindingFromDefaults(event.projectId)
   if (event.kind === 'binding_changed' && binding?.revision !== event.sourceRevision) return
   if (!binding) {
-    appendOwnerManagementMessage({ projectId: event.projectId, eventId: event.id, ...(event.taskId ? { taskId: event.taskId } : {}), role: 'assistant', kind: 'configuration_required', content: '目标已收到。需要先确认本项目的专用资料空间，规划才能启动。' })
+    appendOwnerManagementMessage({ projectId: event.projectId, eventId: event.id, ...(event.taskId ? { taskId: event.taskId } : {}), role: 'assistant', kind: 'configuration_required', content: '目标已收到。' + (ownerConfigurationReason(event.projectId) ?? '请确认项目规划配置。') })
     return
   }
   if (event.kind === 'binding_changed' && preparePendingOwnerConversation(event.projectId, event.taskId)) return

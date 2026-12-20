@@ -4,7 +4,7 @@ import { getProjectsDir } from './config-paths'
 import { readJsonFileSafe, writeJsonFileAtomic } from './safe-file'
 import { getOwnerAutonomousScheduleStatus } from './project-owner-autonomous-scheduler'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { readOwnerWorkbenchBudget } from './project-owner-management-delegation'
+import { getOwnerManagementDelegation, readOwnerWorkbenchBudget } from './project-owner-management-delegation'
 import { getNextOwnerProjectFollowUp } from './project-owner-followups'
 import { getOwnerManagementConversation } from './project-owner-management-questions'
 import { getLatestOwnerDeliveryMessageId, getOwnerManagementMessage, getOwnerManagementView } from './project-owner-management-store'
@@ -181,6 +181,12 @@ export function readOwnerWorkbenchSnapshot(projectId: string): OwnerWorkbenchSna
   })
   if (!project.archivedAt) {
     snapshot.decisions = management?.decisions ?? []
+    if (!snapshot.paused && (snapshot.schedule?.state === 'paused' || snapshot.runs?.some(run => run.management && run.state === 'failed'))) {
+      snapshot.qualityInterrupted = read('成果验收状态', () => {
+        const view = getOwnerManagementDelegation(projectId)
+        return view.state === 'attention' && view.attentionCheck?.phase === 'quality_decision' && view.attentionCheck.finishReason === 'length'
+      })
+    }
     if (!snapshot.paused && project.status !== 'cancelled') {
       if (plan?.state === 'proposed' && !snapshot.decisions.some(item => !item.taskId && item.title === '确认新的交付范围')) {
         snapshot.decisions.push({ id: `plan:${plan.revision}`, title: '审阅当前方案' })

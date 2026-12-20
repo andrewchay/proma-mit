@@ -3,7 +3,7 @@ import { withOwnerConversationContext, withOwnerRetainedDraft } from './project-
 import { recordOwnerManagementBinding } from './project-owner-management-store'
 import { createHash, randomUUID } from 'node:crypto'
 import { getAgentWorkspace } from './agent-workspace-manager'
-import { getChannelById, listChannels } from './channel-manager'
+import { getChannelById, listChannels, listConfiguredChannels } from './channel-manager'
 import { validateControlledTarget } from './agent-controlled-context'
 import { hasProjectWorkspaceBinding, listProjectWorkspaceBindings } from './project-workspace-bindings'
 import { assertLocalActorEnabled, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext } from './project-owner-plan-service'
@@ -65,6 +65,30 @@ function chooseBoundOwnerModel(binding: OwnerRuntimeBinding): { channelId: strin
     || !channel.models.some(model => model.enabled && model.id === binding.modelId)) return null
   return { channelId: binding.channelId, modelId: binding.modelId }
 }
+/** 仅核对当前配置。不可在读取状态时自动创建工作区、绑定或发起规划。 */
+export function ownerConfigurationReason(projectId: string): string | undefined {
+  const binding = getOwnerRuntimeBinding(projectId)
+  const bound = listProjectWorkspaceBindings(projectId).some(item =>
+    (!binding || item.workspaceId === binding.workspaceId) && getAgentWorkspace(item.workspaceId))
+  if (!bound) return '需要先确认本项目的专用资料空间，规划才能启动。'
+  const channels = listConfiguredChannels().filter(channel =>
+    channel.enabled && getAgentProviderProtocol(channel.provider, 'ai-sdk') === 'openai-chat')
+  if (!channels.some(channel => channel.models.some(model => model.enabled))) {
+    return '当前没有可用于规划的已启用 AI 服务。请先添加服务凭据。'
+  }
+  if (!binding || !channels.some(channel => channel.id === binding.channelId
+    && channel.models.some(model => model.enabled && model.id === binding.modelId))) {
+    return '请选择 Owner 规划模型并确认配置。'
+  }
+  try {
+    const facts = getOwnerCarrierFacts(projectId, binding.carrierId, binding.workspaceId)
+    if (ownerCarrierBindingMatches(binding, facts)) return
+  } catch {
+    // 绑定可能指向已删除或已停用的规划员工。
+  }
+  return 'Owner 规划配置已失效，请重新确认项目模型和工作区。'
+}
+
 function chooseOwnerWorkspace(bindings: ProjectWorkspaceBinding[], preferredId?: string): ProjectWorkspaceBinding | undefined {
   return bindings.find(binding => binding.workspaceId === preferredId)
     ?? [...bindings].sort((left, right) => right.createdAt - left.createdAt || left.workspaceId.localeCompare(right.workspaceId))[0]

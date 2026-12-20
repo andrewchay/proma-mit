@@ -102,7 +102,7 @@ export function OwnerManagementDelegationCard({ projectId, taskId }: { projectId
       </section>}
       {retryMessage && <p role="status">{retryMessage}</p>}
       {(!current.conversationEnabled || !current.qualityDecisionEnabled || !current.fullDeliveryReviewEnabled || !current.executionFollowupEnabled) && <p className="text-xs">当前委托不包含所有持续对话、完整成果检查和主动跟进能力；启用缺少的范围需要重新确认。</p>}
-      {editor.view?.state !== 'revoked' && <button type="button" className="text-xs underline" disabled={editor.busy} onClick={() => void act({ subject, action: 'revoke' })}>撤销后续管理授权</button>}
+      {editor.view?.revokedAt != null || editor.view?.state === 'revoked' ? <p role="status">后续管理授权已撤销。</p> : <button type="button" className="text-xs underline" disabled={editor.busy} onClick={() => void act({ subject, action: 'revoke' })}>撤销后续管理授权</button>}
     </div>}
     {canOffer && <fieldset disabled={editor.busy} className="space-y-3 rounded-xl bg-background/70 p-3">
       <legend className="px-1 text-xs font-medium">项目总预算与管理范围</legend>

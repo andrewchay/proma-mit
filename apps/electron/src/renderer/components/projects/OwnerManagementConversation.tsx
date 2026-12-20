@@ -2,7 +2,7 @@ import { OwnerReworkReplayPanel } from './OwnerReworkReplayPanel'
 import { OwnerPublicationPanel } from './OwnerPublicationPanel'
 import { OwnerFollowUpEditor, readFollowUpDraft } from './OwnerFollowUpEditor'
 import { OwnerAgentHandoffButton } from './OwnerAgentHandoff'
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ownerDeliveryValidationBlocker, type OwnerManagementDeliveryReference, type OwnerManagementTraceEntry } from '@gravitas/shared'
 import { confirmOwnerTeamWorkspaceAccessAtom, editOwnerMessageAtom, getOwnerManagementEditor, getOwnerMessageComposer, loadOwnerManagementAtom, ownerAttentionAlertKey, ownerAttentionAlertsAtom, ownerConversationNavigationAtom, ownerManagementEditorsAtom, ownerMessageComposersAtom, ownerTeamWorkspaceApprovalStatesAtom, sendOwnerMessageAtom } from '../../atoms/project-owner-management-atoms'
@@ -459,10 +459,11 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     if (!wideScreen) pendingDiscussionFocus.current = 'close'
     setDiscussionOpen(false)
   }
-  const openDiscussion = (): void => {
+  const openDiscussion = useCallback((): void => {
+    if (discussionOpen) { discussionCloseRef.current?.focus(); return }
     pendingDiscussionFocus.current = 'open'
     setDiscussionOpen(true)
-  }
+  }, [discussionOpen, setDiscussionOpen])
   const runningCommand = currentCommands.find(command => command.state === 'running' && command.executionStatus === 'running')
   const queued = currentCommands.some(command => !command.reviewReplaced && command.state === 'queued')
   const waitingOnSchedule = currentSchedule?.nextAction === 'human_decision' && !waitingForFile && !waitingForDecision && !executionAttention
@@ -510,12 +511,18 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     }
   }, [noticeTarget, noticeState.message, editor.view?.questions, editor.view?.followUps, editor.view?.waitingForFile, editor.view?.reviewHistory, setPane])
   useEffect(() => {
-    if (!needsDecision || showProjectDetails || decisionNavigation?.focus !== 'decisions'
+    if (noticeTarget || !decisionNavigation?.focus || showProjectDetails
       || decisionNavigation.projectId !== projectId || decisionNavigation.taskId !== taskId
       || lastDecisionNavigation.current === decisionNavigation) return
+    if (decisionNavigation.focus === 'discussion') {
+      lastDecisionNavigation.current = decisionNavigation
+      openDiscussion()
+      return
+    }
+    if (!needsDecision) return
     lastDecisionNavigation.current = decisionNavigation
     revealOwnerHistoryTarget('owner-project-decisions')
-  }, [decisionNavigation, needsDecision, projectId, showProjectDetails, taskId])
+  }, [decisionNavigation, needsDecision, noticeTarget, openDiscussion, projectId, showProjectDetails, taskId])
   const proposedPlan = plan.snapshot?.state === 'proposed' ? planDetails : undefined
   const activePane = chosenPane ?? (needsDecision || proposedPlan ? 'decisions' : 'progress')
   const deliverySummary = taskId ? messages : editor.view?.messages ?? []

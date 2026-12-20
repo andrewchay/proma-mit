@@ -451,7 +451,7 @@ export function getOwnerManagementDelegation(projectId: string, taskId?: string)
   if (!found) return { delegation: null, state: 'none', usedRequests: 0, reservedCostMicros: 0, detail: '' }
   const { delegation, row } = found, entries = claims(delegation.id)
   const usage = historicalUsage(projectId)
-  const base = { delegation, ...usage, ownerModelBudget: (() => {
+  const base = { delegation, ...usage, ...(row.revoked_at === null ? {} : { revokedAt: row.revoked_at }), ownerModelBudget: (() => {
     const budget = getOwnerModelBudgetUsage(projectId, delegation.maxCostMicros)
     return { limitMicros: budget.ownerModelLimitMicros, usedMicros: budget.ownerModelMicros, settledMicros: budget.ownerModelSettledMicros, ratedUsageMicros: budget.ownerModelRatedUsageMicros, inFlightMicros: budget.ownerModelInFlightMicros, remainingMicros: budget.remainingOwnerModelMicros, ratio: OWNER_MODEL_BUDGET_RATIO }
   })() }

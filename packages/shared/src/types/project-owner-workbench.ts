@@ -50,6 +50,7 @@ export interface OwnerWorkbenchSnapshot {
   objective?: string
   planState?: 'proposed' | 'confirmed' | 'stale'
   paused?: boolean
+  qualityInterrupted?: boolean
   followUp?: OwnerScheduledFollowUp
   retryAt?: number
   waitingForFile?: import('./project-owner-management').OwnerManagementView['waitingForFile']

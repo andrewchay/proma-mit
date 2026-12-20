@@ -19,7 +19,7 @@ test('只汇总当前项目的待决策、权威验收和待批准的外发记�
   const items = pendingWorkbenchItems([row, { ...row, project: { ...project, id: 'archived', archivedAt: 2 } }],
     [approval, { ...approval, id: 'done', status: 'approved' }])
   expect(items.map(item => item.category)).toEqual(['decision', 'acceptance', 'approval'])
-  expect(items[0]?.target).toEqual({ kind: 'project', projectId: 'p1', taskId: 'source-task', focus: 'decisions' })
+  expect(items[0]?.target).toEqual({ kind: 'project', projectId: 'p1', taskId: 'source-task', focus: 'discussion' })
   // 执行步骤 ID 不是 Owner 对话关联的业务任务 ID。
   expect(items[1]?.target).toEqual({ kind: 'project', projectId: 'p1', taskId: undefined, focus: 'decisions' })
   expect(items[2]?.target).toEqual({ kind: 'approval', actionId: 'approval' })

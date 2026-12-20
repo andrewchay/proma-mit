@@ -10,7 +10,7 @@ import { dispatchAutonomousOwnerCommandExecution } from './project-owner-executi
 import { getOwnerExecutionRevalidation } from './project-owner-execution-revalidation'
 import { getOwnerTaskMaterializationRecord } from './project-owner-task-materialization'
 import { reserveAndQueueAutonomousOwnerCommand } from './project-owner-execution-command'
-import { readOwnerProjectBudgetCheckpoint, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
+import { getOwnerManagementDelegation, hasActiveOwnerManagementRequest, readOwnerProjectBudgetCheckpoint, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import { readOwnerGrantUsage } from './project-owner-execution-settlement'
 import { getPilotPolicy } from './project-pilot-policy'
 import { onProjectChainChange } from './project-chain-service'
@@ -362,7 +362,16 @@ function readCurrentManagementBlocker(projectId: string, taskId?: string): strin
         ('attention','configuration_required','management_progress','execution_arranged','reply','delivery','planning_confirmation','plan_proposal','clarification'))
     ORDER BY rowid DESC LIMIT 1`).get(projectId, taskId ?? null) as { id: string; kind: string } | undefined
   if (row?.kind !== 'attention' && row?.kind !== 'configuration_required') return
-  return getOwnerManagementMessage(projectId, row.id)?.content.split('\n', 1)[0]?.slice(0, 420)
+  const message = getOwnerManagementMessage(projectId, row.id)
+  if (message?.kind === 'configuration_required') {
+    // 历史消息保留原文，当前阻塞原因随项目配置变化。
+    const { ownerConfigurationReason } = require('./project-owner-runtime-binding') as typeof import('./project-owner-runtime-binding')
+    const reason = ownerConfigurationReason(projectId)
+    if (reason) return reason
+    if (!getOwnerManagementDelegation(projectId, taskId).delegation) return '项目管理尚未授权。请确认项目预算和管理范围。'
+    return
+  }
+  return message?.content.split('\n', 1)[0]?.slice(0, 420)
 }
 
 export function getOwnerAutonomousScheduleStatus(projectId: string, taskId?: string): OwnerAutonomousScheduleStatus {
@@ -393,7 +402,6 @@ export function getOwnerAutonomousScheduleStatus(projectId: string, taskId?: str
   const managementTaskId = grant ? grant.task_id ?? undefined : taskId
   const blocker = readCurrentManagementBlocker(projectId, managementTaskId)
   if (!blocker && execution.state !== 'no_grant') return execution
-  const { getOwnerManagementDelegation, hasActiveOwnerManagementRequest } = require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation')
   const management = getOwnerManagementDelegation(projectId, managementTaskId)
   if (management.delegation && hasActiveOwnerManagementRequest(management.delegation.id)) {
     return { ...execution, state: 'waiting', reason: 'Owner 管理请求已排队或运行，等待结果。' }
