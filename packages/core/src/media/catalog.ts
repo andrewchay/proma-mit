@@ -1,5 +1,10 @@
 export type VideoMode = 'text' | 'frames' | 'reference' | 'edit' | 'extend'
-export type MediaRole = 'first_frame' | 'last_frame' | 'reference_image' | 'reference_video' | 'reference_audio'
+export type MediaRole =
+  | 'first_frame'
+  | 'last_frame'
+  | 'reference_image'
+  | 'reference_video'
+  | 'reference_audio'
 export interface MediaInput {
   type: MediaRole
   url: string
@@ -31,26 +36,48 @@ function seconds(min: number, max: number): number[] {
 // 只登记已实现的协议子集。目录不包含凭据，也不表示某个账户已经开通。
 export const catalog = {
   happywan: {
-    model: 'happywan', modes: ['text', 'frames', 'reference', 'edit', 'extend'],
-    durations: seconds(2, 45), resolutions: ['720p', '1080p'], audio: true, promptLimit: 25000,
+    model: 'happywan',
+    modes: ['text', 'frames', 'reference', 'edit', 'extend'],
+    durations: seconds(2, 45),
+    resolutions: ['720p', '1080p'],
+    audio: true,
+    promptLimit: 25000,
     limits: { first_frame: 1, last_frame: 1, reference_image: 50, reference_video: 10, reference_audio: 10 },
-    tailOnly: true, adaptiveFrames: true,
+    tailOnly: true,
+    adaptiveFrames: true,
   },
   seedance: {
-    model: 'doubao-seedance-2-5-260628', modes: ['text', 'frames', 'reference'],
-    durations: seconds(4, 30), resolutions: ['720p', '1080p'], audio: true, promptLimit: 2000,
+    model: 'doubao-seedance-2-5-260628',
+    modes: ['text', 'frames', 'reference'],
+    durations: seconds(4, 30),
+    resolutions: ['720p', '1080p'],
+    audio: true,
+    promptLimit: 2000,
     limits: { first_frame: 1, last_frame: 1, reference_image: 30, reference_video: 10, reference_audio: 10 },
-    tailOnly: false, adaptiveFrames: false,
+    tailOnly: false,
+    adaptiveFrames: false,
   },
   minimax: {
-    model: 'MiniMax-H3', modes: ['text', 'frames'], durations: [5, 10],
-    resolutions: ['768p'], audio: false, promptLimit: 7000,
-    limits: { first_frame: 1 }, tailOnly: false, adaptiveFrames: true,
+    model: 'MiniMax-H3',
+    modes: ['text', 'frames'],
+    durations: [5, 10],
+    resolutions: ['768p'],
+    audio: false,
+    promptLimit: 7000,
+    limits: { first_frame: 1 },
+    tailOnly: false,
+    adaptiveFrames: true,
   },
   kling: {
-    model: 'kling-2.6', modes: ['text', 'frames'], durations: [5, 10],
-    resolutions: ['720p', '1080p'], audio: true, promptLimit: 2500,
-    limits: { first_frame: 1 }, tailOnly: false, adaptiveFrames: true,
+    model: 'kling-2.6',
+    modes: ['text', 'frames'],
+    durations: [5, 10],
+    resolutions: ['720p', '1080p'],
+    audio: true,
+    promptLimit: 2500,
+    limits: { first_frame: 1 },
+    tailOnly: false,
+    adaptiveFrames: true,
   },
 } as const satisfies Record<string, VideoCapability>
 
@@ -68,7 +95,7 @@ export function validMediaUrl(value: unknown): value is string {
 
 function checkKeys(input: object, keys: string[]): void {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('媒体参数必须是对象')
-  if (Object.keys(input).some(key => !keys.includes(key))) throw new Error('存在未声明的媒体参数')
+  if (Object.keys(input).some((key) => !keys.includes(key))) throw new Error('存在未声明的媒体参数')
 }
 
 export function videoOptions(provider: VideoProvider, mode: VideoMode, audio = false) {
@@ -88,19 +115,23 @@ export function validateVideo(provider: VideoProvider, request: VideoRequest): v
   const { mode, prompt, duration, ratio, resolution, audio, media = [] } = request
   const options = videoOptions(provider, mode, audio)
   const cap: VideoCapability = catalog[provider]
-  if (typeof prompt !== 'string' || !prompt.trim() || [...prompt].length > cap.promptLimit) throw new Error('提示词为空或过长')
+  if (typeof prompt !== 'string' || !prompt.trim() || [...prompt].length > cap.promptLimit)
+    throw new Error('提示词为空或过长')
   if (!options.durations.includes(duration)) throw new Error('视频时长无效')
   if (resolution !== undefined && !options.resolutions.includes(resolution)) throw new Error('分辨率不受支持')
   if (audio !== undefined && (!cap.audio || typeof audio !== 'boolean')) throw new Error('声音参数不受支持')
   if (ratio !== undefined && !options.ratios.includes(ratio)) throw new Error('画幅与生成方式不匹配')
-  if (!Array.isArray(media) || (mode === 'text') !== (media.length === 0)) throw new Error('素材与生成方式不匹配')
+  if (!Array.isArray(media) || (mode === 'text') !== (media.length === 0))
+    throw new Error('素材与生成方式不匹配')
   const counts = new Map<MediaRole, number>()
   for (const item of media as readonly MediaInput[]) {
     checkKeys(item, ['type', 'url'])
     const { type, url } = item
-    if (typeof type !== 'string' || !Object.hasOwn(cap.limits, type) || !validMediaUrl(url)) throw new Error('素材类型或 HTTPS 地址无效')
+    if (typeof type !== 'string' || !Object.hasOwn(cap.limits, type) || !validMediaUrl(url))
+      throw new Error('素材类型或 HTTPS 地址无效')
     const frame = type === 'first_frame' || type === 'last_frame'
-    if (frame !== (mode === 'frames') || (mode === 'extend' && type !== 'reference_video')) throw new Error('素材组合无效')
+    if (frame !== (mode === 'frames') || (mode === 'extend' && type !== 'reference_video'))
+      throw new Error('素材组合无效')
     const count = (counts.get(type) ?? 0) + 1
     if (count > (cap.limits[type] ?? 0)) throw new Error('素材数量超限')
     counts.set(type, count)

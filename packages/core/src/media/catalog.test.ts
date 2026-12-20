@@ -9,17 +9,30 @@ describe('媒体目录只声明适配器实际接受的能力', () => {
       validateVideo(provider, base)
       const image = { ...base, mode: 'frames', media: [{ type: 'first_frame', url }] } as const
       validateVideo(provider, image)
-      expect(() => validateVideo(provider, { ...image, media: [{ type: 'first_frame', url: 'file:///tmp/a' }] })).toThrow()
+      expect(() =>
+        validateVideo(provider, { ...image, media: [{ type: 'first_frame', url: 'file:///tmp/a' }] }),
+      ).toThrow()
       expect(() => validateVideo(provider, Object.assign({}, base, { model: 'other' }))).toThrow()
     })
   }
   test('HappyWan 接受 45 秒与 70 份参考，越界、混用和非法编辑均拒绝', () => {
     const media = Array.from({ length: 70 }, (_, i) => ({
-      type: i < 50 ? 'reference_image' as const : i < 60 ? 'reference_audio' as const : 'reference_video' as const, url,
+      type:
+        i < 50
+          ? ('reference_image' as const)
+          : i < 60
+            ? ('reference_audio' as const)
+            : ('reference_video' as const),
+      url,
     }))
     const request: VideoRequest = { ...base, mode: 'reference', media, duration: 45 }
     validateVideo('happywan', request)
-    for (const patch of [{ duration: 46 }, { media: [...media, media[0]!] }, { mode: 'edit' }, { mode: 'frames' } ] as const) {
+    for (const patch of [
+      { duration: 46 },
+      { media: [...media, media[0]!] },
+      { mode: 'edit' },
+      { mode: 'frames' },
+    ] as const) {
       expect(() => validateVideo('happywan', { ...request, ...patch })).toThrow()
     }
     expect(() => validateVideo('seedance', request)).toThrow()
@@ -31,7 +44,9 @@ describe('媒体目录只声明适配器实际接受的能力', () => {
     expect(() => validateVideo('kling', { ...base, duration: 6 })).toThrow()
     expect(() => validateVideo('kling', { ...base, audio: true, resolution: '720p' })).toThrow()
     expect(() => validateVideo('minimax', { ...base, audio: true })).toThrow()
-    expect(() => validateVideo('minimax', { ...tail, ratio: '9:16', media: [{ type: 'first_frame', url }] })).toThrow()
+    expect(() =>
+      validateVideo('minimax', { ...tail, ratio: '9:16', media: [{ type: 'first_frame', url }] }),
+    ).toThrow()
   })
 })
 
