@@ -17,7 +17,7 @@
 | G35 | Kling 2.6 | 协议待复核。新加坡 API Key 版文生、首帧、原生音频及批量查询 | 核验地区、权限和真实回执。动作控制、人物参考与多镜头未实现 |
 | G36 | Agent 与工作台 | 待集成 | G11/G16 后统一工具和选模入口，保留现有双引擎兼容映射和回滚 |
 | G37 | Owner 交付 | 待集成 | G08/G10/G11 后验证单镜返工、取消迟到、硬要求与人工审核，发布另走 G22 |
-| G38 | Google | 已调研 | Gemini Omni 对话式编辑需保存交互标识。Google Cloud Veo 另核账户、区域和长任务权限 |
+| G38 | Google | 双渠道协议待复核。Omni 生成、续改与恢复，Veo 3.1 文生长任务和内嵌结果解析。 | Gemini Omni 对话式编辑需保存交互标识。Google Cloud Veo 另核账户、区域和长任务权限 |
 | G39 | Runway | 已实现 Runway 文生、图生、重绘、超分与任务查询，待真实账户验证 | 单列 API 版本、视频转视频任务、查询和积分消耗，先以同源片对照 |
 | G40 | 图片与音频 | 已实现 Runway 文生图、预设语音、音乐、音效协议。待合成与真实验证。 | 分模态注册图片、语音、音乐、音效，用生成图和配音验证短片合成 |
 | G41 | 实测选模 | 待设计 | G18/G19/G25 后比较可用率、总成本和人工返工。样本不足不排名 |
@@ -53,3 +53,7 @@
 Runway 依据 [官方请求与任务协议](https://docs.dev.runwayml.com/api/)，固定 X-Runway-Version 2024-11-06。生成能力按接口区分，账户、计费、地区、超分默认参数与输出格式须逐个实测。
 
 - Core 0.2.30 · G39/G40 共 10 项模拟测试。包括串号、缺画幅、限流和成功缺片。
+
+Google 核对 [Omni REST](https://aistudio.google.com/docs/omni) 和 [Cloud 长任务](https://docs.cloud.google.com/gemini/platform/models/video/generate-videos-from-an-image)。当前仅支持内嵌 MP4，Omni 使用 API Key，Veo 固定 us-central1 并使用调用方提供的 OAuth 访问令牌。跨项目、无结果及未识别的存储引用不作成功。
+
+- Core 0.2.31 · G38 三项模拟测试，验证交互归属、输出来源和跨项目拒绝。
