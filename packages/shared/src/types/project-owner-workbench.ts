@@ -51,6 +51,7 @@ export interface OwnerWorkbenchSnapshot {
   planState?: 'proposed' | 'confirmed' | 'stale'
   paused?: boolean
   qualityInterrupted?: boolean
+  managementAuthorizationRequired?: boolean
   followUp?: OwnerScheduledFollowUp
   retryAt?: number
   waitingForFile?: import('./project-owner-management').OwnerManagementView['waitingForFile']

@@ -281,7 +281,7 @@ export interface SendOwnerManagementMessageRequest {
 
 export interface OwnerConversationGoalContent { objective: string; constraints: string[]; acceptanceCriteria: string[] }
 export type OwnerConversationChange = { kind: 'clarification_answers'; questionId: string; answers: Record<string, string> }
-  | { kind: 'goal_revision'; goal: OwnerConversationGoalContent }
+  | { kind: 'goal_revision'; goal: OwnerConversationGoalContent; replacement?: { filename: string; previousSha256: string; sha256: string } }
 export interface OwnerConversationChangeView {
   id: string
   projectId: string
@@ -533,6 +533,8 @@ export interface OwnerManagementDelegationView {
   revokedAt?: number
   attentionCheck?: OwnerManagementAttentionCheck
   initialPlanningRecovery?: OwnerInitialPlanningRecovery
+  /** 仅反映当前委托中仍在排队或运行的请求，不能用作新增调用的许可。 */
+  requestPending?: boolean
   /** Owner模型开销占项目总预算的占比上限用量；只读展示，不代表账单。 */
   ownerModelBudget?: { limitMicros: number; usedMicros: number; settledMicros: number; ratedUsageMicros?: number; inFlightMicros: number; remainingMicros: number; ratio: number }
 }

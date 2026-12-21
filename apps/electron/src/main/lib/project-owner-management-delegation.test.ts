@@ -740,6 +740,11 @@ test('Given 模型正常终止且用量完整但规划JSON未通过协议校验 
   expect(service.getOwnerManagementDelegation(f.project.id)).toMatchObject({state:'active',reservedCostMicros:grant.perRequestCeilingMicros})
   service.revokeOwnerManagementDelegation(f.project.id, grant.id)
   expect(service.getOwnerManagementDelegation(f.project.id)).toMatchObject({state:'revoked',reservedCostMicros:grant.perRequestCeilingMicros})
+  const { readOwnerWorkbenchSnapshot } = await import('./project-owner-workbench')
+  const { buildProjectViewModel } = await import('../../renderer/components/projects/project-owner-workbench-model')
+  const snapshot = readOwnerWorkbenchSnapshot(f.project.id)
+  expect(snapshot.runs?.[0]).toMatchObject({ state: 'failed', management: true })
+  expect(buildProjectViewModel(f.project, { snapshot })).toMatchObject({ blocker: '项目管理授权需要确认', next: '查看授权设置' })
 })
 
 test('Given历史冻结提示指纹因提示文案升级不属于当前格式 When重验既有Run结论与委托 Then容忍读取恢复对账且仍禁止据此新发送', async () => {
@@ -891,7 +896,9 @@ test('Given 预算只能覆盖一次但次数尚余 When 请求完成 Then 预�
   const grant = issue(f)
   await Promise.all([startDelegatedOwnerPlanningTask(f.taskId), startDelegatedOwnerPlanningTask(f.taskId)])
   expect(store.listAgentExecutionsByEntity('task', f.taskId)).toHaveLength(1)
+  expect(service.getOwnerManagementDelegation(f.project.id)).toMatchObject({ state: 'exhausted', requestPending: true })
   clarify(f.taskId)
+  expect(service.getOwnerManagementDelegation(f.project.id).requestPending).toBeUndefined()
   expect(service.getOwnerManagementDelegation(f.project.id)).toMatchObject({ state: 'exhausted', usedRequests: 1, reservedCostMicros: grant.perRequestCeilingMicros })
   service.revokeOwnerManagementDelegation(f.project.id, grant.id)
 })

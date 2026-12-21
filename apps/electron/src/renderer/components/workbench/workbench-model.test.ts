@@ -66,3 +66,18 @@ test('已交付但没有等待业务验收的项目仅显示最近动态', () =>
   expect(pendingWorkbenchItems([row], [])).toEqual([])
   expect(recentWorkbenchActivity([row], [])).toMatchObject([{ title: 'Owner 已交付成果', at: 20 }])
 })
+
+test('规划失败后管理授权已到期时，待办定位到授权设置，保留原错误供回查', () => {
+  const snapshot: OwnerWorkbenchSnapshot = {
+    projectId: project.id, planChanges: [], errors: [], decisions: [], managementAuthorizationRequired: true,
+    runs: [{ id: 'r', taskId: 'plan', title: 'Owner 管理运行', management: true, state: 'failed', error: '计划步骤存在未知字段', updatedAt: 2 }],
+    schedule: { projectId: project.id, state: 'needs_reconcile', nextAction: 'human_decision', reason: '规划失败',
+      committedCostMicros: 0, reservedCostMicros: 0, runReservations: 0 },
+  }
+  const row = buildProjectViewModel(project, { snapshot })
+  expect(row.blocker).toBe('项目管理授权需要确认')
+  expect(pendingWorkbenchItems([row], [])[0]?.target).toMatchObject({ projectId: project.id, focus: 'decisions' })
+  expect(snapshot.runs?.[0]?.error).toBe('计划步骤存在未知字段')
+  expect(buildProjectViewModel(project, { snapshot: { ...snapshot, managementAuthorizationRequired: false } }).blocker).toBe('计划步骤存在未知字段')
+  expect(buildProjectViewModel(project, { snapshot: { ...snapshot, paused: true } }).decisions).toEqual([])
+})

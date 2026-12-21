@@ -8,6 +8,7 @@ function ChangeCard({ subject, change }: { subject: ProjectOwnerGoalSubject; cha
   const state = useMemo(() => atom(get => getOwnerConversationChangeEditor(get(ownerConversationChangeEditorsAtom), subject.projectId, change.id)), [subject.projectId, change.id])
   const editor = useAtomValue(state), decide = useSetAtom(decideOwnerConversationChangeAtom)
   const proposal = change.change
+  const combined = proposal.kind === 'goal_revision' && proposal.replacement && change.currentGoal.objective !== proposal.goal.objective
   const removedConstraints = proposal.kind === 'goal_revision' ? change.currentGoal.constraints.filter(item => !proposal.goal.constraints.includes(item)) : []
   const removedCriteria = proposal.kind === 'goal_revision' ? change.currentGoal.acceptanceCriteria.filter(item => !proposal.goal.acceptanceCriteria.includes(item)) : []
   return <section className="space-y-3 rounded-2xl bg-primary/5 p-4 text-sm shadow-sm" aria-label="Owner理解待确认">
@@ -17,11 +18,14 @@ function ChangeCard({ subject, change }: { subject: ProjectOwnerGoalSubject; cha
       <p>约束：{change.change.goal.constraints.join('；') || '无额外约束'}</p><p>完成标准：{change.change.goal.acceptanceCriteria.join('；') || '待共同明确'}</p>
       {removedConstraints.length > 0 && <p className="rounded-lg bg-amber-500/10 p-2">将移除的原约束：{removedConstraints.join('；')}</p>}
       {removedCriteria.length > 0 && <p className="rounded-lg bg-amber-500/10 p-2">将移除的原完成标准：{removedCriteria.join('；')}</p>}
-      <details><summary className="cursor-pointer text-xs text-muted-foreground">查看原目标</summary><p className="mt-2 whitespace-pre-wrap">{change.currentGoal.objective}</p></details>
-      <p className="text-xs leading-5 text-muted-foreground">更新后，旧方案和执行范围需重新核对，旧管理委托不再使用；新范围和预算再与你确认。已发送请求的状态与费用保留。</p>
+      <details open={Boolean(combined)}><summary className="cursor-pointer text-xs text-muted-foreground">查看原目标</summary><p className="mt-2 whitespace-pre-wrap">{change.currentGoal.objective}</p></details>
+      <p className="text-xs leading-5 text-muted-foreground">更新后，旧方案和执行范围需重新核对，旧管理委托不再使用；新范围和预算再与你确认。</p>
+      {change.change.replacement ? <p className="break-all rounded-lg bg-amber-500/10 p-2">{combined ? '目标文字也有变动，请同时核对原目标与新目标。' : '目标文字不变。'}确认后将替换目标附件 {change.change.replacement.filename}，旧版 SHA-256 为 {change.change.replacement.previousSha256}，新版为 {change.change.replacement.sha256}。</p>
+        : <p className="text-xs text-muted-foreground">普通对话中的附件不会自动转为新目标资料，如需使用，请在补充资料时重新提供对应版本。</p>}
+      <p className="text-xs text-muted-foreground">已发送请求的状态与费用保留。</p>
     </div>}
     {editor.error && <p role="alert" className="text-destructive">{editor.error}</p>}
-    <div className="flex flex-wrap gap-3">{(['apply', 'dismiss'] as const).map(action => <button key={action} type="button" className={action === 'apply' ? 'rounded-xl bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50' : 'rounded-xl bg-background px-4 py-2 shadow-sm disabled:opacity-50'} disabled={editor.busy || Boolean(editor.pending && editor.pending.action !== action)} onClick={() => void decide({ subject, changeId: change.id, action })}>{editor.busy && editor.pending?.action === action ? '正在确认…' : editor.pending?.action === action ? '重新核对上次确认' : action === 'dismiss' ? '理解有误，暂不采用' : change.change.kind === 'clarification_answers' ? '确认答复，继续规划' : '确认更新目标'}</button>)}</div>
+    <div className="flex flex-wrap gap-3">{(['apply', 'dismiss'] as const).map(action => <button key={action} type="button" className={action === 'apply' ? 'rounded-xl bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50' : 'rounded-xl bg-background px-4 py-2 shadow-sm disabled:opacity-50'} disabled={editor.busy || Boolean(editor.pending && editor.pending.action !== action)} onClick={() => void decide({ subject, changeId: change.id, action })}>{editor.busy && editor.pending?.action === action ? '正在确认…' : editor.pending?.action === action ? '重新核对上次确认' : action === 'dismiss' ? '理解有误，暂不采用' : change.change.kind === 'clarification_answers' ? '确认答复，继续规划' : combined ? '确认更新目标并替换附件' : change.change.replacement ? '确认替换目标附件' : '确认更新目标'}</button>)}</div>
     {change.change.kind === 'clarification_answers' && <p className="text-xs text-muted-foreground">确认后按这些答复补充目标，并在有效管理额度内继续规划；不代表开始业务执行。</p>}
   </section>
 }
