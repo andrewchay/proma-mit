@@ -106,3 +106,14 @@ test('已关闭或归档项目不会抢占工作台下一条跟进', () => {
     buildProjectViewModel({ ...project, status: 'completed' }, { snapshot })]
   expect(nextWorkbenchFollowUp(rows)).toBeUndefined()
 })
+
+test('未来跟进与当前计划并存时保留正在推进的动作及等待资源提示', () => {
+  const schedule = { projectId: project.id, reason: '当前计划', committedCostMicros: 0, reservedCostMicros: 0, runReservations: 0 }
+  const render = (state: 'ready' | 'waiting', nextAction: 'execute' | 'await_local_resources') => buildProjectViewModel(project, {
+    snapshot: { projectId: project.id, decisions: [], errors: [], planChanges: [],
+      followUp: { id: 'later', state: 'scheduled', check: '五分钟后复查', dueAt: 300000 },
+      schedule: { ...schedule, state, nextAction } },
+  })
+  expect(render('ready', 'execute')).toMatchObject({ status: 'ready', next: '执行当前步骤' })
+  expect(render('waiting', 'await_local_resources')).toMatchObject({ status: 'waiting', next: '等待本机资源恢复' })
+})

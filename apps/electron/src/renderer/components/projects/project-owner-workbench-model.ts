@@ -113,26 +113,26 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
   else if (awaitingAcceptance && project.status !== 'completed') status = 'acceptance'
   else if (decisions.length) status = 'decision'
   else if (project.status === 'completed') status = 'completed'
-  else if (managementRun) status = 'running'
-  else if (followUp?.state === 'queued' || queued) status = 'ready'
+  else if (managementRun || schedule?.state === 'running') status = 'running'
+  else if (queued || schedule?.state === 'ready') status = 'ready'
+  else if (schedule?.nextAction === 'await_local_resources' || schedule?.nextAction === 'await_owner_quality') status = 'waiting'
+  else if (followUp?.state === 'queued') status = 'ready'
   else if (followUp?.state === 'scheduled' || retryAt || snapshot?.waitingForFile) status = 'waiting'
   else if (formallyDelivered) status = 'completed'
   else if (!schedule) status = read ? 'unavailable' : 'loading'
-  else if (snapshot.planState === 'stale' || snapshot.delivery === 'changes_requested'
-    || schedule.nextAction === 'await_local_resources' || schedule.nextAction === 'await_owner_quality') status = 'waiting'
-  else if (schedule.state === 'ready') status = 'ready'
+  else if (snapshot.planState === 'stale' || snapshot.delivery === 'changes_requested') status = 'waiting'
   else if (snapshot.planState !== 'confirmed' && (snapshot.objective || project.status === 'planning' || (schedule.state === 'no_grant' && tasks?.length === 0))) status = 'planning'
   else status = 'waiting'
 
   const current = running?.title ?? managementRun?.title ?? (schedule?.state === 'running' ? task?.title ?? schedule.reason : undefined)
   const next = (decisions.length ? decisions[0]?.title : undefined)
     ?? (snapshot?.waitingForFile ? `等待工作区文件 ${snapshot.waitingForFile.path}` : undefined)
+    ?? (schedule?.nextAction ? nextActions[schedule.nextAction] : undefined)
     ?? (status === 'ready' && followUp?.state === 'queued' ? '待核对：' + followUp.check : undefined)
     ?? (status === 'waiting' && retryAt ? '自动重试 · ' + new Date(retryAt).toLocaleString(undefined, { timeZoneName: 'short' }) : undefined)
     ?? (status === 'waiting' && followUp?.state === 'scheduled'
       ? followUp.filePath ? '等待工作区文件 ' + followUp.filePath : followUp.check
       : undefined)
-    ?? (schedule?.nextAction ? nextActions[schedule.nextAction] : undefined)
     ?? (status === 'ready' && queued ? queued.title : undefined)
     ?? (snapshot?.delivery === 'changes_requested' ? '查看交付修改意见' : undefined)
     ?? (snapshot?.planState === 'stale' ? '重新核对当前方案' : undefined)
