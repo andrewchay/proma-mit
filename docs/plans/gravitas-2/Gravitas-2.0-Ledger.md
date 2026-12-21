@@ -6,6 +6,7 @@
 
 - 附件版本与摘录修复见 [#233](https://github.com/andrewchay/proma-mit/pull/233)，取消或失联后的迟到回执见 [#235](https://github.com/andrewchay/proma-mit/pull/235)，已确认换版要求见 [#237](https://github.com/andrewchay/proma-mit/pull/237)。
 - 隔离版实机验证了同名附件逐字换版、按交付版本返工，以及历史附件读回。隔离分支 `326e563d` 的 80 个专项套件共通过 895 项。对应的后续修复见 [#238](https://github.com/andrewchay/proma-mit/pull/238)。
+- 本清单在 `e2d5d3d7` 上运行 61 个测试文件，747 项通过。4 个浏览器用例因 Chromium 无法注册 macOS Mach 端口，在启动阶段失败。
 - 最新六项原生专项仍需在 macOS 桌面环境补跑。上一轮命令环境在 Electron 启动预检阶段收到 `SIGABRT`。
 
 ## 复跑入口
