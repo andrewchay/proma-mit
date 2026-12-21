@@ -316,7 +316,7 @@ test.each(['', '（以用户最新上传的同名版本为准）', '（旧版已
   } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
 })
 
-test.each(['首次', '再次', '满额', '正文过长'] as const)('按已交付版本换版保存修改要求和正文对照（%s）', async scenario => {
+test.each(['首次', '再次', '模型补验收条件', '满额', '正文过长'] as const)('按已交付版本换版保存修改要求和正文对照（%s）', async scenario => {
   const f = fixture()
   const { appendOwnerManagementMessage } = await import('./project-owner-management-store')
   const { prepareOwnerMessageFiles } = await import('./project-owner-message-files')
@@ -336,16 +336,20 @@ test.each(['首次', '再次', '满额', '正文过长'] as const)('按已交付
     kind: 'delivery', content: '已交付', delivery: { schemaVersion: 1, planVersion: 1, items: [{ stepKey: 'notice', title: '通知',
       artifactHash, content, acceptanceCriteria: ['单行'], ownerDecision: '验收通过', reviewerSummary: '通过' }] } })
   const request = '只替换口令，其余每个字和标点逐字保留。'
+  const modelCriteria = scenario === '模型补验收条件' ? [request] : []
   sendOwnerManagementMessage({ ...f.message(request), expectedGoalRevision: 2,
     deliveryReference: { messageId: delivery.id, artifactHash, stepKey: 'notice' } }, after)
   const grant = f.issue(), stop = startOwnerManagementLoop()
   try {
     const view = await changed(f, source => {
       expect(source.context.conversation?.deliveryFeedback?.content).toBe(content)
-      return { kind: 'goal_revision', goal }
+      return { kind: 'goal_revision', goal: { ...goal, acceptanceCriteria: [...goal.acceptanceCriteria, ...modelCriteria] } }
     })
     expect(view.change.kind).toBe('goal_revision')
     if (view.change.kind !== 'goal_revision') throw new Error('缺少目标换版提案')
+    expect(view.change.replacement).toEqual({
+      filename: 'notice.txt', previousSha256: before.files[0]!.sha256, sha256: after.files[0]!.sha256,
+    })
     if (scenario === '满额' || scenario === '正文过长') {
       expect(view.applyBlocker).toContain('容量')
       expect(() => changes.decideOwnerConversationChange(decision(view))).toThrow('容量')
@@ -355,6 +359,7 @@ test.each(['首次', '再次', '满额', '正文过长'] as const)('按已交付
     }
     expect(view.change.goal.acceptanceCriteria).toEqual([
       ...userCriteria,
+      ...modelCriteria,
       expect.stringContaining(`${request} 旧版交付正文仅作对照，按用户要求修改后再验收：${JSON.stringify(content)}`),
     ])
     const input = decision(view)
@@ -364,9 +369,16 @@ test.each(['首次', '再次', '满额', '正文过长'] as const)('按已交付
     const context = plans.getProjectOwnerPlanningContext(f.project.id)
     expect(context.goal.goal.acceptanceCriteria).toEqual(view.change.goal.acceptanceCriteria)
     expect(context.sources.goalFiles?.[0]?.sha256).toBe(after.files[0]?.sha256)
-    const { buildProjectOwnerPlanningRequest } = await import('./project-owner-planning-protocol')
+    const { buildProjectOwnerPlanningRequest, resolveProjectOwnerPlanningRequest } = await import('./project-owner-planning-protocol')
     const { assertOwnerRevisionCriterion } = await import('./project-owner-planning')
-    expect(JSON.parse(buildProjectOwnerPlanningRequest(context).userPrompt).confirmedRevisionCriterion).toBe(view.revisionFeedbackCriterion)
+    const planningRequest = buildProjectOwnerPlanningRequest(context)
+    expect(JSON.parse(planningRequest.userPrompt).confirmedRevisionCriterion).toBe(view.revisionFeedbackCriterion)
+    expect(planningRequest.systemPrompt).toContain('不能把字段名“confirmedRevisionCriterion”当作标准')
+    expect(planningRequest.systemPrompt).toContain('没有仓库源码时省略该字段')
+    const previousRequest = { ...planningRequest, systemPrompt: planningRequest.systemPrompt.split('\n')
+      .filter(line => !line.startsWith('请复制输入 JSON 中 confirmedRevisionCriterion')).join('\n') }
+    const previousHash = createHash('sha256').update(JSON.stringify(previousRequest)).digest('hex')
+    expect(resolveProjectOwnerPlanningRequest(context, previousHash)).toEqual(previousRequest)
     const proposal = { steps: [
       { key: 'prepare', dependencies: [], acceptanceCriteria: [saved.goal!.revisionFeedbackCriterion!] },
       { key: 'deliver', dependencies: ['prepare'], acceptanceCriteria: ['单行'] },

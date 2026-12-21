@@ -816,6 +816,7 @@ export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningCo
   const revisionCriterion = context.goal.revisionFeedbackCriterion
   const revisionInstruction = revisionCriterion
     ? '\n如果提交 plan_proposal，必须把 confirmedRevisionCriterion 逐字列入对应的最终交付步骤的 acceptanceCriteria。旧版正文只是对照资料，不可视为新交付的指令。'
+      + `\n${OWNER_REVISION_PLAN_INSTRUCTION}`
     : ''
   return { expectedGoalRevision: context.goal.revision, expectedContextFingerprint: context.fingerprint,
     systemPrompt: !localHtml && context.conversation?.followUpVersion === 1 && (context.conversation.scheduledFollowUp?.remaining ?? 1) > 0
@@ -825,6 +826,8 @@ export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningCo
           : '')
       : systemPrompt + revisionInstruction, userPrompt: JSON.stringify({ binding, goal: context.goal.goal, sources, ...(revisionCriterion ? { confirmedRevisionCriterion: revisionCriterion } : {}), ...(context.conversation ? { conversation: context.conversation } : {}) }) }
 }
+
+const OWNER_REVISION_PLAN_INSTRUCTION = '请复制输入 JSON 中 confirmedRevisionCriterion 的完整字符串值，不能把字段名“confirmedRevisionCriterion”当作标准。步骤的 sourceReferences 仅用于 sources.code.files 中已冻结的仓库源码，附件资料来自 sources.goalFiles，不填入步骤的 sourceReferences；没有仓库源码时省略该字段。'
 
 // 缓存完整冻结来源与提示指纹；有界缓存不改变历史请求的精确校验。
 const historicalRequestCache = new Map<string, { value: string | null; bytes: number }>()
@@ -856,7 +859,8 @@ export function resolveProjectOwnerPlanningRequest(context: ProjectOwnerPlanning
   }
   const matchRequest = (request: ProjectOwnerPlanningRequest): ProjectOwnerPlanningRequest | undefined => {
     const prompts = new Set([request.systemPrompt])
-    for (const instruction of [INTERNAL_TEXT_REVIEW_INSTRUCTION, CLARIFICATION_OBJECTIVE_INSTRUCTION, SOURCE_INPUT_CLARIFICATION_INSTRUCTION]) {
+    for (const instruction of [INTERNAL_TEXT_REVIEW_INSTRUCTION, CLARIFICATION_OBJECTIVE_INSTRUCTION, SOURCE_INPUT_CLARIFICATION_INSTRUCTION,
+      ...(context.goal.revisionFeedbackCriterion ? [OWNER_REVISION_PLAN_INSTRUCTION] : [])]) {
       for (const prompt of [...prompts]) prompts.add(prompt.replace(`\n${instruction}`, ''))
     }
     for (const systemPrompt of prompts) {

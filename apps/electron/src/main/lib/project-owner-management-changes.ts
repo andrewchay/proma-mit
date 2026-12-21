@@ -62,15 +62,15 @@ export function getOwnerConversationChange(projectId: string, id: string): Owner
   })
   let view = preview(change)
   const decision = decisionMessage(view)
+  const feedback = frozen.context.conversation?.deliveryFeedback
   // 仅派生确认界面，不改写既有模型回执。已裁决的旧提案仍按最初看到的摘要核验。
   if (change.kind === 'goal_revision' && !change.replacement
-    && JSON.stringify(change.goal.constraints) === JSON.stringify(goal.constraints)
-    && JSON.stringify(change.goal.acceptanceCriteria) === JSON.stringify(goal.acceptanceCriteria)) {
+    && (feedback || (JSON.stringify(change.goal.constraints) === JSON.stringify(goal.constraints)
+      && JSON.stringify(change.goal.acceptanceCriteria) === JSON.stringify(goal.acceptanceCriteria)))) {
     const replacement = ownerGoalFileReplacement(frozen.context, change.goal.objective)
     if (replacement && decision?.changeDecision?.previewHash !== view.previewHash) view = preview({ ...change, replacement })
   }
   // 首次换版以原用户消息和冻结交付为准。保留旧裁决的预览摘要，避免升级后无法回读。
-  const feedback = frozen.context.conversation?.deliveryFeedback
   if (view.change.kind === 'goal_revision' && view.change.replacement && feedback
     && decision?.changeDecision?.previewHash !== view.previewHash) {
     const proposal = view.change
