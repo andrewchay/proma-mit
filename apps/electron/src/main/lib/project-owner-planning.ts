@@ -7,8 +7,10 @@ import { parseCriteriaTrace } from './project-owner-criteria-trace'
 export type { ProjectOwnerDeliveryFeedbackAssessment, ProjectOwnerGoalBrief, ProjectOwnerPlanProposal, ProjectOwnerPlanStep } from '@gravitas/shared'
 
 export function assertOwnerRevisionCriterion(criterion: string | undefined, plan: ProjectOwnerPlanProposal): void {
-  if (criterion && !plan.steps.some(step => step.acceptanceCriteria.includes(criterion))) {
-    throw new Error('计划缺少已确认的换版标准。请逐字放入对应交付步骤的验收标准。')
+  if (criterion === undefined) return
+  const prerequisites = new Set(plan.steps.flatMap(step => step.dependencies))
+  if (!plan.steps.some(step => !prerequisites.has(step.key) && step.acceptanceCriteria.includes(criterion))) {
+    throw new Error('计划缺少已确认的换版标准。请逐字放入最终交付步骤的验收标准。')
   }
 }
 

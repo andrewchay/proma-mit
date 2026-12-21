@@ -9,6 +9,7 @@ import { getProjectOwnerGoalDraft, listProjectOwnerGoalHistory, saveProjectOwner
 import { getOwnerManagementDelegation, revokeOwnerManagementDelegation } from './project-owner-management-delegation'
 import { readOwnerMessageFileOriginal, type OwnerMessageFileBatch } from './project-owner-message-files'
 import { ownerGoalFileReplacement } from './project-owner-planning-protocol'
+import { OWNER_REVIEW_CRITERION_MAX_LENGTH } from './project-owner-criteria-trace'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
 import * as store from './project-sqlite-store'
 
@@ -77,7 +78,7 @@ export function getOwnerConversationChange(projectId: string, id: string): Owner
     const criterion = `核对修改后的成果满足以下用户换版要求：${instruction} 旧版交付正文仅作对照，按用户要求修改后再验收：${JSON.stringify(feedback.content)}`
     const previous = frozen.context.goal.revisionFeedbackCriterion
     const acceptanceCriteria = proposal.goal.acceptanceCriteria.filter(item => item !== previous)
-    if (criterion.length > 2000 || (acceptanceCriteria.length >= 32 && !acceptanceCriteria.includes(criterion))) {
+    if (criterion.length > OWNER_REVIEW_CRITERION_MAX_LENGTH || (acceptanceCriteria.length >= 32 && !acceptanceCriteria.includes(criterion))) {
       view = { ...view, applyBlocker: '换版要求或对照正文超出目标验收标准容量。请缩小本次修改范围，或在目标中单列必要要求后再确认。' }
     } else {
       const generated = !acceptanceCriteria.includes(criterion)
@@ -145,7 +146,7 @@ export function decideOwnerConversationChange(raw: unknown): OwnerConversationCh
           readOwnerMessageFileOriginal(file)
           files = { files: [file], fileRequestHash: message.fileRequestHash }
         }
-        goal = saveProjectOwnerGoalDraft(view.projectId, view.goalRevision, { ...view.change.goal, codeSourceAccess: current.goal.codeSourceAccess ?? 'none' }, view.taskId, { files, ...(replacement ? { revisionFeedbackCriterion: view.revisionFeedbackCriterion ?? null } : {}) })
+        goal = saveProjectOwnerGoalDraft(view.projectId, view.goalRevision, { ...view.change.goal, codeSourceAccess: current.goal.codeSourceAccess ?? 'none' }, view.taskId, { files, ...(view.revisionFeedbackCriterion === undefined ? {} : { revisionFeedbackCriterion: view.revisionFeedbackCriterion }) })
         // 用户已明确确认新目标；旧管理委托仅收紧为撤销，不发行或扩展任何新许可。
         if (delegation) revokeOwnerManagementDelegation(view.projectId, delegation.id)
       }

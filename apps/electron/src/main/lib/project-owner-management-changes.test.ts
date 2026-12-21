@@ -316,7 +316,7 @@ test.each(['', '（以用户最新上传的同名版本为准）', '（旧版已
   } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
 })
 
-test.each(['首次', '再次', '满额'] as const)('按已交付版本换版保存修改要求和正文对照（%s）', async scenario => {
+test.each(['首次', '再次', '满额', '正文过长'] as const)('按已交付版本换版保存修改要求和正文对照（%s）', async scenario => {
   const f = fixture()
   const { appendOwnerManagementMessage } = await import('./project-owner-management-store')
   const { prepareOwnerMessageFiles } = await import('./project-owner-message-files')
@@ -330,7 +330,7 @@ test.each(['首次', '再次', '满额'] as const)('按已交付版本换版保�
   const goal = { objective: '按 notice.txt 的口令写一条通知', constraints: [],
     acceptanceCriteria: previousCriterion ? [...userCriteria, previousCriterion] : userCriteria }
   goals.saveProjectOwnerGoalDraft(f.project.id, 1, goal, undefined, { files: before, revisionFeedbackCriterion: previousCriterion })
-  const content = '周五读书会，口令“青杉七号”。'
+  const content = scenario === '正文过长' ? '原文'.repeat(505) : '周五读书会，口令“青杉七号”。'
   const artifactHash = createHash('sha256').update(content).digest('hex')
   const delivery = appendOwnerManagementMessage({ projectId: f.project.id, eventId: randomUUID(), role: 'assistant',
     kind: 'delivery', content: '已交付', delivery: { schemaVersion: 1, planVersion: 1, items: [{ stepKey: 'notice', title: '通知',
@@ -346,7 +346,7 @@ test.each(['首次', '再次', '满额'] as const)('按已交付版本换版保�
     })
     expect(view.change.kind).toBe('goal_revision')
     if (view.change.kind !== 'goal_revision') throw new Error('缺少目标换版提案')
-    if (scenario === '满额') {
+    if (scenario === '满额' || scenario === '正文过长') {
       expect(view.applyBlocker).toContain('容量')
       expect(() => changes.decideOwnerConversationChange(decision(view))).toThrow('容量')
       expect(goals.getProjectOwnerGoalDraft(f.project.id)?.revision).toBe(2)
@@ -367,9 +367,12 @@ test.each(['首次', '再次', '满额'] as const)('按已交付版本换版保�
     const { buildProjectOwnerPlanningRequest } = await import('./project-owner-planning-protocol')
     const { assertOwnerRevisionCriterion } = await import('./project-owner-planning')
     expect(JSON.parse(buildProjectOwnerPlanningRequest(context).userPrompt).confirmedRevisionCriterion).toBe(view.revisionFeedbackCriterion)
-    const proposal = { steps: [{ acceptanceCriteria: ['单行'] }] } as import('@gravitas/shared').ProjectOwnerPlanProposal
+    const proposal = { steps: [
+      { key: 'prepare', dependencies: [], acceptanceCriteria: [saved.goal!.revisionFeedbackCriterion!] },
+      { key: 'deliver', dependencies: ['prepare'], acceptanceCriteria: ['单行'] },
+    ] } as import('@gravitas/shared').ProjectOwnerPlanProposal
     expect(() => assertOwnerRevisionCriterion(context.goal.revisionFeedbackCriterion, proposal)).toThrow('缺少已确认的换版标准')
-    proposal.steps[0]!.acceptanceCriteria.push(saved.goal!.revisionFeedbackCriterion!)
+    proposal.steps[1]!.acceptanceCriteria.push(saved.goal!.revisionFeedbackCriterion!)
     expect(() => assertOwnerRevisionCriterion(context.goal.revisionFeedbackCriterion, proposal)).not.toThrow()
 
     expect(changes.decideOwnerConversationChange(input)).toEqual(saved)
