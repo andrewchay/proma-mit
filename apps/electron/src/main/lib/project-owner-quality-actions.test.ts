@@ -559,6 +559,10 @@ test('Given执行和评审已完成 When最终验收被截断 Then分别保留�
     expect(first.attentionCheck).toMatchObject({
       phase: 'quality_decision', finishReason: 'length', executionStatus: 'failed', costSource: 'unknown',
     })
+    const { readOwnerWorkbenchSnapshot } = await import('./project-owner-workbench')
+    const { buildProjectViewModel } = await import('../../renderer/components/projects/project-owner-workbench-model')
+    const row = buildProjectViewModel(store.getProject(f.project.id)!, { snapshot: readOwnerWorkbenchSnapshot(f.project.id) })
+    expect(row).toMatchObject({ status: 'blocked', blocker: '成果验收中断，原成果已保留', next: '查看验收记录' })
     expect(first.reservedCostMicros).toBeGreaterThan(0)
     management.reconcileOwnerManagement(f.project.id)
     const view = managementConversation.getOwnerManagementConversation(f.project.id)
@@ -636,7 +640,9 @@ test('Given成果验收截断后原授权已撤销 When提交旧卡的续验确�
   try {
     await until(() => delegation.getOwnerManagementDelegation(f.project.id).state === 'attention', f.project.id)
     const view = delegation.getOwnerManagementDelegation(f.project.id)
-    delegation.revokeOwnerManagementDelegation(f.project.id, view.delegation!.id)
+    const revoked = delegation.revokeOwnerManagementDelegation(f.project.id, view.delegation!.id)
+    expect(revoked).toMatchObject({ state: 'attention', revokedAt: expect.any(Number) })
+    expect(revoked.attentionCheck?.retryExecutionId).toBeUndefined()
     const retry = ipcHandlers.get(PROJECT_IPC_CHANNELS.RETRY_OWNER_QUALITY_DECISION)!
     const response = await retry(undefined, { projectId: f.project.id, executionId: view.attentionCheck!.retryExecutionId })
     expect(response).toMatchObject({ ok: false })

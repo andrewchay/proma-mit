@@ -63,7 +63,8 @@ function ItemRows({ items, onOpen }: { items: Array<PendingWorkbenchItem | Recen
     {items.map(item => {
       const Icon = item.category === 'conversation' ? MessageSquare : item.category === 'decision' || item.category === 'approval' ? ShieldCheck : FileText
       const label = item.category === 'acceptance' ? '查看待验收成果'
-        : item.category === 'decision' ? '去 Owner 对话'
+        : item.category === 'decision' && item.target.kind === 'project' && item.target.focus === 'discussion' ? '去 Owner 对话'
+          : item.category === 'decision' ? '查看待办'
           : item.category === 'approval' ? '去审批'
             : item.target.kind === 'file' ? '打开文件 Review'
               : item.category === 'file' ? '回来源会话' : '继续对话'

@@ -181,6 +181,15 @@ export function listChannels(): Channel[] {
     return config.channels.map(withModelContexts)
   }
 
+  return normalizedChannels(config)
+}
+
+/** 仅读取已有配置，工作台刷新不能创建默认渠道。 */
+export function listConfiguredChannels(): Channel[] {
+  return normalizedChannels(readConfig())
+}
+
+function normalizedChannels(config: ChannelsConfig): Channel[] {
   // 归一化历史/旧版 provider 值（anthropic-compatible / proma → custom），避免渲染层崩溃
   return config.channels.map((c) => {
     const normalized = normalizeProviderType(c.provider as string | undefined | null)

@@ -35,15 +35,20 @@ prepareOwnerPlanning:async({input})=>{effects.prepares++;const link={...input,id
 };
 window.electronAPI={getSettings:async()=>({agentChannelId:'channel-a',agentModelId:'model-a'}),listChannels:async()=>[{id:'channel-a',name:'测试渠道',provider:'openai',enabled:true,updatedAt:1,models:[{id:'model-a',name:'模型 A',enabled:true},{id:'deepseek-flash',name:'DeepSeek Flash',enabled:true}]}],listAgentWorkspaces:async()=>[workspace],
 paa:{project:api,projectWorkspace:{listByProject:async()=>[{projectId:'project-a',workspaceId:'workspace-a',createdAt:1}],bind:async()=>{effects.bindings++}},agentEmployees:{list:async()=>[...(expiredScenario?[carrier]:[]),...createdEmployees],create:async input=>{effects.employees++;const employee={...input,id:'employee-'+effects.employees,enabled:true,skills:[],totalTasks:0,completedTasks:0,failureCount:0,createdAt:1,updatedAt:1};createdEmployees.push(employee);return employee},getControlledTaskStartPreview:async()=>({taskId:'task-a',revision:1,previewHash:'preview',title:'Owner规划',description:'只生成本项目方案',employeeName:'Owner规划载体',workspaceName:'项目资料空间',channelName:'测试渠道',modelId:'model-a',runtime:'ai-sdk',permissionMode:'safe',requestedPermissions:[],expiresAt:Date.now()+60000,ownerPlanning:{purpose:'owner_planning',linkId:'link-a',ownerName:'项目Owner',bindingRevision:1,goalRevision:1,planRevision:0,contextFingerprint:'context',promptHash:'hash',protocolVersion:'2',maxRequests:1,maxOutputTokens:8192,systemPrompt:'隐藏指令',userPrompt:'本项目目标资料',context:context(),costs:'unknown_no_hard_cap'}}),startControlledTask:async()=>{effects.paidStarts++;throw Error('不得自动发送')}}}};
-const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Provider store={createStore()}><ProjectOwnerConversation projectId="project-a"/></Provider>);window.ownerSetupFixture={effects};
+import {ownerConversationNavigationAtom} from ${JSON.stringify(join(renderer, 'atoms/project-owner-management-atoms.ts'))};
+const store=createStore();
+window.navigateOwner=(projectId,taskId,focus)=>store.set(ownerConversationNavigationAtom,{projectId,taskId,focus,at:Date.now()});
+const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Provider store={store}><ProjectOwnerConversation projectId="project-a"/></Provider>);window.ownerSetupFixture={effects};
 `)
   await build({ entryPoints: [entry], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<html><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': async () => new Response(await Bun.file(join(directory, 'entry.js')).arrayBuffer(), { headers: { 'Content-Type': 'text/javascript' } }) } })
   const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] }), page = await browser.newPage()
+  await page.route('https://owner.test/**', route => route.request().url().endsWith('/entry.js')
+    ? route.fulfill({ path: join(directory, 'entry.js'), contentType: 'text/javascript' })
+    : route.fulfill({ contentType: 'text/html', body: '<html><body><div id="root"></div><script src="/entry.js"></script></body></html>' }))
   page.setDefaultTimeout(5000)
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
+    await page.goto(`https://owner.test`)
     await page.getByLabel('希望达成的目标').fill('为产品定位形成一份可评审方案')
     expect(await page.getByText('费用与持续管理设置（需要时再确认）', { exact: true }).count()).toBe(0)
     expect(await page.getByRole('checkbox', { name: /持续推进本项目/ }).count()).toBe(0)
@@ -70,9 +75,23 @@ const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Prov
     expect(await page.getByText(/token|协议|发送资料|本次模型执行及费用/i).count()).toBe(0)
     expect(await page.getByText('隐藏指令', { exact: true }).count()).toBe(0)
     expect(await page.evaluate(() => window.ownerSetupFixture.effects.paidStarts)).toBe(0)
+    const collapse = page.getByRole('button', { name: '收起讨论' })
+    for (const width of [1440, 420]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.evaluate("window.navigateOwner('other', undefined, 'discussion')")
+      await page.evaluate("window.navigateOwner('project-a', 'other-task', 'discussion')")
+      await page.evaluate("window.navigateOwner('project-a', undefined, 'decisions')")
+      await page.waitForFunction("document.activeElement?.id === 'owner-project-decisions'")
+      expect(await collapse.isVisible()).toBe(false)
+      await page.evaluate("window.navigateOwner('project-a', undefined, 'discussion')")
+      await collapse.waitFor()
+      await page.waitForFunction("document.activeElement?.textContent === '收起讨论'")
+      await collapse.click()
+      await collapse.waitFor({ state: 'hidden' })
+    }
     expect(errors).toEqual([])
 
-    await page.goto(`http://127.0.0.1:${server.port}/?expired`)
+    await page.goto(`https://owner.test/?expired`)
     await page.getByLabel('希望达成的目标').fill('续接已有项目与委托')
     await page.getByRole('button', { name: '提交目标', exact: true }).click()
     await pane('进展').click()
@@ -99,5 +118,5 @@ const rootNode=createRoot(document.getElementById('root'));rootNode.render(<Prov
     expect(errors).toEqual([])
   } catch (error) {
     throw new Error(`Owner 配置页面未达到预期：${errors.join('\n')}\n${await page.locator('body').innerText()}`, { cause: error })
-  } finally { await browser.close(); server.stop(true) }
+  } finally { await browser.close() }
 }, 30000)

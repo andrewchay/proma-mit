@@ -69,6 +69,8 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
   const failure = snapshot?.runs?.find(run => !schedule?.taskId || run.taskId === schedule.taskId)
   const actionable = !project.archivedAt && project.status !== 'cancelled' && !snapshot?.paused
   const decisions = actionable ? [...(snapshot?.decisions ?? [])] : []
+  const qualityInterrupted = actionable && project.status !== 'completed' && !managementRun && !running && !queued && snapshot?.qualityInterrupted
+  if (qualityInterrupted) decisions.unshift({ id: 'quality-interrupted', title: '查看验收记录', destination: 'owner' })
   const formallyDelivered = snapshot?.delivery === 'accepted' || snapshot?.delivery === 'delivered'
   const waitingOnFile = Boolean(snapshot?.waitingForFile && schedule?.waitingQuestion && !schedule.waitingQuestion.taskId)
   const awaitingAcceptance = snapshot?.delivery === 'pending' || schedule?.nextAction === 'await_business_acceptance'
@@ -91,11 +93,13 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
     && schedule?.state !== 'ready' && schedule?.state !== 'running'
     && !schedule?.deliveryPublished && !formallyDelivered
   const taskBlocker = task?.blocker ?? (schedule?.state === 'running' || schedule?.state === 'ready' ? undefined : tasks?.find(item => item.blocker)?.blocker)
-  const blocker = project.archivedAt || project.status === 'completed' || project.status === 'cancelled' ? undefined : (terminalFailure && failure.error) || (stopped && schedule.reason) || taskBlocker
+  const blocker = project.archivedAt || project.status === 'completed' || project.status === 'cancelled' ? undefined
+    : qualityInterrupted ? '成果验收中断，原成果已保留' : (terminalFailure && failure.error) || (stopped && schedule.reason) || taskBlocker
     || (terminalFailure ? `${failure.title}${failure.state === 'stale' ? '的执行状态待核对' : '执行失败'}` : undefined)
   let status: WorkbenchStatus
   if (project.archivedAt) status = 'archived'
   else if (project.status === 'cancelled') status = 'cancelled'
+  else if (qualityInterrupted) status = 'blocked'
   else if (snapshot?.paused || schedule?.state === 'paused') status = 'paused'
   else if (blocker) status = 'blocked'
   else if (running) status = 'running'

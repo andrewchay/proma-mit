@@ -4,7 +4,7 @@ import { PLATFORM_LABEL } from '../new-media/labels'
 import type { ProjectViewModel, WorkbenchProject } from '../projects/project-owner-workbench-model'
 
 export type WorkbenchTarget =
-  | { kind: 'project'; projectId: string; taskId?: string; focus?: 'decisions'; decision?: OwnerWorkbenchDecision }
+  | { kind: 'project'; projectId: string; taskId?: string; focus?: 'decisions' | 'discussion'; decision?: OwnerWorkbenchDecision }
   | { kind: 'session'; mode: 'agent' | 'chat'; sessionId: string }
   | { kind: 'file'; sessionId: string; filePath: string }
   | { kind: 'approval'; actionId: string }
@@ -50,10 +50,13 @@ export function sameWorkbenchProjects(previous: WorkbenchProject[], next: Workbe
 }
 
 export function pendingWorkbenchItems(projects: ProjectViewModel[], approvals: NewMediaControlledAction[]): PendingWorkbenchItem[] {
-  const ownerItems = projects.flatMap(({ project, decisions, current }) => {
+  const ownerItems = projects.flatMap(({ project, decisions, current, snapshot }) => {
     if (project.archivedAt != null || project.status === 'cancelled') return []
     return decisions.map((decision): PendingWorkbenchItem => {
       const acceptance = decision.id === 'acceptance'
+      const hasTarget = Boolean(decision.target || decision.destination === 'deliveries' || decision.publication)
+      const openDiscussion = !hasTarget && !acceptance && !decision.id.startsWith('plan:')
+        && !(decision.id === 'schedule' && snapshot?.schedule?.endpointApproval)
       return {
         id: JSON.stringify([project.id, decision.id]),
         title: acceptance ? '审阅成果并验收' : decision.title || '查看 Owner 待决定事项',
@@ -61,8 +64,8 @@ export function pendingWorkbenchItems(projects: ProjectViewModel[], approvals: N
         detail: acceptance ? decision.title : current && current !== decision.title ? current : undefined,
         category: acceptance ? 'acceptance' : 'decision',
         target: {
-          kind: 'project', projectId: project.id, taskId: decision.taskId, focus: 'decisions',
-          ...(decision.destination === 'deliveries' || decision.publication ? { decision } : {}),
+          kind: 'project', projectId: project.id, taskId: decision.taskId, focus: openDiscussion ? 'discussion' : 'decisions',
+          ...(hasTarget ? { decision } : {}),
         },
       }
     })

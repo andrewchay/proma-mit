@@ -529,6 +529,8 @@ export interface OwnerManagementDelegationView {
   usedRequests: number
   reservedCostMicros: number
   detail: string
+  /** 请求待核对时，后续授权也可能已撤销。 */
+  revokedAt?: number
   attentionCheck?: OwnerManagementAttentionCheck
   initialPlanningRecovery?: OwnerInitialPlanningRecovery
   /** Owner模型开销占项目总预算的占比上限用量；只读展示，不代表账单。 */
