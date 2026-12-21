@@ -148,7 +148,7 @@ export function ownerDeliveryValidationBlocker(record?: OwnerDeliveryValidationR
 
 export type OwnerManagementTracePhase = 'planning_run' | 'assignment_preparation' | 'assignment_run' | 'execution_start' | 'executor' | 'reviewer' | 'owner_quality' | 'owner_response'
 export type OwnerManagementTraceState = 'started' | 'queued' | 'completed' | 'failed' | 'blocked' | 'waiting' | 'stalled' | 'expired'
-export type OwnerManagementTraceDetailCode = 'team_check' | 'provider_pending' | 'result_ready' | 'start_verified' | 'no_update' | 'grant_expired' | 'decision_required' | 'authorization_changed' | 'claim_without_fact'
+export type OwnerManagementTraceDetailCode = 'team_check' | 'provider_pending' | 'result_ready' | 'start_verified' | 'no_update' | 'grant_expired' | 'decision_required' | 'authorization_changed' | 'claim_without_fact' | 'late_result_ignored'
 
 /** 本地诊断白名单；eventId 对外呈现为单向摘要，禁止附带Prompt、模型回复、思维链、凭证或任意正文。 */
 export interface OwnerManagementTraceEntry {
