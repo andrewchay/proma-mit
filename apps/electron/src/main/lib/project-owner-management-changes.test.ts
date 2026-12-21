@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -176,6 +176,9 @@ test('Given意图协议 When不完整答案、伪造问题/权限、无变化目
   const current = withOwnerConversationContext(context, message.id), legacy = withOwnerConversationContext(context, message.id, undefined, 1)
   const response = { kind: 'conversation_change', binding: { projectId: f.project.id, goalVersion: 1, contextFingerprint: context.fingerprint }, messageId: message.id, message: '请确认', change: revised() }
   expect(parseProjectOwnerPlanningResponse(response, current).kind).toBe('conversation_change')
+  expect(parseProjectOwnerPlanningResponse({ ...response, reason: '' }, current)).toEqual(parseProjectOwnerPlanningResponse(response, current))
+  for (const reason of [true, '扩大权限', {}, null]) expect(() => parseProjectOwnerPlanningResponse({ ...response, reason }, current)).toThrow()
+  expect(() => parseProjectOwnerPlanningResponse({ ...response, change: { ...response.change, replacement: { filename: 'fake' } } }, current)).toThrow()
   expect(() => parseProjectOwnerPlanningResponse(response, legacy)).toThrow('协议')
   const { buildProjectOwnerPlanningRequest } = require('./project-owner-planning-protocol') as typeof import('./project-owner-planning-protocol')
   expect(buildProjectOwnerPlanningRequest(legacy).systemPrompt).not.toContain('conversation_change')
@@ -255,5 +258,60 @@ test('Given对话请求冻结旧问题 When本次结果提出更新问题 Then�
     const msg = sendOwnerManagementMessage(f.message('按当前问题继续'))
     const context = withOwnerConversationContext(plans.getProjectOwnerPlanningContext(f.project.id), msg.id)
     expect(context.conversation?.openQuestions?.map(item => item.id)).toEqual([current.id])
+  } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+})
+
+test.each(['', '（以用户最新上传的同名版本为准）', '（旧版已拒绝）'])('同名换版核验新原件、旧委托与历史裁决 %s', async suffix => {
+  const f = fixture()
+  const { prepareOwnerMessageFiles } = await import('./project-owner-message-files')
+  const make = async (body: string) => ({
+    files: await prepareOwnerMessageFiles(f.message('').conversationId, undefined, [{ filename: 'notice.txt', data: Buffer.from(body).toString('base64') }], []),
+    fileRequestHash: createHash('sha256').update(body).digest('hex'),
+  })
+  const first = await make('青杉七号'), second = await make('银杏九号')
+  const goal = { objective: '按 notice.txt 的口令写一条通知', constraints: [], acceptanceCriteria: [] }
+  goals.saveProjectOwnerGoalDraft(f.project.id, 1, goal, undefined, { files: first })
+  sendOwnerManagementMessage({ ...f.message('仅替换通知的附件版本'), expectedGoalRevision: 2 }, second)
+  const grant = f.issue(), stop = startOwnerManagementLoop()
+  try {
+    let promptHash = ''
+    const view = await changed(f, source => {
+      promptHash = source.link.promptHash
+      const c = source.context
+      const response = { schemaVersion: 1, kind: 'conversation_change', projectId: f.project.id, goalVersion: c.goal.goal.goalVersion, contextFingerprint: c.fingerprint,
+        messageId: c.conversation!.throughMessageId, message: '提请换版', change: { kind: 'goal_revision' as const, goal } }
+      const upload = c.conversation!.fileSources!.find(file => file.messageId === response.messageId)!
+      for (const patch of [{ filename: 'other.txt' }, { sha256: first.files[0]!.sha256 }, { complete: false }, { messageId: '0'.repeat(64) }]) {
+        expect(() => parseProjectOwnerPlanningResponse(response, { ...c, conversation: { ...c.conversation!, fileSources: [{ ...upload, ...patch }] } })).toThrow()
+      }
+      return { ...response.change, goal: { ...goal, objective: goal.objective.replace('notice.txt', `notice.txt${suffix}`) } }
+    })
+    expect(view.change).toMatchObject({ replacement: { filename: 'notice.txt', previousSha256: first.files[0]!.sha256, sha256: second.files[0]!.sha256 } })
+    const current = () => plans.getProjectOwnerPlanningContext(f.project.id).sources.goalFiles?.map(file => file.sha256)
+    expect(current()).toEqual([first.files[0]!.sha256])
+    if (suffix === '（旧版已拒绝）' && view.change.kind === 'goal_revision') {
+      const { previewHash, state, ...body } = view
+      const change = { kind: view.change.kind, goal: view.change.goal }
+      const legacy = createHash('sha256').update(JSON.stringify({ ...body, change, promptHash })).digest('hex')
+      expect(state).toBe('pending')
+      expect(legacy).not.toBe(previewHash)
+      expect(() => changes.decideOwnerConversationChange({ ...decision(view), previewHash: legacy })).toThrow('重新审阅')
+      const { appendOwnerManagementMessage } = await import('./project-owner-management-store')
+      appendOwnerManagementMessage({ projectId: view.projectId, eventId: `conversation-change-decision:${view.id}`, role: 'user', kind: 'change_decision',
+        changeId: view.id, changeDecision: { changeId: view.id, requestId: randomUUID(), action: 'dismiss', previewHash: legacy }, content: '旧版已拒绝' })
+      const history = changes.getOwnerConversationChange(view.projectId, view.id)
+      expect(history.state).toBe('dismissed')
+      expect(history.change).toEqual(change)
+      expect(current()).toEqual([first.files[0]!.sha256])
+      return
+    }
+    const input = decision(view)
+    expect(() => changes.decideOwnerConversationChange({ ...input, previewHash: '0'.repeat(64) })).toThrow()
+    const result = changes.decideOwnerConversationChange(input)
+    expect(result.goal?.revision).toBe(3)
+    expect(result.goal?.goal.objective).toContain(`notice.txt${suffix}`)
+    expect(current()).toEqual([second.files[0]!.sha256])
+    expect(delegation.getOwnerManagementDelegation(f.project.id).state).toBe('revoked')
+    expect(changes.decideOwnerConversationChange(input)).toEqual(result)
   } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
 })

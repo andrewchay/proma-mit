@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { OwnerManagementMessage, OwnerWorkbenchSnapshot } from '@gravitas/shared'
-import { getOwnerWaitingLabel } from './project-owner-progress-state'
+import { getOwnerWaitingLabel, hasCompletedOwnerDelivery } from './project-owner-progress-state'
 import { buildProjectViewModel, type WorkbenchProject } from './project-owner-workbench-model'
 
 const project: WorkbenchProject = { id: 'p', title: '测试项目', description: '', status: 'planning', createdAt: 1, updatedAt: 1 }
@@ -40,4 +40,14 @@ test('Given 项目对话使用历史任务级消息 When 读取等待文案 Then
   }
   expect(getOwnerWaitingLabel([message], 'task-b')).toBeNull()
   expect(getOwnerWaitingLabel([message], 'task-a', 'exhausted')).toBe('等待项目预算决定')
+})
+
+test('改目标以后旧交付不能覆盖新的规划失败，驳回变更和其他任务不影响交付', () => {
+  const delivery = { kind: 'delivery', eventId: 'owner-delivery:g:1', delivery: { planVersion: 1 } } as OwnerManagementMessage
+  const change = { kind: 'change_decision', changeDecision: { action: 'apply' } } as OwnerManagementMessage
+  const done = (...messages: OwnerManagementMessage[]) => hasCompletedOwnerDelivery(messages, [{ grantId: 'g', state: 'settled' }], undefined, 1, 'g')
+  expect(done(delivery, change, { kind: 'attention' } as OwnerManagementMessage)).toBe(false)
+  expect(done(delivery, { ...change, taskId: 'other' })).toBe(true)
+  expect(done(delivery, { kind: 'change_decision', changeDecision: { action: 'dismiss' } } as OwnerManagementMessage)).toBe(true)
+  expect(done(change, delivery)).toBe(true)
 })

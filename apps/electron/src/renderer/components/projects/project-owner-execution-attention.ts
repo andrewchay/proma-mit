@@ -59,6 +59,12 @@ export function deriveOwnerExecutionAttention(input: OwnerExecutionAttentionInpu
   const blockedByGrant = input.grantState === 'paused' || input.grantState === 'needs_reconcile'
   const blockedBySchedule = input.scheduleState === 'needs_reconcile' || input.scheduleState === 'stale' || input.scheduleState === 'expired'
   if (!blocked && !blockedByGrant && !blockedBySchedule) return null
+  if (!blocked && input.scheduleState === 'expired') return {
+    blocked: true,
+    title: schedule?.reason?.trim() || '执行授权已过期',
+    detail: '已有成果与费用记录保留。如需继续，请重新核对执行范围和期限。',
+    actions: ['核对执行范围和期限'],
+  }
   const reason = blocked?.terminalEvidence?.reason
   if (blocked?.role === 'reviewer') {
     const needsReconciliation = blocked.state === 'needs_reconcile' || blocked.state === 'unknown'

@@ -455,11 +455,15 @@ export function getOwnerManagementDelegation(projectId: string, taskId?: string)
     const budget = getOwnerModelBudgetUsage(projectId, delegation.maxCostMicros)
     return { limitMicros: budget.ownerModelLimitMicros, usedMicros: budget.ownerModelMicros, settledMicros: budget.ownerModelSettledMicros, ratedUsageMicros: budget.ownerModelRatedUsageMicros, inFlightMicros: budget.ownerModelInFlightMicros, remainingMicros: budget.remainingOwnerModelMicros, ratio: OWNER_MODEL_BUDGET_RATIO }
   })() }
+  let requestPending = false
   let rejectedProtocolReply = false
   let localConfigurationFailure = false
   for (const entry of entries) {
     const execution = store.getAgentExecution(entry.executionId)
-    if (execution && ['queued', 'running'].includes(execution.status)) continue
+    if (execution && ['queued', 'running'].includes(execution.status)) {
+      requestPending = true
+      continue
+    }
     const runs = require('./project-owner-planning-run-service') as typeof import('./project-owner-planning-run-service')
     const value = runs.getOwnerPlanningRunOutcome(entry.executionId)
     const receipt = value ? runs.getOwnerPlanningRunReceipt(value.receiptId) : null
@@ -546,10 +550,10 @@ export function getOwnerManagementDelegation(projectId: string, taskId?: string)
   if (localConfigurationFailure) return { ...base, state: 'stale', detail: '上次在本地配置检查阶段失败，未进入模型请求发送。请保存服务凭据后重新核对项目预算；原失败和保守预留仍保留，不自动重发，也不补造模型用量或账单。' }
   if (delegation.expiresAt <= Date.now()) return { ...base, state: 'expired', detail: '管理委托已到期。' }
   try { assertCurrent(delegation) } catch (cause) { return { ...base, state: 'stale', detail: cause instanceof Error ? cause.message : '管理范围需重新确认' } }
-  if ((!delegation.autonomousExecution && base.usedRequests >= delegation.maxRequests) || base.reservedCostMicros + delegation.perRequestCeilingMicros > delegation.maxCostMicros) return { ...base, state: 'exhausted', detail: delegation.autonomousExecution ? '项目总预算预留已用尽。实际费用另按运行证据核对。' : '管理请求额度或费用预留已用尽。实际费用另按运行证据核对。' }
+  if ((!delegation.autonomousExecution && base.usedRequests >= delegation.maxRequests) || base.reservedCostMicros + delegation.perRequestCeilingMicros > delegation.maxCostMicros) return { ...base, ...(requestPending ? { requestPending } : {}), state: 'exhausted', detail: delegation.autonomousExecution ? '项目总预算预留已用尽。实际费用另按运行证据核对。' : '管理请求额度或费用预留已用尽。实际费用另按运行证据核对。' }
   try { assertOwnerModelBudgetAvailable({ projectBudgetMicros: delegation.maxCostMicros,
     ownerModelMicros: base.ownerModelBudget.usedMicros, nextReservedMicros: delegation.perRequestCeilingMicros }) }
-  catch (cause) { return { ...base, state: 'exhausted', detail: cause instanceof Error ? cause.message : 'Owner占比额度不足' } }
+  catch (cause) { return { ...base, ...(requestPending ? { requestPending } : {}), state: 'exhausted', detail: cause instanceof Error ? cause.message : 'Owner占比额度不足' } }
   const detail = delegation.qualityDecisionEnabled ? '管理委托有效；Owner可按完整成果与独立检查提出质量决定，只有当前业务许可覆盖时才执行验收或有限返工。' : delegation.fullDeliveryReviewEnabled ? '管理委托有效；可读取准确完整文本成果和逐项检查并分析，不包含自动验收或员工执行许可。' : delegation.executionFollowupEnabled ? '管理委托有效；可在约定额度内主动分析员工结果、停滞和到期情况；不包含员工执行或成果自动验收许可。' : delegation.conversationEnabled ? '管理委托有效；只允许已确认范围内的受限规划、对话及安排，不包含员工执行许可。' : '旧管理委托有效；仅含受限规划和安排，不包含持续对话或员工执行许可。'
   return { ...base, state: 'active', detail: rejectedProtocolReply ? `上一条Owner响应未通过协议校验；原请求不会重试，费用未知仍按保守预留占用项目额度。${detail}` : detail }
 }

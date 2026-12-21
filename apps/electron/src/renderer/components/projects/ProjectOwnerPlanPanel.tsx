@@ -141,7 +141,7 @@ export function ProjectOwnerPlanPanel({ projectId, taskId, conversational = fals
   const roles = editor.context?.sources.roles ?? snapshot?.sources.roles ?? []
   const editStep = (index: number, patch: Partial<(typeof editor.steps)[number]>) => edit({ subject, patch: { steps: editor.steps.map((step, i) => i === index ? { ...step, ...patch } : step) } })
   const autonomous = delegation?.delegation?.autonomousExecution === true
-  const budgetPaused = autonomous && delegation.state === 'exhausted'
+  const budgetPaused = autonomous && delegation.state === 'exhausted' && !delegation.requestPending
   const autonomousPendingPlan = snapshot?.state === 'proposed' && autonomous && !scopeConfirmation
     && (!snapshot.proposal.deliveryFeedbackAssessment || snapshot.proposal.deliveryFeedbackAssessment.authorizationImpact === 'within_confirmed_boundary')
   const autonomousStatus = autonomousPendingPlan

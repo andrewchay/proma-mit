@@ -3,9 +3,12 @@ import type { OwnerExecutionCommandView, OwnerManagementMessage } from '@gravita
 /** 只把当前授权、当前方案对应的交付视为本轮完成。 */
 export function hasCompletedOwnerDelivery(messages: readonly OwnerManagementMessage[], commands: readonly Pick<OwnerExecutionCommandView, 'grantId' | 'state'>[], taskId: string | undefined, planVersion: number | undefined, grantId: string | undefined): boolean {
   if (!grantId || planVersion === undefined) return false
+  // 更新目标后，旧方案可能仍在缓存中。只看同一主体最后一次确认更新之后的交付。
+  const changedAt = messages.findLastIndex(message => message.taskId === taskId
+    && (message.kind === 'goal' || message.kind === 'change_decision' && message.changeDecision?.action === 'apply'))
   const scopedCommands = commands.filter(command => command.grantId === grantId)
   return scopedCommands.length > 0 && scopedCommands.every(command => command.state === 'settled')
-    && messages.some(message => message.taskId === taskId && message.kind === 'delivery' && message.delivery?.planVersion === planVersion && message.eventId?.startsWith(`owner-delivery:${grantId}:`))
+    && messages.some((message, index) => index > changedAt && message.taskId === taskId && message.kind === 'delivery' && message.delivery?.planVersion === planVersion && message.eventId?.startsWith(`owner-delivery:${grantId}:`))
 }
 
 const ownerUpdates = new Set(['attention', 'configuration_required', 'management_progress', 'execution_arranged', 'delivery', 'clarification', 'conversation', 'reply', 'answer', 'change_proposal', 'change_decision', 'plan_proposal', 'planning_confirmation'])
