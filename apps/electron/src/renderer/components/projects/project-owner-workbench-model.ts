@@ -113,7 +113,7 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
   else if (awaitingAcceptance && project.status !== 'completed') status = 'acceptance'
   else if (decisions.length) status = 'decision'
   else if (project.status === 'completed') status = 'completed'
-  else if (managementRun || schedule?.state === 'running') status = 'running'
+  else if (managementRun) status = 'running'
   else if (queued || schedule?.state === 'ready') status = 'ready'
   else if (schedule?.nextAction === 'await_local_resources' || schedule?.nextAction === 'await_owner_quality') status = 'waiting'
   else if (followUp?.state === 'queued') status = 'ready'
