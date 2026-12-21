@@ -116,22 +116,27 @@ function readReferencedFile(rootPath: string | undefined, path: string): { filen
   }
 }
 
-function textEvidence(filename: string, source: string): Pick<OwnerMessageFile, 'excerpts' | 'complete'> {
+export function ownerTextEvidence(filename: string, source: string): Pick<OwnerMessageFile, 'excerpts' | 'complete'> {
   if (!source.trim() || source.includes('\0')) return { excerpts: [], complete: false }
   const lines = source.split(/\r?\n/u)
   const clean = redactOwnerSourceLines(lines)
   const text = clean.join('\n')
-  if (text.length <= EXCERPT_CHARS) return { excerpts: [{ line: 1, text }], complete: clean.every((line, index) => line === lines[index]) }
+  if (text.length <= EXCERPT_CHARS) return { excerpts: [{ line: 1, text }], complete: !OFFICE.has(extname(filename).toLowerCase()) && clean.every((line, index) => line === lines[index]) }
   if (/\.html?$/iu.test(filename)) {
     const { excerpts } = htmlExcerpts(filename, source)
     return { excerpts: excerpts.map(({ line, text }) => ({ line, text })), complete: false }
   }
-  const middle = Math.floor(lines.length / 2)
-  const tail = Math.max(middle + 1, lines.length - 12)
+  // 按字符预算取互不重叠的片段。长 JSON 可能只有一行，末尾也可能从行中开始。
+  function excerpt(start: number, end: number) {
+    if (/[\uDC00-\uDFFF]/u.test(text.charAt(start))) start++
+    if (/[\uD800-\uDBFF]/u.test(text.charAt(end - 1))) end--
+    let line = 1
+    for (let index = text.indexOf('\n'); index !== -1 && index < start; index = text.indexOf('\n', index + 1)) line++
+    return { line, text: text.slice(start, end) }
+  }
+  const middle = Math.max(4000, Math.floor(text.length / 2) - 1000)
   return { excerpts: [
-    { line: 1, text: text.slice(0, 4000) },
-    { line: middle + 1, text: clean.slice(middle, tail).join('\n').slice(0, 2000) },
-    { line: tail + 1, text: clean.slice(tail).join('\n').slice(-2000) },
+    excerpt(0, 4000), excerpt(middle, middle + 2000), excerpt(text.length - 2000, text.length),
   ].filter(item => item.text.trim()), complete: false }
 }
 
@@ -159,7 +164,7 @@ export async function prepareOwnerMessageFiles(conversationId: string, rootPath:
       savedPaths.push(attachment.localPath)
       const content = isImageAttachment(mediaType) ? '' : OFFICE.has(extension)
         ? await extractTextFromAttachment(attachment.localPath) : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-      result.push({ attachment, filename, sha256, bytes: bytes.length, ...textEvidence(filename, content) })
+      result.push({ attachment, filename, sha256, bytes: bytes.length, ...ownerTextEvidence(filename, content) })
     }
     return result
   } catch (cause) {
