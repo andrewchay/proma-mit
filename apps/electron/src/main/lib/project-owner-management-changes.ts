@@ -152,8 +152,11 @@ export function decideOwnerConversationChange(raw: unknown): OwnerConversationCh
           if (frozen.context.conversation?.deliveryFeedback && goalFiles?.length) {
             // 成果返修只改约束或验收项时，沿用冻结目标资料；普通对话附件不被带入。
             const retained = goalFiles.map(({ messageId, filename, sha256 }) => {
-              const file = getOwnerManagementMessage(view.projectId, messageId)?.files
-                ?.find(item => item.filename === filename && item.sha256 === sha256)
+              const message = getOwnerManagementMessage(view.projectId, messageId)
+              if (message?.role !== 'user' || message.fileChangeObservationId) {
+                throw new Error('工作区观察资料不能随返修自动带入。请将对应文件作为目标资料重新提供。')
+              }
+              const file = message.files?.find(item => item.filename === filename && item.sha256 === sha256)
               if (!file) throw new Error('原目标附件与已审阅版本不一致')
               readOwnerMessageFileOriginal(file)
               return file
