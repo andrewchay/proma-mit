@@ -75,6 +75,8 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Harn
     expect(await page.evaluate(() => (window as unknown as { fixture: { facts: () => { activeView: string; title?: string; owner?: string } } }).fixture.facts())).toMatchObject({ activeView: 'projects', title: '准确目标项目', owner: 'project-a' })
     const exact = page.getByRole('region', { name: '通知原文' })
     await exact.getByText('需要你确认下一步安排。', { exact: true }).waitFor()
+    expect(await exact.getByRole('heading').textContent()).toContain('通知原文')
+    expect(await exact.textContent()).toContain('当前处理状态请查看项目顶部')
     const first = 'a'.repeat(64), second = 'b'.repeat(64)
     await page.evaluate(({ first, second }) => {
       const fixture = (window as unknown as { fixture: { push: (message: unknown) => void; clickNotice: (callback: string) => void } }).fixture

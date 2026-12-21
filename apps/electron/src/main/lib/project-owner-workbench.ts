@@ -182,10 +182,13 @@ export function readOwnerWorkbenchSnapshot(projectId: string): OwnerWorkbenchSna
   if (!project.archivedAt) {
     snapshot.decisions = management?.decisions ?? []
     if (!snapshot.paused && (snapshot.schedule?.state === 'paused' || snapshot.runs?.some(run => run.management && run.state === 'failed'))) {
-      snapshot.qualityInterrupted = read('成果验收状态', () => {
-        const view = getOwnerManagementDelegation(projectId)
-        return view.state === 'attention' && view.attentionCheck?.phase === 'quality_decision' && view.attentionCheck.finishReason === 'length'
-      })
+      const view = read('项目管理授权', () => getOwnerManagementDelegation(projectId))
+      snapshot.qualityInterrupted = view?.state === 'attention' && view.attentionCheck?.phase === 'quality_decision' && view.attentionCheck.finishReason === 'length'
+      // 历史规划失败仍保留在执行记录；当前没有执行许可时优先展示需要重新确认的管理授权。
+      if (view?.delegation && !snapshot.schedule?.grantId && snapshot.runs?.[0]?.management
+        && snapshot.runs[0].state === 'failed' && ['expired', 'revoked', 'stale', 'exhausted'].includes(view.state)) {
+        snapshot.managementAuthorizationRequired = true
+      }
     }
     if (!snapshot.paused && project.status !== 'cancelled') {
       if (plan?.state === 'proposed' && !snapshot.decisions.some(item => !item.taskId && item.title === '确认新的交付范围')) {

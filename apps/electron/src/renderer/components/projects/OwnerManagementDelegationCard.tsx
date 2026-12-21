@@ -38,7 +38,8 @@ export function OwnerManagementDelegationCard({ projectId, taskId }: { projectId
   const scope = taskId ? '本任务范围' : '本项目范围'
   const needsRunReconciliation = editor.view?.state === 'attention'
   const stale = editor.view?.state === 'stale'
-  const exhausted = editor.view?.state === 'exhausted'
+  const reserving = editor.view?.state === 'exhausted' && editor.view.requestPending
+  const exhausted = editor.view?.state === 'exhausted' && !reserving
   const budgetIncreaseEntered = !exhausted || (current && Math.round(Number(editor.budgetUsd) * 1_000_000) > current.maxCostMicros)
   const attention = editor.view?.attentionCheck
   const retryExecutionId = attention?.retryExecutionId
@@ -63,8 +64,8 @@ export function OwnerManagementDelegationCard({ projectId, taskId }: { projectId
     return () => window.clearTimeout(timer)
   }, [act, budgetIncreaseEntered, canOffer, editor.busy, editor.error, editor.preview, editor.view, subject])
   if (typeof window === 'undefined' || !window.electronAPI?.paa?.project?.previewOwnerManagementDelegation) return null
-  if (active && current) return <p role="status" className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-    <span>项目管理授权有效。实际进度及需要处理的事项见项目概览。</span><span>Owner模型：{current.modelId}</span>
+  if ((active || reserving) && current) return <p role="status" className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+    <span>{reserving ? 'Owner 请求已预留额度，完成后会重新核对可用预算。' : '项目管理授权有效。实际进度及需要处理的事项见项目概览。'}</span><span>Owner模型：{current.modelId}</span>
     <button type="button" className="underline underline-offset-2" disabled={editor.busy} onClick={() => void act({ subject, action: 'revoke' })}>撤销授权</button>
   </p>
   return <section aria-label="Owner管理委托" className="space-y-3 rounded-2xl bg-primary/5 p-4 shadow-sm">
