@@ -63,7 +63,8 @@ export function parseOwnerFileSources(raw: unknown): NonNullable<OwnerPlanningCo
         return typeof part.line !== 'number' || !Number.isSafeInteger(part.line) || part.line < 1
           || typeof part.text !== 'string' || !part.text.trim() || part.text.length > EXCERPT_CHARS
       })) throw new Error('Owner文件资料证据无效')
-    return { messageId, filename, sha256, bytes, complete, excerpts: excerpts as OwnerMessageFile['excerpts'] }
+    // 计划来源指纹按 JSON 字段顺序计算，保持与 readOwnerGoalFileSources 的历史写入顺序一致。
+    return { messageId, filename, sha256, bytes, excerpts: excerpts as OwnerMessageFile['excerpts'], complete }
   })
 }
 

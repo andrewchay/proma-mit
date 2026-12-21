@@ -368,3 +368,24 @@ test('Given 项目绑定启用知识库 When 规划与保存 Then 冻结来源�
   expect(service.getProjectOwnerPlanningContext(project.id).fingerprint).toBe(initial.fingerprint)
   expect(service.getProjectOwnerPlanDraft(project.id)?.sources.knowledgeSources).toEqual([{ id: source.id, name: '逐页PDF' }])
 })
+
+test('带附件计划可按原指纹确认和重读，摘录遭修改仍拒绝读取', async () => {
+  const service = await import('./project-owner-plan-service')
+  const { withOwnerImportedFiles } = await import('./project-owner-message-files')
+  const { id } = store.createProject({ title: '附件计划', description: '' })
+  const raw = [{ filename: '访谈.md', data: Buffer.from('复购用户').toString('base64') }]
+  await withOwnerImportedFiles('pilot-files', { raw }, files => ({
+    result: goals.saveProjectOwnerGoalDraft(id, 0, { objective: '基于访谈形成定位建议' }, undefined, { files }),
+    retained: true,
+  }))
+  const context = service.getProjectOwnerPlanningContext(id)
+  expect(context.sources.goalFiles?.[0]?.filename).toBe('访谈.md')
+  const plan = service.saveProjectOwnerPlanDraft(id, 1, 0, { ...input(), expectedContextFingerprint: context.fingerprint })
+  const confirmed = service.confirmProjectOwnerPlanDraft(id, 1, plan.revision)
+  expect(service.getProjectOwnerPlanDraft(id)).toEqual(confirmed)
+  expect(confirmed.contextFingerprint).toBe(context.fingerprint)
+  store.getProjectDb().prepare(`UPDATE project_owner_plan_revisions
+    SET payload = json_set(payload, '$.sources.goalFiles[0].excerpts[0].text', '篡改内容')
+    WHERE project_id = ? AND revision = 1`).run(id)
+  expect(() => service.getProjectOwnerPlanDraft(id)).toThrow('计划记录格式无效')
+})
