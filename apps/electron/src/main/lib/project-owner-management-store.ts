@@ -11,7 +11,7 @@ interface PayloadRow { payload: string; integrity_hash: string }
 interface EventRow extends PayloadRow { consumed_at: number | null }
 const tracePhases = ['planning_run', 'assignment_preparation', 'assignment_run', 'execution_start', 'executor', 'reviewer', 'owner_quality', 'owner_response'] as const
 const traceStates = ['started', 'queued', 'completed', 'failed', 'blocked', 'waiting', 'stalled', 'expired'] as const
-const traceDetails = ['team_check', 'provider_pending', 'result_ready', 'start_verified', 'no_update', 'grant_expired', 'decision_required', 'authorization_changed', 'claim_without_fact'] as const
+const traceDetails = ['team_check', 'provider_pending', 'result_ready', 'start_verified', 'no_update', 'grant_expired', 'decision_required', 'authorization_changed', 'claim_without_fact', 'late_result_ignored'] as const
 function parseTraceEntry(input: unknown): OwnerManagementTraceEntry {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Owner诊断Trace记录无效')
   const value = input as Record<string, unknown>
@@ -279,6 +279,20 @@ export function appendOwnerManagementTrace(input: OwnerManagementTraceEntry): Ow
   requestOwnerManagementChanged({ projectId: input.projectId }, () => Boolean(database.prepare('SELECT 1 FROM project_owner_management_traces WHERE id = ? AND project_id = ?').get(id, input.projectId)))
   return trace
 }
+// 同一执行的重复回调只留一条诊断，正文、密钥及模型原始响应均不入库。
+export function recordIgnoredOwnerResult(projectId: string, commandId: string, executionId: string): void {
+  const command = store.getProjectDb().prepare(`SELECT c.role, g.task_id FROM project_owner_execution_commands c
+    JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id
+    WHERE c.id=? AND c.project_id=? AND c.execution_id=?`).get(commandId, projectId, executionId) as
+    { role: 'executor' | 'reviewer'; task_id: string | null } | undefined
+  if (!command) return
+  appendOwnerManagementTrace({
+    eventId: digest({ kind: 'late_result_ignored', projectId, commandId, executionId }),
+    projectId, ...(command.task_id ? { taskId: command.task_id } : {}),
+    phase: command.role, state: 'blocked', detailCode: 'late_result_ignored', createdAt: Date.now(),
+  })
+}
+
 export function recordStaleOwnerManagementTrace(projectId: string, delegationId: string, taskId?: string): void {
   appendOwnerManagementTrace({ eventId: `management-delegation-stale-trace:${delegationId}`, projectId, ...(taskId ? { taskId } : {}), phase: 'owner_response', state: 'blocked', createdAt: Date.now(), detailCode: 'authorization_changed' })
 }

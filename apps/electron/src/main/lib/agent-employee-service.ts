@@ -2,7 +2,7 @@ import { claimOwnerLocalStart, prepareOwnerLocalResourceSample, recheckOwnerLoca
 import { ownerAssignmentFailureReason } from './project-owner-failure-reason'
 import { captureOwnerTextDelivery } from './project-owner-text-delivery'
 import { requestOwnerManagementWake } from './project-owner-management-events'
-import { appendOwnerManagementMessage, getOwnerManager, recordOwnerManagementTeamChanged } from './project-owner-management-store'
+import { appendOwnerManagementMessage, recordIgnoredOwnerResult, getOwnerManager, recordOwnerManagementTeamChanged } from './project-owner-management-store'
 import { ownerTaskDeliveryKind, readOwnerCommandFrozenSource, readOwnerCommandRuntime } from './project-owner-employee-runtime'
 import { resolveOwnerEmployeeInvocation } from './project-owner-employee-invocation'
 import { awaitOwnerRequestSettlements } from './project-owner-execution-request-exit'
@@ -1449,6 +1449,15 @@ export function isOwnerCommandFinalizing(commandId: string): boolean {
 function handleOwnerCommandRunCallback(execution: AgentExecution, messages: AgentMessage[] | undefined, stopped: boolean, error?: string, runtimeResult?: SDKResultMessage): boolean {
   const commandId = execution.ownerCommandId
   if (!commandId) return false
+  // 迟到的完成结果仅作诊断，不能再次结算或唤醒调度。
+  if (execution.status !== 'running') {
+    if (!stopped && !error && (execution.status === 'cancelled' || execution.status === 'stale')
+      && (runtimeResult || messages?.some(message => message.role === 'assistant'))) {
+      try { recordIgnoredOwnerResult(execution.projectId, commandId, execution.id) }
+      catch (cause) { console.warn('[Owner] 迟到回调诊断写入失败', execution.id, cause) }
+    }
+    return true
+  }
   const fingerprint = ownerExecutionHash({
     stopped, error: error ?? null,
     messages: messages?.filter(message => message.role === 'assistant').map(message => ({ id: message.id, content: message.content })) ?? null,
