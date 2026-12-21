@@ -53,3 +53,22 @@ export function soundForEvent(event: AppEventEnvelope): string | null {
       return null
   }
 }
+
+/** 同一任务短时间内的重复完成消息只提醒一次。新一轮、失败与审批不等待。 */
+export function completionFilter() {
+  const recent = new Map<string, { at: number; content: string }>()
+  return (event: AppEventEnvelope, now = Date.now()) => {
+    if (!event.sessionId && !event.taskId) return true
+    const key = JSON.stringify([event.source, event.sessionId, event.taskId])
+    if (event.type !== 'completed') {
+      if (event.type !== 'progress') recent.delete(key)
+      return true
+    }
+    const content = JSON.stringify([event.title, event.detail])
+    const last = recent.get(key)
+    if (last?.content === content && now >= last.at && now - last.at < 5000) return false
+    for (const [id, row] of recent) if (now - row.at >= 5000 || now < row.at) recent.delete(id)
+    recent.set(key, { at: now, content })
+    return true
+  }
+}
