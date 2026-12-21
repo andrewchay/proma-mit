@@ -965,10 +965,13 @@ test('Given 指定文件及提醒时间 When 修改、取消、到期或收到�
   setProjectFileChangePolicy(projectId, f.workspace.id, true)
   const dueAt = Date.now() + 120_000
   const check = '文件到达后核对报告；到期未到就提醒我'
-  const original = saveOwnerFollowUp({ projectId, requestId: randomUUID(), check, dueAt, filePath: '旧报告.md' })
+  const create = { projectId, requestId: randomUUID(), check, dueAt, filePath: '旧报告.md' }
+  const original = saveOwnerFollowUp(create)
+  expect(saveOwnerFollowUp(create)).toEqual(original)
   const edit = { projectId, requestId: randomUUID(), id: original.id, expectedRevision: original.revision, check, dueAt: dueAt + 1000, filePath: '新报告.md', rememberTime: true }
   const edited = saveOwnerFollowUp(edit)
   expect(saveOwnerFollowUp(edit)).toEqual(edited)
+  expect(() => saveOwnerFollowUp(create)).toThrow('跟进已更新')
   expect(edited).toMatchObject({ id: original.id, revision: 2, state: 'scheduled', filePath: '新报告.md' })
   expect(readOwnerFollowUpPreferredTime()).toMatch(/^\d{2}:\d{2}$/)
   expect(() => saveOwnerFollowUp({ ...edit, requestId: randomUUID() })).toThrow('跟进已更新')
@@ -1019,6 +1022,18 @@ test('Given 成果由用户在 Agent 接手 When 一轮成功并交回 Then 原�
   expect(prompt).toContain('第一版定位报告')
   expect(prompt).toContain('注明数据出处')
   expect(() => ownerAgentHandoffInstruction(session.id, 'other-workspace')).toThrow('交接时的工作区')
+  await expect(returnOwnerAgentHandoff(session.id, '')).rejects.toThrow('成功结束')
+  // 新一轮只传图片、没有终态时，不能交回上一轮的成功结果。
+  appendSDKMessages(session.id, [
+    { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'text', text: '旧版' }] } },
+    { type: 'result', subtype: 'success', usage: { input_tokens: 1, output_tokens: 1 }, result: '旧结果' },
+    { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'image' }] } },
+  ])
+  await expect(returnOwnerAgentHandoff(session.id, '')).rejects.toThrow('成功结束')
+  appendSDKMessages(session.id, [
+    { type: 'result', subtype: 'success', usage: { input_tokens: 1, output_tokens: 1 }, result: '图片结果' },
+    { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: '继续修改中' }] } },
+  ])
   await expect(returnOwnerAgentHandoff(session.id, '')).rejects.toThrow('成功结束')
   appendSDKMessages(session.id, [
     { type: 'user', uuid: randomUUID(), parent_tool_use_id: null, message: { content: [{ type: 'text', text: '核对来源' }] } },
@@ -1326,3 +1341,40 @@ test('项目文档轮询保留基线、忽略未变化内容，并通过 HTTP �
     external.removeOwnerExternalSource(f.project.id, document)
   }
 }, 20_000)
+test('跟进创建请求迟到重放不得覆盖改期、改写取消记录或跨任务重放', async () => {
+  const { saveOwnerFollowUp, listOwnerScheduledFollowUps } = await import('./project-owner-followups')
+  const f = fixture()
+  f.issue(true)
+  const projectId = f.project.id
+  const input = { projectId, requestId: randomUUID(), check: '核对报告', dueAt: Date.now() + 120_000 }
+  const first = saveOwnerFollowUp(input)
+  expect(saveOwnerFollowUp(input)).toEqual(first)
+  const update = { ...input, requestId: randomUUID(), id: first.id, expectedRevision: first.revision, check: '核对新版报告' }
+  const latest = saveOwnerFollowUp(update)
+  expect(() => saveOwnerFollowUp(input)).toThrow('跟进已更新')
+  expect(() => saveOwnerFollowUp({ ...update, taskId: 'other' })).toThrow()
+  expect(listOwnerScheduledFollowUps(projectId)).toEqual([latest])
+  cancelOwnerScheduledFollowUp(projectId, latest.id, latest.revision)
+  expect(() => saveOwnerFollowUp(input)).toThrow()
+  expect(listOwnerScheduledFollowUps(projectId)[0]).toMatchObject({ state: 'cancelled', check: update.check })
+})
+
+test('文件等待期间撤销监听授权，原事项立即停止且不误报文件迟到', async () => {
+  const { saveOwnerFollowUp, listOwnerScheduledFollowUps } = await import('./project-owner-followups')
+  const { setProjectFileChangePolicy } = await import('./project-file-change-policy')
+  const root = realpathSync(mkdtempSync(join(directory, 'revoked-watch-')))
+  const f = fixture(false, root)
+  f.issue(true)
+  const projectId = f.project.id
+  setProjectFileChangePolicy(projectId, f.workspace.id, true)
+  const dueAt = Date.now() + 120_000
+  saveOwnerFollowUp({ projectId, requestId: randomUUID(), check: '检查报告', dueAt, filePath: '报告.md' })
+  setProjectFileChangePolicy(projectId, f.workspace.id, false)
+  reconcileOwnerScheduledFollowUps(projectId)
+  expect(listOwnerScheduledFollowUps(projectId)[0]?.state).toBe('skipped')
+  reconcileOwnerScheduledFollowUps(projectId, dueAt)
+  const messages = getOwnerManagementView(projectId).messages.filter(m => m.eventId?.startsWith('owner-followup-skipped:'))
+  expect(messages).toHaveLength(1)
+  expect(messages[0]?.content).toContain('授权')
+  expect(store.listAgentExecutionsByProject(projectId)).toHaveLength(0)
+})

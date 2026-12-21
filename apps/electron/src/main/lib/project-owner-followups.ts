@@ -72,17 +72,22 @@ export function saveOwnerFollowUp(request: SaveOwnerFollowUpRequest, now = Date.
   const db = getProjectDb()
   const id = request.id ?? createHash('sha256').update(JSON.stringify([request.projectId, request.taskId, request.requestId])).digest('hex')
   let saved: FollowUpRow | undefined
+  let replay = false
   db.transaction(() => {
     const old = read(request.projectId, id)
+    // 创建 ID 由请求派生。改期后的旧创建请求不能绕过编辑版本检查。
+    if (old && (old.subject_key !== (request.taskId ?? '') || (!request.id && old.last_request_id !== request.requestId))) {
+      throw new Error('跟进已更新，请重新加载')
+    }
     if (old?.last_request_id === request.requestId) {
       if (old.due_at !== request.dueAt || old.check_text !== request.check.trim() || fileWatch(old)?.path !== request.filePath?.trim()) {
         throw new Error('该跟进请求已用于不同内容')
       }
+      replay = true
       saved = old
       return
     }
-    if (request.id && (!old || old.state !== 'scheduled' || old.revision !== request.expectedRevision
-      || old.subject_key !== (request.taskId ?? ''))) throw new Error('跟进已更新或开始执行，请重新加载')
+    if (request.id && (!old || old.state !== 'scheduled' || old.revision !== request.expectedRevision || !hasCurrentScope(old))) throw new Error('跟进已更新或开始执行，请重新加载')
     if (!old && db.prepare("SELECT 1 FROM project_owner_followups WHERE project_id=? AND subject_key=? AND state IN ('scheduled','queued')")
       .get(request.projectId, request.taskId ?? '')) throw new Error('已有待跟进事项，请修改或取消后再安排')
     const project = getProject(request.projectId)
@@ -127,6 +132,7 @@ export function saveOwnerFollowUp(request: SaveOwnerFollowUpRequest, now = Date.
     })
   })()
   if (!saved) throw new Error("跟进保存后无法读取")
+  if (replay) return view(saved)
   if (request.rememberTime) {
     const time = new Date(request.dueAt)
     try { writeJsonFileAtomic(followUpPreferencesPath(), { time: `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}` }) }
@@ -253,6 +259,14 @@ function readFollowUpRun(projectId: string, messageId: string) {
     ORDER BY e.rowid DESC LIMIT 1`).get(projectId, messageId) as { status: string; admitted: string | null; outcome: string | null } | undefined
 }
 
+function hasCurrentFileScope(row: FollowUpRow, watch: FileWatch): boolean {
+  const projectId = row.project_id
+  const binding = getOwnerRuntimeBinding(projectId)
+  return hasCurrentScope(row) && getOwnerManagementDelegation(projectId).delegation?.autonomousExecution === true
+    && binding?.workspaceId === watch.workspaceId && binding.revision === watch.bindingRevision
+    && getProjectFileChangePolicy(projectId, watch.workspaceId)?.revision === watch.policyRevision
+}
+
 export function reconcileOwnerScheduledFollowUps(projectId: string, now = Date.now()): void {
   const db = getProjectDb()
   const pending = db.prepare("SELECT * FROM project_owner_followups WHERE project_id=? AND state IN ('scheduled','queued')").all(projectId) as FollowUpRow[]
@@ -260,6 +274,10 @@ export function reconcileOwnerScheduledFollowUps(projectId: string, now = Date.n
   for (const row of pending) {
     const watch = fileWatch(row)
     if (watch) {
+      if (!hasCurrentFileScope(row, watch)) {
+        completeOwnerScheduledFollowUp(projectId, row.id, 'skipped', '目标、方案、工作区或文件跟进授权已变化。原跟进已停止，请核对后重新安排。')
+        continue
+      }
       if (row.due_at <= now) completeOwnerScheduledFollowUp(projectId, row.id, 'skipped', `已到提醒时间，尚未收到可用于续跑的 ${watch.path}。原资料、任务和授权记录已保留。`)
       continue
     }
@@ -350,14 +368,10 @@ export async function handleOwnerFollowUpFile(projectId: string, observationId: 
   if (!manager || manager.status !== 'active' || !root) return false
   const isCurrent = () => {
     const current = read(projectId, row.id)
-    const binding = getOwnerRuntimeBinding(projectId)
     const observation = getAuthorizedProjectFileChangeObservation(projectId, observationId)
     return current?.state === 'scheduled' && current.revision === row.revision && current.due_at > Date.now()
-      && getOwnerManager(projectId)?.status === 'active' && hasCurrentScope(current)
-      && getOwnerManagementDelegation(projectId).delegation?.autonomousExecution === true
-      && binding?.workspaceId === watch.workspaceId && binding.revision === watch.bindingRevision
+      && getOwnerManager(projectId)?.status === 'active' && hasCurrentFileScope(current, watch)
       && getAgentWorkspace(watch.workspaceId)?.rootPath === root
-      && getProjectFileChangePolicy(projectId, watch.workspaceId)?.revision === watch.policyRevision
       && observation?.workspaceId === watch.workspaceId && observation.observedAt >= watch.since
       && observation.changes.some(change => change.path === watch.path && ['added', 'modified', 'renamed'].includes(change.kind))
   }
