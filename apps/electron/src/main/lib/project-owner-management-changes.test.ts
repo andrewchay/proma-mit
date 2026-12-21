@@ -364,6 +364,14 @@ test.each(['首次', '再次', '满额'] as const)('按已交付版本换版保�
     const context = plans.getProjectOwnerPlanningContext(f.project.id)
     expect(context.goal.goal.acceptanceCriteria).toEqual(view.change.goal.acceptanceCriteria)
     expect(context.sources.goalFiles?.[0]?.sha256).toBe(after.files[0]?.sha256)
+    const { buildProjectOwnerPlanningRequest } = await import('./project-owner-planning-protocol')
+    const { assertOwnerRevisionCriterion } = await import('./project-owner-planning')
+    expect(JSON.parse(buildProjectOwnerPlanningRequest(context).userPrompt).confirmedRevisionCriterion).toBe(view.revisionFeedbackCriterion)
+    const proposal = { steps: [{ acceptanceCriteria: ['单行'] }] } as import('@gravitas/shared').ProjectOwnerPlanProposal
+    expect(() => assertOwnerRevisionCriterion(context.goal.revisionFeedbackCriterion, proposal)).toThrow('缺少已确认的换版标准')
+    proposal.steps[0]!.acceptanceCriteria.push(saved.goal!.revisionFeedbackCriterion!)
+    expect(() => assertOwnerRevisionCriterion(context.goal.revisionFeedbackCriterion, proposal)).not.toThrow()
+
     expect(changes.decideOwnerConversationChange(input)).toEqual(saved)
   } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
 })

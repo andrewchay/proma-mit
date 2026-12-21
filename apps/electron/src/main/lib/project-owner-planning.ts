@@ -6,6 +6,12 @@ import type { OwnerPlanningConversationContext, ProjectOwnerCodeFileMatch, Proje
 import { parseCriteriaTrace } from './project-owner-criteria-trace'
 export type { ProjectOwnerDeliveryFeedbackAssessment, ProjectOwnerGoalBrief, ProjectOwnerPlanProposal, ProjectOwnerPlanStep } from '@gravitas/shared'
 
+export function assertOwnerRevisionCriterion(criterion: string | undefined, plan: ProjectOwnerPlanProposal): void {
+  if (criterion && !plan.steps.some(step => step.acceptanceCriteria.includes(criterion))) {
+    throw new Error('计划缺少已确认的换版标准。请逐字放入对应交付步骤的验收标准。')
+  }
+}
+
 function record(input: unknown, fields: readonly string[], label: string): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)) {
