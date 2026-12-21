@@ -24,6 +24,22 @@ afterAll(() => {
 const { buildSystemPrompt, buildBuiltinAgents, TRAFFIC_LIGHT_GUIDE } = await import('./agent-prompt-builder')
 
 describe('任务完成态红绿灯注入', () => {
+  it('使用隔离配置目录组装工作区、会话与上下文路径', () => {
+    const prompt = buildSystemPrompt({
+      sessionId: 'test-session',
+      workspaceName: 'QA',
+      workspaceSlug: 'qa',
+      permissionMode: 'safe',
+      memoryEnabled: false,
+    })
+    const workspace = join(testDir, 'agent-workspaces', 'qa')
+    expect(prompt).toContain(`${workspace}/test-session/`)
+    expect(prompt).toContain(`${workspace}/mcp.json`)
+    expect(prompt).toContain(`${workspace}/workspace-files/.context/`)
+    expect(prompt).not.toContain('~/.gravitas/agent-workspaces/')
+    expect(prompt).not.toContain('~/.gravitas-dev/agent-workspaces/')
+  })
+
   it('given 默认上下文 when 构建 Claude/Pi system prompt then 包含红绿灯约定', () => {
     const prompt = buildSystemPrompt({
       sessionId: 'test-session',

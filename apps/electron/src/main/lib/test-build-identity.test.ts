@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse } from 'yaml'
+import { allowsAppUpdates, resolveAppChannel } from './app-channel'
 import { assertSmokeTestConfigDir, getPackagedTestConfigDir, getPackagedTestProfileName } from './test-build-identity.ts'
 
 test('Given 冒烟测试 When 缺少隔离配置目录 Then 拒绝启动', () => {
@@ -36,8 +37,10 @@ test('Given 集成包配置 When 检查Dev与OwnerTest Then 应用身份、输�
     appId: string
     extends: string
     directories: { output: string }
-    extraMetadata: { gravitasChannel?: string; gravitasTestBuild?: boolean }
+    extraMetadata: { gravitasChannel?: string; gravitasTestBuild?: boolean; gravitasTestProfileName?: string }
+    protocols: { schemes: string[] }
     publish: unknown
+    beforePack?: string
   }
   const read = (name: string) => parse(readFileSync(join(root, name), 'utf8')) as BuilderConfig
   const dev = read('electron-builder.dev.yml')
@@ -52,4 +55,16 @@ test('Given 集成包配置 When 检查Dev与OwnerTest Then 应用身份、输�
   expect(owner.publish).toBeNull()
   const e2e = read('electron-builder.owner-e2e.yml')
   expect(e2e.extends).toBe('electron-builder.owner-test.yml')
+  const qa = read('electron-builder.qa.yml')
+  expect(qa.appId).toBe('com.gravitas.stable-audit.b201')
+  expect(qa.directories.output).toBe('out-stable-qa')
+  expect(qa.protocols.schemes).toEqual(['gravitas-stable-qa'])
+  expect(qa.publish).toBeNull()
+  expect(qa.beforePack).toBe('scripts/before-pack-qa.cjs')
+  const channel = resolveAppChannel(true, qa.extraMetadata.gravitasChannel)
+  expect(channel).toBe('stable')
+  expect(allowsAppUpdates(channel, true, qa.extraMetadata.gravitasTestBuild)).toBe(false)
+  expect(allowsAppUpdates(channel, true)).toBe(true)
+  expect(getPackagedTestConfigDir(true, { ...qa.extraMetadata, version: '0.14.201' }, '/tmp/app-data'))
+    .toBe('/tmp/app-data/Gravitas Stable QA 0.14.201/owner-config')
 })

@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import type { PromaPermissionMode, AgentDefinition } from '@gravitas/shared'
 import { getUserProfile } from './user-profile-service'
 import { getWorkspaceMcpConfig, getWorkspaceSkills } from './agent-workspace-manager'
-import { getWorkspaceSkillsDir, getDefaultSkillsDir } from './config-paths'
+import { getWorkspaceSkillsDir, getDefaultSkillsDir, getConfigPathForPrompt } from './config-paths'
 import { composeOdDesignContext, parseOdRequirements, resolveDesignCraftDir } from './design-context'
 import { readBuiltinOverrides } from './agent-runtime/eval/builtin-agent-overrides'
 import { getBuiltinAgentDefinition } from './agent-definition-store'
@@ -31,7 +31,6 @@ function applyBuiltinOverrides(agents: Record<string, AgentDefinition>): Record<
   }
   return next
 }
-import { getConfigDirName } from './config-paths'
 
 // ===== 内置 SubAgent 定义 =====
 
@@ -423,20 +422,20 @@ Gravitas 提供内置 \`collaboration\` 工具，用来创建真实可见、可�
 
   // 工作区信息
   if (ctx.workspaceName && ctx.workspaceSlug) {
-    const configDirName = getConfigDirName()
+    const workspacePath = getConfigPathForPrompt('agent-workspaces', ctx.workspaceSlug)
     sections.push(`## 工作区
 
 - 工作区名称: ${ctx.workspaceName}
-- 工作区根目录: ~/${configDirName}/agent-workspaces/${ctx.workspaceSlug}/
-- 当前 Agent 工作目录（cwd）: ${ctx.agentCwd ?? `~/${configDirName}/agent-workspaces/${ctx.workspaceSlug}/${ctx.sessionId}/`}
-- MCP 配置: ~/${configDirName}/agent-workspaces/${ctx.workspaceSlug}/mcp.json（顶层 key 是 \`servers\`）
-- Skills 目录: ~/${configDirName}/agent-workspaces/${ctx.workspaceSlug}/skills/（Proma 只从此目录加载 skill；npx skills add 等外部命令安装到 .agents/skills/ 不会被加载，需手动 mv 到此目录）
+- 工作区根目录: ${workspacePath}/
+- 当前 Agent 工作目录（cwd）: ${ctx.agentCwd ?? `${workspacePath}/${ctx.sessionId}/`}
+- MCP 配置: ${workspacePath}/mcp.json（顶层 key 是 \`servers\`）
+- Skills 目录: ${workspacePath}/skills/（Proma 只从此目录加载 skill；npx skills add 等外部命令安装到 .agents/skills/ 不会被加载，需手动 mv 到此目录）
 
 ### .context 目录层级
 
 存在两个 \`.context/\` 目录，用途不同：
 - **会话级** \`.context/\`（当前 cwd 下）：当前会话的临时工作台，存放本次任务的 todo.md、plan/、临时笔记等
-- **工作区级** \`~/${configDirName}/agent-workspaces/${ctx.workspaceSlug}/workspace-files/.context/\`：跨会话共享的持久文档，存放长期 note.md、项目级知识等
+- **工作区级** \`${workspacePath}/workspace-files/.context/\`：跨会话共享的持久文档，存放长期 note.md、项目级知识等
 
 选择写入哪个目录时：
 - 只与当前任务相关的内容 → 会话级 \`.context/\`

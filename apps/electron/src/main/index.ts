@@ -602,7 +602,8 @@ async function bootstrap(): Promise<void> {
   await safeAwait('startBriefCallbackServer', async () => {
     const { startBriefCallbackServer } = await import('./lib/brief-callback-server')
     const settings = getSettings()
-    await startBriefCallbackServer(APP_IS_DEV ? APP_SERVICE_PORTS.brief : settings.briefCallback?.port ?? APP_SERVICE_PORTS.brief)
+    const port = APP_SERVICE_PORTS.brief === 0 ? 0 : settings.briefCallback?.port ?? APP_SERVICE_PORTS.brief
+    await startBriefCallbackServer(port)
   })
 
   // 启动 Companion 远程访问服务（手机浏览器；仅在设置开启时监听）
