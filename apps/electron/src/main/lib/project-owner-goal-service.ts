@@ -41,14 +41,19 @@ function parseRow(row: GoalRow, subject: GoalSubject): ProjectOwnerGoalDraft {
     || value.schemaVersion !== 1 || value.state !== 'draft' || value.actor !== 'local-user'
     || value.revision !== row.revision || !Number.isSafeInteger(row.revision) || row.revision < 1
     || typeof value.savedAt !== 'number' || !Number.isSafeInteger(value.savedAt) || value.savedAt < 1
-    || Object.keys(value).some((key) => !['schemaVersion', 'revision', 'state', 'actor', 'savedAt', 'goal'].includes(key))) {
+    || Object.keys(value).some((key) => !['schemaVersion', 'revision', 'state', 'actor', 'savedAt', 'goal', 'revisionFeedbackCriterion'].includes(key))) {
     throw new Error('Owner 目标草案记录格式无效，请保留数据库并核查')
   }
   const goal = prepareProjectOwnerGoalBrief(value.goal)
   if (goal.projectId !== subject.projectId || goal.taskId !== subject.taskId) {
     throw new Error('Owner 目标草案记录与项目/任务身份不匹配')
   }
-  return { schemaVersion: 1, revision: row.revision, state: 'draft', actor: 'local-user', savedAt: value.savedAt, goal }
+  const criterion = value.revisionFeedbackCriterion
+  if (criterion !== undefined && (typeof criterion !== 'string' || !goal.acceptanceCriteria.includes(criterion))) {
+    throw new Error('换版要求与目标草案记录不一致')
+  }
+  return { schemaVersion: 1, revision: row.revision, state: 'draft', actor: 'local-user', savedAt: value.savedAt, goal,
+    ...(criterion === undefined ? {} : { revisionFeedbackCriterion: criterion }) }
 }
 
 function readCurrent(subject: GoalSubject): ProjectOwnerGoalDraft | null {
@@ -104,7 +109,7 @@ export function saveProjectOwnerGoalDraft(
   expectedRevision: number,
   input: unknown,
   taskId?: string,
-  options: { recordManagementMessage?: boolean; files?: import('./project-owner-message-files').OwnerMessageFileBatch; reprepare?: boolean } = {},
+  options: { recordManagementMessage?: boolean; files?: import('./project-owner-message-files').OwnerMessageFileBatch; reprepare?: boolean; revisionFeedbackCriterion?: string | null } = {},
 ): ProjectOwnerGoalDraft {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('草案版本参数无效')
   let result: ProjectOwnerGoalDraft | undefined
@@ -116,6 +121,11 @@ export function saveProjectOwnerGoalDraft(
     if (!Number.isSafeInteger(goalVersion) || !Number.isSafeInteger(expectedRevision + 1)) throw new Error('草案版本超出安全整数范围')
     const goal = parseGoalInput(input, subject, goalVersion)
     if (options.reprepare && (!current || options.files || !sameGoalContent(current.goal, goal))) throw new Error('重新准备仅适用于不变的当前目标，请先加载原目标')
+    const retainedCriterion = current?.revisionFeedbackCriterion
+    const criterion = options.revisionFeedbackCriterion === undefined
+      ? retainedCriterion && goal.acceptanceCriteria.includes(retainedCriterion) ? retainedCriterion : undefined
+      : options.revisionFeedbackCriterion ?? undefined
+    if (criterion !== undefined && !goal.acceptanceCriteria.includes(criterion)) throw new Error('换版要求未进入目标验收标准')
     if (current && !options.files && !options.reprepare && sameGoalContent(current.goal, goal)) {
       result = current
       recordOwnerManagementGoal(current, options.recordManagementMessage !== false)
@@ -128,6 +138,7 @@ export function saveProjectOwnerGoalDraft(
       actor: 'local-user',
       savedAt: Date.now(),
       goal,
+      ...(criterion === undefined ? {} : { revisionFeedbackCriterion: criterion }),
     }
     getProjectDb().prepare(`INSERT INTO project_owner_revisions (project_id, subject_key, revision, payload)
       VALUES (?, ?, ?, ?)`).run(projectId, subject.subjectKey, result.revision, JSON.stringify(result))

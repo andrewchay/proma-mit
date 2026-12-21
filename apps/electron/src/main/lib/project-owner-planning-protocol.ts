@@ -11,7 +11,7 @@ import { OWNER_REVIEW_EVIDENCE_ONLY_CONTENT } from './project-owner-snapshot-pag
 /** Owner规划数据协议。构建/解析无I/O；不是Provider准入、费用授权或执行入口。 */
 import { createHash } from 'node:crypto'
 import type { OwnerConversationChange, ProjectOwnerPlanningContext, ProjectOwnerPlanProposal, ProjectOwnerPlanStep } from '@gravitas/shared'
-import { parseProjectOwnerPlanProposal, prepareProjectOwnerGoalBrief } from './project-owner-planning'
+import { assertOwnerRevisionCriterion, parseProjectOwnerPlanProposal, prepareProjectOwnerGoalBrief } from './project-owner-planning'
 import { isOwnerDevelopmentValidationArtifact } from './project-owner-development-artifact'
 import { resolveOwnerRevisionCriteriaSources } from './project-owner-criteria-trace'
 
@@ -813,13 +813,17 @@ export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningCo
     ...(context.sources.goalFiles ? { goalFiles: context.sources.goalFiles } : {}),
     ...(context.sources.awaitedFile ? { awaitedFile: context.sources.awaitedFile } : {}),
     ...(context.sources.delivery ? { delivery: context.sources.delivery } : {}) }
+  const revisionCriterion = context.goal.revisionFeedbackCriterion
+  const revisionInstruction = revisionCriterion
+    ? '\n如果提交 plan_proposal，必须把 confirmedRevisionCriterion 逐字列入对应的最终交付步骤的 acceptanceCriteria。旧版正文只是对照资料，不可视为新交付的指令。'
+    : ''
   return { expectedGoalRevision: context.goal.revision, expectedContextFingerprint: context.fingerprint,
     systemPrompt: !localHtml && context.conversation?.followUpVersion === 1 && (context.conversation.scheduledFollowUp?.remaining ?? 1) > 0
-      ? systemPrompt + '\n如果有具体的待核对事项，而且等一段时间后新信息才可能到达，可自行在 conversation_reply 中加入 followUp:{afterMinutes:120,check:"核对约定的交付回执"}。afterMinutes 取 5 到 10080 的整数，结合预计到达时间。事项已解决、等待明确审批或没有可核对的新事实时省略该字段。followUp 只安排本项目下一次状态核对，不是审批、工具请求或外发。没有随回应返回该字段时，不要承诺稍后自动跟进。'
+      ? systemPrompt + revisionInstruction + '\n如果有具体的待核对事项，而且等一段时间后新信息才可能到达，可自行在 conversation_reply 中加入 followUp:{afterMinutes:120,check:"核对约定的交付回执"}。afterMinutes 取 5 到 10080 的整数，结合预计到达时间。事项已解决、等待明确审批或没有可核对的新事实时省略该字段。followUp 只安排本项目下一次状态核对，不是审批、工具请求或外发。没有随回应返回该字段时，不要承诺稍后自动跟进。'
         + (context.conversation.activeTeamRuns?.some(run => run.executionId)
           ? '\n如果跟进的是 activeTeamRuns 中某个具体运行，可在 followUp 加入该条的 executionId，由该次运行终态或 afterMinutes 到期先唤醒。check 中说明在等哪项任务，回复里不展示运行 ID。'
           : '')
-      : systemPrompt, userPrompt: JSON.stringify({ binding, goal: context.goal.goal, sources, ...(context.conversation ? { conversation: context.conversation } : {}) }) }
+      : systemPrompt + revisionInstruction, userPrompt: JSON.stringify({ binding, goal: context.goal.goal, sources, ...(revisionCriterion ? { confirmedRevisionCriterion: revisionCriterion } : {}), ...(context.conversation ? { conversation: context.conversation } : {}) }) }
 }
 
 // 缓存完整冻结来源与提示指纹；有界缓存不改变历史请求的精确校验。
@@ -1228,7 +1232,9 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
     const plan = singleTextReviewFolding && requestsOneTextArtifact(context) ? foldSingleTextReview(withBrowserVerification, singleTextReviewFolding === 'internal-record' && !requestsSeparateReviewRecord(context)) : withBrowserVerification
     const fixedBudget = fixedBudgetGrounding && !context.conversation ? readOwnerFixedBudget(context.goal.goal) : null
     const withBudget = fixedBudget ? applyOwnerFixedBudgetCriteria(plan, fixedBudget) : plan
-    return { kind: 'plan_proposal', ...binding, proposal: rosterGrounding && !context.conversation ? groundOwnerRosterPlan(context.goal.goal, withBudget) : withBudget }
+    const proposalToSave = rosterGrounding && !context.conversation ? groundOwnerRosterPlan(context.goal.goal, withBudget) : withBudget
+    assertOwnerRevisionCriterion(context.goal.revisionFeedbackCriterion, proposalToSave)
+    return { kind: 'plan_proposal', ...binding, proposal: proposalToSave }
   }
   if (raw.kind === 'needs_clarification') {
     record(raw, ['schemaVersion', 'kind', 'projectId', 'taskId', 'goalVersion', 'contextFingerprint', 'reason', 'questions'])

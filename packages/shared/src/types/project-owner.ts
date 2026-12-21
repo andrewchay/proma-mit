@@ -31,6 +31,8 @@ export interface ProjectOwnerGoalDraft {
   actor: 'local-user'
   savedAt: number
   goal: ProjectOwnerGoalBrief
+  /** 仅由已关联交付的换版裁决生成。下一次换版可替换此条，保留用户定义的其他标准。 */
+  revisionFeedbackCriterion?: string
 }
 
 export interface SaveProjectOwnerGoalRequest extends ProjectOwnerGoalSubject {

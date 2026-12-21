@@ -9,6 +9,7 @@ import { getProjectOwnerGoalDraft, listProjectOwnerGoalHistory, saveProjectOwner
 import { getOwnerManagementDelegation, revokeOwnerManagementDelegation } from './project-owner-management-delegation'
 import { readOwnerMessageFileOriginal, type OwnerMessageFileBatch } from './project-owner-message-files'
 import { ownerGoalFileReplacement } from './project-owner-planning-protocol'
+import { OWNER_REVIEW_CRITERION_MAX_LENGTH } from './project-owner-criteria-trace'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
 import * as store from './project-sqlite-store'
 
@@ -68,6 +69,24 @@ export function getOwnerConversationChange(projectId: string, id: string): Owner
     const replacement = ownerGoalFileReplacement(frozen.context, change.goal.objective)
     if (replacement && decision?.changeDecision?.previewHash !== view.previewHash) view = preview({ ...change, replacement })
   }
+  // 首次换版以原用户消息和冻结交付为准。保留旧裁决的预览摘要，避免升级后无法回读。
+  const feedback = frozen.context.conversation?.deliveryFeedback
+  if (view.change.kind === 'goal_revision' && view.change.replacement && feedback
+    && decision?.changeDecision?.previewHash !== view.previewHash) {
+    const proposal = view.change
+    const instruction = original.message.content.trim()
+    const criterion = `核对修改后的成果满足以下用户换版要求：${instruction} 旧版交付正文仅作对照，按用户要求修改后再验收：${JSON.stringify(feedback.content)}`
+    const previous = frozen.context.goal.revisionFeedbackCriterion
+    const acceptanceCriteria = proposal.goal.acceptanceCriteria.filter(item => item !== previous)
+    if (criterion.length > OWNER_REVIEW_CRITERION_MAX_LENGTH || (acceptanceCriteria.length >= 32 && !acceptanceCriteria.includes(criterion))) {
+      view = { ...view, applyBlocker: '换版要求或对照正文超出目标验收标准容量。请缩小本次修改范围，或在目标中单列必要要求后再确认。' }
+    } else {
+      const generated = !acceptanceCriteria.includes(criterion)
+      if (generated) acceptanceCriteria.push(criterion)
+      view = { ...preview({ ...proposal, goal: { ...proposal.goal, acceptanceCriteria } }),
+        ...(generated ? { revisionFeedbackCriterion: criterion } : {}) }
+    }
+  }
   const prior = readDecision(view, decision)
   return { ...view, state: prior ? prior.decision.action === 'apply' ? 'applied' : 'dismissed' : isCurrent(view) ? 'pending' : 'stale' }
 }
@@ -104,6 +123,7 @@ export function decideOwnerConversationChange(raw: unknown): OwnerConversationCh
     if (view.state !== 'pending') throw new Error('目标、问题、配置或较新消息已变化，旧理解不能应用；请继续当前对话')
     let goal: ProjectOwnerGoalDraft | undefined
     if (input.action === 'apply') {
+      if (view.applyBlocker) throw new Error(view.applyBlocker)
       if (view.change.kind === 'clarification_answers') {
         const original = source(view.projectId, view.id)
         const change = view.change
@@ -126,7 +146,7 @@ export function decideOwnerConversationChange(raw: unknown): OwnerConversationCh
           readOwnerMessageFileOriginal(file)
           files = { files: [file], fileRequestHash: message.fileRequestHash }
         }
-        goal = saveProjectOwnerGoalDraft(view.projectId, view.goalRevision, { ...view.change.goal, codeSourceAccess: current.goal.codeSourceAccess ?? 'none' }, view.taskId, { files })
+        goal = saveProjectOwnerGoalDraft(view.projectId, view.goalRevision, { ...view.change.goal, codeSourceAccess: current.goal.codeSourceAccess ?? 'none' }, view.taskId, { files, ...(view.revisionFeedbackCriterion === undefined ? {} : { revisionFeedbackCriterion: view.revisionFeedbackCriterion }) })
         // 用户已明确确认新目标；旧管理委托仅收紧为撤销，不发行或扩展任何新许可。
         if (delegation) revokeOwnerManagementDelegation(view.projectId, delegation.id)
       }

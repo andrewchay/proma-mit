@@ -15,7 +15,13 @@ function ChangeCard({ subject, change }: { subject: ProjectOwnerGoalSubject; cha
     <h3 className="font-medium">我这样理解，是否准确？</h3><p className="whitespace-pre-wrap leading-6">{change.summary}</p>
     {change.change.kind === 'clarification_answers' ? <dl className="space-y-3">{change.questions.map(item => <div key={item.key}><dt className="text-muted-foreground">{item.question}</dt><dd className="mt-1 whitespace-pre-wrap">{change.change.kind === 'clarification_answers' ? change.change.answers[item.key] : ''}</dd></div>)}</dl> : <div className="space-y-2">
       <p className="font-medium">更新后的目标</p><p className="whitespace-pre-wrap">{change.change.goal.objective}</p>
-      <p>约束：{change.change.goal.constraints.join('；') || '无额外约束'}</p><p>完成标准：{change.change.goal.acceptanceCriteria.join('；') || '待共同明确'}</p>
+      <p>约束：{change.change.goal.constraints.join('；') || '无额外约束'}</p>
+      <div>
+        <p>完成标准</p>
+        {change.change.goal.acceptanceCriteria.length
+          ? <ul className="list-disc space-y-1 pl-5">{change.change.goal.acceptanceCriteria.map(criterion => <li className="whitespace-pre-wrap break-words" key={criterion}>{criterion}</li>)}</ul>
+          : <p>待共同明确</p>}
+      </div>
       {removedConstraints.length > 0 && <p className="rounded-lg bg-amber-500/10 p-2">将移除的原约束：{removedConstraints.join('；')}</p>}
       {removedCriteria.length > 0 && <p className="rounded-lg bg-amber-500/10 p-2">将移除的原完成标准：{removedCriteria.join('；')}</p>}
       <details open={Boolean(combined)}><summary className="cursor-pointer text-xs text-muted-foreground">查看原目标</summary><p className="mt-2 whitespace-pre-wrap">{change.currentGoal.objective}</p></details>
@@ -24,8 +30,9 @@ function ChangeCard({ subject, change }: { subject: ProjectOwnerGoalSubject; cha
         : <p className="text-xs text-muted-foreground">普通对话中的附件不会自动转为新目标资料，如需使用，请在补充资料时重新提供对应版本。</p>}
       <p className="text-xs text-muted-foreground">已发送请求的状态与费用保留。</p>
     </div>}
+    {change.applyBlocker && <p role="alert" className="text-sm text-destructive">{change.applyBlocker}</p>}
     {editor.error && <p role="alert" className="text-destructive">{editor.error}</p>}
-    <div className="flex flex-wrap gap-3">{(['apply', 'dismiss'] as const).map(action => <button key={action} type="button" className={action === 'apply' ? 'rounded-xl bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50' : 'rounded-xl bg-background px-4 py-2 shadow-sm disabled:opacity-50'} disabled={editor.busy || Boolean(editor.pending && editor.pending.action !== action)} onClick={() => void decide({ subject, changeId: change.id, action })}>{editor.busy && editor.pending?.action === action ? '正在确认…' : editor.pending?.action === action ? '重新核对上次确认' : action === 'dismiss' ? '理解有误，暂不采用' : change.change.kind === 'clarification_answers' ? '确认答复，继续规划' : combined ? '确认更新目标并替换附件' : change.change.replacement ? '确认替换目标附件' : '确认更新目标'}</button>)}</div>
+    <div className="flex flex-wrap gap-3">{(['apply', 'dismiss'] as const).map(action => <button key={action} type="button" className={action === 'apply' ? 'rounded-xl bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50' : 'rounded-xl bg-background px-4 py-2 shadow-sm disabled:opacity-50'} disabled={editor.busy || (action === 'apply' && Boolean(change.applyBlocker)) || Boolean(editor.pending && editor.pending.action !== action)} onClick={() => void decide({ subject, changeId: change.id, action })}>{editor.busy && editor.pending?.action === action ? '正在确认…' : editor.pending?.action === action ? '重新核对上次确认' : action === 'dismiss' ? '理解有误，暂不采用' : change.change.kind === 'clarification_answers' ? '确认答复，继续规划' : combined ? '确认更新目标并替换附件' : change.change.replacement ? '确认替换目标附件' : '确认更新目标'}</button>)}</div>
     {change.change.kind === 'clarification_answers' && <p className="text-xs text-muted-foreground">确认后按这些答复补充目标，并在有效管理额度内继续规划；不代表开始业务执行。</p>}
   </section>
 }
