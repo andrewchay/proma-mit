@@ -28,9 +28,17 @@ test('Given已交付 When推导 Then即使授权暂停也不报告阻塞', () =>
   expect(deriveOwnerExecutionAttention({ grantState: 'paused', scheduleState: null, nextAction: null, commands: [], completed: true })).toBeNull()
 })
 
-test('Given调度过期 When推导 Then报告授权暂停而非研发失败', () => {
+test('Given调度过期 When推导 Then使用工作台同一调度原因并保留具体失败优先级', () => {
   const state = deriveOwnerExecutionAttention({ grantState: 'active', scheduleState: 'expired', nextAction: null, commands: [], completed: false })
-  expect(state?.title).toBe('执行授权暂停，需要核对')
+  expect(state?.title).toBe('执行授权已过期')
+  const reason = '授权期限已过；不派发新命令'
+  const expired = { grantState: 'active', scheduleState: 'expired', nextAction: null, currentSchedule: { reason }, completed: false }
+  const status = deriveOwnerExecutionAttention({ ...expired, commands: [] })
+  expect(status?.title).toBe(reason)
+  expect(status?.actions).not.toContain('查看失败证据')
+  expect(deriveOwnerExecutionAttention({ ...expired, commands: [{ state: 'settled', executionStatus: 'failed', taskTitle: '页面' }] })?.title).toBe('研发执行未完成，需要核对')
+  expect(deriveOwnerExecutionAttention({ ...expired, completed: true, commands: [] })).toBeNull()
+  expect(deriveOwnerExecutionAttention({ ...expired, scheduleState: null, grantState: 'paused', commands: [] })?.title).toBe('执行授权暂停，需要核对')
 })
 
 test('Given失败命令有executionId When推导 Then提供重新核对入口', () => {

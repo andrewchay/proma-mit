@@ -527,6 +527,10 @@ test('澄清数量/重复问题/无原因/未知授权字段/不属于选项的�
   const c = context()
   const q = { key: 'scope', reasonType: 'missing_information', question: '优先成果？', why: '决定范围', options: ['A', 'B'], recommended: 'A' }
   const base = { schemaVersion: 1, kind: 'needs_clarification', projectId: 'p', goalVersion: 1, contextFingerprint: c.fingerprint, reason: '范围未定', questions: [q] }
+  const cited = (quote: string, sourceId = 'goal.objective') => ({ ...base, questions: [{ ...q, sourceReferences: [{ sourceId, quote }] }] })
+  expect(protocol.parseProjectOwnerPlanningResponse(cited('形成可审阅方案'), c)).toEqual(protocol.parseProjectOwnerPlanningResponse(base, c))
+  expect(() => protocol.parseProjectOwnerPlanningResponse(cited('虚构的目标'), c)).toThrow()
+  expect(() => protocol.parseProjectOwnerPlanningResponse(cited('定位项目', 'project.title'), c)).toThrow()
   for (const payload of [{ ...base, questions: [] }, { ...base, questions: Array(9).fill(q) }, { ...base, questions: [q, q] },
     { ...base, reason: '' }, { ...base, questions: [{ ...q, why: '' }] }, { ...base, questions: [{ ...q, reasonType: 'source_conflict' }] },
     { ...base, questions: [{ ...q, sourceReferences: [{ sourceId: 'goal.objective', quote: '目标' }, { sourceId: 'project.title', quote: '定位项目' }] }] },

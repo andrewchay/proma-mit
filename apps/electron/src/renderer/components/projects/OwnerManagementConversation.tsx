@@ -354,9 +354,10 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     || isOwnerWaitingForUser(messages.filter(message => (!waitingForFile || waitingForFile.questionId !== message.questionId)
       && (!isHistoricalPrompt(message.eventId) || message.kind !== 'attention')), taskId)
   const waitingMessage = getOwnerWaitingMessage(messages, taskId)
-  const decisionLabel = waitingMessage?.kind !== 'attention' && (!waitingForFile || waitingMessage?.questionId !== waitingForFile.questionId) ? getOwnerWaitingLabel(messages, taskId, delegation.view?.state) : null
+  const waitingForBudgetSettlement = delegation.view?.state === 'exhausted' && delegation.view.requestPending
+  const decisionLabel = waitingMessage?.kind !== 'attention' && (!waitingForFile || waitingMessage?.questionId !== waitingForFile.questionId) ? getOwnerWaitingLabel(messages, taskId, waitingForBudgetSettlement ? undefined : delegation.view?.state) : null
   const waitingForDecision = decisionLabel !== null
-  const authorizationDecision = Boolean(delegation.view?.initialPlanningRecovery) || ['none', 'expired', 'stale', 'revoked', 'exhausted'].includes(delegation.view?.state ?? '')
+  const authorizationDecision = Boolean(delegation.view?.initialPlanningRecovery) || (!waitingForBudgetSettlement && ['none', 'expired', 'stale', 'revoked', 'exhausted'].includes(delegation.view?.state ?? ''))
   const currentSchedule = grant.grant && usage.schedule?.grantId === grant.grant.grantId ? usage.schedule : null
   const resourceSchedule = usage.schedule?.nextAction === 'await_local_resources' ? usage.schedule : null
   const refreshResourceWait = resourceSchedule !== null
@@ -763,7 +764,9 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           <ul className="list-disc pl-5">{question.questions.map(item => <li key={item.key}>{item.question}</li>)}</ul>
         </section>)}
       {noticeTarget?.kind === 'message' && noticeState.message && noticeState.message.delivery?.items.length !== 1 && <section id="owner-notification-source" tabIndex={-1} aria-label="通知原文" className="space-y-2 rounded-xl bg-card p-3 ring-1 ring-border/60">
-        <h3 className="text-sm font-semibold">{decisionNavigation?.decision?.title}</h3>
+        <h3 className="text-sm font-semibold">通知原文 · {new Date(noticeState.message.createdAt).toLocaleString('zh-CN')}</h3>
+        <p className="text-xs text-muted-foreground">以下是通知发出时的记录，当前处理状态请查看项目顶部。</p>
+        <p className="text-sm font-medium">{decisionNavigation?.decision?.title}</p>
         <p className="whitespace-pre-wrap break-words text-sm">{noticeState.message.content}</p>
         {noticeState.message.delivery?.items.map(item => <button className="block text-sm text-primary hover:underline" type="button" key={item.stepKey}
           onClick={() => selectDelivery({ messageId: noticeState.message!.id, stepKey: item.stepKey, artifactHash: item.artifactHash })}>{item.title}</button>)}

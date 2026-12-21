@@ -19,7 +19,7 @@ const question={id:'q'.repeat(64),projectId:'p',conversationId:'conversation',ex
 const messages=[],changes=[],calls=[];let applied=0,sendCount=0;
 const emit=()=>listeners.forEach(cb=>cb({projectId:'p'}));
 window.electronAPI={paa:{project:{getOwnerManagement:async()=>ok({manager,messages,questions:[question],changes,pendingEvents:0}),onOwnerManagementChanged:cb=>{listeners.add(cb);return()=>listeners.delete(cb)},getOwnerGoalDraft:async()=>ok(goal),getOwnerPlanDraft:async()=>ok(null),listOwnerPlanHistory:async()=>ok([]),getOwnerPlanningContext:async()=>ok({goal,sources:{project:{id:'p',title:'项目',description:''},roles:[]},fingerprint:'ctx'}),
-sendOwnerManagementMessage:async input=>{sendCount++;const message={id:'m'+sendCount,projectId:'p',conversationId:'conversation',eventId:input.requestId,role:'user',kind:'conversation',goalRevision:goal.revision,content:input.content,createdAt:sendCount};messages.push(message);changes.push({id:String(sendCount).repeat(64),projectId:'p',conversationId:'conversation',messageId:message.id,goalRevision:goal.revision,summary:sendCount===1?'我理解受众是现有用户，请确认。':'改为客户定位；将移除原来的不得联网约束和依据标准，请确认。',change:sendCount===1?{kind:'clarification_answers',questionId:question.id,answers:{audience:'现有用户'}}:{kind:'goal_revision',goal:{objective:'客户定位建议',constraints:[],acceptanceCriteria:['有明确建议']}},currentGoal:structuredClone(goal.goal),questions:sendCount===1?[{key:'audience',question:'主要服务谁？'}]:[],previewHash:'a'.repeat(64),state:'pending'});return ok(message)},
+sendOwnerManagementMessage:async input=>{sendCount++;const message={id:'m'+sendCount,projectId:'p',conversationId:'conversation',eventId:input.requestId,role:'user',kind:'conversation',goalRevision:goal.revision,content:input.content,createdAt:sendCount};messages.push(message);changes.push({id:String(sendCount).repeat(64),projectId:'p',conversationId:'conversation',messageId:message.id,goalRevision:goal.revision,summary:sendCount===1?'我理解受众是现有用户，请确认。':'改为客户定位；将移除原来的不得联网约束和依据标准，请确认。',change:sendCount===1?{kind:'clarification_answers',questionId:question.id,answers:{audience:'现有用户'}}:sendCount>=3?{kind:'goal_revision',goal:{...structuredClone(goal.goal),objective:sendCount===4?'客户定位建议（新版 notice.txt）':goal.goal.objective},replacement:{filename:'notice.txt',previousSha256:'b'.repeat(64),sha256:'c'.repeat(64)}}:{kind:'goal_revision',goal:{objective:'客户定位建议',constraints:[],acceptanceCriteria:['有明确建议']}},currentGoal:structuredClone(goal.goal),questions:sendCount===1?[{key:'audience',question:'主要服务谁？'}]:[],previewHash:'a'.repeat(64),state:'pending'});return ok(message)},
 decideOwnerConversationChange:async input=>{calls.push(input);const item=changes.find(c=>c.id===input.changeId);item.state=input.action==='apply'?'applied':'dismissed';if(input.action==='apply'){applied++;goal={...goal,revision:goal.revision+1,goal:{...goal.goal,goalVersion:goal.goal.goalVersion+1,...(item.change.kind==='goal_revision'?item.change.goal:{constraints:[...goal.goal.constraints,'受众：现有用户']})}};question.state='answered'}emit();if(applied===1)throw Error('模拟已提交后丢回包');return ok({changeId:item.id,action:input.action,...(input.action==='apply'?{goal}: {})})}
 }}};
 store.set(ownerGoalEditorsAtom,new Map([[JSON.stringify(['p',null]),{...getOwnerGoalEditor(new Map(),{projectId:'p'}),loaded:true,snapshot:goal}]]));window.understandingFixture={facts:()=>({goal,calls,applied,sendCount})};createRoot(document.getElementById('root')).render(<Provider store={store}><OwnerManagementConversation projectId="p"><p>当前项目</p></OwnerManagementConversation></Provider>);
@@ -60,6 +60,24 @@ store.set(ownerGoalEditorsAtom,new Map([[JSON.stringify(['p',null]),{...getOwner
     await page.getByRole('button', { name: '确认更新目标', exact: true }).click()
     await page.waitForFunction('window.understandingFixture.facts().goal.revision===3')
     expect(await page.evaluate<string>('window.understandingFixture.facts().goal.goal.objective')).toBe('客户定位建议')
+    await page.getByLabel('给项目 Owner 的消息').fill('只换同名附件')
+    await page.getByRole('button', { name: '发送给 Owner', exact: true }).click()
+    await page.getByRole('button', { name: '确认替换目标附件', exact: true }).waitFor()
+    const preview = await page.getByLabel('Owner理解待确认').textContent()
+    expect(preview).toContain('目标文字不变')
+    expect(preview).toContain('notice.txt')
+    expect(preview).toContain('b'.repeat(64))
+    expect(preview).toContain('c'.repeat(64))
+    expect(await page.evaluate<number>('window.understandingFixture.facts().goal.revision')).toBe(3)
+    await page.getByRole('button', { name: '理解有误，暂不采用', exact: true }).click()
+    await page.getByLabel('Owner理解待确认').waitFor({ state: 'hidden' })
+    await page.getByLabel('给项目 Owner 的消息').fill('更新目标并替换附件')
+    await page.getByRole('button', { name: '发送给 Owner', exact: true }).click()
+    await page.getByRole('button', { name: '确认更新目标并替换附件', exact: true }).waitFor()
+    const combined = await page.getByLabel('Owner理解待确认').textContent()
+    expect(combined).toContain('目标文字也有变动')
+    expect(combined).not.toContain('目标文字不变')
+    expect(await page.evaluate<number>('window.understandingFixture.facts().goal.revision')).toBe(3)
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 30000)

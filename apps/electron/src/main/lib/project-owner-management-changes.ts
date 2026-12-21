@@ -7,6 +7,8 @@ import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManage
 import { answerOwnerManagementQuestion, listOwnerManagementQuestions } from './project-owner-management-questions'
 import { getProjectOwnerGoalDraft, listProjectOwnerGoalHistory, saveProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { getOwnerManagementDelegation, revokeOwnerManagementDelegation } from './project-owner-management-delegation'
+import { readOwnerMessageFileOriginal, type OwnerMessageFileBatch } from './project-owner-message-files'
+import { ownerGoalFileReplacement } from './project-owner-planning-protocol'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
 import * as store from './project-sqlite-store'
 
@@ -20,8 +22,10 @@ function source(projectId: string, id: string) {
   if (!message || message.role !== 'user' || message.kind !== 'conversation' || message.taskId !== frozen.link.targetTaskId || message.goalRevision !== frozen.link.goalRevision) throw new Error('Owner内容理解与原用户消息不一致')
   return { receipt, outcome, frozen, message, change: outcome.changeProposal }
 }
-function readDecision(view: OwnerConversationChangeView): { decision: OwnerConversationChangeDecision; goal?: ProjectOwnerGoalDraft } | null {
-  const message = getOwnerManagementMessage(view.projectId, hash({ eventId: eventId(view.id), role: 'user', kind: 'change_decision' }))
+function decisionMessage(view: OwnerConversationChangeView) {
+  return getOwnerManagementMessage(view.projectId, hash({ eventId: eventId(view.id), role: 'user', kind: 'change_decision' }))
+}
+function readDecision(view: OwnerConversationChangeView, message: ReturnType<typeof decisionMessage>): { decision: OwnerConversationChangeDecision; goal?: ProjectOwnerGoalDraft } | null {
   if (!message) return null
   const value = message.changeDecision
   if (message.kind !== 'change_decision' || message.changeId !== view.id || message.taskId !== view.taskId || !value || value.changeId !== view.id || value.previewHash !== view.previewHash || !['apply', 'dismiss'].includes(value.action) || typeof value.requestId !== 'string' || !value.requestId.trim()) throw new Error('Owner理解裁决与原提案不一致')
@@ -52,8 +56,19 @@ export function getOwnerConversationChange(projectId: string, id: string): Owner
   const original = source(projectId, id), { frozen, change } = original, goal = frozen.context.goal.goal
   const question = change.kind === 'clarification_answers' ? frozen.context.conversation!.openQuestions?.find(item => item.id === change.questionId) : null
   const body = { id, projectId, ...(frozen.link.targetTaskId ? { taskId: frozen.link.targetTaskId } : {}), conversationId: frozen.context.conversation!.conversationId, messageId: frozen.link.conversationMessageId!, goalRevision: frozen.link.goalRevision, summary: original.outcome.reply!, change, currentGoal: { objective: goal.objective, constraints: goal.constraints, acceptanceCriteria: goal.acceptanceCriteria }, questions: question?.questions.map(({ key, question }) => ({ key, question })) ?? [] }
-  const view: OwnerConversationChangeView = { ...body, previewHash: hash({ ...body, promptHash: frozen.link.promptHash }), state: 'pending' }
-  const prior = readDecision(view)
+  const preview = (proposal: typeof change): OwnerConversationChangeView => ({
+    ...body, change: proposal, previewHash: hash({ ...body, change: proposal, promptHash: frozen.link.promptHash }), state: 'pending',
+  })
+  let view = preview(change)
+  const decision = decisionMessage(view)
+  // 仅派生确认界面，不改写既有模型回执。已裁决的旧提案仍按最初看到的摘要核验。
+  if (change.kind === 'goal_revision' && !change.replacement
+    && JSON.stringify(change.goal.constraints) === JSON.stringify(goal.constraints)
+    && JSON.stringify(change.goal.acceptanceCriteria) === JSON.stringify(goal.acceptanceCriteria)) {
+    const replacement = ownerGoalFileReplacement(frozen.context, change.goal.objective)
+    if (replacement && decision?.changeDecision?.previewHash !== view.previewHash) view = preview({ ...change, replacement })
+  }
+  const prior = readDecision(view, decision)
   return { ...view, state: prior ? prior.decision.action === 'apply' ? 'applied' : 'dismissed' : isCurrent(view) ? 'pending' : 'stale' }
 }
 export function listOwnerConversationChanges(projectId: string, warnings?: string[]): OwnerConversationChangeView[] {
@@ -81,7 +96,7 @@ export function decideOwnerConversationChange(raw: unknown): OwnerConversationCh
     if (view.previewHash !== input.previewHash) throw new Error('Owner理解摘要已变化，请重新审阅')
     const collision = store.getProjectDb().prepare("SELECT payload FROM project_owner_management_messages WHERE project_id=? AND json_extract(payload, '$.kind')='change_decision' AND json_extract(payload, '$.changeDecision.requestId')=? LIMIT 1").get(input.projectId, input.requestId) as { payload: string } | undefined
     if (collision && (JSON.parse(collision.payload) as { changeId?: string }).changeId !== input.changeId) throw new Error('裁决请求ID已用于其他理解')
-    const prior = readDecision(view)
+    const prior = readDecision(view, decisionMessage(view))
     if (prior) {
       if (prior.decision.action !== input.action) throw new Error('这份理解已有不同裁决，请继续在对话说明你的想法')
       result = { changeId: view.id, action: input.action, ...(prior.goal ? { goal: prior.goal } : {}) }; return
@@ -101,7 +116,17 @@ export function decideOwnerConversationChange(raw: unknown): OwnerConversationCh
       } else {
         const current = getProjectOwnerGoalDraft(view.projectId, view.taskId)!
         const delegation = getOwnerManagementDelegation(view.projectId, view.taskId).delegation
-        goal = saveProjectOwnerGoalDraft(view.projectId, view.goalRevision, { ...view.change.goal, codeSourceAccess: current.goal.codeSourceAccess ?? 'none' }, view.taskId)
+        let files: OwnerMessageFileBatch | undefined
+        const replacement = view.change.replacement
+        if (replacement) {
+          const { message, frozen } = source(view.projectId, view.id)
+          const file = message.files?.length === 1 ? message.files[0] : undefined
+          if (!file || !message.fileRequestHash || file.filename !== replacement.filename || file.sha256 !== replacement.sha256
+            || frozen.context.sources.goalFiles?.[0]?.sha256 !== replacement.previousSha256) throw new Error('换版资料与已审阅版本不一致')
+          readOwnerMessageFileOriginal(file)
+          files = { files: [file], fileRequestHash: message.fileRequestHash }
+        }
+        goal = saveProjectOwnerGoalDraft(view.projectId, view.goalRevision, { ...view.change.goal, codeSourceAccess: current.goal.codeSourceAccess ?? 'none' }, view.taskId, { files })
         // 用户已明确确认新目标；旧管理委托仅收紧为撤销，不发行或扩展任何新许可。
         if (delegation) revokeOwnerManagementDelegation(view.projectId, delegation.id)
       }
