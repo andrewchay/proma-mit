@@ -33,6 +33,7 @@ function read(projectId: string) {
   return result.value
 }
 
+// 41 个项目使用真实 SQLite。性能预算另由 project-owner-load-budget.test.ts 断言。
 test('Given 1、10、30 个项目 When 读取真实 SQLite 摘要 Then 任务和执行状态只来自各自项目', () => {
   for (const count of [1, 10, 30]) {
     const projects = Array.from({ length: count }, (_, i) => store.createProject({ title: `项目 ${count}.${i}`, description: '', status: 'planning' }))
@@ -54,7 +55,7 @@ test('Given 1、10、30 个项目 When 读取真实 SQLite 摘要 Then 任务和
   }
   expect(readIpc(null, { projectId: 'missing' }).ok).toBe(false)
   expect(readIpc(null, { projectId: 'p', taskId: 'unsupported' }).ok).toBe(false)
-})
+}, 15_000)
 
 test('Given 已查看项目 When 新任务落盘、后台刷新并重启 Then 摘要只包含上次查看之后的本项目变化', async () => {
   const project = store.createProject({ title: '项目变化', description: '' })
