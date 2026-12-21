@@ -316,7 +316,7 @@ test.each(['', '（以用户最新上传的同名版本为准）', '（旧版已
   } finally { stop(); delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
 })
 
-test.each(['首次', '再次', '模型补验收条件', '满额', '正文过长'] as const)('按已交付版本换版保存修改要求和正文对照（%s）', async scenario => {
+test.each(['首次', '再次', '模型补验收条件', '原附件返工', '满额', '正文过长'] as const)('按已交付版本换版保存修改要求和正文对照（%s）', async scenario => {
   const f = fixture()
   const { appendOwnerManagementMessage } = await import('./project-owner-management-store')
   const { prepareOwnerMessageFiles } = await import('./project-owner-message-files')
@@ -336,9 +336,10 @@ test.each(['首次', '再次', '模型补验收条件', '满额', '正文过长'
     kind: 'delivery', content: '已交付', delivery: { schemaVersion: 1, planVersion: 1, items: [{ stepKey: 'notice', title: '通知',
       artifactHash, content, acceptanceCriteria: ['单行'], ownerDecision: '验收通过', reviewerSummary: '通过' }] } })
   const request = '只替换口令，其余每个字和标点逐字保留。'
-  const modelCriteria = scenario === '模型补验收条件' ? [request] : []
+  const keepAttachment = scenario === '原附件返工'
+  const modelCriteria = scenario === '模型补验收条件' || keepAttachment ? [request] : []
   sendOwnerManagementMessage({ ...f.message(request), expectedGoalRevision: 2,
-    deliveryReference: { messageId: delivery.id, artifactHash, stepKey: 'notice' } }, after)
+    deliveryReference: { messageId: delivery.id, artifactHash, stepKey: 'notice' } }, keepAttachment ? undefined : after)
   const grant = f.issue(), stop = startOwnerManagementLoop()
   try {
     const view = await changed(f, source => {
@@ -347,7 +348,7 @@ test.each(['首次', '再次', '模型补验收条件', '满额', '正文过长'
     })
     expect(view.change.kind).toBe('goal_revision')
     if (view.change.kind !== 'goal_revision') throw new Error('缺少目标换版提案')
-    expect(view.change.replacement).toEqual({
+    expect(view.change.replacement).toEqual(keepAttachment ? undefined : {
       filename: 'notice.txt', previousSha256: before.files[0]!.sha256, sha256: after.files[0]!.sha256,
     })
     if (scenario === '满额' || scenario === '正文过长') {
@@ -368,7 +369,7 @@ test.each(['首次', '再次', '模型补验收条件', '满额', '正文过长'
     expect(saved.goal?.revisionFeedbackCriterion).toBe(view.revisionFeedbackCriterion)
     const context = plans.getProjectOwnerPlanningContext(f.project.id)
     expect(context.goal.goal.acceptanceCriteria).toEqual(view.change.goal.acceptanceCriteria)
-    expect(context.sources.goalFiles?.[0]?.sha256).toBe(after.files[0]?.sha256)
+    expect(context.sources.goalFiles?.[0]?.sha256).toBe((keepAttachment ? before : after).files[0]?.sha256)
     const { buildProjectOwnerPlanningRequest, resolveProjectOwnerPlanningRequest } = await import('./project-owner-planning-protocol')
     const { assertOwnerRevisionCriterion } = await import('./project-owner-planning')
     const planningRequest = buildProjectOwnerPlanningRequest(context)
