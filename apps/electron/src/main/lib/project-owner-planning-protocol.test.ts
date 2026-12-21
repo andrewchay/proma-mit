@@ -54,6 +54,35 @@ test('Given 主流程的计划字段放错层级 When 本地解析 Then 只恢�
   expect(() => parseProjectOwnerPlanningResponse({ ...raw, proposal: { ...raw.proposal, sourceReferences: [{ path: 'other.md' }] } }, c)).toThrow('未知字段')
 })
 
+test('换版追溯逐字匹配冻结标准时只进入最终交付步骤，历史请求仍按原规则核验', async () => {
+  const protocol = await import('./project-owner-planning-protocol')
+  const c = context()
+  const criterion = '只替换口令，其余字符逐字保留。'
+  c.goal.revisionFeedbackCriterion = criterion
+  c.goal.goal.acceptanceCriteria = [criterion]
+  c.fingerprint = createHash('sha256').update(JSON.stringify({ goalRevision: c.goal.revision, goal: c.goal.goal, sources: c.sources })).digest('hex')
+  const request = protocol.buildProjectOwnerPlanningRequest(c)
+  const legacy = { ...request, systemPrompt: request.systemPrompt.split('\n')
+    .filter(line => !line.startsWith('已确认的换版标准也可在 criteriaTrace')).join('\n') }
+  const legacyHash = createHash('sha256').update(JSON.stringify(legacy)).digest('hex')
+  expect(protocol.resolveProjectOwnerPlanningRequest(c, legacyHash)).toEqual(legacy)
+  const raw = proposal(c)
+  const first = raw.proposal.steps[0]!
+  const last = { ...first, key: 'delivery', dependencies: [first.key] }
+  const trace = { key: 'revision', source: 'acceptance', sourceIndex: 0, sourceText: criterion,
+    criticality: 'critical', stepKey: last.key, verification: 'manual_review' }
+  const objective = { ...trace, key: 'objective', source: 'objective', sourceText: c.goal.goal.objective }
+  const parse = (proposalTrace: typeof trace, system = request) => protocol.parseProjectOwnerPlanningResponse({
+    ...raw, proposal: { ...raw.proposal, steps: [first, last], criteriaTrace: [objective, proposalTrace] },
+  }, c, 1, true, false, false, false, false, false, false, protocol.usesOwnerRevisionTrace(system))
+  expect(parse(trace)).toMatchObject({ proposal: { steps: [first,
+    { ...last, acceptanceCriteria: [...last.acceptanceCriteria, criterion] }] } })
+  expect(() => parse(trace, legacy)).toThrow('缺少已确认的换版标准')
+  expect(() => parse({ ...trace, stepKey: first.key })).toThrow('缺少已确认的换版标准')
+  expect(() => parse({ ...trace, sourceText: '只替换口令' })).toThrow('缺少已确认的换版标准')
+  expect(() => parse({ ...trace, criticality: 'advisory' })).toThrow()
+})
+
 test('Given 模型额外标注待用户确认 When 解析 Then 只兼容计划顶层的 true 且仍校验绑定', async () => {
   const { parseProjectOwnerPlanningResponse: parse } = await import('./project-owner-planning-protocol')
   const c = context()

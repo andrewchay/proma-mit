@@ -376,7 +376,8 @@ test.each(['首次', '再次', '模型补验收条件', '满额', '正文过长'
     expect(planningRequest.systemPrompt).toContain('不能把字段名“confirmedRevisionCriterion”当作标准')
     expect(planningRequest.systemPrompt).toContain('没有仓库源码时省略该字段')
     const previousRequest = { ...planningRequest, systemPrompt: planningRequest.systemPrompt.split('\n')
-      .filter(line => !line.startsWith('请复制输入 JSON 中 confirmedRevisionCriterion')).join('\n') }
+      .filter(line => !line.startsWith('请复制输入 JSON 中 confirmedRevisionCriterion')
+        && !line.startsWith('已确认的换版标准也可在 criteriaTrace')).join('\n') }
     const previousHash = createHash('sha256').update(JSON.stringify(previousRequest)).digest('hex')
     expect(resolveProjectOwnerPlanningRequest(context, previousHash)).toEqual(previousRequest)
     const proposal = { steps: [
