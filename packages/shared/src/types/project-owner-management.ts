@@ -293,6 +293,8 @@ export interface OwnerConversationChangeView {
   change: OwnerConversationChange
   currentGoal: OwnerConversationGoalContent
   questions: Array<{ key: string; question: string }>
+  revisionFeedbackCriterion?: string
+  applyBlocker?: string
   previewHash: string
   state: 'pending' | 'applied' | 'dismissed' | 'stale'
 }
