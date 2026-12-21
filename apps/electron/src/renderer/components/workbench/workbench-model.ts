@@ -152,7 +152,8 @@ export function recentWorkbenchItems(
 export function nextWorkbenchFollowUp(projects: ProjectViewModel[]) {
   return projects.flatMap(({ project, snapshot, status }) => {
     const followUp = snapshot?.followUp
-    return status !== 'paused' && followUp?.state === 'scheduled' && !followUp.waitsForExecution && Number.isFinite(followUp.dueAt)
+    return !project.archivedAt && !['paused', 'completed', 'cancelled', 'archived'].includes(status)
+      && project.status !== 'completed' && project.status !== 'cancelled' && followUp?.state === 'scheduled' && !followUp.waitsForExecution && Number.isFinite(followUp.dueAt)
       ? [{ project, followUp }]
       : []
   }).sort((a, b) => a.followUp.dueAt - b.followUp.dueAt)[0]
