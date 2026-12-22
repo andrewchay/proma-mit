@@ -63,7 +63,7 @@ export interface ReasoningEncoding {
 }
 
 export interface ReasoningProfile {
-  id: 'deepseek-v4-flash' | 'deepseek-v4-pro' | 'kimi-k3' | 'glm-5.2' | 'glm-5.3' | 'openai-reasoning-standard' | 'openai-reasoning-max' | 'openai-reasoning-astra'
+  id: 'deepseek-v4-flash' | 'deepseek-v4-pro' | 'kimi-k3' | 'kimi-required-thinking' | 'glm-5.2' | 'glm-5.3' | 'openai-reasoning-standard' | 'openai-reasoning-max' | 'openai-reasoning-astra'
   levels: readonly AgentThinkingLevel[]
   defaultLevel: AgentThinkingLevel
   normalize(level: AgentThinkingLevel | undefined): AgentThinkingLevel
@@ -255,6 +255,25 @@ const K3_PROFILE: ReasoningProfile = {
   },
 }
 
+const KIMI_REQUIRED_THINKING_PROFILE: ReasoningProfile = {
+  ...K3_PROFILE,
+  id: 'kimi-required-thinking',
+  levels: ['low', 'high', 'max'],
+  defaultLevel: 'low',
+  // 缺省或继承全局关闭时，使用最低可用档，保留明确选择的有效档位。
+  normalize: (level) => normalizeK3Level(level === undefined || level === 'off' ? 'low' : level),
+  encodings: {
+    ...K3_PROFILE.encodings,
+    'openai-responses': { kind: 'openai-reasoning-effort', effortMap: K3_EFFORT_MAP },
+  },
+}
+
+export function resolveKimiRequiredThinkingProfile(modelId: string | undefined): ReasoningProfile | undefined {
+  return /^(?:kimi-)?(?:k3\.1-pro(?:-highspeed)?|k3\.2-flash)$/i.test(modelId?.trim() ?? '')
+    ? KIMI_REQUIRED_THINKING_PROFILE
+    : undefined
+}
+
 const GLM_53_PROFILE: ReasoningProfile = {
   id: 'glm-5.3',
   levels: GLM_53_LEVELS,
@@ -314,6 +333,7 @@ export const REASONING_PROFILES: readonly ReasoningProfile[] = [
   DEEPSEEK_V4_FLASH_PROFILE,
   DEEPSEEK_V4_PRO_PROFILE,
   K3_PROFILE,
+  KIMI_REQUIRED_THINKING_PROFILE,
   GLM_52_PROFILE,
   GLM_53_PROFILE,
   OPENAI_STANDARD_PROFILE,
@@ -327,6 +347,9 @@ export const REASONING_PROFILES: readonly ReasoningProfile[] = [
 export function resolveReasoningProfile(input: ResolveReasoningProfileInput): ReasoningProfile | undefined {
   const modelId = input.modelId?.toLowerCase()
   if (!modelId) return undefined
+
+  const kimiRequired = resolveKimiRequiredThinkingProfile(modelId)
+  if (kimiRequired) return kimiRequired.encodings[input.transport] ? kimiRequired : undefined
 
   const isOpenAITransport = input.transport === 'openai-completions' || input.transport === 'openai-responses'
   const isOpenAIReasoningModel = !modelId.endsWith('-chat-latest')

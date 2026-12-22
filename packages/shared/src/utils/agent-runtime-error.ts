@@ -58,11 +58,36 @@ export function normalizeAgentRuntimeError(input: NormalizeAgentRuntimeErrorInpu
     })
   }
 
+  const thinkingRequired = formatThinkingRequiredError(input.model, originalError)
+  if (thinkingRequired) {
+    return makeTypedError({
+      code: 'invalid_request',
+      title: '模型要求开启思考',
+      message: thinkingRequired,
+      canRetry: false,
+      details,
+      originalError,
+      actions: [],
+    })
+  }
+
+  if (input.provider === 'kimi-coding' && statusCode === 403 && /access to (?:this |the |model )?model|(?:model|context).{0,80}(?:not available|not included|permission denied)|(?:subscription|membership|plan) (?:does not|doesn't) (?:include|support)/.test(lower)) {
+    return makeTypedError({
+      code: 'invalid_model',
+      title: 'Kimi 模型权限不足',
+      message: `Kimi 拒绝使用模型 ${input.model ?? '当前选择'}。请检查 Coding Plan 账号是否有该模型及所需上下文的权限，或切换到已开通的模型。`,
+      canRetry: false,
+      details,
+      originalError,
+      actions: [{ key: 'settings', label: '检查 Kimi 渠道', action: 'open_channel_settings' }],
+    })
+  }
+
   if (isKimiCodingPlanConfigError(input, lower)) {
     return makeTypedError({
       code: 'invalid_request',
       title: 'Kimi Coding Plan 配置不匹配',
-      message: 'Kimi Coding Plan 需要使用 coding endpoint 与 kimi-for-coding 模型，请检查渠道 baseURL 和模型。',
+      message: '请检查 Kimi Coding Plan 的接口地址，以及当前订阅支持的模型 ID。',
       canRetry: false,
       details,
       originalError,
@@ -144,6 +169,12 @@ export function normalizeAgentRuntimeError(input: NormalizeAgentRuntimeErrorInpu
   })
 }
 
+/** 同时用于实时错误和历史消息，保留上游错误供查看详情。 */
+export function formatThinkingRequiredError(model: string | undefined, error: string): string | undefined {
+  if (!/does not support (?:disabled thinking|thinking (?:being )?disabled)|thinking (?:cannot be disabled|must be enabled|is required)|enable thinking and try again/i.test(error)) return undefined
+  return `模型${model ? ` ${model} ` : ''}要求开启思考，服务商拒绝了关闭思考的请求。请选择可用的思考深度后重试。如果已经启用，请切换运行时或模型。`
+}
+
 export function getRuntimeErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message
   if (typeof error === 'string' && error.trim()) return error
@@ -186,8 +217,7 @@ function isGoogleModelNotFound(input: NormalizeAgentRuntimeErrorInput, lower: st
 
 function isKimiCodingPlanConfigError(input: NormalizeAgentRuntimeErrorInput, lower: string): boolean {
   return input.provider === 'kimi-coding'
-    && (/coding/.test(lower) || /kimi/.test(lower))
-    && (/not found|invalid|404|model|baseurl|endpoint|path/.test(lower))
+    && /base\s*url|endpoint|invalid (?:url|path)|route not found/.test(lower)
 }
 
 function isQwenMaxTokensError(input: NormalizeAgentRuntimeErrorInput, lower: string): boolean {
