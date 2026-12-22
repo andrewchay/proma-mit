@@ -214,6 +214,11 @@ export function parseOwnerExecutionAssignmentProposal(raw: unknown, context: Own
     }
     if (new Set(verificationCommands).size !== verificationCommands.length || verificationCommands.some(command => /[\r\n\0]/.test(command))) throw new Error('Owner研发验证命令重复或格式无效')
     const codeFiles = new Map((context.codeFiles ?? []).map(file => [file.path, file.sha256]))
+    // 只恢复绿地安排中覆盖全部 Markdown 目标的逐文件写法。
+    if (codeFiles.size === 0 && verificationCommands.length === targetPaths.length
+      && targetPaths.every(path => /\.md$/i.test(path) && verificationCommands.includes(`${MARKDOWN_VERIFICATION_COMMAND}:${path}`))) {
+      verificationCommands = [MARKDOWN_VERIFICATION_COMMAND]
+    }
     if (verificationCommands.includes(MARKDOWN_VERIFICATION_COMMAND) && !targetPaths.some(path => /\.md$/i.test(path))) {
       throw new Error('Markdown 文件验证需要至少一个 Markdown 目标')
     }

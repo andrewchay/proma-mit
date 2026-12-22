@@ -121,6 +121,25 @@ test('Given纯 Markdown 文件 When生成新安排 Then拒绝浏览器验证并�
   const corrected = { ...proposal, developmentScope: { ...scope, verificationCommands: ['document:markdown'] } }
   expect(parseOwnerExecutionAssignmentProposal(corrected, greenfieldContext, true, true, { enforceVerificationTargets: true })).toEqual(corrected)
 })
+test('Given两份Markdown交付 When模型逐文件声明内置验证 Then仅在准确覆盖全部目标时归一为整批验证', () => {
+  const targetPaths = ['notice.md', 'notice-verification.md']
+  const scope = { targetPaths, allowedPaths: targetPaths, verificationCommands: targetPaths.map(path => `document:markdown:${path}`), reason: '交付通知及核对表' }
+  const proposal = { ...greenfieldResponse, developmentScope: scope }
+  const expected = { ...proposal, developmentScope: { ...scope, verificationCommands: ['document:markdown'] } }
+  expect(parseOwnerExecutionAssignmentProposal(proposal, greenfieldContext, true, true, { enforceVerificationTargets: true })).toEqual(expected)
+  expect(parseOwnerExecutionAssignmentProposal(proposal, greenfieldContext)).toEqual(expected)
+  const codeFiles = [{ path: 'notice.md', line: 1, matchedTerms: [], sha256: 'a'.repeat(64) }]
+  const existing = { ...greenfieldContext, greenfieldDevelopment: false, codeFiles, steps: greenfieldContext.steps.map(step => ({ ...step, sourceReferences: codeFiles })) }
+  const historical = { ...proposal, developmentScope: { ...scope, targetPaths: ['notice.md'], allowedPaths: ['notice.md'], verificationCommands: ['document:markdown:notice.md'] } }
+  expect(parseOwnerExecutionAssignmentProposal(historical, existing)).toEqual(historical)
+  for (const verificationCommands of [
+    ['document:markdown:notice.md'],
+    ['document:markdown:notice.md', 'document:markdown:outside.md'],
+    ['document:markdown:notice.md', 'bun test'],
+  ]) {
+    expect(() => parseOwnerExecutionAssignmentProposal({ ...proposal, developmentScope: { ...scope, verificationCommands } }, greenfieldContext)).toThrow('Owner绿地研发只能使用内置')
+  }
+})
 test('Given冻结验收要求键盘操作 When只安排加载网页 Then拒绝证据缺口并接受完整断言', () => {
   const scope = { ...greenfieldResponse.developmentScope!, verificationCommands: ['browser:html.loads'] }
   const proposal = { ...greenfieldResponse, developmentScope: scope }
