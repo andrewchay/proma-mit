@@ -152,9 +152,14 @@ function messageTime(message: SDKMessage): number {
 
 function readCompletedTurn(sessionId: string) {
   const messages = getAgentSessionSDKMessages(sessionId)
-  const start = messages.findLastIndex(message => message.type === 'user' && !(message as SDKUserMessage).isSynthetic
-    && (message as SDKUserMessage).message?.content?.some(block => block.type === 'text'))
-  const end = messages.findLastIndex(message => message.type === 'result')
+  const start = messages.findLastIndex(message => {
+    if (message.type !== 'user') return false
+    const user = message as SDKUserMessage
+    return !user.parent_tool_use_id && !user.isSynthetic && user.message?.content?.some(block => block.type !== 'tool_result')
+  })
+  // 主线继续输出但尚无新终态时，保留上一轮回执，禁止用它交回本轮。
+  const end = messages.findLastIndex(message => message.type === 'result'
+    || (message.type === 'assistant' && !message.parent_tool_use_id))
   const receipt = messages[end] as SDKResultMessage | undefined
   if (start < 0 || end <= start || receipt?.type !== 'result' || receipt.subtype !== 'success'
     || (receipt.finish_reason && !['stop', 'end_turn'].includes(receipt.finish_reason))) throw new Error('等待当前 Agent 轮次成功结束后再交回')
