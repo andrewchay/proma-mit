@@ -21,10 +21,10 @@
 | G29 | 能力目录 | Seedance、MiniMax 渠道及兼容凭据已投影到工作台。禁用渠道、明确禁用的所选模型和缺凭据选项被排除，旧选择在提交时重新校验。 | 继续补供应商能力、地域及账户权益映射 |
 | G30 | 任务与费用 | 只读费用试算及查询协议已测。不持久化，不扣费；报价缺失、过期时显示未知。 | 复用 G05/G06/G10 的授权、占额、持久化、未知结果对账及取消策略，禁止另建账本 |
 | G31 | 素材与版本 | Core 下载和清单已验证，工作台成片历史、镜头复用摘要与按选题核验已接入。旧数据首次被换版时保留此前当前成片。 | 由授权记录补齐真实任务、供应商回执与独立配音来源 |
-| G32 | HappyWan | 协议待复核。标准版与 Token Plan 分离，支持文生、首尾帧、多参考、编辑与延长 | 分账户核对套餐权益和自动化限制，验证 45 秒边界、音画及费用 |
-| G33 | Seedance 2.5 | 协议待复核。文生、首帧、首尾帧、图音视频参考 | 保留旧引擎，复测旧渠道、真实素材、音轨与历史任务 |
-| G34 | MiniMax H3 | 协议待复核。沿用仓库 V2 文生和首帧，5/10 秒、768P | 核实账户端点、规格、回执 ID 和无 ID 的关联策略 |
-| G35 | Kling 2.6 与 3.0 | 2.6 文生、首帧、原生音频、动作参考与 3.0 多镜头、元素引用已模拟验证。 | 核验地区、已有元素权限、动作参考素材限制与真实多镜头输出 |
+| G32 | HappyWan | 核对标准版与 Token Plan，新增自适应时长和画幅的模拟回归，端点隔离及读回原任务通过。 | 分账户核对套餐权益和自动化限制，验证 45 秒边界、音画及费用 |
+| G33 | Seedance 2.5 | 方舟文生、首尾帧、图音视频参考和音轨选项回归通过。旧任务按原模型查询，显式超时保留终态。 | 保留旧引擎，复测旧渠道、真实素材、音轨与历史任务 |
+| G34 | MiniMax H3 | 核对国内 V2 文生与首帧路径，并覆盖旧回执、业务错误、错模型及错任务类型。 | 核实账户端点、规格、回执 ID 和无 ID 的关联策略 |
+| G35 | Kling 2.6 与 3.0 | 2.6 文生、首帧、原生音频、动作参考与 3.0 多镜头、元素引用已模拟验证。恢复时拒绝错型号与不明确的多输出。 | 核验地区、已有元素权限、动作参考素材限制与真实多镜头输出 |
 | G36 | Agent 与工作台 | 工作台 IPC 与 Agent 查询共用目录，生成仅使用现有双引擎；兼容旧的引擎字符串调用。 | 待接费用、生成类 Agent 工具及更多供应商，随后验收安装版 |
 | G37 | Owner 交付 | 本地工作台的单镜返工与旧成片预览、导出已验证。使用合成镜头内嵌音轨测试成片，Core 独立配音路径另有离线证据。 | 待接入 Owner 授权、版本验收、独立配音产品入口和安装版试点 |
 | G38 | Google | 双渠道协议待复核。Omni 生成、续改与恢复，Veo 3.1 文生长任务和内嵌结果解析。 | Gemini Omni 对话式编辑需保存交互标识。Google Cloud Veo 另核账户、区域和长任务权限 |
@@ -55,6 +55,8 @@
 - [ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes)、[Wan](https://github.com/Wan-Video/Wan2.2)、[LTX](https://github.com/Lightricks/LTX-2)
 
 ## 分批交付
+
+- 2026-12-22 · Core 0.2.39 · G32–G35，7 个测试文件共 66 项通过。模拟历史请求独立恢复后仅查询，并覆盖自适应参数、超时终态、错型号、业务错误、不同任务类型和不明确的多输出。核对 [HappyWan 标准接口](https://help.aliyun.com/en/model-studio/happywan-video-generation-api-reference)、[Token Plan](https://help.aliyun.com/en/model-studio/token-plan-video-generation)、[Seedance 查询](https://docs.volcengine.com/docs/ark/get-video-generation-task-api)、[MiniMax H3 国内 V2 查询](https://platform.minimax.cn/docs/api-reference/video-generation-v2-query) 与 [Kling 2.6 图生](https://kling.ai/document-api/api/video/2-6/image-to-video)。账户权益、费用与真实素材待验。
 
 - 2026-12-22 · G31/G37 第二批，Electron 0.14.133 / Shared 0.2.214。7 个回归文件共 54 项通过。真实 FFmpeg 7.1 与 9.1 软编解码合成镜头和嵌入式合成音轨，镜头生成和字幕栅格化由测试夹具提供。验证单镜变更、未改镜头摘要一致、重开数据库、旧记录归档、跨选题拒绝、文件篡改与 Chromium 中历史版预览和导出参数。成片与镜头文件须与 SQLite 一起备份。真实生成、独立配音产品接线及 Owner 最终交付待验。
 

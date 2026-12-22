@@ -252,3 +252,57 @@ test('限流与鉴权失败保留状态码，不回传错误正文', async () =>
   const task = await fixture(wan, { output: { task_id: 'a' } }).client.submit(request)
   expect(await client.query(task)).toEqual({ status: 'unknown', errorKind: 'http', httpStatus: 403 })
 })
+
+test('HappyWan 套餐支持自适应时长与画幅，恢复时保留原端点及型号', async () => {
+  const channel = { provider: 'happywan', plan: 'token' } as const
+  const { client, calls } = fixture(channel, { output: { task_id: 'old' } })
+  const task = await client.submit({ ...request, ratio: 'adaptive', duration: -1 })
+  expect(calls[0]!.body).toMatchObject({ parameters: { duration: -1, ratio: 'adaptive' } })
+  const restored = fixture(channel, { model: 'happywan', output: { task_id: 'old', task_status: 'SUCCEEDED', video_url: url } })
+  expect(await restored.client.query(structuredClone(task))).toEqual({ status: 'succeeded', url })
+  expect(restored.calls.map(call => call.method)).toEqual(['GET'])
+})
+
+test('Seedance 的历史超时返回终态，已有回执的错误型号不得替代', async () => {
+  const seedance = { provider: 'seedance' } as const
+  const { client } = fixture(seedance, { id: 'old' })
+  const task = await client.submit(request)
+  const restored = fixture(seedance,
+    { id: 'old', status: 'expired' },
+    { id: 'old', model: 'doubao-seedance-2-6', status: 'succeeded', content: { video_url: url } },
+  )
+  expect(await restored.client.query(task)).toEqual({ status: 'expired' })
+  expect(await restored.client.query(task)).toEqual({ status: 'unknown' })
+  expect(restored.calls.map(call => call.method)).toEqual(['GET', 'GET'])
+})
+
+test('MiniMax H3 只使用任务类型与模型都匹配的成片，保留旧回执关联方式', async () => {
+  const channel = { provider: 'minimax' } as const
+  const { client } = fixture(channel, { task_id: 'old' })
+  const ref = await client.submit(request)
+  const task = { id: 'old', model: 'MiniMax-H3', status: 'succeeded', content: { url }, task_type: 'generation' }
+  const restored = fixture(channel,
+    { task: { ...task, task_type: 'regeneration' } },
+    { task: { ...task, model: 'another' } },
+    { task, base_resp: { status_code: 1001 } },
+    { task },
+  )
+  for (let index = 0; index < 3; index++) expect(await restored.client.query(ref)).toEqual({ status: 'unknown' })
+  expect(await restored.client.query(ref)).toEqual({ status: 'succeeded', url })
+  expect(restored.calls.every(call => call.method === 'GET')).toBe(true)
+})
+
+test('可灵按旧模型恢复后拒绝跨模型和多个不明确的输出', async () => {
+  const channel = { provider: 'kling' } as const
+  const { client } = fixture(channel, { code: 0, data: { id: 'old' } })
+  const ref = await client.submit(request)
+  const item = { id: 'old', status: 'succeeded', outputs: [{ type: 'video', url }] }
+  const restored = fixture(channel,
+    { code: 0, data: [{ ...item, model: 'kling-3.0' }] },
+    { code: 0, data: [{ ...item, outputs: [...item.outputs, { type: 'video', url: url + '?b' }] }] },
+    { code: 0, data: [{ ...item, model: 'kling-2.6' }] },
+  )
+  expect(await restored.client.query(ref)).toEqual({ status: 'unknown' })
+  expect(await restored.client.query(ref)).toEqual({ status: 'unknown' })
+  expect(await restored.client.query(ref)).toEqual({ status: 'succeeded', url })
+})
