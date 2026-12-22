@@ -27,9 +27,9 @@
 | G35 | Kling 2.6 与 3.0 | 2.6 文生、首帧、原生音频、动作参考与 3.0 多镜头、元素引用已模拟验证。恢复时拒绝错型号与不明确的多输出。 | 核验地区、已有元素权限、动作参考素材限制与真实多镜头输出 |
 | G36 | Agent 与工作台 | 工作台 IPC 与 Agent 查询共用目录，生成仅使用现有双引擎；兼容旧的引擎字符串调用。 | 待接费用、生成类 Agent 工具及更多供应商，随后验收安装版 |
 | G37 | Owner 交付 | 本地工作台的单镜返工与旧成片预览、导出已验证。使用合成镜头内嵌音轨测试成片，Core 独立配音路径另有离线证据。 | 待接入 Owner 授权、版本验收、独立配音产品入口和安装版试点 |
-| G38 | Google | 双渠道协议待复核。Omni 生成、续改与恢复，Veo 3.1 文生长任务和内嵌结果解析。 | Gemini Omni 对话式编辑需保存交互标识。Google Cloud Veo 另核账户、区域和长任务权限 |
-| G39 | Runway | 已实现 Runway 文生、图生、重绘、超分与任务查询，待真实账户验证 | 单列 API 版本、视频转视频任务、查询和积分消耗，先以同源片对照 |
-| G40 | 图片与音频 | Runway 四类素材协议已模拟。本地合成两版 30 秒竖屏片并验证音轨、画幅和时长。 | 实际账户验证生成图和配音，再复跑合成 |
+| G38 | Google | Omni 交互恢复与按旧 ID 续改通过；Veo 3.1 新增首帧内嵌图，格式检查及同项目长任务恢复通过。 | Gemini Omni 对话式编辑需保存交互标识。Google Cloud Veo 另核账户、区域和长任务权限 |
+| G39 | Runway | 文生、图生、重绘、显式超分规格与任务查询按模型回归，保留供应商估计积分。 | 单列 API 版本、视频转视频任务、查询和积分消耗，先以同源片对照 |
+| G40 | 图片与音频 | Runway 按任务类型下载唯一结果，模拟过期与多产物；使用真实 PNG、MP4、WAV 完成竖屏合成及摘要复核。 | 实际账户验证生成图和配音，再复跑合成 |
 | G41 | 实测选模 | 按同简报、同单位汇总成功数、耗时与人工时间。拒绝混合模拟样本，缺费保留未知。无真实排名。 | G18/G19/G25 后比较可用率、总成本和人工返工。样本不足不排名 |
 | G42 | 本地推理 | 已实现本机 ComfyUI 的 Wan、LTX 工作流配置、排队、受信恢复、撤销排队项及取回。未装载真实权重。 | ComfyUI 用 /prompt 与 /history 关联任务，Wan、LTX 分别验证许可、硬件与离线运行，失败不转云 |
 
@@ -55,6 +55,8 @@
 - [ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes)、[Wan](https://github.com/Wan-Video/Wan2.2)、[LTX](https://github.com/Lightricks/LTX-2)
 
 ## 分批交付
+
+- 2026-12-22 · Core 0.2.40 · G38–G40，11 个 Core 媒体测试文件共 67 项通过。根据 [Gemini Omni REST](https://aistudio.google.com/docs/omni)、[Veo 首帧接口](https://docs.cloud.google.com/gemini/platform/models/video/generate-videos-from-an-image) 和 [Runway API](https://docs.dev.runwayml.com/api/) 校验请求契约。用真实 FFmpeg 合成模拟下载的图片、视频与语音。扩展新媒体回归运行了 63 个文件，其中三个既有 Chromium 套件在 macOS Mach 端口预检失败。真实渠道和账单待验。
 
 - 2026-12-22 · Core 0.2.39 · G32–G35，7 个测试文件共 66 项通过。模拟历史请求独立恢复后仅查询，并覆盖自适应参数、超时终态、错型号、业务错误、不同任务类型和不明确的多输出。核对 [HappyWan 标准接口](https://help.aliyun.com/en/model-studio/happywan-video-generation-api-reference)、[Token Plan](https://help.aliyun.com/en/model-studio/token-plan-video-generation)、[Seedance 查询](https://docs.volcengine.com/docs/ark/get-video-generation-task-api)、[MiniMax H3 国内 V2 查询](https://platform.minimax.cn/docs/api-reference/video-generation-v2-query) 与 [Kling 2.6 图生](https://kling.ai/document-api/api/video/2-6/image-to-video)。账户权益、费用与真实素材待验。
 

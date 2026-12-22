@@ -37,7 +37,12 @@ test('Omni 缺成片提示未知，禁止把输入当结果', async () => {
   const api = createOmni({
     ...options,
     fetcher: async () =>
-      Response.json({ model, id: 'abc', status: 'completed', steps: [{ type: 'user_input', content }] }),
+      Response.json({
+        model,
+        id: 'abc',
+        status: 'completed',
+        steps: [{ type: 'user_input', content }],
+      }),
   })
   expect((await api.generate(prompt)).status).toBe('unknown')
   await expect(api.generate({ ...prompt, duration: 16 })).rejects.toThrow()
@@ -48,7 +53,13 @@ test('Veo 只查询同项目长任务，完成时解析内嵌视频', async () =
   const responses = [
     { name },
     { name, done: false },
-    { name, done: true, response: { videos: [{ mimeType: 'video/mp4', bytesBase64Encoded: clip }] } },
+    {
+      name,
+      done: true,
+      response: {
+        videos: [{ mimeType: 'video/mp4', bytesBase64Encoded: clip }],
+      },
+    },
     { name: 'other', done: true, error: {} },
   ]
   const api = createVeo({
@@ -77,7 +88,12 @@ test('本机取消不能证明供应商已取消，截断 MP4 不能交付', asy
         id: 'v1_1',
         model,
         status: 'completed',
-        steps: [{ type: 'model_output', content: [{ ...content[0], data: clip.slice(0, 16) }] }],
+        steps: [
+          {
+            type: 'model_output',
+            content: [{ ...content[0], data: clip.slice(0, 16) }],
+          },
+        ],
       })
     },
   })
@@ -85,4 +101,82 @@ test('本机取消不能证明供应商已取消，截断 MP4 不能交付', asy
   expect(result.status).toBe('unknown')
   expect(result.task.id).toBe('v1_1')
   expect((await api.query(result.task)).status).toBe('unknown')
+})
+
+test('Veo 首帧只接受经过格式检查的内嵌图，OAuth 渠道恢复沿用原长任务', async () => {
+  const name =
+    'projects/demo-123/locations/us-central1/publishers/google/models/veo-3.1-generate-001/operations/a'
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+    'base64',
+  )
+  const calls: Array<{ url: string; init: RequestInit }> = []
+  const cloud = {
+    ...options,
+    project: 'demo-123',
+    fetcher: async (url: string, init: RequestInit) => {
+      calls.push({ url, init })
+      return Response.json(url.endsWith(':fetchPredictOperation') ? { name, done: false } : { name })
+    },
+  }
+  const api = createVeo(cloud)
+  await expect(api.submit({ ...prompt, image: { bytes: image, mimeType: 'image/jpeg' } })).rejects.toThrow(
+    '格式',
+  )
+  expect(calls).toHaveLength(0)
+  const task = await api.submit({
+    ...prompt,
+    image: { bytes: image, mimeType: 'image/png' },
+  })
+  expect(calls[0]!.init.headers).toMatchObject({
+    Authorization: 'Bearer fake',
+  })
+  expect(JSON.parse(String(calls[0]!.init.body))).toMatchObject({
+    instances: [
+      {
+        prompt: prompt.prompt,
+        image: {
+          bytesBase64Encoded: image.toString('base64'),
+          mimeType: 'image/png',
+        },
+      },
+    ],
+  })
+  const restored = createVeo(cloud)
+  expect(await restored.query(structuredClone(task))).toEqual({
+    status: 'running',
+  })
+  expect(calls.map((call) => call.url.split(':').at(-1))).toEqual([
+    'predictLongRunning',
+    'fetchPredictOperation',
+  ])
+})
+
+test('Gemini Omni 重开客户端可读取历史交互，改稿继续传原 ID 与独立 API Key', async () => {
+  const calls: RequestInit[] = []
+  const config = {
+    ...options,
+    fetcher: async (_: string, init: RequestInit) => {
+      calls.push(init)
+      return Response.json({
+        id: calls.length === 3 ? 'v1_next' : 'v1_original',
+        model,
+        status: 'completed',
+        steps: [{ type: 'model_output', content }],
+      })
+    },
+  }
+  const initial = await createOmni(config).generate(prompt)
+  const restored = createOmni(config)
+  expect(await restored.query(structuredClone(initial.task))).toMatchObject({
+    status: 'succeeded',
+  })
+  expect(await restored.generate({ ...prompt, prompt: '修改光线' }, initial.task)).toMatchObject({
+    task: { id: 'v1_next' },
+  })
+  expect(calls[2]!.headers).toMatchObject({ 'x-goog-api-key': 'fake' })
+  expect(calls[2]!.headers).not.toHaveProperty('Authorization')
+  expect(JSON.parse(String(calls[2]!.body))).toMatchObject({
+    previous_interaction_id: 'v1_original',
+  })
 })
