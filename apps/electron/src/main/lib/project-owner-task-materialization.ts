@@ -11,7 +11,7 @@ import { withPilotPolicySnapshot, getPilotPolicy } from './project-pilot-policy'
 import { buildOwnerExecutionSource, OwnerExecutionPreparationConflictError, ownerExecutionHash, ownerExecutionObject, parseOwnerExecutionSubject } from './project-owner-execution-source'
 import { accumulateRetainedCandidates, resolveRetainedStepReuse } from './project-owner-retained-step-reuse'
 import { readLatestAcceptedArtifact } from './project-owner-accepted-artifact'
-import { isBrowserVerificationCommand, STAGED_FILES_VERIFICATION_COMMAND } from './owner-runtime-verification-command'
+import { isBrowserVerificationCommand, MARKDOWN_VERIFICATION_COMMAND, STAGED_FILES_VERIFICATION_COMMAND } from './owner-runtime-verification-command'
 import { OWNER_ENDPOINT_CHECK_PREFIX } from './owner-runtime-endpoint-check'
 import { projectOwnerStepCriterion } from './project-owner-criteria-trace'
 
@@ -172,6 +172,31 @@ function requiresFullDevelopmentDelivery(criterion: string, targetPaths: readonl
   return targetPaths.every(path => mentioned.has(path) || mentioned.has(`./${path}`))
 }
 
+function stepDevelopmentTargets(scope: DevelopmentTaskScope, step: ProjectOwnerPlanStep): string[] {
+  const filenames = /[a-zA-Z0-9_./-]+\.[a-zA-Z0-9]+/g
+  const titlePaths = new Set(step.title.match(filenames))
+  const outcomePaths = new Set(step.outcome.match(filenames))
+  const fromTitle = scope.targetPaths.filter(path => titlePaths.has(path))
+  return fromTitle.length ? fromTitle : scope.targetPaths.filter(path => outcomePaths.has(path))
+}
+
+/** 仅在全部 Markdown 成果明确且唯一地归属各步骤时，分配每步的文件核验范围。 */
+function partitionMarkdownDevelopment(scope: DevelopmentTaskScope | undefined, steps: readonly ProjectOwnerPlanStep[]) {
+  if (scope?.verificationCommands?.length !== 1 || scope.verificationCommands[0] !== MARKDOWN_VERIFICATION_COMMAND
+    || !scope.targetPaths.every(path => /\.md$/i.test(path))) return null
+  const development = steps.filter(step => step.deliveryKind === 'development')
+  if (development.length < 2) return null
+  const scopes = new Map<string, DevelopmentTaskScope>()
+  const assigned = new Set<string>()
+  for (const step of development) {
+    const targets = stepDevelopmentTargets(scope, step)
+    if (!targets.length || targets.some(path => assigned.has(path))) return null
+    for (const path of targets) assigned.add(path)
+    scopes.set(step.key, { ...scope, targetPaths: targets, ownerWritePaths: targets })
+  }
+  return assigned.size === scope.targetPaths.length ? scopes : null
+}
+
 /** 只有最终浏览器验收的依赖闭合、早期步骤具体写入文件可确定时才分配分步范围。 */
 function stagedBrowserDevelopment(scope: DevelopmentTaskScope | undefined, steps: readonly ProjectOwnerPlanStep[]) {
   if (!scope?.verificationCommands?.some(isBrowserVerificationCommand)
@@ -196,11 +221,7 @@ function stagedBrowserDevelopment(scope: DevelopmentTaskScope | undefined, steps
   for (const step of development) {
     if (step === final) continue
     if (!upstream.has(step.key)) return null
-    const filenames = /[a-zA-Z0-9_./-]+\.[a-zA-Z0-9]+/g
-    const titles = new Set(step.title.match(filenames))
-    const outcomes = new Set(step.outcome.match(filenames))
-    const titleTargets = scope.targetPaths.filter(path => titles.has(path))
-    const targets = titleTargets.length ? titleTargets : scope.targetPaths.filter(path => outcomes.has(path))
+    const targets = stepDevelopmentTargets(scope, step)
     if (!targets.length || targets.some(path => used.has(path))) return null
     for (const path of targets) used.add(path)
     scopes.set(step.key, { ...scope, targetPaths: targets, verificationCommands: [STAGED_FILES_VERIFICATION_COMMAND] })
@@ -214,6 +235,7 @@ function resolveRetainedSteps(
   /** 本次材料化所依据的目标版本；旧批次的目标版本不同说明用户明确改了要求。 */
   currentGoalRevision: number,
   staged: ReturnType<typeof stagedBrowserDevelopment>,
+  partitionedMarkdown: boolean,
   feedbackStepKey?: string,
 ): OwnerTaskMaterializationPreview['retainedSteps'] {
   // 只在同一目标版本内谈复用。用户改了目标就代表要不同的东西，
@@ -260,8 +282,21 @@ function resolveRetainedSteps(
   const reusedKeys = new Set(reusable.map(step => step.stepKey))
   // 即使验收文字没改，只要上游文件重做，最终浏览器回执就不能复用。
   const needsNewIntegration = staged && [...staged.scopes.keys()].some(key => !reusedKeys.has(key))
+  if (partitionedMarkdown) {
+    // 上游有新版本时，不能沿用依赖旧版本的逐项核对结果。
+    let removed: boolean
+    do {
+      removed = false
+      for (const step of selectedSteps) {
+        if (reusedKeys.has(step.key) && step.dependencies.some(key => !reusedKeys.has(key))) {
+          reusedKeys.delete(step.key)
+          removed = true
+        }
+      }
+    } while (removed)
+  }
   const byStepKey = new Map(candidates.map(candidate => [candidate.stepKey, candidate]))
-  return reusable.filter(({ stepKey }) => !needsNewIntegration || stepKey !== staged?.finalKey).map(({ stepKey }) => {
+  return reusable.filter(({ stepKey }) => reusedKeys.has(stepKey) && (!needsNewIntegration || stepKey !== staged?.finalKey)).map(({ stepKey }) => {
     const candidate = byStepKey.get(stepKey)!
     // 记录谁依赖它：这些下游步骤启动时要把该成果作为上游交接带入。
     const dependedOnBy = selectedSteps.filter(step => step.dependencies.includes(stepKey)).map(step => step.key)
@@ -289,6 +324,8 @@ function currentPreview(subject: ProjectOwnerGoalSubject, input: OwnerTaskMateri
   const selectedSteps = source.plan.proposal.steps.filter(step => source.selectedStepKeys.includes(step.key))
   if (selectedSteps.length !== source.selectedStepKeys.length) fail('冻结步骤缺失')
   const staged = stagedBrowserDevelopment(source.developmentScope, selectedSteps)
+  const markdownScopes = partitionMarkdownDevelopment(source.developmentScope, selectedSteps)
+  const stepScopes = staged?.scopes ?? markdownScopes
   const requiresFinalEvidence = (criterion: string) => needsBrowserRuntime(criterion)
     || requiresFullDevelopmentDelivery(criterion, source.developmentScope?.targetPaths ?? [])
   const trace = source.plan.proposal.criteriaTrace?.map(item => staged?.scopes.has(item.stepKey)
@@ -306,10 +343,10 @@ function currentPreview(subject: ProjectOwnerGoalSubject, input: OwnerTaskMateri
   // 混合批次接替：已验收且规格未变的步骤不再进入新批次。
   // 若原样重建，「A 已验收、B 失败」的恢复会给 A 建一个全新的可派发任务并再次计费。
   const retainedSteps = resolveRetainedSteps(subject, selectedSteps.map(step => {
-    const scope = staged?.scopes.get(step.key) ?? source.developmentScope
+    const scope = stepScopes?.get(step.key) ?? source.developmentScope
     return { ...step, acceptanceCriteria: projectedCriteria.get(step.key)!,
       ...(scope && step.deliveryKind !== 'text' ? { developmentScopeHash: ownerExecutionHash(scope) } : {}) }
-  }), source.goalRevision, staged, source.plan.proposal.deliveryFeedbackAssessment?.stepKey) ?? []
+  }), source.goalRevision, staged, Boolean(markdownScopes), source.plan.proposal.deliveryFeedbackAssessment?.stepKey) ?? []
   for (const [stepKey, artifactHash] of readOwnerTextRevisionSiblingHashes(source.plan)) {
     if (!retainedSteps.some(step => step.stepKey === stepKey && step.artifactHash === artifactHash)) {
       fail('修订要保留的原文本成果版本已漂移，未重新派工。请在原交付中核对后继续。')
@@ -332,7 +369,7 @@ function currentPreview(subject: ProjectOwnerGoalSubject, input: OwnerTaskMateri
   const projections: OwnerTaskProjection[] = steps.map(step => {
     const stepExecutor = source.roleAssignments?.find((assignment) => assignment.roleKey === step.roleKey)?.employee ?? source.executor
     const criteria = projectedCriteria.get(step.key)!
-    const developmentScope = staged?.scopes.get(step.key) ?? source.developmentScope
+    const developmentScope = stepScopes?.get(step.key) ?? source.developmentScope
     return { stepKey: step.key, ...(target ? { targetTaskId: target.id } : {}), title: target?.title ?? step.title, description: target?.description ?? `${step.outcome}\n\n验收标准：\n${criteria.map(item => `- ${item}`).join('\n')}`, roleKey: step.roleKey, ...(step.deliveryKind ? { deliveryKind: step.deliveryKind } : {}), outcome: step.outcome, acceptanceCriteria: criteria, dependencies: step.dependencies.filter(key => !retainedKeys.has(key)), assignee: { userId: `agent-${stepExecutor.id}`, displayName: stepExecutor.name }, workspaceId: source.workspaceId, ...(developmentScope && step.deliveryKind !== 'text' ? { developmentScope } : {}), ...(target ? { clearAssigneeMemberId: true as const, previous: { status: target.status, assignee: target.assignee, assigneeMemberId: target.assigneeMemberId, workspaceId: target.workspaceId, developmentScope: target.developmentScope } } : {}) }
   })
   const body = { ...subject, input, preparation, projections, ...(target ? { targetTaskHash: ownerExecutionHash(target), targetDependenciesHash: ownerExecutionHash(edgesFor(target.id, subject.projectId)) } : {}), ...(retainedSteps.length ? { retainedSteps } : {}) }

@@ -107,7 +107,7 @@ test('Given 新项目随目标附文件 When 冻结规划资料 Then 引用准�
   expect(await handlers.get(saveChannel)!({}, request)).toMatchObject({ ok: true, value: { revision: 1 } })
   const { getProjectOwnerPlanningContext } = await import('./project-owner-plan-service')
   const context = getProjectOwnerPlanningContext(project.id)
-  expect(context.sources.goalFiles?.[0]).toMatchObject({ filename: 'stock.csv', complete: true, excerpts: [{ line: 1, text: 'item,quantity\nA,19\n' }] })
+  expect(context.sources.goalFiles?.[0]).toMatchObject({ filename: 'stock.csv', complete: true, excerpts: [{ line: 1, text: 'item,quantity' }, { line: 2, text: 'A,19' }] })
   expect(context.sources.goalFiles?.[0]).not.toHaveProperty('attachment')
   expect(invoke(saveChannel, { projectId: project.id, expectedRevision: 1, input: request.input, reprepare: true })).toMatchObject({ ok: true, value: { revision: 2 } })
   expect(getProjectOwnerPlanningContext(project.id).sources.goalFiles).toEqual(context.sources.goalFiles)

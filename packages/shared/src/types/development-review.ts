@@ -16,6 +16,8 @@ export interface DevelopmentTaskScope {
   targetPaths: string[]
   /** 允许修改范围（含目标、相邻测试、指定文档） */
   allowedPaths: string[]
+  /** Owner 材料化分步交付时冻结的可写目标。其余已授权路径仅供读取和依赖交接。 */
+  ownerWritePaths?: string[]
   /** 人工验收人：身份目录中已启用的非 Agent 用户 ID */
   reviewerId?: string
   /** 关联的真实已决策事项 ID（交付版本冻结其版本号） */

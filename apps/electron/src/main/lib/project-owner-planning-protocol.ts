@@ -3,7 +3,7 @@ import { groundOwnerRosterPlan, readOwnerRosterDeadlineInstruction } from './pro
 import { applyOwnerFixedBudgetCriteria, readOwnerFixedBudget } from './project-owner-budget-deliverable'
 import { containsOwnerValidationEvidenceQuote } from './development-validation-acceptance'
 import { deliveryContentMatchesArtifact, parseOwnerExactTextInsertion } from './project-owner-delivery-content'
-import { ownerAwaitedFilePath, parseOwnerFileSources } from './project-owner-message-files'
+import { OWNER_FILE_EXCERPT_LIMIT, ownerAwaitedFilePath, parseOwnerFileSources } from './project-owner-message-files'
 import { buildOwnerObservationPrompt, OWNER_SHARED_REVIEW_INSTRUCTION } from './project-owner-observation-prompt'
 import { parseOwnerPlanningKnowledgeSources } from './project-owner-planning-knowledge'
 import { parseOwnerQualityDecision, containsOwnerArtifactQuote, OWNER_QUALITY_INSTRUCTIONS, OWNER_QUALITY_QUOTE_INSTRUCTIONS } from './project-owner-quality-protocol'
@@ -379,7 +379,7 @@ function validateContext(context: ProjectOwnerPlanningContext): void {
         text(file.filename, '附件文件名', 255)
         if (!messages.some(item => item.id === file.messageId && item.role === 'user') || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)
           || !Number.isSafeInteger(file.bytes) || Number(file.bytes) < 0 || Number(file.bytes) > OWNER_MESSAGE_FILE_BYTES
-          || typeof file.complete !== 'boolean' || !Array.isArray(file.excerpts) || file.excerpts.length > 8) throw new Error('Owner消息附件证据无效')
+          || typeof file.complete !== 'boolean' || !Array.isArray(file.excerpts) || file.excerpts.length > OWNER_FILE_EXCERPT_LIMIT) throw new Error('Owner消息附件证据无效')
         for (const item of file.excerpts) {
           const excerpt = record(item, ['line', 'text'])
           if (!Number.isSafeInteger(excerpt.line) || Number(excerpt.line) < 1) throw new Error('Owner附件行号无效')
