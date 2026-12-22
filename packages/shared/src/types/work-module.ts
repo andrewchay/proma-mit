@@ -1803,6 +1803,7 @@ export interface EditorialCopy {
   videoAssetId?: string
   videoShotCount?: number
   videoVersions?: EditorialVideoVersion[]
+  videoRecovery?: 'needs-reconciliation' | 'resumable' | 'unavailable'
   hasStoryboard: boolean
   fingerprint?: string
   review?: EditorialReview

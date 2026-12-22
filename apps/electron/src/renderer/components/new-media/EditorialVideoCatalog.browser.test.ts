@@ -25,7 +25,7 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
       const topic = { id: 'topic-1', title: '旧选题', brief: '旧材料' }
       const copy = { platform: 'douyin', title: '旧稿', draftId: 'draft-1', fingerprint: 'v1',
         hasStoryboard: true, illustrationAssetIds: [], missing: [], videoShotCount: 2,
-        videoVersions: [{ assetId: 'historical' }] }
+        videoVersions: [{ assetId: 'historical' }], videoRecovery: 'needs-reconciliation' }
       const miniMax = { engine: 'minimax-h3', channelId: 'h3', model: 'MiniMax-H3', label: 'MiniMax', channelUpdatedAt: 1 }
       const seedance = { engine: 'seedance', channelId: 'ark', model: 'seedance', label: 'Seedance', channelUpdatedAt: 2 }
       let options = [miniMax, seedance]
@@ -54,6 +54,7 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
     await page.goto('about:blank')
     await page.addScriptTag({ path: bundle })
     await page.getByLabel('切换选题').selectOption('topic-1')
+    await page.getByText('Seedance 提交结果待对账。请先在供应商后台核对任务。').waitFor()
     const channel = page.getByLabel('视频渠道', { exact: true })
     await channel.selectOption({ label: 'MiniMax · MiniMax-H3' })
     await page.getByRole('button', { name: '生成带字幕的 MP4' }).click()

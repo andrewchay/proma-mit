@@ -18,9 +18,11 @@ mock.module('./director-design-renderer', () => ({
 }))
 
 const generations: string[][] = []
+const seedanceJobs: CreativeVideoPipelineOptions['editorialSeedanceJob'][] = []
 mock.module('../marketing/creative-video-service', () => ({
   resolveFrameGeneratorConfig: () => undefined,
-  runCreativeVideoPipeline: async ({ assetsRoot, storyboard }: CreativeVideoPipelineOptions) => {
+  runCreativeVideoPipeline: async ({ assetsRoot, storyboard, editorialSeedanceJob }: CreativeVideoPipelineOptions) => {
+    seedanceJobs.push(editorialSeedanceJob)
     generations.push(storyboard.shots.map(shot => shot.visualDescription))
     const rawVideoPaths = storyboard.shots.map((shot, index) => {
       const path = join(assetsRoot, "镜头 '原片' " + index + '.mp4')
@@ -90,6 +92,8 @@ testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重
   await deleteNewMediaRecord(VIDEO_VERSION_KIND, videoVersionId(topic.id, firstId))
   await generateEditorialVideo(first.reference, 'seedance', { index: 0, visual: '重做', subtitle: '修订版' })
   expect(generations).toEqual([['第一个镜头', '第二个镜头'], ['重做']])
+  expect(seedanceJobs[1]).toMatchObject({ draftId: first.copy.draftId, fingerprint: first.reference.fingerprint })
+  expect(seedanceJobs[0]?.operation).not.toBe(seedanceJobs[1]?.operation)
 
   closeNewMediaDb()
   const second = await current(topic.id)

@@ -11,6 +11,7 @@ import { buildEditorialRecap, getEditorialFeedback } from './editorial-feedback'
 import { withDirectorDraftLock } from './director-draft-lock'
 import { getNewMediaRecord, listNewMediaRecords, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
 import { requireRichText } from './new-media-ipc-validation'
+import { getEditorialSeedanceRecovery } from './editorial-seedance-dispatch'
 import { listEditorialVideoVersions, type EditorialVideoRecord } from './editorial-video-versions'
 
 export interface EditorialStoryboardRecord {
@@ -93,6 +94,9 @@ async function editorialCopyView(topic: EditorialTopic, platform: NewMediaPlatfo
     platform, draftId: draft.id, ...copy, script: draft.douyinScript, coverAssetId: cover?.id,
     illustrationAssetIds, videoAssetId, videoShotCount: videoAssetId ? video?.shotHashes?.length : undefined, hasStoryboard: Boolean(liveStoryboard), fingerprint, missing,
     videoVersions,
+    videoRecovery: platform === 'douyin' && liveStoryboard
+      ? await getEditorialSeedanceRecovery(draft.id, fingerprint).catch(() => 'unavailable' as const)
+      : undefined,
     review: review?.fingerprint === fingerprint ? review : undefined,
     publication,
   }

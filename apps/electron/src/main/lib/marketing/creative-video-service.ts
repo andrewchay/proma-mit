@@ -25,6 +25,7 @@ import {
 } from './video'
 import { decryptApiKey, listChannels } from '../channel-manager'
 import type { EditorialVideoSelection } from '@gravitas/shared'
+import { editorialSeedanceSubmit, type EditorialSeedanceJob } from '../new-media/editorial-seedance-dispatch'
 import { resolveSelectedVideoEngine, resolveVideoEngineConfig } from './video/video-credential-resolver'
 
 /** Proma Cloud（首帧图 GPT Image 2）默认 API 根地址 */
@@ -72,6 +73,7 @@ export interface CreativeVideoPipelineOptions {
   /** 显式指定引擎渠道 ID（默认自动选择该引擎首个可用渠道） */
   engineChannelId?: string
   engineSelection?: EditorialVideoSelection
+  editorialSeedanceJob?: EditorialSeedanceJob
   /** 并发上限（默认 2） */
   concurrency?: number
   /** 是否字幕 burn-in（默认 true） */
@@ -120,6 +122,7 @@ export async function runCreativeVideoPipeline(
 
   ensureVideoAssetsDirs(options.assetsRoot)
 
+  const seedanceJob = engine === 'seedance' ? options.editorialSeedanceJob : undefined
   const config: VideoPipelineConfig = {
     campaignId: 'creative',
     assetsRoot: options.assetsRoot,
@@ -128,6 +131,7 @@ export async function runCreativeVideoPipeline(
     engine,
     engineModel: options.engineSelection?.model,
     engineConfig,
+    seedanceSubmit: seedanceJob ? shotId => editorialSeedanceSubmit(seedanceJob, shotId, engineConfig) : undefined,
     frameGeneratorConfig: resolveFrameGeneratorConfig(),
     concurrency: options.concurrency ?? 2,
     burnSubtitles: options.burnSubtitles ?? true,

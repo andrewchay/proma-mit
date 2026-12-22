@@ -335,6 +335,9 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
           <button className={quietButton} disabled={operation.busy || productionRunning}>生成图片</button>
         </form>
       </details>
+      {copy.videoRecovery === 'needs-reconciliation' && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">Seedance 提交结果待对账。请先在供应商后台核对任务。</p>}
+      {copy.videoRecovery === 'resumable' && <p role="status" className="text-sm text-muted-foreground">有已受理的 Seedance 任务。按原渠道和分镜再次操作可查询原任务。</p>}
+      {copy.videoRecovery === 'unavailable' && <p role="status" className="text-sm text-muted-foreground">暂时无法读取 Seedance 恢复记录。</p>}
       {copy.platform === 'douyin' && <form onSubmit={generateVideo} className="flex flex-wrap items-center gap-2">
         <VideoChannelSelect label="视频渠道" options={videoOptions} />
         <button className={quietButton} disabled={!videoOptions.length || !copy.hasStoryboard || operation.busy || productionRunning}><Clapperboard size={14} />{copy.videoAssetId ? '重新生成成片' : '生成带字幕的 MP4'}</button>

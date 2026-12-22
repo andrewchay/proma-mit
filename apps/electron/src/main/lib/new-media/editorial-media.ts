@@ -21,6 +21,7 @@ import {
   type EditorialVideoRecord, type EditorialVideoVersionRecord,
 } from './editorial-video-versions'
 import { assertPlainObject, requireRichText } from './new-media-ipc-validation'
+import { SEEDANCE_RECONCILIATION_REQUIRED, SEEDANCE_SOURCE_CHANGED } from './editorial-seedance-dispatch'
 import { getNewMediaRecord, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
 
 const generating = new Set<string>()
@@ -233,10 +234,17 @@ export async function generateEditorialVideo(
       }
       const result = await runCreativeVideoPipeline({
         assetsRoot: scratch, storyboard: renderInput, aspectRatio: '9:16', burnSubtitles: false,
+        editorialSeedanceJob: {
+          draftId: copy.draftId, fingerprint: input.fingerprint,
+          operation: editorialHash([input.fingerprint, sourceHash, revision]),
+        },
         ...(typeof selection === 'string' ? { engine: selection } : { engineSelection: selection }),
       })
       if (!result.success || !result.finalVideoPath || result.rawVideoPaths.length !== renderInput.shots.length) {
-        throw new Error('视频管线未生成所需镜头，请检查视频渠道并重试')
+        const blockingError = result.shots.find(shot =>
+          shot.error === SEEDANCE_RECONCILIATION_REQUIRED || shot.error === SEEDANCE_SOURCE_CHANGED,
+        )?.error
+        throw new Error(blockingError ?? '视频管线未生成所需镜头，请检查视频渠道并重试')
       }
       let rawPaths = result.rawVideoPaths
       let stitched = result.finalVideoPath
