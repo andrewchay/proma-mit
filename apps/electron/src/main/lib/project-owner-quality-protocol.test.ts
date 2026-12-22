@@ -329,6 +329,12 @@ test('Given Owner明确采用整份独立评审 When 核验 Then 复用有证据
   const parse = (value: unknown) => parseOwnerQualityDecision(value, c, Date.now(), true)
   expect(() => parseOwnerQualityDecision(decision, c)).toThrow()
   expect(parse(decision).criteria).toEqual(review.criteria.map(item => ({ ...item, status: 'met' as const })))
+  const { reviewerCommandId, artifactHash, ...hostBoundDecision } = decision
+  expect(parse(hostBoundDecision)).toMatchObject({ reviewerCommandId, artifactHash, verdict: 'accept' })
+  expect(() => parse({ ...hostBoundDecision, reviewerCommandId: 'previous-review' })).toThrow('准确评审')
+  review.artifactHash = 'a'.repeat(64)
+  expect(() => parse(hostBoundDecision)).toThrow('准确评审')
+  review.artifactHash = artifactHash
   expect(() => parse({ ...decision, verdict: 'rework' })).toThrow()
   expect(() => parse({ ...decision, artifactHash: 'e'.repeat(64) })).toThrow()
   expect(() => parseOwnerQualityDecision({ ...decision, criteria: [
@@ -482,6 +488,8 @@ test('Given 浏览器证据缺失 When Owner采用原评审并写出协议别名
   expect(parse({ ...decision, verdict: 'blocked' })).toMatchObject({ verdict: 'escalate', criteria: [{ status: 'not_verified' }] })
   const rework = parse({ ...decision, verdict: 'rework', findings })
   expect(isOwnerEvidenceGapRework(rework)).toBe(true)
+  expect(parse({ verdict: 'rework', reason: decision.reason, criteria: 'criteria', findings })).toEqual(rework)
+  expect(() => parse({ ...decision, verdict: 'accept', criteria: 'criteria' })).toThrow()
   expect(rework.findings[0]?.severity).toBe('high')
   expect(() => parse({ ...decision, verdict: 'accept' })).toThrow()
   expect(() => parse({ ...decision, verdict: 'rework', artifactHash: 'wrong', findings })).toThrow()

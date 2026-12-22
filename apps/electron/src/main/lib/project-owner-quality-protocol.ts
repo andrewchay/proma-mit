@@ -44,6 +44,9 @@ export function parseOwnerQualityDecision(raw: unknown, context: ProjectOwnerPla
   const artifactContent = developmentArtifact?.content ?? artifact?.content
   const freshValidation = delivery?.validationRefresh ?? review?.validationEvidence
   if (delivery?.qualityDecisionVersion !== 1 || delivery.state !== 'available' || (!artifact && !developmentArtifact) || (artifact && developmentArtifact) || !review || !artifactHash || !artifactContent || observed?.role !== 'reviewer' || context.conversation?.currentPlan?.state !== 'confirmed' || context.conversation.currentPlan.revision !== observed.sourcePlanRevision || delivery.qualityRecovery && (!/^[a-f0-9]{64}$/.test(delivery.qualityRecovery.conditionFingerprint) || !delivery.qualityRecovery.previousExecutionId || !delivery.qualityRecovery.previousDetail)) throw new Error('Owner质量决定缺少当前方案的完整成果及独立检查')
+  if (review.reviewerCommandId !== observed.commandId || review.artifactHash !== artifactHash) {
+    throw new Error('Owner质量决定与准确评审/成果不匹配')
+  }
   const bound = delivery.qualityDecisionBindingVersion !== undefined && raw && typeof raw === 'object' && !Array.isArray(raw)
     ? { reviewerCommandId: observed.commandId, artifactHash, ...raw } : raw
   const value = object(bound, ['reviewerCommandId', 'artifactHash', 'verdict', 'reason', 'criteria', 'findings'])
@@ -57,21 +60,24 @@ export function parseOwnerQualityDecision(raw: unknown, context: ProjectOwnerPla
   const budgetIssue = budgetIndex < 0 ? null : findOwnerItemizedBudgetIssue(context.goal.goal, artifactContent)
   if (budgetIssue && value.verdict === 'accept') throw new Error(budgetIssue)
   const verifiedBudgetRework = Boolean(budgetIssue && value.verdict === 'rework' && value.criteria === 'reviewer')
+  const isEvidenceGapRework = value.verdict === 'rework' && Boolean(developmentArtifact)
+    && review.verdict === 'blocked' && review.criteria.some(item => item.status === 'not_verified')
   const agreesWithReview = value.verdict === 'accept' && review.verdict === 'approved' && review.criteria.every(item => item.status === 'met')
     || value.verdict === 'rework' && review.verdict === 'changes_requested' && review.criteria.some(item => item.status === 'not_met')
     || value.verdict === 'escalate' && review.verdict !== 'approved'
-    || value.verdict === 'rework' && Boolean(developmentArtifact) && review.verdict === 'blocked'
-      && review.criteria.some(item => item.status === 'not_verified')
+    || isEvidenceGapRework
   // 真实运行失败时，容忍返工回执误把整组标准写成占位词，始终复用冻结评审的逐项结论。
   const failedRunReworkPlaceholder = value.verdict === 'rework' && review.verdict === 'changes_requested'
     && (value.criteria === 'list' || value.criteria === 'criteria') && developmentArtifact
     && freshValidation?.some(item => item.attemptState === 'completed' && item.freshness === 'fresh'
       && item.status === 'failed' && Number.isSafeInteger(item.exitCode) && item.exitCode !== 0
       && item.timedOut === false && item.outputTruncated === false && !isOwnerValidationEvidenceExpired(item, validationTime))
+  // 缺证据回执只允许沿用当前评审的缺口，不能用占位词验收。
+  const evidenceGapReworkPlaceholder = value.criteria === 'criteria' && isEvidenceGapRework
   const verifiedWorklistRework = value.verdict === 'rework' && review.verdict === 'changes_requested'
     && Boolean(artifact) && Array.isArray(value.criteria) && value.criteria.length === 0
     && Boolean(findOwnerClosedWorklistConflict(context.goal.goal, artifactContent))
-  if (sharedReviewerCriteria && (value.criteria === 'reviewer' || failedRunReworkPlaceholder || verifiedWorklistRework) && delivery.qualityDecisionBindingVersion === 2
+  if (sharedReviewerCriteria && (value.criteria === 'reviewer' || failedRunReworkPlaceholder || evidenceGapReworkPlaceholder || verifiedWorklistRework) && delivery.qualityDecisionBindingVersion === 2
     && (agreesWithReview || verifiedBudgetRework) && review.criteria.length > 0
     && review.criteria.every(item => item.status !== 'met' || typeof item.quote === 'string' && item.quote.trim())) {
     value.criteria = review.criteria.map((item, index) => verifiedBudgetRework && index === budgetIndex ? {
@@ -81,7 +87,7 @@ export function parseOwnerQualityDecision(raw: unknown, context: ProjectOwnerPla
       quote: item.status === 'met' ? { from: 'reviewer' } : item.quote ?? null,
     })
   }
-  if (value.reviewerCommandId !== observed.commandId || value.reviewerCommandId !== review.reviewerCommandId || value.artifactHash !== artifactHash || !['accept', 'rework', 'escalate'].includes(String(value.verdict)) || !Array.isArray(value.criteria) || value.criteria.length > review.criteria.length + (context.goal.goal.acceptanceCriteria?.length ?? 0) || !Array.isArray(value.findings) || value.findings.length > 32) throw new Error('Owner质量决定与准确评审/成果不匹配')
+  if (value.reviewerCommandId !== observed.commandId || value.artifactHash !== artifactHash || !['accept', 'rework', 'escalate'].includes(String(value.verdict)) || !Array.isArray(value.criteria) || value.criteria.length > review.criteria.length + (context.goal.goal.acceptanceCriteria?.length ?? 0) || !Array.isArray(value.findings) || value.findings.length > 32) throw new Error('Owner质量决定与准确评审/成果不匹配')
   if (value.criteria.length < review.criteria.length) {
     const numbered = delivery.qualityDecisionBindingVersion === 2 && value.criteria.length > 0
       && value.criteria.every((row: unknown) => row && typeof row === 'object' && Object.hasOwn(row, 'criterionId'))

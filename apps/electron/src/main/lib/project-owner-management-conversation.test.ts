@@ -190,7 +190,7 @@ test('Given @引用或直接给路径 When 主进程读取 Then 锁定当前工�
   writeFileSync(join(root, 'Release notes.md'), '# 发布说明\n更新负责人看板')
   const f = fixture(false, root)
   const saved = await sendOwnerManagementMessageWithFiles(f.message('读 @file:<Release%20notes.md>'))
-  expect(saved.files?.[0]).toMatchObject({ filename: 'Release notes.md', complete: true, excerpts: [{ line: 1, text: '# 发布说明\n更新负责人看板' }] })
+  expect(saved.files?.[0]).toMatchObject({ filename: 'Release notes.md', complete: true, excerpts: [{ line: 1, text: '# 发布说明' }, { line: 2, text: '更新负责人看板' }] })
   const outside = join(directory, 'owner-outside.md')
   writeFileSync(outside, '工作区外正文')
   await expect(sendOwnerManagementMessageWithFiles(f.message(`检查 \`${outside}\``))).rejects.toThrow('不在 Owner 工作区')
