@@ -1037,7 +1037,7 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
   if ((response.followUp !== undefined || context.conversation?.scheduledFollowUp) && response.kind !== 'conversation_reply') throw new Error('Owner计划跟进仅允许对话核对')
   if (response.kind === 'plan_proposal') {
     const { steps, criteriaTrace, deliveryFeedbackAssessment, note, meta, needsUserConfirmation, needs_clarification: unusedClarification, binding_note: unusedBindingNote, ...envelope } = response
-    const proposal = record(envelope.proposal, ['summary', 'assumptions', 'risks', 'steps', 'deliveryChangeAssessment', 'deliveryFeedbackAssessment', 'criteriaTrace', 'sourceReferences', 'needsReview', 'stepsNote'])
+    const proposal = record(envelope.proposal, ['summary', 'assumptions', 'risks', 'steps', 'deliveryChangeAssessment', 'deliveryFeedbackAssessment', 'criteriaTrace', 'sourceReferences', 'needsReview', 'stepsNote', 'notes'])
     // 模型的展示备注与建议审阅标记都不参与授权；只接受固定的保守形式，其他字段仍拒绝。
     if (Object.hasOwn(response, 'note') && note !== null && (typeof note !== 'string' || !/^(?:尚未执行任何步骤[，。])?(?:本计划|方案)?待用户确认[。]?$/.test(note.trim()))) throw new Error('Owner规划响应包含未知字段')
     if (Object.hasOwn(response, 'meta') && record(meta, ['reason']).reason !== 'per_user_request_in_scope') throw new Error('Owner规划响应包含未知字段')
@@ -1045,14 +1045,15 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
     if (Object.hasOwn(proposal, 'needsReview') && proposal.needsReview !== true) throw new Error('Owner规划响应包含未知字段')
     if ((Object.hasOwn(response, 'needs_clarification') && unusedClarification !== null)
       || (Object.hasOwn(response, 'binding_note') && unusedBindingNote !== null)
-      || (Object.hasOwn(proposal, 'stepsNote') && proposal.stepsNote !== null)) throw new Error('Owner规划响应包含未知字段')
+      || (Object.hasOwn(proposal, 'stepsNote') && proposal.stepsNote !== null)
+      || (Object.hasOwn(proposal, 'notes') && proposal.notes !== '')) throw new Error('Owner规划响应包含未知字段')
     // 顶层空步骤占位不含计划内容，仍保留提案内完整、唯一的步骤。
     const emptyStepsPlaceholder = Array.isArray(steps) && steps.length === 0 && Array.isArray(proposal.steps) && proposal.steps.length > 0
     // 只归一化唯一位置的计划字段和空引用占位。实际引用仍须属于步骤，并匹配冻结源码。
     if (['steps', 'criteriaTrace', 'deliveryFeedbackAssessment'].some(key => Object.hasOwn(response, key) && Object.hasOwn(proposal, key) && !(key === 'steps' && emptyStepsPlaceholder))) throw new Error('Owner规划响应包含重复计划字段')
     const hasDisplacedFeedback = Object.hasOwn(response, 'deliveryFeedbackAssessment')
     if (hasDisplacedFeedback && (context.conversation?.deliveryFeedbackBindingVersion !== 1 || !context.conversation.deliveryFeedback)) throw new Error('Owner规划响应包含未知字段')
-    const { sourceReferences, needsReview: _needsReview, stepsNote: _stepsNote, ...body } = proposal
+    const { sourceReferences, needsReview: _needsReview, stepsNote: _stepsNote, notes: _notes, ...body } = proposal
     if (Object.hasOwn(proposal, 'sourceReferences') && (!Array.isArray(sourceReferences) || sourceReferences.length !== 0)) throw new Error('Owner规划响应包含未知字段')
     const rawSteps = Object.hasOwn(response, 'steps') && !emptyStepsPlaceholder ? steps : body.steps
     const stepTrace: unknown[] = []

@@ -11,7 +11,7 @@ import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { confirmProjectOwnerPlanDraftForOwner, getCurrentBoundRevisionRetrySource, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, matchesCurrentBoundRevisionRetry, ownerPlanNeedsDeliveryScopeConfirmation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
 import { getOwnerRuntimeBinding, ownerConfigurationReason, prepareOwnerPlanning, resolveOwnerRuntimeBindingFromDefaults, OWNER_BOUND_REVISION_RETRY_PREFIX, OWNER_INITIAL_PLAN_RETRY_PREFIX, OWNER_QUALITY_RETRY_PREFIX, ownerInitialPlanRetryRequestId } from './project-owner-runtime-binding'
 import { onOwnerManagementChanged, onOwnerManagementWake, type OwnerManagementChanged } from './project-owner-management-events'
-import { appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManagementMessage, getOwnerManager, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentRecheck, recordOwnerManagementRenewalRecheck, recordStaleOwnerManagementTrace } from './project-owner-management-store'
+import { ownerObservationNeedsReconciliation, appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManagementMessage, getOwnerManager, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentRecheck, recordOwnerManagementRenewalRecheck, recordStaleOwnerManagementTrace } from './project-owner-management-store'
 import * as store from './project-sqlite-store'
 import { nextOwnerExecutionObservationDeadline, scanOwnerExecutionObservations } from './project-owner-management-execution'
 import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
@@ -709,7 +709,8 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
       const conversationSubjects = new Set(links.flatMap(link => {
         const subject = JSON.parse(link.payload) as { targetTaskId?: string; goalRevision?: number; conversationMessageId?: string }
         const subjectKey = subject.targetTaskId ?? 'project'
-        return subject.conversationMessageId && getProjectOwnerGoalDraft(projectId, subject.targetTaskId)?.revision === subject.goalRevision ? [subjectKey] : []
+        const message = subject.conversationMessageId ? getOwnerManagementMessage(projectId, subject.conversationMessageId) : undefined
+        return subject.conversationMessageId && !ownerObservationNeedsReconciliation(message?.executionObservation) && getProjectOwnerGoalDraft(projectId, subject.targetTaskId)?.revision === subject.goalRevision ? [subjectKey] : []
       }))
       const recoveryBySubject = new Map<string, { cutoff: number; requestId?: string }>()
       const subjects = new Set<string>()
@@ -730,7 +731,7 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
         if (subject.conversationMessageId && subject.planRevision !== (getProjectOwnerPlanDraft(projectId, subject.targetTaskId)?.revision ?? 0)) continue
         if (subject.conversationMessageId) {
           const message = getOwnerManagementMessage(projectId, subject.conversationMessageId)
-          if (message && message.createdAt <= recovery.cutoff) continue
+          if (ownerObservationNeedsReconciliation(message?.executionObservation) || (message && message.createdAt <= recovery.cutoff)) continue
           const conversationKey = `${subjectKey}:${message?.role === 'user' ? 'user' : 'observation'}`
           if (conversations.has(conversationKey)) continue
           // 用户消息和员工观察各保留最新链接，避免后到的观察掩盖尚未启动的用户消息。
@@ -771,7 +772,8 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
           const source = readOwnerPlanningSnapshot(link.planning_task_id)
           if (!source || !canStartOwnerQualityRetry(source.link, view.delegation.id)) continue
         }
-        if (readOwnerPlanningSnapshot(link.planning_task_id, { allowUnknownPromptForHistory: true })?.context.conversation?.executionObservation && view.delegation?.executionFollowupEnabled !== true) {
+        const observation = readOwnerPlanningSnapshot(link.planning_task_id, { allowUnknownPromptForHistory: true })?.context.conversation?.executionObservation
+        if (observation && view.delegation?.executionFollowupEnabled !== true) {
           appendOwnerManagementMessage({ projectId, eventId: `followup-scope:${link.planning_task_id}`, role: 'assistant', kind: 'attention', ...(subject.targetTaskId ? { taskId: subject.targetTaskId } : {}), content: '执行结果已保留。此前管理委托未包含主动跟进分析；重新确认管理范围后，我才能在额度内分析，不会自动消耗旧许可。' })
           continue
         }

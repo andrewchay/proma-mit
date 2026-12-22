@@ -1390,6 +1390,21 @@ test('Given普通对话提出同范围修订 When Owner完成核验 Then无需�
   } finally { await f.stop() }
 }, 20000)
 
+test('Markdown 定向追加基于已验收正文逐字核对且拒绝额外空行', async () => {
+  const { matchesOwnerExactMarkdownAppend, parseOwnerExactMarkdownAppend } = await import('./project-owner-delivery-content')
+  const feedback = '只修改 [checklist.md](<http://checklist.md>)：在最后新增一行“核对备注：本表仅供本机审阅。”，其余原文保留。[notice.md](<http://notice.md>) 保持逐字节不变。请按现有授权完成并重新独立核验。'
+  const request = parseOwnerExactMarkdownAppend(feedback)!
+  expect(request).toEqual({ path: 'checklist.md', line: '核对备注：本表仅供本机审阅。' })
+  expect(parseOwnerExactMarkdownAppend(feedback + '再清空 notice.md。')).toBeNull()
+  expect(parseOwnerExactMarkdownAppend(feedback + 'checklist.md 保持逐字节不变。')).toBeNull()
+  expect(parseOwnerExactMarkdownAppend(feedback.replace(request.line, '详见 [notes.md](<http://notes.md>)'))?.line)
+    .toBe('详见 [notes.md](<http://notes.md>)')
+  expect(matchesOwnerExactMarkdownAppend('核对表\n', '核对表\n' + request.line + '\n', request.line)).toBe(true)
+  expect(matchesOwnerExactMarkdownAppend('核对表\r\n', '核对表\r\n' + request.line + '\r\n', request.line)).toBe(true)
+  expect(matchesOwnerExactMarkdownAppend('核对表', '核对表\n' + request.line, request.line)).toBe(true)
+  expect(matchesOwnerExactMarkdownAppend('核对表\n', '核对表\n\n' + request.line + '\n', request.line)).toBe(false)
+})
+
 test('Given 单行修订 When 按原文验收 Then 保留换行并核对可唯一定位的标题', async () => {
   const { applyOwnerLocalTextInsertion, applyOwnerTextInsertionProposal, matchesOwnerExactTextInsertion, parseOwnerExactTextInsertion } = await import('./project-owner-delivery-content')
   expect(parseOwnerExactTextInsertion('不要只新增一行「X」，还要改成蓝色。')).toBeNull()

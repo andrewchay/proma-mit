@@ -20,7 +20,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { OwnerExecutionCommandAckPreview, OwnerExecutionCommandRole, OwnerExecutionCommandView, OwnerExecutionRoleBudgetCap, OwnerTerminalEvidence, ProjectOwnerGoalSubject } from '@gravitas/shared'
 import type { Task } from './project-types'
 import * as store from './project-sqlite-store'
-import { deliveryContentMatchesArtifact, ownerRequiresNoticeBodyOnly, ownerTextDeliveryCharacterLimit, OWNER_NOTICE_BODY_ONLY_INSTRUCTION, OWNER_SINGLE_TEXT_LINE_BREAK_INSTRUCTION, OWNER_SINGLE_TEXT_RESPONSE_INSTRUCTION, OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION, parseOwnerExactTextInsertion } from './project-owner-delivery-content'
+import { deliveryContentMatchesArtifact, ownerRequiresNoticeBodyOnly, ownerTextDeliveryCharacterLimit, OWNER_NOTICE_BODY_ONLY_INSTRUCTION, OWNER_SINGLE_TEXT_LINE_BREAK_INSTRUCTION, OWNER_SINGLE_TEXT_RESPONSE_INSTRUCTION, OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION, parseOwnerExactMarkdownAppend, parseOwnerExactTextInsertion } from './project-owner-delivery-content'
 import { getOwnerManagementMessage } from './project-owner-management-store'
 import { assertLocalActorEnabled, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, listProjectOwnerPlanHistory } from './project-owner-plan-service'
 import { getOwnerExecutionRevalidation, parseOwnerExecutionRevalidationInput } from './project-owner-execution-revalidation'
@@ -359,13 +359,30 @@ export function readOwnerExactTextInsertion(source: OwnerExecutionRevalidationSo
   if (source.tasks.length !== 1) return null
   const delivery = readOwnerPriorDelivery(source)
   if (!delivery?.sourceRun || delivery.development) return null
-  const runs = require('./project-owner-planning-run-service') as typeof import('./project-owner-planning-run-service')
-  const receipt = runs.getOwnerPlanningRunReceipt(delivery.sourceRun.receiptId)
-  const snapshot = receipt && readOwnerPlanningSnapshot(receipt.planningTaskId)
-  const messageId = snapshot && snapshot.link.conversationMessageId
-  const feedback = messageId && snapshot.context.conversation?.messages.find(item => item.id === messageId && item.role === 'user')
+  const feedback = readOwnerRevisionFeedback(delivery.sourceRun)
   const request = feedback ? parseOwnerExactTextInsertion(feedback.content) : null
   return request ? { ...request, original: delivery.item.content } : null
+}
+
+function readOwnerRevisionFeedback(sourceRun: NonNullable<NonNullable<ReturnType<typeof readOwnerPriorDelivery>>['sourceRun']>) {
+  const runs = require('./project-owner-planning-run-service') as typeof import('./project-owner-planning-run-service')
+  const receipt = runs.getOwnerPlanningRunReceipt(sourceRun.receiptId)
+  const snapshot = receipt && readOwnerPlanningSnapshot(receipt.planningTaskId)
+  const messageId = snapshot && snapshot.link.conversationMessageId
+  return messageId ? snapshot.context.conversation?.messages.find(item => item.id === messageId && item.role === 'user') : undefined
+}
+
+export function readOwnerExactMarkdownAppend(source: OwnerExecutionRevalidationSource, taskId: string) {
+  const delivery = readOwnerPriorDelivery(source)
+  if (!delivery?.development || !delivery.sourceRun) return null
+  const feedback = readOwnerRevisionFeedback(delivery.sourceRun)
+  const request = feedback ? parseOwnerExactMarkdownAppend(feedback.content) : null
+  if (!request) return null
+  const task = source.tasks.find(item => item.taskId === taskId)
+  if (!task?.developmentScope?.targetPaths.includes(request.path)) return null
+  const snapshot = JSON.parse(delivery.item.content) as { files: Array<{ file: { path: string }; newContent: string | null }> }
+  const original = snapshot.files.find(entry => entry.file.path === request.path)?.newContent
+  return typeof original === 'string' ? { ...request, original } : null
 }
 
 function getPriorDeliveryBlock(source: OwnerPriorDeliverySource): string {
@@ -667,6 +684,9 @@ function reserveAndQueueOwnerCommandForMode(rawSubject: unknown, rawInput: unkno
     const exactInsertion = textDelivery ? readOwnerExactTextInsertion(chain.record.source) : null
     const insertionInstruction = exactInsertion
       ? `\n用户限定的单行修订：只新增一行 ${JSON.stringify(exactInsertion.line).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')}${exactInsertion.placement ? `，位置在 ${JSON.stringify(exactInsertion.placement).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} 之后` : ''}。逐行保留既有文字、空行、标题、表格和顺序。系统按原文逐行验收，独立评审同时核对新增位置。${input.role === 'executor' ? `\n${OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION}` : ''}` : ''
+    const markdownAppend = developmentDelivery ? readOwnerExactMarkdownAppend(chain.record.source, input.taskId) : null
+    const markdownAppendInstruction = markdownAppend
+      ? `\n用户限定的 Markdown 修订：只在 ${JSON.stringify(markdownAppend.path)} 的已验收正文末尾追加一行 ${JSON.stringify(markdownAppend.line).replace(/</g, '\u003c').replace(/>/g, '\u003e')}。保留原文和行尾换行，只加所需的一次换行，不能插入空行或改动其他文件。最终验收会按原件逐字核对。` : ''
     let reworkInstruction = ''
     if (input.role === 'executor' && ownerRework?.state === 'rework_authorized') {
       if (ownerRework.enforcedConstraint === 'full_text_character_limit') reworkInstruction = `\n本轮返工要求：${ownerRework.detail}请只提交用户所需的完整交付正文。`
@@ -692,7 +712,7 @@ function reserveAndQueueOwnerCommandForMode(rawSubject: unknown, rawInput: unkno
         recordOwnerReworkTrial({ commandId: input.commandId, projectId: subject.projectId, grantId: input.grantId, trial, queuedAt: Date.now(), ordinal: input.reworkOrdinal })
       }
     }
-    store.createAgentExecution({ id: queue.executionId, projectId: subject.projectId, entityType: 'task', entityId: input.taskId, agentId: input.role === 'executor' ? taskExecutor : chain.record.source.reviewer.id, sessionId: '', executor: 'headless', ownerCommandId: input.commandId, prompt: buildOwnerCommandPrompt(chain.task, goal.goal.goal, input.role, input.reworkOrdinal, taskSource?.executor?.roleKey, taskLink.projection.acceptanceCriteria, artifact ? '' : priorExecutor?.result_summary ?? '', previousReview, textDelivery ? 1 : undefined, artifact ?? undefined, chain.upstreamHandoffs, developmentArtifactRef, chain.record.source.knowledgeSources.length > 0, priorDelivery, Boolean(exactInsertion)) + trialInstruction + reworkInstruction + insertionInstruction + revalidationInstruction + expertise + sourceMaterial, status: 'queued', startedAt: Date.now() })
+    store.createAgentExecution({ id: queue.executionId, projectId: subject.projectId, entityType: 'task', entityId: input.taskId, agentId: input.role === 'executor' ? taskExecutor : chain.record.source.reviewer.id, sessionId: '', executor: 'headless', ownerCommandId: input.commandId, prompt: buildOwnerCommandPrompt(chain.task, goal.goal.goal, input.role, input.reworkOrdinal, taskSource?.executor?.roleKey, taskLink.projection.acceptanceCriteria, artifact ? '' : priorExecutor?.result_summary ?? '', previousReview, textDelivery ? 1 : undefined, artifact ?? undefined, chain.upstreamHandoffs, developmentArtifactRef, chain.record.source.knowledgeSources.length > 0, priorDelivery, Boolean(exactInsertion)) + trialInstruction + reworkInstruction + insertionInstruction + markdownAppendInstruction + revalidationInstruction + expertise + sourceMaterial, status: 'queued', startedAt: Date.now() })
     database.prepare('INSERT INTO project_owner_execution_command_links(command_id,project_id,execution_id,revalidation_revision,created_at,upstream_handoff_version,upstream_validation_handoff) VALUES(?,?,?,?,?,?,1)')
       .run(input.commandId, subject.projectId, queue.executionId, input.expectedRevalidationRevision, Date.now(), CURRENT_UPSTREAM_HANDOFF_VERSION)
     result = { commandId: input.commandId, executionId: queue.executionId }

@@ -13,7 +13,7 @@ import { getPilotPolicy } from './project-pilot-policy'
 import { readOwnerGrantUsage } from './project-owner-execution-settlement'
 import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
 import { requestOwnerManagementChanged } from './project-owner-management-events'
-import { matchesOwnerExactTextInsertion } from './project-owner-delivery-content'
+import { matchesOwnerExactMarkdownAppend, matchesOwnerExactTextInsertion } from './project-owner-delivery-content'
 import { findOwnerCounterSupplementValidation, isOwnerCounterSupplementCurrent, readOwnerCounterSupplement } from './project-owner-counter-supplement'
 import { isCompletedStatus } from './task-status-logic'
 import { isOwnerEvidenceGapRework, OWNER_ACCEPT_WITH_FINDINGS, OWNER_INCOMPLETE_QUALITY_CRITERIA, OWNER_INVALID_EVIDENCE_REFERENCE, OWNER_INVALID_QUALITY_FIELDS, parseOwnerQualityDecision } from './project-owner-quality-protocol'
@@ -183,9 +183,14 @@ function execute(value: OwnerQualityAction, planningTaskId: string): Pick<OwnerQ
   if (!task || task.projectId !== value.projectId || task.ownerStepLinkId !== artifact.stepLinkId || task.status !== 'paused') throw new Error('任务已变更或不再等待Owner质量决定')
   if (store.listTaskBlockers(value.projectId).some(item => item.taskId === value.taskId)) throw new Error('任务仍有未解除的权威依赖')
   if (value.decision.verdict === 'escalate') return { state: 'escalated', detail: 'Owner保留成果并提出需协商事项，未验收或启动返工。' }
-  const { readOwnerExactTextInsertion } = require('./project-owner-execution-command') as typeof import('./project-owner-execution-command')
-  const insertion = ownerTaskDeliveryKind(frozen, value.taskId) === 'text' ? readOwnerExactTextInsertion(frozen) : null
-  const outOfScope = insertion !== null && !matchesOwnerExactTextInsertion(insertion.original, artifact.content, insertion.line, insertion.placement)
+  const { readOwnerExactTextInsertion, readOwnerExactMarkdownAppend } = require('./project-owner-execution-command') as typeof import('./project-owner-execution-command')
+  const text = ownerTaskDeliveryKind(frozen, value.taskId) === 'text'
+  const insertion = text ? readOwnerExactTextInsertion(frozen) : null
+  const append = text ? null : readOwnerExactMarkdownAppend(frozen, value.taskId)
+  const candidate = append ? (JSON.parse(artifact.content) as { files: Array<{ file: { path: string }; newContent: string | null }> })
+    .files.find(entry => entry.file.path === append.path)?.newContent : undefined
+  const outOfScope = (insertion !== null && !matchesOwnerExactTextInsertion(insertion.original, artifact.content, insertion.line, insertion.placement))
+    || (append !== null && (typeof candidate !== 'string' || !matchesOwnerExactMarkdownAppend(append.original, candidate, append.line)))
   const lengthViolation = ownerTextDeliveryLengthViolation(frozen, value.taskId, artifact.content)
   if (insertion && !outOfScope && lengthViolation) throw new Error(`${lengthViolation}按要求保留原文并仅新增指定行后会超过上限，请确认是否放宽字数或允许删减原文。`)
   if (outOfScope || lengthViolation || value.decision.verdict === 'rework') {

@@ -69,10 +69,11 @@ test('Given 主流程的计划字段放错层级 When 本地解析 Then 只恢�
     steps: [{ ...withWireExtras.proposal.steps[0], acceptanceCriteria }] } }, c)).toThrow('重复计划字段')
   expect(() => parseProjectOwnerPlanningResponse({ ...displaced, proposal: raw.proposal }, c)).toThrow('重复计划字段')
   expect(parseProjectOwnerPlanningResponse({ ...raw, needs_clarification: null, steps: [], proposal: {
-    ...raw.proposal, stepsNote: null, criteriaTrace,
+    ...raw.proposal, stepsNote: null, notes: '', criteriaTrace,
   } }, c)).toEqual(expected)
   expect(() => parseProjectOwnerPlanningResponse({ ...raw, needs_clarification: { question: '确认费用' } }, c)).toThrow('未知字段')
   expect(() => parseProjectOwnerPlanningResponse({ ...raw, proposal: { ...raw.proposal, stepsNote: '跳过核对' } }, c)).toThrow('未知字段')
+  expect(() => parseProjectOwnerPlanningResponse({ ...raw, proposal: { ...raw.proposal, notes: '跳过核对' } }, c)).toThrow('未知字段')
   expect(() => parseProjectOwnerPlanningResponse({ ...displaced, contextFingerprint: 'other' }, c)).toThrow('目标或资料版本不匹配')
   expect(() => parseProjectOwnerPlanningResponse({ ...displaced, criteriaTrace: [{ ...criteriaTrace[0], sourceText: '伪造的原要求' }] }, c)).toThrow('追溯来源原文与目标不符')
   expect(() => parseProjectOwnerPlanningResponse({ ...raw, proposal: { ...raw.proposal, sourceReferences: [{ path: 'other.md' }] } }, c)).toThrow('未知字段')

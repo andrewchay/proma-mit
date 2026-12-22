@@ -19,7 +19,7 @@ import { getOwnerCarrierFacts, getOwnerRuntimeBinding, ownerCarrierBindingMatche
 import { matchesCurrentBoundRevisionRetry } from './project-owner-plan-service'
 import { assertLocalActorEnabled, confirmProjectOwnerPlanDraft, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext } from './project-owner-plan-service'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManager, recordOwnerManagementDelegationConfirmed } from './project-owner-management-store'
+import { ownerObservationNeedsReconciliation, appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManager, recordOwnerManagementDelegationConfirmed } from './project-owner-management-store'
 import { getPilotReviewedPriceEvidence, getPilotReviewedPriceEvidenceForModel } from './project-pilot-request-evidence'
 import { readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
 import { requestOwnerManagementWake } from './project-owner-management-events'
@@ -780,6 +780,7 @@ export function claimOwnerManagementTask(taskId: string, executionId: string): v
   if (recoveryRequest && (source.link.requestId !== recoveryRequest || source.link.purpose !== 'owner_planning'
     || source.link.conversationMessageId || source.link.goalRevision !== view.delegation.goalRevision))
     throw new Error('Owner须先按恢复确认的目标完成首次规划请求')
+  if (ownerObservationNeedsReconciliation(source.context.conversation?.executionObservation)) throw new Error('员工执行待人工对账，已停止自动跟进')
   if (source.context.conversation?.executionObservation && view.delegation.executionFollowupEnabled !== true) throw new Error('旧管理委托不包含业务结果主动跟进，请重新确认管理范围')
   if (source.context.conversation?.deliveryReview && view.delegation.fullDeliveryReviewEnabled !== true) throw new Error('旧管理委托未包含完整成果读取，请重新确认管理范围')
   if (source.context.conversation?.deliveryReview?.qualityDecisionVersion === 1 && view.delegation.qualityDecisionEnabled !== true) throw new Error('旧管理委托未包含质量决定')
@@ -807,6 +808,7 @@ export function assertOwnerManagementTask(executionId: string): boolean {
   if (source.link.requestId.startsWith(OWNER_QUALITY_RETRY_PREFIX) && !qualityRetry.canStartOwnerQualityRetry(source.link, claim.delegationId)) throw new Error('续验来源已变化')
   if (!matchesCurrentBoundRevisionRetry(source.link, claim.delegationId)) throw new Error('交付修订纠正的原意见、交付版本或授权已变化')
   if (source.binding.carrierId !== execution.agentId || execution.projectId !== source.link.projectId) throw new Error('Owner管理执行主体不一致')
+  if (ownerObservationNeedsReconciliation(source.context.conversation?.executionObservation)) throw new Error('员工执行待人工对账，已停止自动跟进')
   if (source.context.conversation?.executionObservation && found.delegation.executionFollowupEnabled !== true) throw new Error('管理许可未包含业务结果主动跟进')
   if (source.context.conversation?.deliveryReview && found.delegation.fullDeliveryReviewEnabled !== true) throw new Error('管理许可未包含完整成果读取')
   if (source.context.conversation?.deliveryReview?.qualityDecisionVersion === 1 && found.delegation.qualityDecisionEnabled !== true) throw new Error('管理许可未包含质量决定')
