@@ -938,7 +938,16 @@ test('Given接替批次 When B 带 A 的已验收正文完成交付 Then整份�
     const delivery = await import('./project-owner-management-delivery')
     const plan = plans.getProjectOwnerPlanDraft(f.project.id)!
     await until(() => delivery.hasCompleteOwnerManagementDelivery(f.project.id, undefined, plan), '整份方案已交付')
-    expect(executionCommand.listOwnerExecutionCommands(f.subject).filter(command => command.taskTitle === '形成规格')).toHaveLength(2)
+    const originalCommands = executionCommand.listOwnerExecutionCommands(f.subject).filter(command => command.taskTitle === '形成规格')
+    expect(originalCommands).toHaveLength(2)
+    const originalReview = originalCommands.find(command => command.role === 'reviewer')!
+    const originalExecution = originalCommands.find(command => command.role === 'executor')!
+    const deliveredId = managementStore.getLatestOwnerDeliveryMessageId(f.project.id)!
+    const delivered = managementStore.getOwnerManagementMessage(f.project.id, deliveredId)?.delivery
+    expect(delivered?.retainedReviewBindings).toContainEqual({
+      stepKey: originalReview.stepKey,
+      reviewBinding: { executorCommandId: originalExecution.commandId, reviewerCommandId: originalReview.commandId },
+    })
   } finally {
     await stopManagement()
     stopWake()

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { summarizeOwnerRework } from './project-owner-rework-review'
+import { replayOwnerAcceptancePolicy, summarizeOwnerRework } from './project-owner-rework-review'
 
 type Round = Parameters<typeof summarizeOwnerRework>[0][number]
 const criterion = '附上与当前成果匹配的验证结果'
@@ -97,4 +97,18 @@ test('Given 缺少验证或只是协商 When 汇总 Then 不把证据不足当�
   const escalation = round(1, 'escalated')
   escalation.action.decision.verdict = 'escalate'
   expect(summarizeOwnerRework([missing, escalation])).toEqual([])
+})
+
+test('同一批历史回执可比较两套验收门禁，并排除未核验版本和其他任务', () => {
+  const accepted = round(0, 'accepted')
+  const flawed = round(1)
+  flawed.review.verdict = 'approved'
+  const unknown = round(2, 'blocked')
+  unknown.review.artifactVerified = false
+  const outside = { ...round(3, 'accepted'), scopeTaskId: 'elsewhere' }
+  expect(replayOwnerAcceptancePolicy([accepted, flawed, unknown, outside], 'scope')).toEqual({
+    compared: 2, excluded: 1, disagreements: 1,
+    baseline: { unsafeAccepts: 1, heldAccepted: 0 },
+    candidate: { unsafeAccepts: 0, heldAccepted: 0 },
+  })
 })

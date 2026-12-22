@@ -64,8 +64,10 @@ export function portfolioHints(rows: readonly ProjectViewModel[], now: number) {
         && !snapshot.followUp?.wake && !snapshot.runs?.some(run => run.state === 'running' || run.state === 'queued')
         && !snapshot.tasks?.some(task => task.state === 'open' && (task.blocker || task.hasDependencies || task.parentId))
       const delayMinutes = mayDefer && next !== undefined && minute !== undefined ? next - minute : undefined
-      return { id: row.project.id, taskId, title: row.project.title, basis: [...basis].join('、'), mayDefer, delayMinutes,
-        suggestedAt: followUpAt !== undefined && delayMinutes !== undefined ? followUpAt + delayMinutes * 60000 : undefined }
+      const suggestedAt = followUpAt !== undefined && delayMinutes !== undefined ? followUpAt + delayMinutes * 60000 : undefined
+      const reschedule = suggestedAt !== undefined && suggestedAt <= now + 7 * 24 * 60 * 60_000 && snapshot.followUp?.revision !== undefined
+        ? { projectId: row.project.id, followUp: snapshot.followUp, suggestedAt } : undefined
+      return { id: row.project.id, taskId, title: row.project.title, basis: [...basis].join('、'), mayDefer, delayMinutes, suggestedAt, reschedule }
     }) }
   })
 }

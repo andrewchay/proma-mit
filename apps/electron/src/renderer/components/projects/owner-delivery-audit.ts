@@ -37,12 +37,15 @@ export function deliveryAudit(projectId: string, ref: OwnerManagementDeliveryRef
     && row.id === revision.baseMessageId && row.id !== message.id && row.createdAt <= message.createdAt
     && Boolean(findItem(row, stepKey, revision.baseArtifactHash))) : message
   const reviewedHash = revision?.baseArtifactHash ?? ref.artifactHash
+  const binding = item.reviewBinding
   const grant = base && deliveryEvent.exec(base.eventId)?.[1]
-  const scope = base && grant ? commands.filter(row => row.grantId === grant && row.stepKey === stepKey && row.createdAt <= base.createdAt) : []
-  const accepted = scope.filter(row => row.role === 'reviewer' && row.technicalReview?.ownerAccepted
-    && row.technicalReview.artifactVerified && row.technicalReview.artifactHash === reviewedHash && row.technicalReview.verdict === 'approved')
+  const accepted = commands.filter(row => row.role === 'reviewer' && row.stepKey === stepKey && row.technicalReview?.ownerAccepted
+    && row.technicalReview.artifactVerified && row.technicalReview.artifactHash === reviewedHash && row.technicalReview.verdict === 'approved'
+    && (binding ? row.createdAt <= message.createdAt && row.commandId === binding.reviewerCommandId
+      && row.reviewedExecution?.commandId === binding.executorCommandId
+      : base && grant && row.grantId === grant && row.createdAt <= base.createdAt))
   const anchor = accepted.length === 1 ? accepted[0] : undefined
-  const attempts = anchor ? scope.filter(row => row.taskId === anchor.taskId
+  const attempts = anchor ? commands.filter(row => row.grantId === anchor.grantId && row.stepKey === stepKey && row.taskId === anchor.taskId
     && row.reworkOrdinal <= anchor.reworkOrdinal && row.createdAt <= anchor.createdAt).sort((a, b) => a.createdAt - b.createdAt) : []
   const execution = anchor?.reviewedExecution
   const reviewedCommand = execution && attempts.find(row => row.role === 'executor' && row.reworkOrdinal === anchor?.reworkOrdinal

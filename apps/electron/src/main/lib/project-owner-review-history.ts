@@ -1,11 +1,11 @@
-import type { OwnerReviewHistory, OwnerReworkReport } from '@gravitas/shared'
+import type { OwnerHistoricalPolicyReplay, OwnerReviewHistory, OwnerReworkReport } from '@gravitas/shared'
 import { readOwnerQualityAction } from './project-owner-quality-actions'
 import { listOwnerTechnicalReviewEvidence } from './project-owner-technical-review'
 import { canRetryOwnerMarkdownReview, readInterruptedOwnerMarkdownReview } from './project-owner-document-review-retry'
 import { canSupplementOwnerCounterReview, readOwnerCounterSupplement } from './project-owner-counter-supplement'
 import { isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
 import * as store from './project-sqlite-store'
-import { summarizeOwnerRework } from './project-owner-rework-review'
+import { replayOwnerAcceptancePolicy, summarizeOwnerRework } from './project-owner-rework-review'
 import { attachOwnerReworkTrials } from './project-owner-rework-trial'
 import { readOwnerDevelopmentValidationAudit, readOwnerEndpointApprovalAudit } from './development-validation-service'
 import { OWNER_ACTION_APPROVAL_TTL_MS } from './project-owner-action-approval'
@@ -38,7 +38,7 @@ interface ReviewRound {
 }
 
 /** 从同一任务、授权和返工轮次的权威记录构造解释。 */
-export function readOwnerReviewHistory(projectId: string, mode: 'full' | 'summary' | 'rework' = 'full'): { history: OwnerReviewHistory[]; reworkReports: OwnerReworkReport[] } {
+export function readOwnerReviewHistory(projectId: string, mode: 'full' | 'summary' | 'rework' = 'full', taskId?: string): { history: OwnerReviewHistory[]; reworkReports: OwnerReworkReport[]; historicalPolicyReplay?: OwnerHistoricalPolicyReplay } {
   const db = store.getProjectDb()
   const rounds = db.prepare(`WITH recent_trials AS (
     SELECT executor_command_id, source_round_id, prior_round_id FROM project_owner_rework_trials WHERE project_id=?
@@ -123,7 +123,7 @@ export function readOwnerReviewHistory(projectId: string, mode: 'full' | 'summar
   if (mode === 'summary') return { history, reworkReports: [] }
   const reworkReports = summarizeOwnerRework(reworkEvidence)
   attachOwnerReworkTrials(projectId, reworkReports, reworkEvidence)
-  return { history, reworkReports }
+  return { history, reworkReports, historicalPolicyReplay: replayOwnerAcceptancePolicy(reworkEvidence, taskId) }
 }
 
 function readRoundAudit(projectId: string, round: ReviewRound, review: ReturnType<typeof listOwnerTechnicalReviewEvidence>[number] | undefined): NonNullable<OwnerReviewHistory['audit']> {

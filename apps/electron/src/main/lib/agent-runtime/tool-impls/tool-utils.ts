@@ -1,3 +1,4 @@
+import type { OwnerToolGateOptions } from '../../project-owner-execution-gates'
 /**
  * 工具实现共享工具函数
  *
@@ -117,7 +118,7 @@ export function requiresOwnerToolGate(sessionId: string, ownerMarker?: boolean):
 }
 
 /** 对当前不在 Owner 工具白名单内的入口执行统一用途检查。 */
-export function assertOwnerToolPermission(sessionId: string, ownerMarker: boolean | undefined, toolName: string, args: Record<string, unknown>, options?: { recordKnowledgeRead?: boolean }): void {
+export function assertOwnerToolPermission(sessionId: string, ownerMarker: boolean | undefined, toolName: string, args: Record<string, unknown>, options?: OwnerToolGateOptions): void {
   if (!requiresOwnerToolGate(sessionId, ownerMarker)) return
   const gates = require('../../project-owner-execution-gates') as typeof import('../../project-owner-execution-gates')
   gates.assertToolAllowedForSessionPurpose(sessionId, toolName, args, options)
@@ -129,7 +130,7 @@ export function assertOwnerToolPermission(sessionId: string, ownerMarker: boolea
  * 供未走 guardOwnerTool 包装的工具（Grep、Agent 委派、记忆、联网读取）在自己的每个
  * 门禁点复用，保证"每次真正派发前都复核身份"的规则只有一处实现。
  */
-export function assertOwnerToolGate(ctx: ToolContext, toolName: string, args: Record<string, unknown>, options?: { recordKnowledgeRead?: boolean }): void {
+export function assertOwnerToolGate(ctx: ToolContext, toolName: string, args: Record<string, unknown>, options?: OwnerToolGateOptions): void {
   const gates = require('../../project-owner-execution-gates') as typeof import('../../project-owner-execution-gates')
   gates.assertBoundToolSession(ctx)
   assertOwnerToolPermission(ctx.sessionId, ctx.ownerWorkspaceWrite, toolName, args, options)

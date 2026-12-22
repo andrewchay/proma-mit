@@ -110,6 +110,7 @@ export interface OwnerManagementDelivery {
   planVersion: number
   items: OwnerManagementDeliveryItem[]
   localTextRevisionOf?: string
+  retainedReviewBindings?: Array<{ stepKey: string; reviewBinding: NonNullable<OwnerManagementDeliveryItem['reviewBinding']> }>
 }
 export interface OwnerManagementDeliveryItem {
   stepKey: string
@@ -119,6 +120,8 @@ export interface OwnerManagementDeliveryItem {
   content: string
   ownerDecision: string
   reviewerSummary: string
+  /** 发布时冻结的实际执行与评审命令。历史交付可没有此字段。 */
+  reviewBinding?: { executorCommandId: string; reviewerCommandId: string }
   /** 用户明确指定的单行插入；原评审归属原版本，新版本仅做本地差异核对。 */
   localTextRevision?: { requestMessageId: string; previousMessageId: string; baseMessageId: string; baseArtifactHash: string }
 }
@@ -222,6 +225,14 @@ export interface OwnerReworkTrial {
   delivery?: { firstPass: boolean; reworkRounds?: number }
 }
 
+export interface OwnerHistoricalPolicyReplay {
+  compared: number
+  excluded: number
+  disagreements: number
+  baseline: { unsafeAccepts: number; heldAccepted: number }
+  candidate: { unsafeAccepts: number; heldAccepted: number }
+}
+
 export interface OwnerReworkReport {
   id: string
   scopeTaskId?: string
@@ -264,6 +275,7 @@ export interface OwnerManagementView {
   preferredFollowUpTime?: string
   reviewHistory?: OwnerReviewHistory[]
   reworkReports?: OwnerReworkReport[]
+  historicalPolicyReplay?: OwnerHistoricalPolicyReplay
   deliveryValidations?: OwnerDeliveryValidationRecord[]
 }
 

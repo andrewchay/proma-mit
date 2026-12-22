@@ -39,9 +39,17 @@ beforeAll(async () => {
     const previewRequests = []
     const ok = value => ({ok:true, value})
     const empty = async () => []
+    const savedFollowUps = []
+    if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', { value: () => '12345678-1234-4234-8234-123456789012' })
+    const conflictAt = Math.floor(Date.now() / 60000) * 60000 + 3600000
     const project = {
+      saveOwnerFollowUp: async input => { savedFollowUps.push(input); return ok({...input, state:'scheduled', revision:4}) },
       listProjects: async () => projects,
-      getOwnerWorkbench: async ({projectId}) => ok({
+      getOwnerWorkbench: async ({projectId}) => window.rescheduleFixture ? ok({
+        projectId, errors: [], decisions: [], planChanges: [], planState:'confirmed',
+        followUp:{id:'check-'+projectId, state:'scheduled', check:'例行核对', dueAt:conflictAt, revision:3},
+        schedule:{projectId, state:'waiting', reason:'等待例行核对'},
+      }) : ok({
         projectId, errors: [], planChanges: [], planState: 'confirmed',
         decisions: projectId === 'p0' ? [{id:'q1', title:'回答 Owner 的问题', taskId:'source-task'}] : [],
         followUp: projectId === 'p0' ? {id:'next', state:'scheduled', check:'检查回执', dueAt:1797415800000} : undefined,
@@ -77,7 +85,7 @@ beforeAll(async () => {
       workbench:()=>store.set(activeViewAtom,'workbench'),
       facts:()=>({view:store.get(activeViewAtom),mode:store.get(appModeAtom),
         owner:store.get(ownerConversationNavigationAtom), agentId:store.get(currentAgentSessionIdAtom),
-        chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests}),
+        chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests, savedFollowUps, conflictAt}),
     }
     function App() {
       const view=useAtomValue(activeViewAtom)
@@ -102,10 +110,10 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-async function renderWorkbenchFixture(count: number, width: number) {
+async function renderWorkbenchFixture(count: number, width: number, reschedule = false) {
   await page.goto('about:blank')
   await page.setViewportSize({ width, height: 850 })
-  await page.setContent(`<div id="root"></div><script>window.projectCount=${count}</script>`)
+  await page.setContent(`<div id="root"></div><script>window.projectCount=${count};window.rescheduleFixture=${reschedule}</script>`)
   await page.addStyleTag({ path: join(dir, 'app.css') })
   await page.addScriptTag({ path: join(dir, 'entry.js') })
 }
@@ -175,4 +183,18 @@ browserTest('待审批跳到原操作，来源批准后返回工作台时待办�
   await original.getByText('待执行').waitFor()
   await page.getByRole('button', { name: '打开工作台' }).click()
   await page.getByRole('button', { name: '去审批 · 待审发布申请' }).waitFor({ state: 'detached' })
+}, 15000)
+
+browserTest('跨项目跟进冲突只在确认后按原版本保存改期', async () => {
+  await renderWorkbenchFixture(2, 1280, true)
+  await page.getByRole('button', { name: '打开工作台' }).click()
+  await page.getByText('跨项目安排核对 · 1 条线索').click()
+  await page.getByRole('button', { name: '审核改期' }).first().click()
+  const form = page.getByRole('form', { name: '持续跟进' })
+  await form.getByRole('heading', { name: '修改持续跟进' }).waitFor()
+  expect(await page.evaluate<number>('window.fixture.facts().savedFollowUps.length')).toBe(0)
+  await form.getByRole('button', { name: '保存跟进' }).click()
+  await form.waitFor({ state: 'detached' })
+  const facts = await page.evaluate<{ conflictAt: number; savedFollowUps: unknown[] }>('window.fixture.facts()')
+  expect(facts.savedFollowUps).toMatchObject([{ projectId:'p0', id:'check-p0', expectedRevision:3, check:'例行核对', dueAt:facts.conflictAt + 60_000 }])
 }, 15000)

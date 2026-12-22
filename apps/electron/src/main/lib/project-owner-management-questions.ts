@@ -103,15 +103,16 @@ export function getOwnerManagementDeliveryDetails(projectId: string, reference: 
 }
 
 export function getOwnerManagementConversation(projectId: string, detail?: 'summary' | 'history' | 'rework' | 'notification', messageId?: string, taskId?: string): OwnerManagementView {
+  if (detail === 'rework' && taskId && store.getTask(taskId)?.projectId !== projectId) throw new Error('Owner任务范围无效')
   if (detail && !getOwnerManager(projectId)) return { manager: null, messages: [], pendingEvents: 0, questions: [] }
   if (detail === 'history' || detail === 'rework') {
-    const { history, reworkReports } = readOwnerReviewHistory(projectId, detail === 'rework' ? 'rework' : 'full')
+    const { history, reworkReports, historicalPolicyReplay } = readOwnerReviewHistory(projectId, detail === 'rework' ? 'rework' : 'full', taskId)
     return { ...(detail === 'history' ? getOwnerManagementView(projectId, 'full', undefined, taskId) : { manager: getOwnerManager(projectId), messages: [], pendingEvents: 0, questions: [] }),
-      reworkReports, ...(detail === 'history' ? { reviewHistory: history } : {}) }
+      reworkReports: taskId ? reworkReports.filter(report => report.scopeTaskId === taskId) : reworkReports, historicalPolicyReplay, ...(detail === 'history' ? { reviewHistory: history } : {}) }
   }
   const changes = require('./project-owner-management-changes') as typeof import('./project-owner-management-changes')
-  const { history: reviewHistory, reworkReports } = detail === 'notification' ? { history: [], reworkReports: [] }
-    : readOwnerReviewHistory(projectId, detail === 'summary' ? 'summary' : 'full')
+  const { history: reviewHistory, reworkReports, historicalPolicyReplay } = detail === 'notification' ? { history: [], reworkReports: [], historicalPolicyReplay: undefined }
+    : readOwnerReviewHistory(projectId, detail === 'summary' ? 'summary' : 'full', taskId)
   const view = getOwnerManagementView(projectId, detail === 'summary' || detail === 'notification' ? detail : 'full', messageId, taskId)
   const deliveryMessages = detail === 'notification' ? [] : detail === 'summary'
     ? [...new Map(view.messages.filter(message => message.kind === 'delivery').map(message => [message.taskId, message])).values()]
@@ -145,7 +146,7 @@ export function getOwnerManagementConversation(projectId: string, detail?: 'summ
     ? (require('./project-owner-awaited-file') as typeof import('./project-owner-awaited-file')).readOwnerAwaitedFileWait(projectId, questions)
     : undefined
   const conversationChanges = changes.listOwnerConversationChanges(projectId, historyWarnings)
-  return { ...view, messages, ...(waitingForFile ? { waitingForFile } : {}), ...(historyWarnings.length ? { historyWarnings: [...new Set(historyWarnings)] } : {}), ...(followUps?.length ? { followUps } : {}), budgetCheckpointMessageIds: checkpoints.map(message => message.id), sourcePromptMessageIds: sourcePrompts.map(message => message.id), toolPromptMessageIds: toolPrompts.map(message => message.id), scopePromptMessageIds: scopePrompts.map(message => message.id), ...(view.manager ? { interventionReview: readOwnerInterventionReview(projectId) } : {}), ...(reviewHistory.length ? { reviewHistory } : {}), ...(reworkReports.length ? { reworkReports } : {}), ...(deliveryValidations.length ? { deliveryValidations } : {}), questions, changes: conversationChanges }
+  return { ...view, messages, ...(waitingForFile ? { waitingForFile } : {}), ...(historyWarnings.length ? { historyWarnings: [...new Set(historyWarnings)] } : {}), ...(followUps?.length ? { followUps } : {}), budgetCheckpointMessageIds: checkpoints.map(message => message.id), sourcePromptMessageIds: sourcePrompts.map(message => message.id), toolPromptMessageIds: toolPrompts.map(message => message.id), scopePromptMessageIds: scopePrompts.map(message => message.id), ...(view.manager ? { interventionReview: readOwnerInterventionReview(projectId) } : {}), ...(reviewHistory.length ? { reviewHistory } : {}), ...(reworkReports.length ? { reworkReports } : {}), ...(historicalPolicyReplay ? { historicalPolicyReplay } : {}), ...(deliveryValidations.length ? { deliveryValidations } : {}), questions, changes: conversationChanges }
 }
 
 /** 仅从真实处理结论重建问题，不接受Renderer提供问题文本或模型自述的授权。 */

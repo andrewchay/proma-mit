@@ -1,4 +1,4 @@
-import type { OwnerReworkEvidence, OwnerReworkReport, OwnerReworkRetest } from '@gravitas/shared'
+import type { OwnerHistoricalPolicyReplay, OwnerReworkEvidence, OwnerReworkReport, OwnerReworkRetest } from '@gravitas/shared'
 import type { OwnerQualityAction } from './project-owner-quality-actions'
 import type { OwnerTechnicalReviewEvidence } from './project-owner-technical-review'
 
@@ -52,6 +52,40 @@ export function isVerifiedOwnerReworkRound({ id, action, review }: OwnerReworkRo
     && review.reviewerCommandId === action.reviewerCommandId && action.decision.reviewerCommandId === action.reviewerCommandId
     && review.projectId === action.projectId && review.grantId === action.grantId && review.taskId === action.taskId
     && review.reworkOrdinal === action.reworkOrdinal && id === review.executorCommandId
+}
+
+/** 两套门禁重放同一份已归档评审，实际处置只用来判定结果。 */
+export function replayOwnerAcceptancePolicy(rounds: readonly OwnerReworkRound[], taskId?: string): OwnerHistoricalPolicyReplay {
+  const seen = new Set<string>()
+  const result: OwnerHistoricalPolicyReplay = {
+    compared: 0, excluded: 0, disagreements: 0,
+    baseline: { unsafeAccepts: 0, heldAccepted: 0 },
+    candidate: { unsafeAccepts: 0, heldAccepted: 0 },
+  }
+  for (const round of rounds) {
+    if (taskId && round.scopeTaskId !== taskId) continue
+    if (seen.has(round.id)) continue
+    seen.add(round.id)
+    const { action, review } = round
+    const accepted = action.state === 'accepted'
+    const hasVerifiedFailure = Boolean(action.enforcedConstraint) || review.criteria.some(check => check.status === 'not_met'
+      && action.decision.criteria.some(decision => decision.status === 'not_met'
+        && ownerReworkCriterionKey(check.criterion) === ownerReworkCriterionKey(decision.criterion)))
+    if (!isVerifiedOwnerReworkRound(round) || (!accepted && !hasVerifiedFailure)) {
+      result.excluded++
+      continue
+    }
+    const baselineAccepts = review.verdict === 'approved'
+    const candidateAccepts = baselineAccepts && review.criteria.length > 0 && review.criteria.every(check => check.status === 'met')
+      && (!review.developmentArtifact || review.validationEvidenceVerified === true)
+    result.compared++
+    if (baselineAccepts !== candidateAccepts) result.disagreements++
+    for (const [counts, accepts] of [[result.baseline, baselineAccepts], [result.candidate, candidateAccepts]] as const) {
+      if (accepts && !accepted) counts.unsafeAccepts++
+      if (!accepts && accepted) counts.heldAccepted++
+    }
+  }
+  return result
 }
 
 /** 只把同一授权、任务和方案步骤下已核验的不同轮次放在一起比较。 */

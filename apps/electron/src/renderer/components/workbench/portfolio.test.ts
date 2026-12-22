@@ -52,12 +52,13 @@ test('例行检查与自动重试冲突时标明来源，建议时间避开其�
     project: { id, title: id, description: '', status: 'active', createdAt: 1, updatedAt: 1 },
     status: 'waiting', objective: '', current: '', updatedAt: 1, errors: [], decisions: [],
     snapshot: { projectId: id, decisions: [], planChanges: [], errors: [],
-      ...(id === 'check' ? { followUp: { id, taskId: 'task', state: 'scheduled', check: '例行核对', dueAt: 61300 } }
+      ...(id === 'check' ? { followUp: { id, taskId: 'task', revision: 3, state: 'scheduled', check: '例行核对', dueAt: 61300 } }
         : { retryAt: id === 'retry' ? 60000 : 120000 }),
     },
   }))
   expect(portfolioHints(rows, 1)[0]?.sources).toMatchObject([
-    { id: 'check', taskId: 'task', delayMinutes: 2, suggestedAt: 181300 },
+    { id: 'check', taskId: 'task', delayMinutes: 2, suggestedAt: 181300,
+      reschedule: { projectId: 'check', followUp: { id: 'check', revision: 3, dueAt: 61300 }, suggestedAt: 181300 } },
     { id: 'retry', basis: '系统自动重试', mayDefer: false },
   ])
   rows[0]!.snapshot!.runs = [{ id: 'run', taskId: 'task', title: '执行', state: 'running', updatedAt: 1 }]
