@@ -1,3 +1,5 @@
+import { deliveryAudit } from './owner-delivery-audit'
+import { OwnerDeliveryAudit } from './OwnerDeliveryAudit'
 import { searchOwnerDecisions, searchOwnerPlans } from './owner-decision-search'
 import { OwnerReworkReplayPanel } from './OwnerReworkReplayPanel'
 import { OwnerPublicationPanel } from './OwnerPublicationPanel'
@@ -199,9 +201,11 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     if (!selectedDelivery || editor.view?.deliveryValidations?.some(record => record.messageId === selectedDelivery.messageId
       && record.artifactHash === selectedDelivery.artifactHash && (!record.stepKey || record.stepKey === selectedDelivery.stepKey))) return
     let current = true
+    const unavailable = () => [{ ...selectedDelivery, checkedAt: Date.now(), unavailable: true, validations: [] }]
+    setHistoricalValidations(unavailable())
     void window.electronAPI.paa.project.getOwnerManagement({ projectId, detail: 'delivery', deliveryReference: selectedDelivery })
-      .then(result => { if (current && result.ok) setHistoricalValidations(result.value.deliveryValidations ?? []) })
-      .catch(() => { if (current) setHistoricalValidations([]) })
+      .then(result => { if (current) setHistoricalValidations(result.ok ? result.value.deliveryValidations ?? [] : unavailable()) })
+      .catch(() => { if (current) setHistoricalValidations(unavailable()) })
     return () => { current = false }
   }, [projectId, selectedDelivery, editor.view?.deliveryValidations, setHistoricalValidations])
   useEffect(() => setSelectedDelivery(null), [projectId, taskId])
@@ -717,6 +721,8 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           <OwnerPublicationPanel key={`publication:${selectedDelivery.messageId}:${selectedDelivery.stepKey}`} projectId={projectId} reference={selectedDelivery} />
           <div className="mt-3 flex flex-wrap gap-2">{([{ value: 'accepted', label: '认可这个版本' }, { value: 'changes_requested', label: '需要修改' }] as const).map(choice => <button type="button" key={choice.value} disabled={composer.sending || Boolean(composer.pending) || !editor.view?.manager || (choice.value === 'accepted' && Boolean(selectedBlocker))} aria-pressed={composer.deliveryReviewDecision === choice.value && composer.deliveryReference?.messageId === selectedDelivery.messageId && composer.deliveryReference?.artifactHash === selectedDelivery.artifactHash && composer.deliveryReference?.stepKey === selectedDelivery.stepKey} className="rounded-lg bg-primary/10 px-3 py-2 text-sm text-primary disabled:opacity-50 aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={() => { edit({ subject, text: composer.text, deliveryReference: selectedDelivery, deliveryReviewDecision: choice.value }); focusReplyComposer() }}>{choice.label}</button>)}</div>
         </div>}
+        <OwnerDeliveryAudit report={deliveryAudit(projectId, selectedDelivery, deliveryMessages, usage.commands)}
+          historyLoading={history.loading} onLoadHistory={editor.view?.olderMessagesAvailable && !history.view ? loadHistory : undefined} />
         <OwnerDeliveredArtifact item={selectedArtifact} validation={validationFor(selectedDelivery)} feedbackCapacity={4000 - composer.text.length} feedbackDisabled={composer.sending || Boolean(composer.pending) || !editor.view?.manager} onRequestChanges={canReviewSelected ? (excerpt, intent) => { const text = excerpt ? `${composer.text}${composer.text.trim() ? '\n\n' : ''}${intent === 'question' ? '针对这段内容提问' : '针对这段内容提出修改'}：\n“${excerpt}”\n` : composer.text; if (text.length > 4000) return; edit({ subject, text, deliveryReference: selectedDelivery, deliveryReviewDecision: null }); focusReplyComposer() } : undefined} />
       </section>}
       {selectedDelivery && !selectedArtifact && <p role="alert" className="text-sm text-destructive">所选成果版本已无法核对，请重新选择。</p>}
@@ -880,7 +886,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           {history.loading && <p role="status" className="text-xs text-muted-foreground">正在读取历史…</p>}
           {history.error && <button type="button" className="text-xs text-primary underline" onClick={loadHistory}>历史读取失败，重试</button>}
           <OwnerReworkReviewPanel reports={reworkReports} />
-          <OwnerReworkReplayPanel projectId={projectId} />
+          <OwnerReworkReplayPanel projectId={projectId} observations={reworkReports} />
           {(reviewHistory.length > 0 || savedGoal) && <details data-owner-review-history className="mt-3 rounded-xl bg-muted/40 p-4">
             <summary className="cursor-pointer text-sm font-medium">查看进展与决策依据</summary>
             <label className="mt-2 block text-xs">查找已加载的目标、方案和决定

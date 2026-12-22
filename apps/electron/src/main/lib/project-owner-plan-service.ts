@@ -1,3 +1,4 @@
+import { sourceVersionChanges } from '../../types/owner-source-impact'
 import { ownerAwaitedFilePath, parseOwnerFileSources } from './project-owner-message-files'
 import { readOwnerGoalFileSources, recordOwnerManagementPlanConfirmed } from './project-owner-management-store'
 /** Owner计划附属版本：只保存/确认内容，不产生任务、执行、授权或模型调用。 */
@@ -96,12 +97,14 @@ function getOwnerDeliverySources(projectId: string, taskId: string | undefined, 
   return feedback.map(({ commandId, feedback: comment }) => {
     const command = commands.find((item) => item.commandId === commandId)
     if (!command || command.taskId !== taskId) throw new Error('交付修改意见关联的Owner命令已缺失或不属于当前任务')
+    const review = command.technicalReview
     return {
       commandId: command.commandId, grantId: command.grantId, taskId: command.taskId, role: command.role,
       priorAuthorization: command.grantAuthorization,
       reworkOrdinal: command.reworkOrdinal, state: command.state, acceptanceCriteria: command.acceptanceCriteria,
       ...(command.executionResultSummary ? { executionResultSummary: command.executionResultSummary } : {}),
-      ...(command.technicalReview ? { technicalReview: command.technicalReview } : {}), feedback: comment,
+      ...(review ? { technicalReview: { verdict: review.verdict, summary: review.summary, criteria: review.criteria,
+        findings: review.findings, blockerReason: review.blockerReason } } : {}), feedback: comment,
     }
   })
 }
@@ -257,7 +260,8 @@ function parseRow(row: PlanRow, projectId: string, taskId: string | undefined, g
     if (value.origin === 'manual' && rawProposal.deliveryFeedbackAssessment !== undefined) throw new Error('手动计划不能伪造Owner成果反馈评估')
     if (rawProposal.mode !== 'proposal_only') throw new Error('计划夹带执行模式')
     const { mode: _mode, ...proposalInput } = rawProposal
-    const proposal = parseProjectOwnerPlanProposal(proposalInput, goal.goal, sources.roles.map((role) => role.key), sources.code?.files ?? [], false, sources.delivery ?? [])
+    const proposal = parseProjectOwnerPlanProposal(proposalInput, goal.goal, sources.roles.map((role) => role.key),
+      sources.code?.files ?? [], false, sources.delivery ?? [], undefined, false, false, sources.goalFiles)
     const contentFingerprint = digest(value.planFingerprint)
     if (contentFingerprint !== planFingerprint({ planVersion, goalRevision, contextFingerprint, proposal })) throw new Error('计划内容指纹不匹配')
     let sourceRun: ProjectOwnerPlanDraft['sourceRun']
@@ -362,7 +366,9 @@ export function saveProjectOwnerPlanDraft(projectId: string, expectedGoalRevisio
     if (digest(value.expectedContextFingerprint) !== context.fingerprint) throw new ProjectOwnerPlanConflictError()
     const changeReason = text(value.changeReason, '变更原因').trim()
     const { expectedContextFingerprint: _fingerprint, changeReason: _reason, ...proposalInput } = value
-    const proposal = parseProjectOwnerPlanProposal({ ...proposalInput, projectId, ...(taskId === undefined ? {} : { taskId }), goalVersion: context.goal.goal.goalVersion }, context.goal.goal, context.sources.roles.map((role) => role.key), context.sources.code?.files ?? [], false, context.sources.delivery ?? [])
+    const proposal = parseProjectOwnerPlanProposal({ ...proposalInput, projectId, ...(taskId === undefined ? {} : { taskId }), goalVersion: context.goal.goal.goalVersion },
+      context.goal.goal, context.sources.roles.map((role) => role.key), context.sources.code?.files ?? [], false, context.sources.delivery ?? [],
+      undefined, false, false, context.sources.goalFiles)
     assertOwnerRevisionCriterion(context.goal.revisionFeedbackCriterion, proposal)
     if (current && current.state !== 'stale' && JSON.stringify(current.proposal) === JSON.stringify(proposal)) return current
     const plan: ProjectOwnerPlanDraft = { schemaVersion: 1, projectId, ...(taskId === undefined ? {} : { taskId }), revision: expectedRevision + 1,
@@ -523,7 +529,25 @@ export function readOwnerTextRevisionSiblingHashes(plan: ProjectOwnerPlanDraft):
 }
 
 /** 恢复与自动确认分属两次提交，消费恢复结果时仍须核对当前的意见、版本与原授权。 */
+export function ownerInvalidatedSourceSteps(plan: ProjectOwnerPlanDraft): Set<string> {
+  return new Set(ownerSourceChanges(plan).keys())
+}
+
+export function ownerSourceChanges(plan: ProjectOwnerPlanDraft): ReturnType<typeof sourceVersionChanges> {
+  const steps = plan.proposal.steps
+  if (!steps.some(step => step.sourceReferences?.length || step.goalFileReferences?.length)) return new Map()
+  let currentCode: ProjectOwnerPlanSources['code']
+  let currentGoalFiles: ProjectOwnerPlanSources['goalFiles']
+  try {
+    const context = getProjectOwnerPlanningContext(plan.projectId, plan.taskId)
+    if (context.goal.revision === plan.goalRevision) currentCode = context.sources.code
+    currentGoalFiles = context.sources.goalFiles
+  } catch { /* 权限失效或资料不可读时保留原始计划，暂停受影响的步骤。 */ }
+  return sourceVersionChanges(steps, plan.sources.code, currentCode, currentGoalFiles)
+}
+
 export function isOwnerRevisionCurrentForAutomation(plan: ProjectOwnerPlanDraft): boolean {
+  if (ownerInvalidatedSourceSteps(plan).size) return false
   const autoConfirmed = plan.state === 'confirmed' && plan.actor === 'system:owner-manager'
   if (!plan.sourceRun || (plan.state !== 'proposed' && !autoConfirmed)) return true
   const executionId = plan.sourceRun.executionId
