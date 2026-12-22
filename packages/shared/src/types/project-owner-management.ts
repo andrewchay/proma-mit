@@ -129,6 +129,8 @@ export interface OwnerDeliveryValidationRecord {
   stepKey: string
   artifactHash: string
   checkedAt: number
+  /** 与冻结成果关联的来源换版，仅投影版本指纹。 */
+  sourceChanges?: Array<{ sourceId: string; original: string[]; current?: string }>
   /** 已识别研发交付，但无法重建完整验证来源。 */
   unavailable?: boolean
   browserRefresh?: { anchorId: string; failedValidationId?: string }
@@ -138,6 +140,7 @@ export interface OwnerDeliveryValidationRecord {
 
 /** 已记录的验证证据无法支持当前版本时，不得把它展示为可直接通过。 */
 export function ownerDeliveryValidationBlocker(record?: OwnerDeliveryValidationRecord): string | null {
+  if (record?.sourceChanges?.length) return '依赖来源已换版或无法核对，请复核受影响的成果。'
   if (record?.unavailable) return '当前成果的验证证据无法核对，需先检查交付来源。'
   if (!record?.validations.length) return null
   if (record.validations.some(validation => validation.status !== 'passed')) return '已记录的验证未通过，需先核对结果。'
@@ -551,15 +554,19 @@ export interface OwnerPublication {
 }
 
 export interface OwnerReworkReplay {
+  syntheticPassed?: boolean
+  rollbackAvailable?: boolean
   id: string
   createdAt: number
   benchmarkHash: string
   status: 'running' | 'completed' | 'interrupted'
+  rounds?: Array<NonNullable<OwnerReworkReplay['outcomes']>>
   outcomes?: {
     baseline: OwnerReworkReplayMetrics
     candidate: OwnerReworkReplayMetrics
     heldOutBaseline: OwnerReworkReplayMetrics
     heldOutCandidate: OwnerReworkReplayMetrics
+    heldOutPairing?: { improved: number; regressed: number; unchanged: number }
   }
   eligible?: boolean
   decision?: 'adopted' | 'rolled_back'

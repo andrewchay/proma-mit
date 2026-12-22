@@ -692,9 +692,7 @@ function reserveAndQueueOwnerCommandForMode(rawSubject: unknown, rawInput: unkno
         recordOwnerReworkTrial({ commandId: input.commandId, projectId: subject.projectId, grantId: input.grantId, trial, queuedAt: Date.now(), ordinal: input.reworkOrdinal })
       }
     }
-    const browserPreflight = input.role === 'executor' && taskSource?.developmentScope?.verificationCommands?.some(command => command.startsWith(BROWSER_CASE_PREFIX))
-      ? (require('./project-owner-rework-replay') as typeof import('./project-owner-rework-replay')).ownerAdoptedBrowserPreflight(subject.projectId) : ''
-    store.createAgentExecution({ id: queue.executionId, projectId: subject.projectId, entityType: 'task', entityId: input.taskId, agentId: input.role === 'executor' ? taskExecutor : chain.record.source.reviewer.id, sessionId: '', executor: 'headless', ownerCommandId: input.commandId, prompt: buildOwnerCommandPrompt(chain.task, goal.goal.goal, input.role, input.reworkOrdinal, taskSource?.executor?.roleKey, taskLink.projection.acceptanceCriteria, artifact ? '' : priorExecutor?.result_summary ?? '', previousReview, textDelivery ? 1 : undefined, artifact ?? undefined, chain.upstreamHandoffs, developmentArtifactRef, chain.record.source.knowledgeSources.length > 0, priorDelivery, Boolean(exactInsertion)) + trialInstruction + browserPreflight + reworkInstruction + insertionInstruction + revalidationInstruction + expertise + sourceMaterial, status: 'queued', startedAt: Date.now() })
+    store.createAgentExecution({ id: queue.executionId, projectId: subject.projectId, entityType: 'task', entityId: input.taskId, agentId: input.role === 'executor' ? taskExecutor : chain.record.source.reviewer.id, sessionId: '', executor: 'headless', ownerCommandId: input.commandId, prompt: buildOwnerCommandPrompt(chain.task, goal.goal.goal, input.role, input.reworkOrdinal, taskSource?.executor?.roleKey, taskLink.projection.acceptanceCriteria, artifact ? '' : priorExecutor?.result_summary ?? '', previousReview, textDelivery ? 1 : undefined, artifact ?? undefined, chain.upstreamHandoffs, developmentArtifactRef, chain.record.source.knowledgeSources.length > 0, priorDelivery, Boolean(exactInsertion)) + trialInstruction + reworkInstruction + insertionInstruction + revalidationInstruction + expertise + sourceMaterial, status: 'queued', startedAt: Date.now() })
     database.prepare('INSERT INTO project_owner_execution_command_links(command_id,project_id,execution_id,revalidation_revision,created_at,upstream_handoff_version,upstream_validation_handoff) VALUES(?,?,?,?,?,?,1)')
       .run(input.commandId, subject.projectId, queue.executionId, input.expectedRevalidationRevision, Date.now(), CURRENT_UPSTREAM_HANDOFF_VERSION)
     result = { commandId: input.commandId, executionId: queue.executionId }
@@ -843,7 +841,17 @@ export function listOwnerExecutionCommands(rawSubject: unknown): OwnerExecutionC
     const executionResultSummary = summary
       ? summary.length > 32_000 ? `${summary.slice(0, 32_000)}\n（回报过长，界面仅显示前32,000字符）` : summary
       : undefined
+    let ownerAccepted = false
+    if (review?.artifactVerified && review.verdict === 'approved') {
+      try {
+        const action = readOwnerQualityAction(review.reviewerCommandId)
+        ownerAccepted = action?.state === 'accepted' && action.artifactHash === review.artifactHash
+          && action.projectId === subject.projectId && action.grantId === row.grant_id && action.taskId === row.task_id
+          && action.reworkOrdinal === row.rework_ordinal
+      } catch { /* 缺失或损坏的验收记录不能用于交付追溯。 */ }
+    }
     const technicalReview = review ? {
+      ...(ownerAccepted ? { ownerAccepted: true } : {}),
       ...(review.artifactHash ? { artifactHash: review.artifactHash, artifactVerified: review.artifactVerified } : {}),
       verdict: review.verdict,
       summary: review.summary,
@@ -878,6 +886,8 @@ export function listOwnerExecutionCommands(rawSubject: unknown): OwnerExecutionC
       ...(row.role === 'executor' ? { textDelivery: ownerTextDeliveryView(row.command_id) } : {}),
       ...(actionApprovals.has(row.command_id) ? { actionApprovals: actionApprovals.get(row.command_id)! } : {}),
       acceptanceCriteria: stepLink.projection.acceptanceCriteria,
+      ...(review?.artifactVerified && review.executorCommandId && review.executorExecutionId
+        ? { reviewedExecution: { commandId: review.executorCommandId, executionId: review.executorExecutionId } } : {}),
       ...(technicalReview ? { technicalReview } : {}),
       ...(terminalEvidence ? { terminalEvidence } : {}),
       reservedCostMicros: row.reserved_cost_micros,

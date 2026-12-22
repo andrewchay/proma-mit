@@ -19,6 +19,7 @@ import type { Task } from './project-types'
 function readTasks(projectId: string, tasks: Task[]): OwnerWorkbenchTask[] {
   const statuses = store.listTaskStatuses(projectId)
   const blockers = new Map(store.listTaskBlockers(projectId).map(item => [item.taskId, item.reason]))
+  const linked = new Set(store.listTaskDependencies(projectId).flatMap(edge => [edge.taskId, edge.dependsOnTaskId]))
   const members = new Map(store.listMembers().map(member => [member.memberId, member.kind]))
   const businessTasks: OwnerWorkbenchTask[] = tasks.map(task => {
     const group = resolveStateGroup(task.status, statuses)
@@ -29,7 +30,8 @@ function readTasks(projectId: string, tasks: Task[]): OwnerWorkbenchTask[] {
     const responsibility = store.hasOwnerBusinessTaskEvidence(task.id) || kind === 'agent' || task.assignee?.userId.startsWith('agent-') ? 'owner'
       : kind === 'human' || assignee ? 'human' : 'unassigned'
     return { id: task.id, title: task.title, state, statusLabel: statuses.find(status => status.id === task.status)?.name ?? task.status,
-      responsibility, assignee, parentId: task.parentId, blocker: blockers.get(task.id), updatedAt: task.updatedAt }
+      responsibility, assignee, assigneeId: task.assignee?.userId || (kind ? 'member:' + task.assigneeMemberId : undefined),
+      hasDependencies: linked.has(task.id), parentId: task.parentId, blocker: blockers.get(task.id), updatedAt: task.updatedAt }
   })
   const parents = new Set(businessTasks.map(task => task.id))
   const children = store.getProjectDb().prepare(`SELECT s.id, s.task_id AS parentId, s.title, s.status,
@@ -41,7 +43,8 @@ function readTasks(projectId: string, tasks: Task[]): OwnerWorkbenchTask[] {
     const state = child.status === 'completed' || child.status === 'paused' || child.status === 'draft' || child.status === 'cancelled' ? child.status : 'open'
     const responsibility = child.assigneeId?.startsWith('agent-') ? 'owner' : child.assigneeId ? 'human' : 'unassigned'
     businessTasks.push({ id: child.id, parentId: child.parentId, executionSubTask: true, title: child.title, state, responsibility,
-      statusLabel: statuses.find(status => status.id === child.status)?.name ?? child.status, assignee: child.assignee ?? undefined, updatedAt: child.updatedAt })
+      statusLabel: statuses.find(status => status.id === child.status)?.name ?? child.status, assignee: child.assignee ?? undefined,
+      assigneeId: child.assigneeId ?? undefined, updatedAt: child.updatedAt })
   }
   return businessTasks
 }

@@ -1,3 +1,4 @@
+import { sourceImpact } from '../../../types/owner-source-impact'
 import { useEffect, useId, useMemo, useRef } from 'react'
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import type { ProjectOwnerPlanDraft, ProjectOwnerPlanSources } from '@gravitas/shared'
@@ -91,6 +92,7 @@ function PlanFacts({ plan }: { plan: ProjectOwnerPlanDraft }): React.ReactElemen
       <p className="font-medium">{step.key} · {step.title}</p><p>成果：{step.outcome}</p><p>完成标准：{step.acceptanceCriteria.join('；')}</p>
       <p>岗位建议：{plan.sources.roles.find(role => role.key === step.roleKey)?.name ?? step.roleKey} · 依赖：{step.dependencies.join('、') || '无'}</p>
       {step.sourceReferences?.map(reference => <p key={`${reference.path}:${reference.line}`} className="text-xs text-muted-foreground">源码依据：{reference.path}:{reference.line} · SHA-256 {reference.sha256}</p>)}
+      {step.goalFileReferences?.map(reference => <p key={`${reference.filename}:${reference.line}`} className="text-xs text-muted-foreground">附件依据 · {reference.filename} · 第 {reference.line} 行 · {reference.sha256.slice(0, 12)}</p>)}
     </li>)}</ol>
     <p className="text-xs text-muted-foreground">修订原因：{plan.changeReason} · 本机登记人：{plan.actor}</p>
     <PlanSourceFacts sources={plan.sources} />
@@ -138,6 +140,9 @@ export function ProjectOwnerPlanPanel({ projectId, taskId, conversational = fals
   const ownerView = getOwnerManagementEditor(useAtomValue(ownerManagementEditorsAtom), projectId).view
   const scopeConfirmation = conversational && snapshot?.state === 'proposed' && ownerView?.messages.some(message =>
     message.eventId === `owner-delivery-scope:${projectId}:${taskId ?? 'project'}:${snapshot.revision}`)
+  const impacts = useMemo(() => snapshot ? sourceImpact(snapshot.proposal.steps, snapshot.sources.code,
+    editor.context?.goal.revision === snapshot.goalRevision ? editor.context?.sources.code : undefined,
+    editor.context?.sources.goalFiles) : [], [snapshot, editor.context])
   const roles = editor.context?.sources.roles ?? snapshot?.sources.roles ?? []
   const editStep = (index: number, patch: Partial<(typeof editor.steps)[number]>) => edit({ subject, patch: { steps: editor.steps.map((step, i) => i === index ? { ...step, ...patch } : step) } })
   const autonomous = delegation?.delegation?.autonomousExecution === true
@@ -156,6 +161,17 @@ export function ProjectOwnerPlanPanel({ projectId, taskId, conversational = fals
     {editor.error && (conversational ? <div className="mt-3 space-y-2"><p className="text-sm text-destructive" role="alert">暂时无法读取最新方案；你的对话和修改意见仍会保留。</p><button type="button" className={buttonClass} disabled={editor.loading || editor.saving} onClick={() => void load(subject)}>重新读取方案</button></div> : <p className="mt-3 text-sm text-destructive" role="alert">计划接口：{editor.error}。本地输入仍保留，目标保存不受影响。</p>)}
     {!snapshot && <p className="mt-4 text-sm text-muted-foreground">{editor.loaded ? conversational ? '当前没有可审阅的方案。请查看对话中的最新进展。' : '尚无可审阅计划。可在上方绑定既有载体并准备目标规划，不需要默认手工拆任务。' : conversational ? '方案仍在加载；你的目标和对话会保留。' : '计划尚未加载完成；不会创建或生成计划。'}</p>}
     {snapshot && <>
+      {impacts.length > 0 && <details className="mt-3 rounded-lg bg-muted/40 p-3 text-sm">
+        <summary className="cursor-pointer">资料依据与影响范围 · {impacts.filter(row => row.status !== '版本一致').length} 项需核对</summary>
+        <p className="my-2 text-xs text-muted-foreground">依据当前加载的资料快照。多个步骤引用同一文件只算一份来源。未登记的依赖不在此处判断。</p>
+        {impacts.map(row => <div key={row.path} className="mb-2 break-words">
+          <b>{row.path} · {row.status}</b><p>直接引用 · {row.direct.join('、')}</p>
+          {!!row.aliases.length && <p>同摘要副本 · {row.aliases.join('、')}，不能作为独立证据。</p>}
+          {!!row.shared.length && <p>引用副本 · {row.shared.join('、')}</p>}
+          {!!row.unrelated.length && <p>未发现依赖 · {row.unrelated.join('、')}</p>}
+          {!!row.downstream.length && <p>下游步骤 · {row.downstream.join('、')}</p>}
+        </div>)}
+      </details>}
       {!goalReady && <p className="mt-3 text-sm text-muted-foreground">请先保存目标并解决目标冲突，再加载最新计划来源。未保存的目标不视为已保存，计划写入与确认已禁用。</p>}
       {snapshot.state === 'stale' && <p className="mt-3 text-sm text-muted-foreground">{conversational ? '目标或项目现状有变化，旧方案不能继续确认。Owner 会按最新信息整理；你也可以直接在对话补充修改。' : '目标或规划来源已变化，不能确认这个旧版本。请比较最新来源，填写修订原因后重新保存为待审阅新版本。'}</p>}
       {editor.conflict && <p className="mt-3 text-sm text-destructive">版本冲突：请加载最新计划并显式比较。本地输入保留，不会自动重试。</p>}

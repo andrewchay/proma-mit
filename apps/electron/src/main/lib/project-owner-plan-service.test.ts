@@ -2,14 +2,15 @@ import { afterAll, beforeAll, expect, mock, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ProjectOwnerDeliveryContext } from '@gravitas/shared'
+import type { OwnerExecutionCommandView, ProjectOwnerDeliveryContext } from '@gravitas/shared'
 import { buildElectronMock } from './testing/electron-mock'
 
 const directory = mkdtempSync(join(tmpdir(), 'gravitas-owner-plan-'))
 const previous = process.env.PROMA_TEST_CONFIG_DIR
 process.env.PROMA_TEST_CONFIG_DIR = directory
 mock.module('electron', () => buildElectronMock())
-let commandFixture: Array<Omit<ProjectOwnerDeliveryContext, 'priorAuthorization'> & { grantAuthorization: ProjectOwnerDeliveryContext['priorAuthorization'] }> = []
+let commandFixture: Array<Omit<ProjectOwnerDeliveryContext, 'priorAuthorization' | 'technicalReview'>
+  & Pick<OwnerExecutionCommandView, 'grantAuthorization' | 'technicalReview' | 'reviewedExecution'>> = []
 mock.module('./project-owner-execution-command', () => ({ listOwnerExecutionCommands: () => commandFixture }))
 const store = await import('./project-sqlite-store')
 const goals = await import('./project-owner-goal-service')
@@ -89,11 +90,15 @@ test('Given 反馈规划带完整命令差异 When保存并重读 Then逐项授�
   const project = store.createProject({ title: '交付差异持久化', description: '' })
   const task = store.createTask(project.id, { title: '边界修复', description: '原交付任务' })
   goals.saveProjectOwnerGoalDraft(project.id, 0, { objective: '补充边界验证', constraints: ['Owner交付修改意见（命令 command-2）：增加零值验证'] }, task.id)
-  commandFixture = [{ commandId: 'command-2', grantId: 'grant-2', grantAuthorization: { grantState: 'active', dispatchMode: 'manual', maxCostMicros: 1000000, maxRuns: 3, maxRework: 1, expiresAt: 9999999999999, roleBudgetCaps: [{ roleKey: 'executor', maxCostMicros: 500000 }] }, taskId: task.id, role: 'executor', reworkOrdinal: 0, state: 'settled', acceptanceCriteria: ['保持正常数量行为'], feedback: '增加零值验证' }]
+  commandFixture = [{ commandId: 'command-2', grantId: 'grant-2', grantAuthorization: { grantState: 'active', dispatchMode: 'manual', maxCostMicros: 1000000, maxRuns: 3, maxRework: 1, expiresAt: 9999999999999, roleBudgetCaps: [{ roleKey: 'executor', maxCostMicros: 500000 }] }, taskId: task.id, role: 'reviewer', reworkOrdinal: 0, state: 'settled', acceptanceCriteria: ['保持正常数量行为'],
+    technicalReview: { verdict: 'approved', summary: '初版通过', criteria: [], findings: [], blockerReason: null, artifactVerified: true, ownerAccepted: true, artifactHash: 'a'.repeat(64) },
+    reviewedExecution: { commandId: 'executor-2', executionId: 'execution-2' }, feedback: '增加零值验证' }]
   const context = service.getProjectOwnerPlanningContext(project.id, task.id)
   const deliveryChangeAssessment = { summary: '增加零值回归验证', commands: [{ commandId: 'command-2', changes: [{ criterion: '保持正常数量行为', disposition: 'addressed' as const, proposedChange: '增加零值与正常数量回归测试' }], authorizationImpact: 'unchanged' as const, authorizationRationale: '只补本地验证，不改执行范围' }] }
   const saved = service.saveProjectOwnerPlanDraft(project.id, context.goal.revision, 0, { ...input(), expectedContextFingerprint: context.fingerprint, deliveryChangeAssessment }, task.id)
   expect(saved.proposal.deliveryChangeAssessment).toEqual(deliveryChangeAssessment)
+  expect(saved.sources.delivery?.[0]?.technicalReview).toEqual({ verdict: 'approved', summary: '初版通过', criteria: [], findings: [], blockerReason: null })
+  expect(saved.sources.delivery?.[0]).not.toHaveProperty('reviewedExecution')
   expect(service.getProjectOwnerPlanDraft(project.id, task.id)?.proposal.deliveryChangeAssessment).toEqual(deliveryChangeAssessment)
   commandFixture = []
 })
@@ -388,4 +393,34 @@ test('带附件计划可按原指纹确认和重读，摘录遭修改仍拒绝�
     SET payload = json_set(payload, '$.sources.goalFiles[0].excerpts[0].text', '篡改内容')
     WHERE project_id = ? AND revision = 1`).run(id)
   expect(() => service.getProjectOwnerPlanDraft(id)).toThrow('计划记录格式无效')
+})
+
+test('同名目标附件换版只使引用步骤及下游失效，保留原已确认方案', async () => {
+  const service = await import('./project-owner-plan-service')
+  const { withOwnerImportedFiles } = await import('./project-owner-message-files')
+  const { id } = store.createProject({ title: '资料换版影响', description: '' })
+  const saveGoal = (expected: number, content: string) => withOwnerImportedFiles('pilot-files', {
+    raw: [{ filename: 'input.md', data: Buffer.from(content).toString('base64') }],
+  }, files => ({
+    result: goals.saveProjectOwnerGoalDraft(id, expected, { objective: '按随附数据核对报表和编辑规范' }, undefined, { files }),
+    retained: true,
+  }))
+  await saveGoal(0, '原始数值 12')
+  const context = service.getProjectOwnerPlanningContext(id)
+  const file = context.sources.goalFiles![0]!
+  const base = input()
+  const step = base.steps[0]!
+  const draft = service.saveProjectOwnerPlanDraft(id, 1, 0, { ...base, expectedContextFingerprint: context.fingerprint,
+    steps: [
+      { ...step, acceptanceCriteria: [context.goal.goal.objective, ...step.acceptanceCriteria],
+        goalFileReferences: [{ filename: file.filename, sha256: file.sha256, line: file.excerpts[0]!.line }] },
+      { ...step, key: 'report', dependencies: [step.key] },
+      { ...step, key: 'style' },
+    ] })
+  const plan = service.confirmProjectOwnerPlanDraft(id, 1, draft.revision)
+  expect(service.ownerInvalidatedSourceSteps(plan).size).toBe(0)
+  expect(service.getProjectOwnerPlanDraft(id)).toEqual(plan)
+  await saveGoal(1, '修正数值 15')
+  expect([...service.ownerInvalidatedSourceSteps(plan)].sort()).toEqual(['brief', 'report'])
+  expect(service.listProjectOwnerPlanHistory(id).find(item => item.revision === plan.revision)?.proposal).toEqual(plan.proposal)
 })

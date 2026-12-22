@@ -8,6 +8,8 @@ export interface OwnerWorkbenchTask {
   statusLabel: string
   responsibility: 'owner' | 'human' | 'unassigned'
   assignee?: string
+  assigneeId?: string
+  hasDependencies?: boolean
   parentId?: string
   executionSubTask?: true
   blocker?: string

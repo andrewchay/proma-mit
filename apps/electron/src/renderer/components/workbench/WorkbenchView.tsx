@@ -1,3 +1,4 @@
+import { portfolioHints } from './portfolio'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
@@ -96,6 +97,7 @@ export function WorkbenchView(): React.ReactElement {
   const [projectRefresh, setProjectRefresh] = useAtom(projectRefreshVersionAtom)
   const projectReadings = useOwnerWorkbench(projectSource.data.map(project => project.id), projectRefresh)
   const projects = projectSource.data.map(project => buildProjectViewModel(project, projectReadings.get(project.id)))
+  const hints = portfolioHints(projects, Date.now())
   const mediaVisible = useAtomValue(visibleExtendedWorkModulesAtom).some(module => module.id === 'new-media')
   const agents = useAtomValue(agentSessionsAtom)
   const chats = useAtomValue(conversationsAtom)
@@ -214,6 +216,18 @@ export function WorkbenchView(): React.ReactElement {
             {recentShown.length > 0 ? <ItemRows items={recentShown} onOpen={openTarget} />
               : <Empty>{recentFilter !== 'conversation' && fileSource.status === 'loading' ? '正在读取文件记录…' : '暂无匹配的会话或文件。'}</Empty>}
           </Section>
+          {!!hints.length && <details className="rounded-xl bg-muted/30 p-4 text-sm">
+            <summary className="cursor-pointer">跨项目安排核对 · {hints.length} 条线索</summary>
+            <p className="my-2 text-xs text-muted-foreground">按已加载项目的跟进和自动重试时间逐项估算。若多项同时改期，请核对彼此冲突、其他日程和截止时间。</p>
+            {hints.map(hint => <div key={hint.key} className="mt-3 break-words">
+              <p className="font-medium">{hint.title} · {hint.sources.length} 个项目</p>
+              {hint.sources.map(source => <button key={source.id} type="button" className="mr-3 py-1 text-primary hover:underline"
+                onClick={() => openTarget({ kind: 'project', projectId: source.id, taskId: source.taskId })}>
+                {source.title} · {source.basis}{source.suggestedAt !== undefined
+                  && ` · 可考虑 ${new Date(source.suggestedAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}（推迟 ${source.delayMinutes} 分钟）`}
+              </button>)}
+            </div>)}
+          </details>}
           <Section title="项目进展">
             {projects.length > 0 ? <ul className="max-h-[32rem] divide-y divide-border/40 overflow-y-auto">
               {projects.map(row => <li key={row.project.id}>

@@ -17,6 +17,30 @@ function proposal(c: ProjectOwnerPlanningContext) {
     proposal: { summary: '形成定位简报', assumptions: ['受众待验证'], risks: [], steps: [{ key: 'brief', title: '需求整理', outcome: '需求简报', acceptanceCriteria: ['范围明确'], dependencies: [], roleKey: 'requirements-analyst', deliveryKind: 'text' as const }] } }
 }
 
+test('目标附件引用逐项核对冻结摘录，历史无附件引用提示可按原指纹读取', async () => {
+  const protocol = await import('./project-owner-planning-protocol')
+  const c = context()
+  const file = { messageId: 'a'.repeat(64), filename: 'data.md', sha256: 'c'.repeat(64), bytes: 3, complete: true,
+    excerpts: [{ line: 1, text: '100' }] }
+  c.sources.goalFiles = [file]
+  c.fingerprint = createHash('sha256').update(JSON.stringify({ goalRevision: c.goal.revision, goal: c.goal.goal, sources: c.sources })).digest('hex')
+  const raw = proposal(c)
+  const withReference = (line: number, sha256 = file.sha256) => ({ ...raw, proposal: { ...raw.proposal,
+    steps: [{ ...raw.proposal.steps[0], goalFileReferences: [{ filename: file.filename, line, sha256 }] }],
+  } })
+  const parsed = protocol.parseProjectOwnerPlanningResponse(withReference(1), c)
+  expect(parsed).toMatchObject({ kind: 'plan_proposal', proposal: { steps: withReference(1).proposal.steps } })
+  expect(() => protocol.parseProjectOwnerPlanningResponse(withReference(2), c)).toThrow('冻结的目标附件摘录')
+  expect(() => protocol.parseProjectOwnerPlanningResponse(withReference(1, 'd'.repeat(64)), c)).toThrow('冻结的目标附件摘录')
+
+  const current = protocol.buildProjectOwnerPlanningRequest(c)
+  expect(current.systemPrompt).toContain('goalFileReferences')
+  const historical = { ...current, systemPrompt: current.systemPrompt.split('\n').filter(line => !line.includes('步骤实际使用 goalFiles')).join('\n')
+    .replace(',goalFileReferences?:[{filename,line,sha256}]', '') }
+  const priorHash = createHash('sha256').update(JSON.stringify(historical)).digest('hex')
+  expect(protocol.resolveProjectOwnerPlanningRequest(c, priorHash)).toEqual(historical)
+})
+
 test('Given 主流程的计划字段放错层级 When 本地解析 Then 只恢复唯一结构并严格核对来源和绑定', async () => {
   const { parseProjectOwnerPlanningResponse } = await import('./project-owner-planning-protocol')
   const c = context()

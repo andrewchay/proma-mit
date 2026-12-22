@@ -105,6 +105,8 @@ export interface ProjectOwnerPlanStep {
   deliveryKind?: 'text' | 'development'
   /** 模型引用的工作区代码定位证据；只指向本次冻结搜索命中的路径/行，不代表验证结论。 */
   sourceReferences?: { path: string; line: number; sha256: string }[]
+  /** 指向规划时已提供的目标附件摘录。 */
+  goalFileReferences?: { filename: string; line: number; sha256: string }[]
 }
 
 export interface ProjectOwnerPlanProposal extends ProjectOwnerGoalSubject {
@@ -1160,8 +1162,11 @@ export interface OwnerExecutionCommandView {
   }>
   /** 从不可变 Owner step link 回读的冻结验收标准。 */
   acceptanceCriteria: string[]
+  /** 从已核验的评审记录取得，用于定位本版交付的执行。 */
+  reviewedExecution?: { commandId: string; executionId: string }
   /** 只含与本命令关联的、通过完整性核验的结构化技术评审。 */
   technicalReview?: {
+    ownerAccepted?: boolean
     artifactHash?: string
     artifactVerified?: boolean
     verdict: 'approved' | 'changes_requested' | 'blocked'

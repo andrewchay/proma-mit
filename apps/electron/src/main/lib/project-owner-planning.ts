@@ -65,8 +65,10 @@ export function prepareProjectOwnerGoalBrief(input: unknown): ProjectOwnerGoalBr
   }
 }
 
-function parseStep(input: unknown, roles: ReadonlySet<string>, codeFiles: readonly ProjectOwnerCodeFileMatch[], requireDeliveryKind: boolean): ProjectOwnerPlanStep {
-  const value = record(input, ['key', 'title', 'outcome', 'acceptanceCriteria', 'dependencies', 'roleKey', 'deliveryKind', 'sourceReferences'], '计划步骤')
+type GoalFiles = NonNullable<OwnerPlanningConversationContext['fileSources']>
+
+function parseStep(input: unknown, roles: ReadonlySet<string>, codeFiles: readonly ProjectOwnerCodeFileMatch[], requireDeliveryKind: boolean, goalFiles: GoalFiles): ProjectOwnerPlanStep {
+  const value = record(input, ['key', 'title', 'outcome', 'acceptanceCriteria', 'dependencies', 'roleKey', 'deliveryKind', 'sourceReferences', 'goalFileReferences'], '计划步骤')
   const roleKey = text(value.roleKey, 'roleKey', 200)
   if (!roles.has(roleKey)) throw new Error(`计划使用了不可用角色：${roleKey}`)
   if ((requireDeliveryKind || value.deliveryKind !== undefined) && value.deliveryKind !== 'text' && value.deliveryKind !== 'development') throw new Error('计划步骤交付类型无效')
@@ -82,6 +84,19 @@ function parseStep(input: unknown, roles: ReadonlySet<string>, codeFiles: readon
       return { path, line: line as number, sha256 }
     })
   }
+  let goalFileReferences: ProjectOwnerPlanStep['goalFileReferences']
+  if (value.goalFileReferences !== undefined) {
+    if (!Array.isArray(value.goalFileReferences) || value.goalFileReferences.length > 8) throw new Error('计划附件引用无效')
+    goalFileReferences = value.goalFileReferences.map(raw => {
+      const reference = record(raw, ['filename', 'line', 'sha256'], '计划附件引用')
+      const { filename, line, sha256 } = reference
+      if (typeof filename !== 'string' || typeof line !== 'number' || !Number.isSafeInteger(line)
+        || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)
+        || !goalFiles.some(file => file.filename === filename && file.sha256 === sha256
+          && file.excerpts.some(excerpt => excerpt.line === line && excerpt.text.trim()))) throw new Error('计划附件引用不属于本次冻结的目标附件摘录')
+      return { filename, line, sha256 }
+    })
+  }
   return {
     key: text(value.key, 'key', 200),
     title: text(value.title, 'title', 300),
@@ -91,6 +106,7 @@ function parseStep(input: unknown, roles: ReadonlySet<string>, codeFiles: readon
     roleKey,
     ...(value.deliveryKind === undefined ? {} : { deliveryKind: value.deliveryKind as 'text' | 'development' }),
     ...(sourceReferences === undefined ? {} : { sourceReferences }),
+    ...(goalFileReferences?.length ? { goalFileReferences } : {}),
   }
 }
 
@@ -131,6 +147,7 @@ export function parseProjectOwnerPlanProposal(
   requireDeliveryKind = false,
   /** v1：成果身份由主进程绑定，模型响应不得携带 messageId/artifactHash。 */
   hostBoundDeliveryFeedback = false,
+  goalFiles: GoalFiles = [],
 ): ProjectOwnerPlanProposal {
   const value = record(input, ['projectId', 'taskId', 'goalVersion', 'summary', 'assumptions', 'risks', 'steps', 'deliveryChangeAssessment', 'deliveryFeedbackAssessment', 'criteriaTrace'], '计划提案')
   const projectId = text(value.projectId, 'projectId', 200)
@@ -144,7 +161,7 @@ export function parseProjectOwnerPlanProposal(
   }
   const roles = new Set(availableRoleKeys)
   if (requireCodeReferences && goal.codeSourceAccess === 'bound_workspace' && !codeFiles.length) throw new Error('未检索到代码候选，必须请求澄清，不能提交代码计划')
-  const steps = value.steps.map((step) => parseStep(step, roles, codeFiles, requireDeliveryKind))
+  const steps = value.steps.map((step) => parseStep(step, roles, codeFiles, requireDeliveryKind, goalFiles))
   if (requireCodeReferences && codeFiles.length && !steps.some(step => (step.sourceReferences?.length ?? 0) > 0)) throw new Error('代码规划提案必须引用本次检索到的文件和行号')
   validateDependencies(steps)
   // 逐项追溯可选；提出时必须逐条指向真实来源与真实步骤，否则视为伪造。
