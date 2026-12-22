@@ -5,6 +5,7 @@ node_modules
 out
 out-dev
 out-owner-test
+out-stable-qa
 dist
 *.tgz
 

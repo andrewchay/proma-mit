@@ -34,6 +34,16 @@ Stable 左侧顶栏仅显示 Agent 与 Chat 模式入口。领域能力包导航
 
 未打包的源码开发环境可通过本机开发开关调试显式隐藏的 Dev 模块；`--dev-unlock` 调试包会打开已登记的开发模块和付费能力，但会保持 Dev 身份并禁用正式更新。普通 `dist:dev` 不注入该解锁标记。Dev 不提供 Stable 中独有的产品功能。
 
+## 本地 Stable QA
+
+在 `apps/electron` 内执行下列命令。输出位于 `out-stable-qa`，安装包使用按版本隔离的 Owner 配置目录、独立协议和临时服务端口，正式自动更新已禁用。Stable 功能门禁与 Owner 调度仍按 Stable 行为运行。使用合成资料和单独授权的验收项目。
+
+```bash
+bun run build
+bun run rebuild:natives
+CSC_IDENTITY_AUTO_DISCOVERY=false bunx electron-builder --mac --dir --config electron-builder.qa.yml --publish never
+```
+
 ## 使用
 
 在 apps/electron 目录：
