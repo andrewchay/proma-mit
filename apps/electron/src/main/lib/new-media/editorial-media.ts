@@ -20,6 +20,7 @@ import {
   editorialVideoPath, fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId,
   type EditorialVideoRecord, type EditorialVideoVersionRecord,
 } from './editorial-video-versions'
+import { editorialNarrationPath, renderEditorialNarration, snapshotNarration } from './editorial-narration'
 import { assertPlainObject, requireRichText } from './new-media-ipc-validation'
 import { SEEDANCE_RECONCILIATION_REQUIRED, SEEDANCE_SOURCE_CHANGED } from './editorial-seedance-dispatch'
 import { getNewMediaRecord, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
@@ -186,7 +187,7 @@ async function snapshotReusableShots(
       copies.push(undefined)
       continue
     }
-    const source = shotPath(record.assetId, shotIndex)
+    const source = shotPath(record.rawShotAssetId ?? record.assetId, shotIndex)
     const snapshot = join(scratch, 'reused-shot-' + shotIndex + '.mp4')
     if (!(await lstat(source).catch(() => undefined))?.isFile()) throw new Error('原镜头素材不可读，请重新生成全片')
     await copyFile(source, snapshot)
@@ -225,6 +226,13 @@ export async function generateEditorialVideo(
       let renderInput = storyboard
       let reusableShots: Array<string | undefined> | undefined
       const previous = await getNewMediaRecord<EditorialVideoRecord>('editorial-video', copy.draftId)
+      const narration = revision && previous
+        ? (await getEditorialVideoVersion(input.topicId, previous.assetId))?.narration
+        : undefined
+      const narrationSnapshot = join(scratch, 'reuse-narration')
+      if (narration) {
+        await copyVerifiedAsset(editorialNarrationPath(narration), narrationSnapshot, narration.sha256)
+      }
       if (revision) {
         reusableShots = await snapshotReusableShots(previous, sourceHash, storyboard.shots.length, revision.index, scratch)
         storyboard = reviseStoryboard(storyboard, revision)
@@ -254,12 +262,14 @@ export async function generateEditorialVideo(
         const composition = await composeVideo({ inputVideos: rawPaths, outputPath: stitched, outputFormat: { resolution: '1080x1920' } })
         if (!composition.success) throw new Error('镜头已生成，重新拼接未成功')
       }
-      const renderedPath = join(scratch, 'captioned.mp4')
-      await burnEditorialCaptions(stitched, renderedPath, storyboard, scratch)
+      const captionedPath = join(scratch, 'captioned.mp4')
+      await burnEditorialCaptions(stitched, captionedPath, storyboard, scratch)
+      const renderedPath = narration ? join(scratch, 'with-narration.mp4') : captionedPath
+      if (narration) await renderEditorialNarration(captionedPath, narrationSnapshot, narration.format, renderedPath)
       const [sha256, shotHashes, info] = await Promise.all([
         fileDigest(renderedPath), Promise.all(rawPaths.map(fileDigest)), getVideoInfo(renderedPath),
       ])
-      if (info.resolution !== '1080x1920' || !Number.isFinite(info.duration) || info.duration <= 0) {
+      if (info.resolution !== '1080x1920' || !Number.isFinite(info.duration) || info.duration <= 0 || (narration && !info.hasAudio)) {
         throw new Error('成片校验失败，未生成可读取的竖屏视频')
       }
       await withDirectorDraftLock(copy.draftId, async () => {
@@ -286,6 +296,7 @@ export async function generateEditorialVideo(
           storyboard,
           revisedShotIndex: revision?.index,
           hasAudio: info.hasAudio,
+          narration,
           shotSources: rawPaths.map((_, index) => {
             if (revision && index !== revision.index) return { reusedFromAssetId: previous?.assetId }
             return typeof selection === 'string' ? { engine: selection } : {
@@ -294,35 +305,113 @@ export async function generateEditorialVideo(
             }
           }),
         }
-        const records = [
-          { kind: 'editorial-storyboard', value: storyboardRecord },
-          { kind: 'editorial-video', value: video },
-          { kind: VIDEO_VERSION_KIND, value: version },
-        ]
-        if (previous && !await getEditorialVideoVersion(input.topicId, previous.assetId)) {
-          const archived: EditorialVideoVersionRecord = {
-            ...previous,
-            id: videoVersionId(input.topicId, previous.assetId),
-            draftId: copy.draftId,
-            ...(previous.sourceHash === sourceHash ? { scriptHash: current.scriptHash, storyboard: current.storyboard } : {}),
-          }
-          records.push({ kind: VIDEO_VERSION_KIND, value: archived })
+        await saveEditorialVideoFiles({
+          topicId: input.topicId, video, version, previous, current, storyboardRecord, renderedPath, rawPaths,
+        })
+      })
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
+  })
+}
+
+interface SaveEditorialVideoFiles {
+  topicId: string
+  video: EditorialVideoRecord
+  version: EditorialVideoVersionRecord
+  previous?: EditorialVideoRecord
+  current: EditorialStoryboardRecord
+  storyboardRecord?: EditorialStoryboardRecord
+  renderedPath: string
+  rawPaths?: string[]
+  newNarrationPath?: string
+}
+
+async function copyVerifiedAsset(source: string, target: string, sha256: string): Promise<void> {
+  if (!(await lstat(source).catch(() => undefined))?.isFile()) throw new Error('来源素材不可读')
+  await copyFile(source, target)
+  if (await fileDigest(target) !== sha256) throw new Error('来源素材已修改或损坏')
+}
+
+/** 调用方持有稿件锁，并已校验当前成稿。先落不可变文件，再事务提交索引。 */
+async function saveEditorialVideoFiles({
+  topicId, video, version, previous, current, storyboardRecord, renderedPath, rawPaths = [], newNarrationPath,
+}: SaveEditorialVideoFiles): Promise<void> {
+  const { assetId } = video
+  const records: Array<{ kind: string; value: { id: string } }> = [
+    { kind: 'editorial-video', value: video },
+    { kind: VIDEO_VERSION_KIND, value: version },
+  ]
+  if (storyboardRecord) records.push({ kind: 'editorial-storyboard', value: storyboardRecord })
+  if (previous && !await getEditorialVideoVersion(topicId, previous.assetId)) {
+    const matchingSource = previous.sourceHash === editorialHash(current.storyboard)
+    const archived: EditorialVideoVersionRecord = {
+      ...previous, id: videoVersionId(topicId, previous.assetId), draftId: video.id,
+      ...(matchingSource ? { scriptHash: current.scriptHash, storyboard: current.storyboard } : {}),
+    }
+    records.push({ kind: VIDEO_VERSION_KIND, value: archived })
+  }
+
+  const output = editorialVideoPath(assetId)
+  const savedFiles = rawPaths.map((path, index) => {
+    const digest = video.shotHashes?.[index]
+    if (!digest) throw new Error('成片缺少镜头摘要')
+    return { source: path, target: shotPath(assetId, index), digest }
+  })
+  const narration = version.narration
+  if (newNarrationPath && narration) {
+    savedFiles.push({ source: newNarrationPath, target: editorialNarrationPath(narration), digest: narration.sha256 })
+  }
+  try {
+    for (const { source, target, digest } of savedFiles) await copyVerifiedAsset(source, target, digest)
+    await rename(renderedPath, output)
+    await putNewMediaRecords(records)
+  } catch (error) {
+    const persisted = await getEditorialVideoVersion(topicId, assetId).catch(() => null)
+    if (persisted === undefined) {
+      await Promise.allSettled([output, ...savedFiles.map(file => file.target)].map(path => rm(path, { force: true })))
+    }
+    throw error
+  }
+}
+
+export async function replaceEditorialVideoNarration(input: EditorialCopyReference, selectedPath: string): Promise<void> {
+  const copy = await requireEditorialVersion(input)
+  if (input.platform !== 'douyin' || !copy.videoAssetId || copy.publication) throw new Error('该成片当前不可替换配音')
+  await withMediaJob(copy.draftId, async () => {
+    const current = await getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId)
+    const previous = await getNewMediaRecord<EditorialVideoRecord>('editorial-video', copy.draftId)
+    if (!current || !previous || previous.assetId !== copy.videoAssetId || previous.sourceHash !== editorialHash(current.storyboard)) {
+      throw new Error('成片与当前分镜不匹配')
+    }
+    const scratch = await mkdtemp(join(getNewMediaDir(), 'editorial-assets', 'narration-'))
+    try {
+      const assetId = randomUUID()
+      const videoSnapshot = join(scratch, 'original.mp4')
+      await copyVerifiedAsset(editorialVideoPath(previous.assetId), videoSnapshot, previous.sha256)
+      const newNarrationPath = join(scratch, 'source-audio')
+      const narration = await snapshotNarration(selectedPath, newNarrationPath, assetId)
+      const renderedPath = join(scratch, 'narrated.mp4')
+      await renderEditorialNarration(videoSnapshot, newNarrationPath, narration.format, renderedPath)
+      const [info, originalInfo, sha256] = await Promise.all([
+        getVideoInfo(renderedPath), getVideoInfo(videoSnapshot), fileDigest(renderedPath),
+      ])
+      if (!info.hasAudio || info.resolution !== originalInfo.resolution || info.duration <= 0
+        || !Number.isFinite(info.duration) || Math.abs(info.duration - originalInfo.duration) > 0.25) {
+        throw new Error('配音成片检查失败，原成片仍可使用')
+      }
+      await withDirectorDraftLock(copy.draftId, async () => {
+        await assertEditableVersion(input)
+        const video: EditorialVideoRecord = {
+          ...previous, assetId, sha256, rawShotAssetId: previous.rawShotAssetId ?? previous.assetId,
         }
-        const assetPaths = [editorialVideoPath(assetId), ...rawPaths.map((_, index) => shotPath(assetId, index))]
-        try {
-          for (const [index, path] of rawPaths.entries()) {
-            const stored = assetPaths[index + 1]!
-            await copyFile(path, stored)
-            if (await fileDigest(stored) !== shotHashes[index]) throw new Error('镜头文件在保存时发生变化')
-          }
-          await rename(renderedPath, assetPaths[0]!)
-          await putNewMediaRecords(records)
-        } catch (error) {
-          // 无法确认落库结果时保留文件，避免删除已经被数据库引用的成片。
-          const persisted = await getEditorialVideoVersion(input.topicId, assetId).catch(() => null)
-          if (persisted === undefined) await Promise.allSettled(assetPaths.map(path => rm(path, { force: true })))
-          throw error
+        const version: EditorialVideoVersionRecord = {
+          ...video, id: videoVersionId(input.topicId, assetId), draftId: copy.draftId,
+          parentAssetId: previous.assetId, createdAt: Date.now(), hasAudio: true, narration,
+          scriptHash: current.scriptHash, storyboard: current.storyboard,
+          shotSources: previous.shotHashes?.map(() => ({ reusedFromAssetId: video.rawShotAssetId })),
         }
+        await saveEditorialVideoFiles({ topicId: input.topicId, video, version, previous, current, renderedPath, newNarrationPath })
       })
     } finally {
       await rm(scratch, { recursive: true, force: true })

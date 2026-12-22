@@ -24,20 +24,22 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
       const store = createStore()
       const topic = { id: 'topic-1', title: '旧选题', brief: '旧材料' }
       const copy = { platform: 'douyin', title: '旧稿', draftId: 'draft-1', fingerprint: 'v1',
-        hasStoryboard: true, illustrationAssetIds: [], missing: [], videoShotCount: 2,
+        videoAssetId: 'current', hasStoryboard: true, illustrationAssetIds: [], missing: [], videoShotCount: 2,
         videoVersions: [{ assetId: 'historical' }], videoRecovery: 'needs-reconciliation' }
       const miniMax = { engine: 'minimax-h3', channelId: 'h3', model: 'MiniMax-H3', label: 'MiniMax', channelUpdatedAt: 1 }
       const seedance = { engine: 'seedance', channelId: 'ark', model: 'seedance', label: 'Seedance', channelUpdatedAt: 2 }
       let options = [miniMax, seedance]
       window.calls = []
       window.historyCalls = []
+      window.narrationCalls = []
       window.disableMiniMax = () => { options = [seedance]; store.set(channelsAtom, [{ id: 'h3', enabled: false }]) }
       window.electronAPI = { paa: { newMedia: { editorial: {
         listTopics: async () => [topic],
         getTopic: async () => ({ topic, copies: [copy] }),
         listVideoOptions: async () => options,
         generateVideo: async (...args) => { window.calls.push(args) },
-        assetUrl: async (...args) => { window.historyCalls.push(['preview', ...args]); return 'data:video/mp4;base64,' },
+        assetUrl: async (...args) => { if (args[1] === 'historical') window.historyCalls.push(['preview', ...args]); return 'data:video/mp4;base64,' },
+        replaceVideoNarration: async (...args) => { window.narrationCalls.push(args); return false },
         exportVideo: async (...args) => { window.historyCalls.push(['export', ...args]); return true },
       } } } }
       createRoot(document.body).render(<Provider store={store}>
@@ -57,7 +59,7 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
     await page.getByText('Seedance 提交结果待对账。请先在供应商后台核对任务。').waitFor()
     const channel = page.getByLabel('视频渠道', { exact: true })
     await channel.selectOption({ label: 'MiniMax · MiniMax-H3' })
-    await page.getByRole('button', { name: '生成带字幕的 MP4' }).click()
+    await page.getByRole('button', { name: '重新生成成片' }).click()
     await page.getByText('只重做一个镜头').click()
     const shotChannel = page.getByLabel('单镜头视频渠道')
     await shotChannel.selectOption({ label: 'MiniMax · MiniMax-H3' })
@@ -80,6 +82,11 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
     expect(await page.evaluate('window.historyCalls')).toMatchObject([
       ['preview', { topicId: 'topic-1', fingerprint: 'v1' }, 'historical'],
       ['export', { topicId: 'topic-1', fingerprint: 'v1' }, 'historical'],
+    ])
+    await page.getByRole('button', { name: '选择本地配音' }).click()
+    const narrationCalls: unknown = await page.evaluate('window.narrationCalls')
+    expect(narrationCalls).toEqual([
+      [{ topicId: 'topic-1', platform: 'douyin', fingerprint: 'v1' }],
     ])
   } finally {
     await browser?.close()

@@ -1103,6 +1103,7 @@ export const NEW_MEDIA_IPC_CHANNELS = {
   GENERATE_EDITORIAL_VIDEO: 'new-media:generate-editorial-video',
   GET_EDITORIAL_ASSET_URL: 'new-media:get-editorial-asset-url',
   EXPORT_EDITORIAL_VIDEO: 'new-media:export-editorial-video',
+  REPLACE_EDITORIAL_VIDEO_NARRATION: 'new-media:replace-editorial-video-narration',
   PUBLISH_EDITORIAL_WECHAT: 'new-media:publish-editorial-wechat',
   REFRESH_EDITORIAL_WECHAT: 'new-media:refresh-editorial-wechat',
   PUBLISH_EDITORIAL_DOUYIN: 'new-media:publish-editorial-douyin',
@@ -1789,6 +1790,7 @@ export interface EditorialVideoVersion {
   createdAt?: number
   revisedShotIndex?: number
   hasAudio?: boolean
+  hasNarration?: boolean
 }
 
 export interface EditorialCopy {
