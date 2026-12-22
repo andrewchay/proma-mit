@@ -1,4 +1,6 @@
 # Gravitas 2.0 · 架构与核心能力路线
+
+> 2026-12-22 · [联合 PRD](Gravitas-2.0-PRD.md) 覆盖信息工作台与视频生成。本文末节记录本轮增量。
 2026-12-19 ｜ 评审草案 0.1 ｜ 配套 Gravitas-2.0-Ledger.md
 
 **产品承诺**　用户可以把一件事交出去，离开后回来能看懂发生了什么、哪些结果可信、哪些决定必须自己做。下一次同类委托，系统能用证据说明少了哪些返工。
@@ -101,3 +103,20 @@
 - 2026-12-19 的五组会话摘要及同日 Pasted text(1).txt、Pasted text(2).txt。历史建议不等于已批准需求。
 - Gravitas-Interaction-Notes.md 与 Gravitas-Owner-Diagnosis-2026-12-15.md。旧安装版 0.14.120 曾有短任务通过、硬要求漏检和历史恢复问题，仅作为回归输入。
 - [主线代码快照](https://github.com/andrewchay/proma-mit/tree/d07628d1)、[发布差异](https://github.com/andrewchay/proma-mit/blob/d07628d1/docs/dev-stable-release.md)、[交接实现](https://github.com/andrewchay/proma-mit/blob/d07628d1/apps/electron/src/main/lib/project-owner-agent-handoff.ts)、[自演化记录](https://github.com/andrewchay/proma-mit/blob/d07628d1/.context/notes/self-evolution-eval-system.md)、[附件修复 #227](https://github.com/andrewchay/proma-mit/pull/227)。本稿沿用评审时快照，未重跑安装版或真实发布，未将 #228 计作基线。
+
+## 08　信息工作台与媒体任务扩展 · 2026-12-22
+
+[联合产品需求](Gravitas-2.0-PRD.md) · [主台账](Gravitas-2.0-Ledger.md) · [媒体专项](Gravitas-2.0-Media-Ledger.md) · 技术评审稿，基线 d12adbc3。
+
+用户正在看的材料、Agent 运行与 Owner 的持续责任复用五层架构。工作台提供信息入口，Agent 接受一次性任务，Owner 接受明确的持续授权。每次提问关联可核对的证据版本，视频生成、换镜、复核和历史回放使用同一条来源关系。
+
+| 决策 | 拟采用 | 实现前必须核对 |
+|---|---|---|
+| 宿主 | 共用 browser-controller，显式区分内嵌与独立窗口。工作台主内容与可收起会话分栏 | 当前 createTab 未显式指定独立 partition，activeTabId 与后端 currentTabId 分开维护。先测双账号隔离、切页竞态和焦点 |
+| 读取 | 主进程以来源、视图、版本和权限绑定本轮，模型按引用取冻结片段 | 当前 snapshotDom 取正文前 16,000 字符。Pi 的先导航约束保留给旧自动化，绑定页使用单独的只读入口 |
+| 证据 | G07 保存版本，G14 串联纠正，G26 追加从证据到镜头的依赖边 | 混合来源只精确到各自采集时刻。不能定位的历史引用保留原因 |
+| 操作 | 网页只拿到普通网页环境。审批在应用侧，跨账户、跨渠道、桌面接管重新校验 | 接管与取消后仍可能得到外部回执，G10 负责核账 |
+| 媒体 | Core 继续维护协议、素材、合成。主进程把任务接入 G05/G06/G10，原营销库保存业务版本 | 列表、报价、创建、查询、成片、交付与发布分别验证。新入口和旧入口共享去重键 |
+| 演进 | 先用现有依赖和纯本地素材，新增连接器通过能力与撤权测试。保留旧 Agent、文件预览及视频引擎路径 | 入口按工作区和渠道独立关闭。关闭后仍恢复未决任务查询，保留已生成文件和版本 |
+
+数据依次从用户选定的视图进入快照、证据、结论、分镜、素材、成片和交付。每个步骤保存直接上游版本。来源变动时沿引用边计算影响，证据不足的结论标记待复核。用户批准新版本后保留旧版引用，按 G23 更新交付有效性。
