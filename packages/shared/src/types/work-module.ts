@@ -1784,6 +1784,13 @@ export interface EditorialXhsFeedbackInput extends EditorialCopyReference {
   commentTexts: string[]
 }
 
+export interface EditorialVideoVersion {
+  assetId: string
+  createdAt?: number
+  revisedShotIndex?: number
+  hasAudio?: boolean
+}
+
 export interface EditorialCopy {
   platform: NewMediaPlatform
   draftId?: string
@@ -1795,6 +1802,7 @@ export interface EditorialCopy {
   illustrationAssetIds: string[]
   videoAssetId?: string
   videoShotCount?: number
+  videoVersions?: EditorialVideoVersion[]
   hasStoryboard: boolean
   fingerprint?: string
   review?: EditorialReview

@@ -2,7 +2,7 @@ import * as React from 'react'
 import { atom, useAtom, useAtomValue } from 'jotai'
 import { ArrowRight, Clapperboard, ImageIcon, RefreshCw } from 'lucide-react'
 import type {
-  EditorialCopy, EditorialCopyReference, EditorialImageInput, EditorialTopic, EditorialTopicView, EditorialVideoOption, NewMediaConnectedAccount,
+  EditorialCopy, EditorialCopyReference, EditorialImageInput, EditorialTopic, EditorialTopicView, EditorialVideoOption, EditorialVideoVersion, NewMediaConnectedAccount,
 } from '@gravitas/shared'
 import { channelsAtom } from '@/atoms/chat-atoms'
 import { PLATFORM_LABEL } from './labels'
@@ -207,6 +207,27 @@ function VideoChannelSelect({ label, options }: { label: string; options: Editor
   </select>
 }
 
+function HistoricalVideo({ version, reference, busy, onExport }: {
+  version: EditorialVideoVersion
+  reference: EditorialCopyReference
+  busy: boolean
+  onExport: (assetId: string) => void
+}): React.ReactElement {
+  const [open, setOpen] = useAtom(React.useMemo(() => atom(false), []))
+  const title = [
+    version.createdAt ? new Date(version.createdAt).toLocaleString() : '旧版成片',
+    version.revisedShotIndex === undefined ? undefined : '重做镜头 ' + (version.revisedShotIndex + 1),
+    version.hasAudio === undefined ? undefined : version.hasAudio ? '含音轨' : '无音轨',
+  ].filter(Boolean).join(' · ')
+  return <details className="rounded-lg bg-muted/40 px-3 py-2 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer">{title}</summary>
+    {open && <div className="mt-2 space-y-2">
+      <AssetPreview reference={reference} assetId={version.assetId} label={'历史成片 · ' + title} video />
+      <button className={quietButton} disabled={busy} onClick={() => onExport(version.assetId)}>导出此版本</button>
+    </div>}
+  </details>
+}
+
 interface EditorialCardProps {
   topic: EditorialTopic
   copy: EditorialCopy
@@ -223,6 +244,7 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
   const [operation, setOperation] = useAtom(React.useMemo(() => atom({ busy: false, label: '', error: '' }), []))
   const reference = copyReference(topic, copy)
   const { draftId, publication } = copy
+  const previousVideos = copy.videoVersions?.filter(version => version.assetId !== copy.videoAssetId) ?? []
   const approved = copy.review?.verdict === 'approved'
   const reviewNote = copy.review?.verdict === 'changes-requested' ? copy.review.note : undefined
   const editableReference = publication ? undefined : reference
@@ -293,6 +315,13 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
       </div>}
       {copy.videoAssetId && <AssetPreview reference={reference} assetId={copy.videoAssetId} label="抖音成片" video />}
     </div>}
+    {reference && previousVideos.length > 0 && <section className="mt-3 space-y-2">
+      <h4 className="text-sm font-medium">历史成片</h4>
+      {previousVideos.map(version => <HistoricalVideo
+        key={version.assetId} reference={reference} version={version} busy={operation.busy}
+        onExport={assetId => void run('正在导出历史成片', () => api.exportVideo(reference, assetId))}
+      />)}
+    </section>}
     {editableReference && <div className="mt-3 space-y-3">
       <details className="rounded-lg bg-muted/40 p-3 text-sm">
         <summary className="flex cursor-pointer items-center gap-2 font-medium"><ImageIcon size={14} />生成或替换图片</summary>

@@ -24,17 +24,21 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
       const store = createStore()
       const topic = { id: 'topic-1', title: '旧选题', brief: '旧材料' }
       const copy = { platform: 'douyin', title: '旧稿', draftId: 'draft-1', fingerprint: 'v1',
-        hasStoryboard: true, illustrationAssetIds: [], missing: [], videoShotCount: 2 }
+        hasStoryboard: true, illustrationAssetIds: [], missing: [], videoShotCount: 2,
+        videoVersions: [{ assetId: 'historical' }] }
       const miniMax = { engine: 'minimax-h3', channelId: 'h3', model: 'MiniMax-H3', label: 'MiniMax', channelUpdatedAt: 1 }
       const seedance = { engine: 'seedance', channelId: 'ark', model: 'seedance', label: 'Seedance', channelUpdatedAt: 2 }
       let options = [miniMax, seedance]
       window.calls = []
+      window.historyCalls = []
       window.disableMiniMax = () => { options = [seedance]; store.set(channelsAtom, [{ id: 'h3', enabled: false }]) }
       window.electronAPI = { paa: { newMedia: { editorial: {
         listTopics: async () => [topic],
         getTopic: async () => ({ topic, copies: [copy] }),
         listVideoOptions: async () => options,
         generateVideo: async (...args) => { window.calls.push(args) },
+        assetUrl: async (...args) => { window.historyCalls.push(['preview', ...args]); return 'data:video/mp4;base64,' },
+        exportVideo: async (...args) => { window.historyCalls.push(['export', ...args]); return true },
       } } } }
       createRoot(document.body).render(<Provider store={store}>
         <EditorialWorkbench accounts={[]} openingDirector={false} onDirector={async () => {}} onHandoff={() => {}} />
@@ -67,6 +71,14 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
     expect(await page.evaluate('JSON.parse(JSON.stringify(window.calls))')).toMatchObject([
       [{ topicId: 'topic-1', fingerprint: 'v1' }, { engine: 'minimax-h3', channelId: 'h3', channelUpdatedAt: 1 }, null],
       [{ topicId: 'topic-1', fingerprint: 'v1' }, { engine: 'seedance', channelId: 'ark', channelUpdatedAt: 2 }, { index: 0 }],
+    ])
+    expect(Number(await page.evaluate('window.historyCalls.length'))).toBe(0)
+    await page.getByText('旧版成片', { exact: true }).click()
+    await page.getByLabel('历史成片 · 旧版成片').waitFor()
+    await page.getByRole('button', { name: '导出此版本' }).click()
+    expect(await page.evaluate('window.historyCalls')).toMatchObject([
+      ['preview', { topicId: 'topic-1', fingerprint: 'v1' }, 'historical'],
+      ['export', { topicId: 'topic-1', fingerprint: 'v1' }, 'historical'],
     ])
   } finally {
     await browser?.close()

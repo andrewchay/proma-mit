@@ -118,16 +118,21 @@ export function registerNewMediaIpcHandlers(): void {
     const reference = await editorialReference(v.assertPlainObject(input, '素材'))
     return (await import('./editorial-media')).getEditorialAssetUrl(reference, v.requireId(assetId, '素材'))
   })
-  handle(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, async (event, input: unknown) => {
+  handle(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, async (event, input: unknown, assetId: unknown) => {
     const v = await nmValidation()
     const reference = await editorialReference(v.assertPlainObject(input, '成片'))
+    const target = assetId === undefined ? undefined : v.requireId(assetId, '成片版本')
     const { requireEditorialVideoPath } = await import('./editorial-media')
-    await requireEditorialVideoPath(reference)
+    await requireEditorialVideoPath(reference, target)
     const owner = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
-    const options = { title: '导出抖音成片', defaultPath: '抖音成片.mp4', filters: [{ name: 'MP4 视频', extensions: ['mp4'] }] }
+    const options = {
+      title: '导出抖音成片',
+      defaultPath: target ? '抖音成片-' + target.slice(0, 8) + '.mp4' : '抖音成片.mp4',
+      filters: [{ name: 'MP4 视频', extensions: ['mp4'] }],
+    }
     const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return false
-    const path = await requireEditorialVideoPath(reference)
+    const path = await requireEditorialVideoPath(reference, target)
     await copyFile(path, result.filePath)
     return true
   })
