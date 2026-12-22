@@ -34,6 +34,10 @@ const fileBatches: Record<string, string[]> = {
     '^(?!Given真实任务服务与(?:旧手动|Owner自主))',
   ],
 }
+const marker = process.env.GRAVITAS_TEST_MARKER
+function reportBatch(fields: object) {
+  if (marker) console.error(marker + JSON.stringify(fields))
+}
 let failures = 0
 for (const path of files) {
   // Owner 集成测试会累积数据及后台调度；互补筛选保证每项只运行一次，
@@ -69,6 +73,8 @@ for (const path of files) {
       if (path.startsWith('apps/electron/')) args.push('--preload', './apps/electron/src/main/lib/testing/mock-owner-host-resources.ts')
       args.push('./' + path)
       if (pattern) args.push('--test-name-pattern', pattern)
+      reportBatch({ path, pattern, preload: args.includes('--preload') })
+      let timedOut = false
       const child = Bun.spawn(args, {
         env: { ...process.env, PROMA_TEST_CONFIG_DIR: directory },
         stdout: 'inherit', stderr: 'inherit',
@@ -76,11 +82,14 @@ for (const path of files) {
       const watchdog = setTimeout(() => {
         const batch = pattern ? `（筛选：${pattern}）` : ''
         console.error(`测试进程超过 ${testProcessTimeoutMs / 1000} 秒，已终止：${path}${batch}`)
+        timedOut = true
         child.kill('SIGKILL')
       }, testProcessTimeoutMs)
       watchdog.unref()
       try {
-        if (await child.exited !== 0) fileFailed = true
+        const exitCode = await child.exited
+        reportBatch({ exitCode, timedOut, signal: child.signalCode })
+        if (exitCode !== 0 || timedOut) fileFailed = true
       } finally { clearTimeout(watchdog) }
     } finally { rmSync(directory, { recursive: true, force: true }) }
   }
