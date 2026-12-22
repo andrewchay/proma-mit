@@ -686,7 +686,7 @@ function reserveAndQueueOwnerCommandForMode(rawSubject: unknown, rawInput: unkno
       ? `\n用户限定的单行修订：只新增一行 ${JSON.stringify(exactInsertion.line).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')}${exactInsertion.placement ? `，位置在 ${JSON.stringify(exactInsertion.placement).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} 之后` : ''}。逐行保留既有文字、空行、标题、表格和顺序。系统按原文逐行验收，独立评审同时核对新增位置。${input.role === 'executor' ? `\n${OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION}` : ''}` : ''
     const markdownAppend = developmentDelivery ? readOwnerExactMarkdownAppend(chain.record.source, input.taskId) : null
     const markdownAppendInstruction = markdownAppend
-      ? `\n用户限定的 Markdown 修订：只在 ${JSON.stringify(markdownAppend.path)} 的已验收正文末尾追加一行 ${JSON.stringify(markdownAppend.line).replace(/</g, '\u003c').replace(/>/g, '\u003e')}。保留原文和行尾换行，只加所需的一次换行，不能插入空行或改动其他文件。最终验收会按原件逐字核对。` : ''
+      ? `\n用户限定的 Markdown 修订：只在 ${JSON.stringify(markdownAppend.path)} 的已验收正文末尾追加一行 ${JSON.stringify(markdownAppend.line).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')}。保留原文和行尾换行，只加所需的一次换行，不能插入空行或改动其他文件。最终验收会按原件逐字核对。` : ''
     let reworkInstruction = ''
     if (input.role === 'executor' && ownerRework?.state === 'rework_authorized') {
       if (ownerRework.enforcedConstraint === 'full_text_character_limit') reworkInstruction = `\n本轮返工要求：${ownerRework.detail}请只提交用户所需的完整交付正文。`
