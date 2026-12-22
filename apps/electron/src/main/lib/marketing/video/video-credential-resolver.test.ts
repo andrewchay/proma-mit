@@ -22,6 +22,7 @@ const DECRYPT_FAIL_MARK = '__DECRYPT_FAIL__'
 
 mock.module('../../channel-manager', () => ({
   listChannels: () => mockChannels,
+  listConfiguredChannels: () => mockChannels,
   decryptApiKey: (channelId: string) => {
     const ch = mockChannels.find((c) => c.id === channelId)
     if (!ch) throw new Error(`渠道不存在: ${channelId}`)
@@ -34,6 +35,7 @@ const {
   resolveSeedanceConfig,
   resolveMiniMaxConfig,
   resolveVideoEngineConfig,
+  resolveSelectedVideoEngine,
   SEEDANCE_DEFAULT_MODEL,
 } = await import('./video-credential-resolver')
 
@@ -266,5 +268,43 @@ describe('resolveVideoEngineConfig', () => {
     mockChannels = [makeDoubaoChannel()]
     const cfg = resolveVideoEngineConfig('seedance' as never)
     expect(cfg.source).toBe('channel')
+  })
+})
+
+describe('工作台与 Agent 视频目录', () => {
+  test('渠道启用状态、模型禁用和旧 MiniMax 配置共同决定可选项，结果不含凭据', async () => {
+    const { listEditorialVideoOptions } = await import('./video-catalog-service')
+    mockChannels = [
+      makeDoubaoChannel(),
+      makeDoubaoChannel({ id: 'disabled-channel', enabled: false }),
+      makeDoubaoChannel({ id: 'disabled-model', models: [{ id: SEEDANCE_DEFAULT_MODEL, name: '停用', enabled: false }] }),
+      makeDoubaoChannel({ id: 'missing-key', apiKey: '' }),
+      makeMiniMaxChannel(),
+    ]
+    const options = listEditorialVideoOptions()
+    expect(options.map(({ channelId, model, operations }) => ({ channelId, model, operations }))).toEqual([
+      { channelId: 'ch-doubao', model: SEEDANCE_DEFAULT_MODEL, operations: ['text', 'frames'] },
+      { channelId: 'ch-minimax', model: 'MiniMax-H3', operations: ['text', 'frames'] },
+    ])
+    expect(JSON.stringify(options)).not.toMatch(/secret|baseUrl|apiKey/)
+    expect(resolveSelectedVideoEngine(options[1]!).channelId).toBe('ch-minimax')
+  })
+
+  test('旧选择在渠道改版、停用或改用环境凭据后都不能继续执行', async () => {
+    const { listEditorialVideoOptions } = await import('./video-catalog-service')
+    const initial = makeDoubaoChannel()
+    mockChannels = [initial]
+    const [option] = listEditorialVideoOptions()
+    expect(resolveSelectedVideoEngine(option!).model).toBe(SEEDANCE_DEFAULT_MODEL)
+    mockChannels = [{ ...initial, updatedAt: initial.updatedAt + 1 }]
+    expect(() => resolveSelectedVideoEngine(option!)).toThrow('请刷新后重新选择')
+    mockChannels = [{ ...initial, enabled: false }]
+    process.env.VOLCENGINE_API_KEY = 'environment-only'
+    expect(() => resolveSelectedVideoEngine(option!)).toThrow('请刷新后重新选择')
+    const [fallback] = listEditorialVideoOptions()
+    expect(fallback?.availability).toBe('environment')
+    expect(resolveSelectedVideoEngine(fallback!).source).toBe('env')
+    mockChannels = [initial]
+    expect(() => resolveSelectedVideoEngine(fallback!)).toThrow('请刷新后重新选择')
   })
 })

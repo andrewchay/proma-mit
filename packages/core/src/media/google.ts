@@ -3,12 +3,34 @@ import { cloud, object, requireText, seconds, type CloudOptions } from './cloud.
 import { VideoSubmissionError } from './provider.ts'
 import { validTaskId } from './receipts.ts'
 
-export const googleModels = { omni: 'gemini-omni-1.2-flash', veo: 'veo-3.1-generate-001' } as const
+export const googleModels = {
+  omni: 'gemini-omni-1.2-flash',
+  veo: 'veo-3.1-generate-001',
+} as const
 interface ClipInput {
   prompt: string
   duration: number
   ratio: '16:9' | '9:16'
 }
+interface VeoInput extends ClipInput {
+  image?: { bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg' }
+}
+
+function veoImage(image: NonNullable<VeoInput['image']>) {
+  const { bytes, mimeType } = image
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 12 || bytes.byteLength > 10 * 1024 * 1024)
+    throw new Error('Veo 首帧图片大小无效')
+  const buffer = Buffer.from(bytes)
+  const header = buffer.toString('hex', 0, 8)
+  if (
+    (mimeType === 'image/png' && header !== '89504e470d0a1a0a') ||
+    (mimeType === 'image/jpeg' && !header.startsWith('ffd8ff')) ||
+    !['image/png', 'image/jpeg'].includes(mimeType)
+  )
+    throw new Error('Veo 首帧格式与内容不匹配')
+  return { mimeType, bytesBase64Encoded: buffer.toString('base64') }
+}
+
 interface Interaction {
   channelId: string
   model: string
@@ -70,13 +92,20 @@ export function createOmni(options: CloudOptions) {
           model,
           input: input.prompt,
           previous_interaction_id: previous?.id,
-          response_format: { type: 'video', duration: input.duration + 's', aspect_ratio: input.ratio },
+          response_format: {
+            type: 'video',
+            duration: input.duration + 's',
+            aspect_ratio: input.ratio,
+          },
         },
         signal,
       )
       if (!validTaskId(data.id) || data.model !== model) throw new VideoSubmissionError('invalid-response')
       const task = { channelId, model, id: data.id }
-      return { task, ...(signal?.aborted ? { status: 'unknown' as const } : omniResult(data)) }
+      return {
+        task,
+        ...(signal?.aborted ? { status: 'unknown' as const } : omniResult(data)),
+      }
     },
     async query(task: Interaction, signal?: AbortSignal): Promise<ClipResult> {
       check(task)
@@ -100,13 +129,14 @@ export function createVeo(options: CloudOptions & { project: string }) {
     return typeof name === 'string' && name.startsWith(prefix) && validTaskId(name.slice(prefix.length))
   }
   return {
-    async submit(input: ClipInput, signal?: AbortSignal): Promise<Operation> {
+    async submit(input: VeoInput, signal?: AbortSignal): Promise<Operation> {
       validate(input)
       if (![4, 6, 8].includes(input.duration)) throw new Error('Veo 时长无效')
+      const image = input.image === undefined ? undefined : veoImage(input.image)
       const { name } = await call(
         ':predictLongRunning',
         {
-          instances: [{ prompt: input.prompt }],
+          instances: [{ prompt: input.prompt, ...(image ? { image } : {}) }],
           parameters: {
             aspectRatio: input.ratio,
             durationSeconds: input.duration,

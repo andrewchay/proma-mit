@@ -56,7 +56,7 @@ export function cloud(
       }
       throw new VideoSubmissionError('transport')
     }
-    if (!response.ok) {
+    if (!response.ok || response.redirected) {
       void response.body?.cancel().catch(() => {})
       if (query) {
         signal?.throwIfAborted()

@@ -115,7 +115,7 @@ export function createKlingDirector(
         body,
         signal,
       )
-      const taskId = createdId('kling', data)
+      const taskId = createdId('kling', data, model)
       if (!validTaskId(taskId)) throw new VideoSubmissionError('invalid-response')
       return { channelId, endpoint: base, model, taskId }
     },
@@ -128,7 +128,7 @@ export function createKlingDirector(
         !Object.values<string>(directionModels).includes(task.model)
       )
         throw new Error('可灵任务不匹配')
-      return receipt('kling', taskId, await call(queryPath('kling', taskId), undefined, signal, true))
+      return receipt('kling', taskId, await call(queryPath('kling', taskId), undefined, signal, true), task.model)
     },
   }
 }

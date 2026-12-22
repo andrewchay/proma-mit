@@ -70,6 +70,33 @@ describe('新媒体 IPC 处理器', () => {
     expect(missing).toEqual([])
   })
 
+  test('工作台 IPC 和受会话门禁保护的 Agent 工具读取同一份视频目录', async () => {
+    const { createChannel } = await import('../channel-manager')
+    const { createAgentSession } = await import('../agent-session-manager')
+    const { bindRuntimeSessionIdentity, revokeRuntimeSessionIdentity } = await import('../agent-runtime/runtime-session-identity')
+    const { initProjectDb, closeProjectDb } = await import('../project-sqlite-store')
+    const { videoCatalogTool } = await import('../agent-runtime/tool-impls/video-catalog-tool')
+    const channel = createChannel({
+      name: '测试视频渠道', provider: 'minimax-video', baseUrl: 'https://example.invalid',
+      apiKey: 'local-test-key', models: [], enabled: true,
+    })
+    const boundSession = {}
+    const context = { cwd: testDir, sessionId: createAgentSession('视频目录测试').id, boundSession }
+    await initProjectDb()
+    bindRuntimeSessionIdentity(boundSession, { ...context, runtime: 'pi' })
+    try {
+      const workbench = await invoke(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_OPTIONS)
+      const result = await videoCatalogTool.execute({}, context)
+      expect(result).toEqual({ toolCallId: '', content: JSON.stringify(workbench) })
+      expect(workbench).toContainEqual(expect.objectContaining({ channelId: channel.id, model: 'MiniMax-H3' }))
+      expect(JSON.stringify(workbench)).not.toMatch(/local-test-key|example.invalid/)
+    } finally {
+      revokeRuntimeSessionIdentity(boundSession)
+      closeProjectDb()
+    }
+    expect((await videoCatalogTool.execute({}, context)).isError).toBe(true)
+  })
+
   test('畸形参数在进入服务层前被稳定错误拒绝', async () => {
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.CREATE_DRAFT, 'x', ['weibo'])).rejects.toThrow('new_media:invalid_enum:平台')
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.CREATE_DRAFT, '', ['xiaohongshu'])).rejects.toThrow('new_media:invalid_text:sourceText')
