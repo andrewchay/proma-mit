@@ -12,7 +12,7 @@ import type {
 } from '@gravitas/shared'
 import { getWorkflowIdentityDirectoryPath } from './config-paths'
 import { getProjectOwnerGoalDraft, listProjectOwnerGoalHistory } from './project-owner-goal-service'
-import { parseProjectOwnerPlanProposal } from './project-owner-planning'
+import { assertOwnerRevisionCriterion, parseProjectOwnerPlanProposal } from './project-owner-planning'
 import { locateOwnerCode } from './project-owner-code-locator'
 import { getProjectOwnerRoleAdviceCatalog } from './project-owner-role-catalog'
 import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt, getRecoveredOwnerPlanSource, isRecoverableOwnerBoundRevisionReceipt, isRecoverableOwnerConversationPlanReceipt, isRecoverableOwnerInitialPlanReceipt, isRetryableOwnerBoundRevisionReceipt, OWNER_BOUND_REVISION_SUPERSEDED, verifyGeneratedOwnerPlan } from './project-owner-planning-run-service'
@@ -363,6 +363,7 @@ export function saveProjectOwnerPlanDraft(projectId: string, expectedGoalRevisio
     const changeReason = text(value.changeReason, '变更原因').trim()
     const { expectedContextFingerprint: _fingerprint, changeReason: _reason, ...proposalInput } = value
     const proposal = parseProjectOwnerPlanProposal({ ...proposalInput, projectId, ...(taskId === undefined ? {} : { taskId }), goalVersion: context.goal.goal.goalVersion }, context.goal.goal, context.sources.roles.map((role) => role.key), context.sources.code?.files ?? [], false, context.sources.delivery ?? [])
+    assertOwnerRevisionCriterion(context.goal.revisionFeedbackCriterion, proposal)
     if (current && current.state !== 'stale' && JSON.stringify(current.proposal) === JSON.stringify(proposal)) return current
     const plan: ProjectOwnerPlanDraft = { schemaVersion: 1, projectId, ...(taskId === undefined ? {} : { taskId }), revision: expectedRevision + 1,
       planVersion: (current?.planVersion ?? 0) + 1, goalRevision: context.goal.revision, goalVersion: context.goal.goal.goalVersion,

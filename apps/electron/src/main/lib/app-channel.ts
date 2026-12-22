@@ -26,8 +26,8 @@ export function allowsAutomaticSideEffects(channel: AppChannel): boolean {
   return channel === 'stable'
 }
 
-export function allowsAppUpdates(channel: AppChannel, isPackaged: boolean): boolean {
-  return channel === 'stable' && isPackaged
+export function allowsAppUpdates(channel: AppChannel, isPackaged: boolean, isTestBuild = false): boolean {
+  return channel === 'stable' && isPackaged && !isTestBuild
 }
 
 /** Dev 使用独立监听端口，避免与 Stable 的默认服务端口冲突。 */

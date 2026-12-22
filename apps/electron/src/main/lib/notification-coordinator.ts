@@ -16,7 +16,7 @@ import type { SystemNotificationInput } from '@gravitas/shared'
 import { sendSystemNotification } from './system-notification-service'
 import { getAppEventBus } from './app-event-bus'
 import { getSettings } from './settings-service'
-import { toSystemNotification, soundForEvent } from './notification-policy'
+import { completionFilter, toSystemNotification, soundForEvent } from './notification-policy'
 
 /** renderer 提示音通道（复用系统通知点击通道前缀） */
 const PLAY_SOUND_IPC_CHANNEL = 'system-notification:play-sound'
@@ -36,10 +36,11 @@ class NotificationCoordinator {
   start(): void {
     if (this.started) return
     this.started = true
+    const allow = completionFilter()
     this.unsubscribe = getAppEventBus().on((event) => {
       // 全局通知开关（settings）
       const settings = getSettings()
-      if (settings.notificationsEnabled === false) return
+      if (settings.notificationsEnabled === false || !allow(event)) return
 
       // 灵动岛启用（mac + 开关）且事件来自 Agent 时，灵动岛浮层已展示，
       // 不再发系统通知避免双通知；Workflow/Automation 等仍走系统通知。

@@ -27,6 +27,12 @@ export function getConfigDirName(): string {
   return _configDirName
 }
 
+/** 提示中的应用资料路径与当前配置目录一致，默认保留波浪号。 */
+export function getConfigPathForPrompt(...segments: string[]): string {
+  const overrideDir = process.env.PROMA_TEST_CONFIG_DIR?.trim()
+  return overrideDir ? resolve(overrideDir, ...segments) : join('~', getConfigDirName(), ...segments)
+}
+
 /**
  * 获取配置目录路径
  *

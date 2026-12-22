@@ -148,7 +148,7 @@ export function ownerDeliveryValidationBlocker(record?: OwnerDeliveryValidationR
 
 export type OwnerManagementTracePhase = 'planning_run' | 'assignment_preparation' | 'assignment_run' | 'execution_start' | 'executor' | 'reviewer' | 'owner_quality' | 'owner_response'
 export type OwnerManagementTraceState = 'started' | 'queued' | 'completed' | 'failed' | 'blocked' | 'waiting' | 'stalled' | 'expired'
-export type OwnerManagementTraceDetailCode = 'team_check' | 'provider_pending' | 'result_ready' | 'start_verified' | 'no_update' | 'grant_expired' | 'decision_required' | 'authorization_changed' | 'claim_without_fact'
+export type OwnerManagementTraceDetailCode = 'team_check' | 'provider_pending' | 'result_ready' | 'start_verified' | 'no_update' | 'grant_expired' | 'decision_required' | 'authorization_changed' | 'claim_without_fact' | 'late_result_ignored'
 
 /** 本地诊断白名单；eventId 对外呈现为单向摘要，禁止附带Prompt、模型回复、思维链、凭证或任意正文。 */
 export interface OwnerManagementTraceEntry {
@@ -281,7 +281,7 @@ export interface SendOwnerManagementMessageRequest {
 
 export interface OwnerConversationGoalContent { objective: string; constraints: string[]; acceptanceCriteria: string[] }
 export type OwnerConversationChange = { kind: 'clarification_answers'; questionId: string; answers: Record<string, string> }
-  | { kind: 'goal_revision'; goal: OwnerConversationGoalContent }
+  | { kind: 'goal_revision'; goal: OwnerConversationGoalContent; replacement?: { filename: string; previousSha256: string; sha256: string } }
 export interface OwnerConversationChangeView {
   id: string
   projectId: string
@@ -293,6 +293,8 @@ export interface OwnerConversationChangeView {
   change: OwnerConversationChange
   currentGoal: OwnerConversationGoalContent
   questions: Array<{ key: string; question: string }>
+  revisionFeedbackCriterion?: string
+  applyBlocker?: string
   previewHash: string
   state: 'pending' | 'applied' | 'dismissed' | 'stale'
 }
@@ -533,6 +535,8 @@ export interface OwnerManagementDelegationView {
   revokedAt?: number
   attentionCheck?: OwnerManagementAttentionCheck
   initialPlanningRecovery?: OwnerInitialPlanningRecovery
+  /** 仅反映当前委托中仍在排队或运行的请求，不能用作新增调用的许可。 */
+  requestPending?: boolean
   /** Owner模型开销占项目总预算的占比上限用量；只读展示，不代表账单。 */
   ownerModelBudget?: { limitMicros: number; usedMicros: number; settledMicros: number; ratedUsageMicros?: number; inFlightMicros: number; remainingMicros: number; ratio: number }
 }

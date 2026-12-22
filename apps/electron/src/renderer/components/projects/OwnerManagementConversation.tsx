@@ -1,3 +1,4 @@
+import { searchOwnerDecisions, searchOwnerPlans } from './owner-decision-search'
 import { OwnerReworkReplayPanel } from './OwnerReworkReplayPanel'
 import { OwnerPublicationPanel } from './OwnerPublicationPanel'
 import { OwnerFollowUpEditor, readFollowUpDraft } from './OwnerFollowUpEditor'
@@ -127,6 +128,8 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const [discussionOpen, setDiscussionOpen] = useAtom(discussionOpenAtom)
   const historyAtom = useMemo(() => atom<{ view?: import('@gravitas/shared').OwnerManagementView; loading?: boolean; error?: string }>({}), [projectId, taskId])
   const [history, setHistory] = useAtom(historyAtom)
+  const decisionQueryAtom = useMemo(() => atom(''), [projectId, taskId])
+  const [decisionQuery, setDecisionQuery] = useAtom(decisionQueryAtom)
   const loadHistory = () => {
     if (history.loading) return
     setHistory(previous => ({ ...previous, loading: true, error: '' }))
@@ -223,6 +226,11 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const liveReviewIds = new Set(liveReviews.map(round => round.id))
   const reviewHistory = [...liveReviews.map(round => historicalReviews.get(round.id)!), ...[...historicalReviews.values()].filter(round => !liveReviewIds.has(round.id))]
     .filter(round => taskId === undefined || round.taskId === taskId)
+  const savedGoal = currentGoal.loaded && !currentGoal.error && !currentGoal.conflict && !currentGoal.requiresReview ? currentGoal.snapshot : null
+  const savedPlan = plan.loaded && !plan.error && !plan.conflict && !plan.requiresReview ? plan.snapshot : null
+  const planHits = searchOwnerPlans(subject, decisionQuery, savedGoal, savedPlan,
+    plan.historyLoaded && !plan.historyError ? plan.history : [])
+  const decisions = searchOwnerDecisions(reviewHistory, decisionQuery, taskId)
   const reworkReports = (history.view?.reworkReports ?? editor.view?.reworkReports)?.filter(report => taskId === undefined || report.scopeTaskId === taskId) ?? []
   const escalatedReviews = reviewHistory.filter((round, index) => round.businessTaskId && round.qualityState === 'escalated' && reviewHistory.findIndex(item => item.businessTaskId === round.businessTaskId) === index)
   const blockedReviews = reviewHistory.filter((round, index) => round.businessTaskId && round.qualityState === 'blocked' && reviewHistory.findIndex(item => item.businessTaskId === round.businessTaskId) === index)
@@ -354,9 +362,10 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     || isOwnerWaitingForUser(messages.filter(message => (!waitingForFile || waitingForFile.questionId !== message.questionId)
       && (!isHistoricalPrompt(message.eventId) || message.kind !== 'attention')), taskId)
   const waitingMessage = getOwnerWaitingMessage(messages, taskId)
-  const decisionLabel = waitingMessage?.kind !== 'attention' && (!waitingForFile || waitingMessage?.questionId !== waitingForFile.questionId) ? getOwnerWaitingLabel(messages, taskId, delegation.view?.state) : null
+  const waitingForBudgetSettlement = delegation.view?.state === 'exhausted' && delegation.view.requestPending
+  const decisionLabel = waitingMessage?.kind !== 'attention' && (!waitingForFile || waitingMessage?.questionId !== waitingForFile.questionId) ? getOwnerWaitingLabel(messages, taskId, waitingForBudgetSettlement ? undefined : delegation.view?.state) : null
   const waitingForDecision = decisionLabel !== null
-  const authorizationDecision = Boolean(delegation.view?.initialPlanningRecovery) || ['none', 'expired', 'stale', 'revoked', 'exhausted'].includes(delegation.view?.state ?? '')
+  const authorizationDecision = Boolean(delegation.view?.initialPlanningRecovery) || (!waitingForBudgetSettlement && ['none', 'expired', 'stale', 'revoked', 'exhausted'].includes(delegation.view?.state ?? ''))
   const currentSchedule = grant.grant && usage.schedule?.grantId === grant.grant.grantId ? usage.schedule : null
   const resourceSchedule = usage.schedule?.nextAction === 'await_local_resources' ? usage.schedule : null
   const refreshResourceWait = resourceSchedule !== null
@@ -763,7 +772,9 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           <ul className="list-disc pl-5">{question.questions.map(item => <li key={item.key}>{item.question}</li>)}</ul>
         </section>)}
       {noticeTarget?.kind === 'message' && noticeState.message && noticeState.message.delivery?.items.length !== 1 && <section id="owner-notification-source" tabIndex={-1} aria-label="通知原文" className="space-y-2 rounded-xl bg-card p-3 ring-1 ring-border/60">
-        <h3 className="text-sm font-semibold">{decisionNavigation?.decision?.title}</h3>
+        <h3 className="text-sm font-semibold">通知原文 · {new Date(noticeState.message.createdAt).toLocaleString('zh-CN')}</h3>
+        <p className="text-xs text-muted-foreground">以下是通知发出时的记录，当前处理状态请查看项目顶部。</p>
+        <p className="text-sm font-medium">{decisionNavigation?.decision?.title}</p>
         <p className="whitespace-pre-wrap break-words text-sm">{noticeState.message.content}</p>
         {noticeState.message.delivery?.items.map(item => <button className="block text-sm text-primary hover:underline" type="button" key={item.stepKey}
           onClick={() => selectDelivery({ messageId: noticeState.message!.id, stepKey: item.stepKey, artifactHash: item.artifactHash })}>{item.title}</button>)}
@@ -870,8 +881,27 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           {history.error && <button type="button" className="text-xs text-primary underline" onClick={loadHistory}>历史读取失败，重试</button>}
           <OwnerReworkReviewPanel reports={reworkReports} />
           <OwnerReworkReplayPanel projectId={projectId} />
-          {reviewHistory.length > 0 && <details data-owner-review-history className="mt-3 rounded-xl bg-muted/40 p-4">
+          {(reviewHistory.length > 0 || savedGoal) && <details data-owner-review-history className="mt-3 rounded-xl bg-muted/40 p-4">
             <summary className="cursor-pointer text-sm font-medium">查看进展与决策依据</summary>
+            <label className="mt-2 block text-xs">查找已加载的目标、方案和决定
+              <input className="mt-1 w-full rounded border bg-background px-2 py-1" type="search" value={decisionQuery}
+                onFocus={() => { if (!plan.historyLoaded && !plan.historyLoading) void loadPlanHistory(subject) }}
+                onChange={event => setDecisionQuery(event.target.value)} />
+            </label>
+            {decisionQuery.trim() && <div className="mt-2 space-y-1 text-xs">
+              {plan.historyLoading && <p role="status">正在加载方案历史…</p>}
+              {plan.historyError && <p>方案历史暂不可用。</p>}
+              {!decisions.length && !planHits.length && !plan.historyLoading && <p>已加载的记录中没有匹配项。</p>}
+              {planHits.map(hit => <div key={hit.title} className="rounded border p-2">
+                {hit.title} · {hit.status} · {new Date(hit.at).toLocaleString()}
+                <p className="whitespace-pre-wrap break-words">{hit.text}</p>
+              </div>)}
+              {decisions.map(item => <button key={item.id} type="button" className="block w-full rounded border p-2 text-left"
+                onClick={() => document.getElementById(ownerReviewRoundAnchor(item.id))?.focus()}>
+                {item.title} · {new Date(item.at).toLocaleString()} · {item.newer ? '已有后续轮次' : '所载历史中的最近轮次'}
+                <span className="block whitespace-pre-wrap break-words">{item.reason}</span>
+              </button>)}
+            </div>}
             {reviewHistory.map(round => <section key={round.id} id={ownerReviewRoundAnchor(round.id)} tabIndex={-1} className="mt-3 rounded-lg bg-background/70 p-3">
               <h4 className="text-sm font-medium">{round.title}{round.reworkOrdinal > 0 ? ` · 返工第 ${round.reworkOrdinal} 轮` : ''}</h4>
               <ol className="mt-2 space-y-2 text-sm">

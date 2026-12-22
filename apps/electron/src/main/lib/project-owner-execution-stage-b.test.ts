@@ -1085,6 +1085,10 @@ test('Given旧Runtime回调仍滞留 When独立进程重启恢复后回调晚到
     expect(store.getProjectDb().prepare('SELECT state FROM project_owner_execution_grants WHERE id=?').get(input.grantId)).toEqual({ state: 'paused' })
     const lateEscalation = store.getProjectDb().prepare('SELECT escalation_id, resolved_at, reason FROM project_owner_execution_stop_escalations WHERE command_id=?').get(commandId) as { escalation_id: string; resolved_at: number | null; reason: string } | undefined
     expect(typeof lateEscalation?.escalation_id).toBe('string')
+    const lateTraces = store.getProjectDb().prepare(`SELECT payload FROM project_owner_management_traces
+      WHERE project_id=? AND json_extract(payload, '$.detailCode')='late_result_ignored'`).all(f.project.id)
+    expect(lateTraces).toHaveLength(1)
+    expect(JSON.stringify(lateTraces)).not.toContain('fake delayed completion')
     expect(lateEscalation).toMatchObject({ resolved_at: null, reason: '故障矩阵：重启前请求停止' })
     expect(technicalReview.listOwnerTechnicalReviewEvidence(f.project.id)).toEqual([])
     expect(store.getProjectDb().prepare('SELECT COUNT(*) AS count FROM project_owner_execution_commands WHERE grant_id=?').get(input.grantId)).toEqual({ count: 1 })
@@ -1271,7 +1275,9 @@ test('Given真实子进程承载的Owner执行 When请求停止 Then等待进程
   const entered = new Promise<void>(resolve => { enterRuntime = resolve })
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => { child.once('error', reject); child.once('exit', (code, signal) => resolve({ code, signal })) })
   runnerRegistry.setAgentStopper((sessionId, generation) => ({ sessionId, expectedGeneration: generation, activeGeneration: generation, requestAccepted: child.kill('SIGTERM'), stopped: false, reason: 'stop-request-accepted', processTermination: 'NOT_VERIFIED' }))
+  let sendLateResult: (() => void) | undefined
   runnerRegistry.setHeadlessAgentRunner(async (_agentInput, callbacks) => {
+    sendLateResult = () => callbacks.onComplete([{ id: randomUUID(), role: 'assistant', content: '取消后的迟到正文', createdAt: Date.now() }])
     callbacks.onRuntimeStarted?.(); enterRuntime()
     await exited
     callbacks.onComplete([], { stoppedByUser: true })
@@ -1282,7 +1288,14 @@ test('Given真实子进程承载的Owner执行 When请求停止 Then等待进程
     expect(employees.cancelAgentExecution(executionId)).toMatchObject({ status: 'running', stopped: false, stopRequested: true, processTermination: 'NOT_VERIFIED' })
     expect((await exited).signal).toBe('SIGTERM')
     await waitForExecutionTerminal(executionId)
+    expect(sendLateResult).toBeDefined()
+    sendLateResult!()
+    sendLateResult!()
     expect(store.getAgentExecution(executionId)?.status).toBe('cancelled')
+    const lateTraces = store.getProjectDb().prepare(`SELECT payload FROM project_owner_management_traces
+      WHERE project_id=? AND json_extract(payload, '$.detailCode')='late_result_ignored'`).all(f.project.id)
+    expect(lateTraces).toHaveLength(1)
+    expect(JSON.stringify(lateTraces)).not.toContain('取消后的迟到正文')
     expect(store.getProjectDb().prepare('SELECT state, actual_cost_micros FROM project_owner_execution_commands WHERE id=?').get(commandId)).toEqual({ state: 'needs_reconcile', actual_cost_micros: null })
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')

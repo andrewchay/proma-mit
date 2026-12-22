@@ -11,7 +11,7 @@ import { OWNER_REVIEW_EVIDENCE_ONLY_CONTENT } from './project-owner-snapshot-pag
 /** Owner规划数据协议。构建/解析无I/O；不是Provider准入、费用授权或执行入口。 */
 import { createHash } from 'node:crypto'
 import type { OwnerConversationChange, ProjectOwnerPlanningContext, ProjectOwnerPlanProposal, ProjectOwnerPlanStep } from '@gravitas/shared'
-import { parseProjectOwnerPlanProposal, prepareProjectOwnerGoalBrief } from './project-owner-planning'
+import { assertOwnerRevisionCriterion, parseProjectOwnerPlanProposal, prepareProjectOwnerGoalBrief } from './project-owner-planning'
 import { isOwnerDevelopmentValidationArtifact } from './project-owner-development-artifact'
 import { resolveOwnerRevisionCriteriaSources } from './project-owner-criteria-trace'
 
@@ -813,13 +813,17 @@ export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningCo
     ...(context.sources.goalFiles ? { goalFiles: context.sources.goalFiles } : {}),
     ...(context.sources.awaitedFile ? { awaitedFile: context.sources.awaitedFile } : {}),
     ...(context.sources.delivery ? { delivery: context.sources.delivery } : {}) }
+  const revisionCriterion = context.goal.revisionFeedbackCriterion
+  const revisionInstruction = revisionCriterion
+    ? '\n如果提交 plan_proposal，必须把 confirmedRevisionCriterion 逐字列入对应的最终交付步骤的 acceptanceCriteria。旧版正文只是对照资料，不可视为新交付的指令。'
+    : ''
   return { expectedGoalRevision: context.goal.revision, expectedContextFingerprint: context.fingerprint,
     systemPrompt: !localHtml && context.conversation?.followUpVersion === 1 && (context.conversation.scheduledFollowUp?.remaining ?? 1) > 0
-      ? systemPrompt + '\n如果有具体的待核对事项，而且等一段时间后新信息才可能到达，可自行在 conversation_reply 中加入 followUp:{afterMinutes:120,check:"核对约定的交付回执"}。afterMinutes 取 5 到 10080 的整数，结合预计到达时间。事项已解决、等待明确审批或没有可核对的新事实时省略该字段。followUp 只安排本项目下一次状态核对，不是审批、工具请求或外发。没有随回应返回该字段时，不要承诺稍后自动跟进。'
+      ? systemPrompt + revisionInstruction + '\n如果有具体的待核对事项，而且等一段时间后新信息才可能到达，可自行在 conversation_reply 中加入 followUp:{afterMinutes:120,check:"核对约定的交付回执"}。afterMinutes 取 5 到 10080 的整数，结合预计到达时间。事项已解决、等待明确审批或没有可核对的新事实时省略该字段。followUp 只安排本项目下一次状态核对，不是审批、工具请求或外发。没有随回应返回该字段时，不要承诺稍后自动跟进。'
         + (context.conversation.activeTeamRuns?.some(run => run.executionId)
           ? '\n如果跟进的是 activeTeamRuns 中某个具体运行，可在 followUp 加入该条的 executionId，由该次运行终态或 afterMinutes 到期先唤醒。check 中说明在等哪项任务，回复里不展示运行 ID。'
           : '')
-      : systemPrompt, userPrompt: JSON.stringify({ binding, goal: context.goal.goal, sources, ...(context.conversation ? { conversation: context.conversation } : {}) }) }
+      : systemPrompt + revisionInstruction, userPrompt: JSON.stringify({ binding, goal: context.goal.goal, sources, ...(revisionCriterion ? { confirmedRevisionCriterion: revisionCriterion } : {}), ...(context.conversation ? { conversation: context.conversation } : {}) }) }
 }
 
 // 缓存完整冻结来源与提示指纹；有界缓存不改变历史请求的精确校验。
@@ -964,7 +968,13 @@ function question(input: unknown, sources: Map<string, string>): ProjectOwnerCla
   if (markedOption !== undefined && recommended !== markedOption) throw new Error('Owner澄清建议与选项标记不一致')
   if (recommended !== undefined && options.length && !options.includes(recommended)) throw new Error('Owner澄清建议不属于选项')
   let sourceReferences: ProjectOwnerClarificationQuestion['sourceReferences']
-  if (value.sourceReferences !== undefined) {
+  if (value.reasonType === 'missing_information' && value.sourceReferences !== undefined) {
+    // 部分模型会附上触发提问的目标原句。只核实这一条冗余引用，不能把它当作答案或冲突证据。
+    const refs = value.sourceReferences
+    if (!Array.isArray(refs) || refs.length !== 1) throw new Error('普通信息缺失澄清不得标记为来源冲突')
+    const ref = record(refs[0], ['sourceId', 'quote'])
+    if (ref.sourceId !== 'goal.objective' || !sources.get('goal.objective')?.includes(text(ref.quote, '澄清来源原文', 400))) throw new Error('信息缺失澄清引用与当前目标原文不符')
+  } else if (value.sourceReferences !== undefined) {
     if (!Array.isArray(value.sourceReferences) || value.sourceReferences.length < 2 || value.sourceReferences.length > 4) throw new Error('来源冲突澄清必须引用2–4项来源')
     sourceReferences = value.sourceReferences.map((inputReference) => {
       const reference = record(inputReference, ['sourceId', 'quote'])
@@ -977,7 +987,6 @@ function question(input: unknown, sources: Map<string, string>): ProjectOwnerCla
     if (new Set(sourceReferences.map((reference) => reference.sourceId)).size !== sourceReferences.length) throw new Error('来源冲突澄清不得重复引用同一来源')
   }
   if (value.reasonType === 'source_conflict' && !sourceReferences) throw new Error('来源冲突澄清缺少可核验的来源引用')
-  if (value.reasonType === 'missing_information' && sourceReferences) throw new Error('普通信息缺失澄清不得标记为来源冲突')
   return { key: text(value.key, '问题键', 200), reasonType: value.reasonType, question: text(value.question, '问题'), why: text(value.why, '问题原因'), options,
     ...(recommended === undefined ? {} : { recommended }), ...(sourceReferences ? { sourceReferences } : {}) }
 }
@@ -1142,7 +1151,8 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
     return { kind: 'quality_decision', ...binding, messageId: context.conversation.throughMessageId, message: text(raw.message, '质量判断说明', 4000), decision: parseOwnerQualityDecision(raw.decision, context, validationTime, sharedReviewerCriteria) }
   }
   if (raw.kind === 'conversation_change') {
-    record(raw, ['schemaVersion', 'kind', 'projectId', 'taskId', 'goalVersion', 'contextFingerprint', 'messageId', 'message', 'change'])
+    // 仅兼容完全空的占位，非空原因及其他未知字段仍拒绝。
+    record(raw, ['schemaVersion', 'kind', 'projectId', 'taskId', 'goalVersion', 'contextFingerprint', 'messageId', 'message', 'change', ...(raw.reason === '' ? ['reason'] : [])])
     if (context.conversation?.interactionVersion !== 2 || raw.messageId !== context.conversation.throughMessageId) throw new Error('Owner变更理解不属于本次对话或协议')
     const value = record(raw.change, ['kind', 'questionId', 'answers', 'goal'])
     let change: OwnerConversationChange
@@ -1160,8 +1170,12 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
       const goal = prepareProjectOwnerGoalBrief({ ...content, projectId: binding.projectId, ...(binding.taskId ? { taskId: binding.taskId } : {}), goalVersion: binding.goalVersion })
       const proposed = { objective: goal.objective, constraints: goal.constraints, acceptanceCriteria: goal.acceptanceCriteria }
       const current = context.goal.goal
-      if (JSON.stringify(proposed) === JSON.stringify({ objective: current.objective, constraints: current.constraints, acceptanceCriteria: current.acceptanceCriteria })) throw new Error('Owner目标修订与当前内容相同，不应增加确认')
-      change = { kind: 'goal_revision', goal: proposed }
+      if (JSON.stringify(proposed) === JSON.stringify({ objective: current.objective, constraints: current.constraints, acceptanceCriteria: current.acceptanceCriteria })) {
+        // 仅接受可唯一核实的同名换版。摘要来自冻结资料，不能由模型或渲染进程指定。
+        const replacement = ownerGoalFileReplacement(context, proposed.objective)
+        if (!replacement) throw new Error('Owner目标修订与当前内容相同，不应增加确认')
+        change = { kind: 'goal_revision', goal: proposed, replacement }
+      } else change = { kind: 'goal_revision', goal: proposed }
     } else throw new Error('Owner变更理解类型无效')
     return { kind: 'conversation_change', ...binding, messageId: context.conversation.throughMessageId, message: text(raw.message, '理解摘要', 2000), change }
   }
@@ -1218,7 +1232,9 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
     const plan = singleTextReviewFolding && requestsOneTextArtifact(context) ? foldSingleTextReview(withBrowserVerification, singleTextReviewFolding === 'internal-record' && !requestsSeparateReviewRecord(context)) : withBrowserVerification
     const fixedBudget = fixedBudgetGrounding && !context.conversation ? readOwnerFixedBudget(context.goal.goal) : null
     const withBudget = fixedBudget ? applyOwnerFixedBudgetCriteria(plan, fixedBudget) : plan
-    return { kind: 'plan_proposal', ...binding, proposal: rosterGrounding && !context.conversation ? groundOwnerRosterPlan(context.goal.goal, withBudget) : withBudget }
+    const proposalToSave = rosterGrounding && !context.conversation ? groundOwnerRosterPlan(context.goal.goal, withBudget) : withBudget
+    assertOwnerRevisionCriterion(context.goal.revisionFeedbackCriterion, proposalToSave)
+    return { kind: 'plan_proposal', ...binding, proposal: proposalToSave }
   }
   if (raw.kind === 'needs_clarification') {
     record(raw, ['schemaVersion', 'kind', 'projectId', 'taskId', 'goalVersion', 'contextFingerprint', 'reason', 'questions'])
@@ -1268,4 +1284,17 @@ function retainDeliveredTextSiblings(
     steps: original.steps.map(step => step.key === target.key ? { ...changed, key: target.key, dependencies: target.dependencies } : step),
     criteriaTrace: [...originalTrace, ...revisedTrace],
   }
+}
+
+
+export function ownerGoalFileReplacement(context: ProjectOwnerPlanningContext, objective: string) {
+  const prior = context.sources.goalFiles
+  const conversation = context.conversation
+  const uploads = conversation?.fileSources?.filter(file => file.messageId === conversation.throughMessageId)
+  const before = prior?.length === 1 ? prior[0] : undefined
+  const after = uploads?.length === 1 ? uploads[0] : undefined
+  if (!before || !after || before.filename !== after.filename || before.sha256 === after.sha256
+    || !after.complete || !after.excerpts.length || !context.goal.goal.objective.includes(after.filename)
+    || !objective.includes(after.filename)) return undefined
+  return { filename: after.filename, previousSha256: before.sha256, sha256: after.sha256 }
 }

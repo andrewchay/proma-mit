@@ -69,8 +69,11 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
   const failure = snapshot?.runs?.find(run => !schedule?.taskId || run.taskId === schedule.taskId)
   const actionable = !project.archivedAt && project.status !== 'cancelled' && !snapshot?.paused
   const decisions = actionable ? [...(snapshot?.decisions ?? [])] : []
-  const qualityInterrupted = actionable && project.status !== 'completed' && !managementRun && !running && !queued && snapshot?.qualityInterrupted
+  const idle = actionable && project.status !== 'completed' && !managementRun && !running && !queued
+  const qualityInterrupted = idle && snapshot?.qualityInterrupted
+  const authorizationRequired = idle && snapshot?.managementAuthorizationRequired && !decisions.length && !schedule?.waitingQuestion && !schedule?.endpointApproval
   if (qualityInterrupted) decisions.unshift({ id: 'quality-interrupted', title: '查看验收记录', destination: 'owner' })
+  else if (authorizationRequired) decisions.push({ id: 'management-authorization', title: '查看授权设置', destination: 'owner' })
   const formallyDelivered = snapshot?.delivery === 'accepted' || snapshot?.delivery === 'delivered'
   const waitingOnFile = Boolean(snapshot?.waitingForFile && schedule?.waitingQuestion && !schedule.waitingQuestion.taskId)
   const awaitingAcceptance = snapshot?.delivery === 'pending' || schedule?.nextAction === 'await_business_acceptance'
@@ -94,7 +97,9 @@ export function buildProjectViewModel(project: WorkbenchProject, read?: Workbenc
     && !schedule?.deliveryPublished && !formallyDelivered
   const taskBlocker = task?.blocker ?? (schedule?.state === 'running' || schedule?.state === 'ready' ? undefined : tasks?.find(item => item.blocker)?.blocker)
   const blocker = project.archivedAt || project.status === 'completed' || project.status === 'cancelled' ? undefined
-    : qualityInterrupted ? '成果验收中断，原成果已保留' : (terminalFailure && failure.error) || (stopped && schedule.reason) || taskBlocker
+    : qualityInterrupted ? '成果验收中断，原成果已保留'
+    : authorizationRequired ? '项目管理授权需要确认'
+    : (terminalFailure && failure.error) || (stopped && schedule.reason) || taskBlocker
     || (terminalFailure ? `${failure.title}${failure.state === 'stale' ? '的执行状态待核对' : '执行失败'}` : undefined)
   let status: WorkbenchStatus
   if (project.archivedAt) status = 'archived'

@@ -21,11 +21,13 @@ const identity = getAppIdentity(APP_CHANNEL)
 export const APP_DISPLAY_NAME = isOwnerTestBuild ? getPackagedTestProfileName(metadata) : identity.displayName
 export const APP_PROCESS_NAME = isOwnerTestBuild ? getPackagedTestProfileName(metadata) : identity.processName
 export const APP_CONFIG_DIR_NAME = identity.configDirName
-export const APP_DEEP_LINK_PROTOCOL = isOwnerTestBuild ? 'gravitas-owner-test' : identity.deepLinkProtocol
+export const APP_DEEP_LINK_PROTOCOL = isOwnerTestBuild
+  ? APP_CHANNEL === 'stable' ? 'gravitas-stable-qa' : 'gravitas-owner-test'
+  : identity.deepLinkProtocol
 export const APP_IS_DEV = APP_CHANNEL === 'dev'
 export const APP_AUTOMATIC_SIDE_EFFECTS = allowsAutomaticSideEffects(APP_CHANNEL)
-export const APP_UPDATES_ENABLED = allowsAppUpdates(APP_CHANNEL, app?.isPackaged === true)
-export const APP_SERVICE_PORTS = getAppServicePorts(APP_CHANNEL, { brief: 8765, companion: 8790 })
+export const APP_UPDATES_ENABLED = allowsAppUpdates(APP_CHANNEL, app?.isPackaged === true, isOwnerTestBuild)
+export const APP_SERVICE_PORTS = getAppServicePorts(isOwnerTestBuild ? 'dev' : APP_CHANNEL, { brief: 8765, companion: 8790 })
 
 export const APP_DEV_CONFIG_DIR_NAME = '.gravitas-dev'
 export const APP_DEV_USER_DATA_DIR_NAME = 'Gravitas Dev'

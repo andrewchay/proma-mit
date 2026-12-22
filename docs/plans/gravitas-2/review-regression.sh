@@ -1,0 +1,71 @@
+#!/bin/bash
+# 当前集成基线的专项检查。原生场景使用 p0-native-regression.sh。
+set -eu
+cd "$(dirname "$0")/../../.."
+suites=(
+  apps/electron/src/main/lib/notification-coordinator.test.ts
+  apps/electron/src/main/lib/project-owner-employee-interactions.test.ts
+  apps/electron/src/main/lib/new-media/editorial-topics.test.ts
+  apps/electron/src/main/lib/agent-runtime/mcp-client.test.ts
+  apps/electron/src/main/lib/project-owner-goal-service.test.ts
+  apps/electron/src/main/lib/project-owner-plan-service.test.ts
+  apps/electron/src/main/lib/project-owner-management-execution.test.ts
+  apps/electron/src/main/lib/project-owner-management-changes.test.ts
+  apps/electron/src/main/lib/project-owner-management-delegation.test.ts
+  apps/electron/src/main/lib/project-owner-publication.test.ts
+  apps/electron/src/main/lib/project-owner-late-completion-evidence.test.ts
+  apps/electron/src/main/lib/project-owner-task-evidence.test.ts
+  apps/electron/src/main/lib/project-owner-terminal-evidence-store.test.ts
+  apps/electron/src/main/lib/project-owner-budget-deliverable.test.ts
+  apps/electron/src/main/lib/project-pilot-budget-ledger.test.ts
+  apps/electron/src/main/lib/project-pilot-runtime-budget.test.ts
+  apps/electron/src/main/lib/project-owner-workbench.test.ts
+  apps/electron/src/main/lib/project-owner-run-evidence.test.ts
+  apps/electron/src/main/lib/project-owner-criteria-trace.test.ts
+  apps/electron/src/main/lib/project-owner-technical-review.test.ts
+  apps/electron/src/main/lib/project-owner-mixed-batch-recovery.test.ts
+  apps/electron/src/main/lib/project-owner-rework-replay.test.ts
+  apps/electron/src/main/lib/agent-stream-target.test.ts
+  apps/electron/src/renderer/atoms/agent-atoms.test.ts
+  apps/electron/src/renderer/hooks/pending-agent-request-recovery.test.ts
+  apps/electron/src/main/lib/adapters/pi-skill-loader.test.ts
+  apps/electron/src/main/lib/adapters/pi-agent-adapter.test.ts
+  apps/electron/src/main/lib/agent-trace.test.ts
+  apps/electron/src/main/lib/agent-trace-review.test.ts
+  apps/electron/src/main/lib/agent-runtime/mcp-tool-outcome.test.ts
+  apps/electron/src/main/lib/agent-runtime/tool-impls/computer-use-outcome.test.ts
+  apps/electron/src/main/lib/agent-runtime/tool-impls/web-bridge-outcome.test.ts
+  apps/electron/src/main/lib/agent-runtime/tool-impls/computer-use-tools.test.ts
+  apps/electron/src/main/lib/agent-runtime/tool-impls/web-bridge-tools.test.ts
+  apps/electron/src/renderer/components/workbench/workbench-model.test.ts
+  apps/electron/src/main/lib/new-media/new-media-ipc-handlers.test.ts
+  apps/electron/src/main/lib/project-owner-management-conversation.test.ts
+  apps/electron/src/main/lib/project-owner-planning-admission.test.ts
+  apps/electron/src/main/lib/project-owner-goal-ipc.test.ts
+  apps/electron/src/main/lib/project-owner-intervention-policy.test.ts
+  apps/electron/src/main/lib/project-owner-runtime-binding.test.ts
+  apps/electron/src/renderer/components/workbench/WorkbenchView.browser.test.ts
+  apps/electron/src/renderer/components/projects/OwnerManagementConversation.browser.test.ts
+  apps/electron/src/renderer/components/projects/ProjectOwnerConversation.browser.test.ts
+  apps/electron/src/renderer/components/projects/ProjectCreateWorkspace.browser.test.ts
+  apps/electron/src/renderer/components/projects/OwnerProjectWorkbench.browser.test.ts
+  apps/electron/src/renderer/components/agent/AgentMessages.batch.browser.test.ts
+  apps/electron/src/renderer/components/projects/ProjectOwnerPlanPanel.browser.test.ts
+  apps/electron/src/renderer/components/projects/OwnerManagementDelegationCard.browser.test.ts
+  apps/electron/src/main/lib/project-owner-task-materialization.test.ts
+  apps/electron/src/main/lib/project-owner-planning-protocol.test.ts
+  apps/electron/src/main/lib/agent-runtime/unknown-action-store.test.ts
+  apps/electron/src/main/lib/agent-runtime/unknown-action-review.test.ts
+  apps/electron/src/main/lib/agent-runtime/tool-impls/unknown-action-tools.test.ts
+  apps/electron/src/main/lib/document-parser.test.ts
+  apps/electron/src/main/lib/project-owner-message-files.test.ts
+  apps/electron/src/main/lib/agent-runtime/attachment-enrichment.test.ts
+  apps/electron/src/renderer/atoms/owner-command-progress-atoms.test.ts
+  apps/electron/src/renderer/components/projects/ProjectOwnerExecutionPreparationPanel.test.tsx
+  apps/electron/src/renderer/components/projects/OwnerDeliveredArtifact.browser.test.ts
+  apps/electron/src/renderer/components/projects/OwnerDeliveredArtifact.test.tsx
+)
+for path in "${suites[@]}"; do
+  test -f "$path" || { echo "未找到回归套件 $path" >&2; exit 1; }
+done
+exec bun scripts/run-tests.ts "${suites[@]}"

@@ -55,7 +55,7 @@ export function pendingWorkbenchItems(projects: ProjectViewModel[], approvals: N
     return decisions.map((decision): PendingWorkbenchItem => {
       const acceptance = decision.id === 'acceptance'
       const hasTarget = Boolean(decision.target || decision.destination === 'deliveries' || decision.publication)
-      const openDiscussion = !hasTarget && !acceptance && !decision.id.startsWith('plan:')
+      const openDiscussion = !hasTarget && !acceptance && decision.id !== 'management-authorization' && !decision.id.startsWith('plan:')
         && !(decision.id === 'schedule' && snapshot?.schedule?.endpointApproval)
       return {
         id: JSON.stringify([project.id, decision.id]),

@@ -123,9 +123,14 @@ export function OwnerMessageFiles({ files }: { files: OwnerMessageFile[] }) {
     {file.attachment.mediaType.startsWith('image/') && <MessageAttachments attachments={[file.attachment]} />}
     <details className="rounded-lg bg-background/80 p-2">
       <summary id={ownerAttachmentAnchor(file.attachment.id)} className="cursor-pointer break-all text-xs font-medium">{file.filename}</summary>
-      <p className="my-2 text-xs text-muted-foreground">{file.complete ? '已提取全文' : file.excerpts.length ? '已提取摘录' : '当前未提取可分析的文字'}</p>
+      <p className="my-2 text-xs text-muted-foreground">{!file.excerpts.length ? '当前未提取可分析的文字'
+        : /\.(pdf|docx?|xlsx|pptx|od[pts])$/i.test(file.filename) ? '已提取文字，未核实所有页面、图表和版式'
+        : file.complete ? '已提取全文' : '已提取摘录'}
+      </p>
+      <p className="mb-2 break-all text-xs text-muted-foreground" title={file.sha256}>
+        原件 {file.bytes} 字节 · SHA-256 {file.sha256.slice(0, 12)} · {file.excerpts.length} 段</p>
       <OwnerFileDownload file={file} />
-      {file.excerpts.map(({ line, text }) => <pre key={line} className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 text-xs" aria-label={`从第 ${line} 行起的文件内容`}>{text}</pre>)}
+      {file.excerpts.map(({ line, text }, index) => <pre key={`${line}-${index}`} className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 text-xs" aria-label={`从第 ${line} 行起的文件内容`}>{text}</pre>)}
     </details>
   </section>)}</div>
 }

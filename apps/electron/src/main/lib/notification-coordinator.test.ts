@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { AppEventEnvelope } from '@gravitas/shared'
-import { toSystemNotification, soundForEvent } from './notification-policy'
+import { completionFilter, toSystemNotification, soundForEvent } from './notification-policy'
 
 function makeEvent(partial: Partial<AppEventEnvelope> & { type: AppEventEnvelope['type'] }): AppEventEnvelope {
   const base = {
@@ -53,4 +53,21 @@ describe('soundForEvent 提示音映射', () => {
     expect(soundForEvent(makeEvent({ type: 'failed', detail: '' }))).toBe('permissionRequest')
     expect(soundForEvent(makeEvent({ type: 'started' }))).toBeNull()
   })
+})
+
+test('同任务完成消息去重，失败、审批、重开和不同任务即时送达', () => {
+  const allow = completionFilter()
+  const done = makeEvent({ type: 'completed' })
+  expect(allow(done, 0)).toBeTrue()
+  expect(allow(done, 1)).toBeFalse()
+  expect(allow({ ...done, taskId: 'other' }, 1)).toBeTrue()
+  const unscoped = { ...done, sessionId: undefined, taskId: '' }
+  expect(allow(unscoped, 1)).toBeTrue()
+  expect(allow(unscoped, 2)).toBeTrue()
+  expect(allow(done, 5000)).toBeTrue()
+  for (const type of ['failed', 'waiting_action', 'started'] as const) {
+    expect(allow(makeEvent({ type }), 5001)).toBeTrue()
+    expect(allow(makeEvent({ type }), 5001)).toBeTrue()
+    expect(allow(done, 5002)).toBeTrue()
+  }
 })

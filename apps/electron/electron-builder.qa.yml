@@ -1,0 +1,18 @@
+# Stable 行为的本地 Owner 验收包。
+extends: electron-builder.yml
+appId: com.gravitas.stable-audit.b201
+productName: Gravitas Stable QA
+executableName: Gravitas Stable QA
+directories:
+  output: out-stable-qa
+  buildResources: resources
+extraMetadata:
+  gravitasChannel: stable
+  gravitasTestProfileName: Gravitas Stable QA
+  gravitasTestBuild: true
+protocols:
+  name: gravitas-stable-qa
+  schemes:
+    - gravitas-stable-qa
+publish: null
+beforePack: scripts/before-pack-qa.cjs
