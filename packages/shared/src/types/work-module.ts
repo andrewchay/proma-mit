@@ -1099,6 +1099,7 @@ export const NEW_MEDIA_IPC_CHANNELS = {
   START_EDITORIAL_PRODUCTION: 'new-media:start-editorial-production',
   REVIEW_EDITORIAL_COPY: 'new-media:review-editorial-copy',
   GENERATE_EDITORIAL_IMAGE: 'new-media:generate-editorial-image',
+  LIST_EDITORIAL_VIDEO_OPTIONS: 'new-media:list-editorial-video-options',
   GENERATE_EDITORIAL_VIDEO: 'new-media:generate-editorial-video',
   GET_EDITORIAL_ASSET_URL: 'new-media:get-editorial-asset-url',
   EXPORT_EDITORIAL_VIDEO: 'new-media:export-editorial-video',
@@ -1820,6 +1821,21 @@ export interface EditorialImageInput extends EditorialCopyReference {
   prompt: string
   slot: 'cover' | 'illustration'
   illustrationIndex?: number
+}
+
+export type EditorialVideoEngine = 'seedance' | 'minimax-h3'
+
+export interface EditorialVideoSelection {
+  engine: EditorialVideoEngine
+  model: string
+  channelId?: string
+  channelUpdatedAt?: number
+}
+
+export interface EditorialVideoOption extends EditorialVideoSelection {
+  label: string
+  availability: 'configured' | 'environment'
+  operations: readonly string[]
 }
 
 export interface EditorialVideoShotRevision {

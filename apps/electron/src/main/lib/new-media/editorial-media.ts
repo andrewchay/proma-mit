@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { nativeImage } from 'electron'
-import type { EditorialCopyReference, EditorialImageInput, EditorialVideoShotRevision, NewMediaContentDraft } from '@gravitas/shared'
+import type { EditorialCopyReference, EditorialImageInput, EditorialVideoEngine, EditorialVideoSelection, EditorialVideoShotRevision, NewMediaContentDraft } from '@gravitas/shared'
 import { getNewMediaDir } from '../config-paths'
 import { registerPromaFilePath } from '../local-file-protocol'
 import { resolveFrameGeneratorConfig, runCreativeVideoPipeline } from '../marketing/creative-video-service'
@@ -203,7 +203,7 @@ function reviseStoryboard(storyboard: Storyboard, revision: EditorialVideoShotRe
 }
 
 export async function generateEditorialVideo(
-  input: EditorialCopyReference, engine: 'seedance' | 'minimax-h3', revision?: EditorialVideoShotRevision,
+  input: EditorialCopyReference, selection: EditorialVideoEngine | EditorialVideoSelection, revision?: EditorialVideoShotRevision,
 ): Promise<void> {
   const copy = await requireEditorialVersion(input)
   if (input.platform !== 'douyin' || !copy.hasStoryboard || copy.publication) throw new Error('请先准备该版本的抖音分镜')
@@ -229,7 +229,8 @@ export async function generateEditorialVideo(
         renderInput = { ...storyboard, shots: [one], totalShots: 1, totalDuration: one.duration }
       }
       const result = await runCreativeVideoPipeline({
-        assetsRoot: scratch, storyboard: renderInput, aspectRatio: '9:16', engine, burnSubtitles: false,
+        assetsRoot: scratch, storyboard: renderInput, aspectRatio: '9:16', burnSubtitles: false,
+        ...(typeof selection === 'string' ? { engine: selection } : { engineSelection: selection }),
       })
       if (!result.success || !result.finalVideoPath || result.rawVideoPaths.length !== renderInput.shots.length) {
         throw new Error('视频管线未生成所需镜头，请检查视频渠道并重试')

@@ -8,8 +8,8 @@
  *
  * 未找到可用渠道时回退到旧的 process.env.VOLCENGINE_API_KEY / MINIMAX_API_KEY。
  */
-import { listChannels, decryptApiKey } from '../../channel-manager'
-import type { Channel } from '@gravitas/shared'
+import { listChannels, listConfiguredChannels, decryptApiKey } from '../../channel-manager'
+import type { Channel, EditorialVideoEngine, EditorialVideoSelection } from '@gravitas/shared'
 import type { VideoEngineConfig } from './video-generation-service'
 
 // ============================================================
@@ -35,7 +35,8 @@ export interface ResolvedVideoEngineConfig extends VideoEngineConfig {
   channelId?: string
   /** 命中的渠道名称 */
   channelName?: string
-  /** Seedance 模型 ID（仅 seedance） */
+  channelUpdatedAt?: number
+  /** 当前引擎选中的模型 ID */
   model?: string
 }
 
@@ -70,10 +71,10 @@ function safeDecryptApiKey(channelId: string): string {
 /** 在渠道中查找第一个 enabled 且 key 非空的指定 provider 渠道；可指定 channelId 精确命中 */
 function findUsableChannel(
   provider: Channel['provider'],
-  pickModel?: (models: Channel['models']) => string | undefined,
-  channelId?: string,
-): { id: string; name: string; baseUrl: string; apiKey: string; model?: string } | undefined {
-  const channels = listChannels()
+  pickModel: ((models: Channel['models']) => string | undefined) | undefined,
+  channelId: string | undefined,
+  channels: readonly Channel[],
+): { id: string; name: string; updatedAt: number; baseUrl: string; apiKey: string; model?: string } | undefined {
   for (const ch of channels) {
     if (channelId && ch.id !== channelId) continue
     if (!ch.enabled) continue
@@ -83,6 +84,7 @@ function findUsableChannel(
     return {
       id: ch.id,
       name: ch.name,
+      updatedAt: ch.updatedAt,
       baseUrl: ch.baseUrl,
       apiKey: key,
       model: pickModel?.(ch.models),
@@ -97,13 +99,13 @@ function findUsableChannel(
 
 /** 从 doubao 渠道模型中挑选 seedance 系列模型 ID（用于视频生成） */
 function pickSeedanceModel(models: Channel['models']): string | undefined {
-  const seedance = models.find((m) => /seedance/i.test(m.id))
+  const seedance = models.find((m) => m.enabled && /seedance/i.test(m.id)) ?? models.find((m) => /seedance/i.test(m.id))
   return seedance?.id
 }
 
 /** 解析 Seedance（火山方舟）引擎配置：doubao 渠道优先，环境变量兜底 */
-export function resolveSeedanceConfig(channelId?: string): ResolvedVideoEngineConfig {
-  const ch = findUsableChannel('doubao', pickSeedanceModel, channelId)
+export function resolveSeedanceConfig(channelId?: string, channels = listChannels()): ResolvedVideoEngineConfig {
+  const ch = findUsableChannel('doubao', pickSeedanceModel, channelId, channels)
   if (ch) {
     return {
       apiKey: ch.apiKey,
@@ -111,6 +113,7 @@ export function resolveSeedanceConfig(channelId?: string): ResolvedVideoEngineCo
       source: 'channel',
       channelId: ch.id,
       channelName: ch.name,
+      channelUpdatedAt: ch.updatedAt,
       model: ch.model ?? SEEDANCE_DEFAULT_MODEL,
     }
   }
@@ -134,12 +137,12 @@ function deriveMiniMaxVideoV2BaseUrl(baseUrl: string): string {
 
 /** 从渠道模型中挑选 H3 系模型（缺省用官方 MiniMax-H3） */
 function pickMiniMaxVideoModel(models: Channel['models']): string | undefined {
-  return models.find((m) => /H3/i.test(m.id))?.id
+  return (models.find((m) => m.enabled && /H3/i.test(m.id)) ?? models.find((m) => /H3/i.test(m.id)))?.id
 }
 
 /** 解析 MiniMax H3 引擎配置：minimax-video 渠道优先 → minimax 渠道 → 环境变量兜底 */
-export function resolveMiniMaxConfig(channelId?: string): ResolvedVideoEngineConfig {
-  const videoCh = findUsableChannel('minimax-video', pickMiniMaxVideoModel, channelId)
+export function resolveMiniMaxConfig(channelId?: string, channels = listChannels()): ResolvedVideoEngineConfig {
+  const videoCh = findUsableChannel('minimax-video', pickMiniMaxVideoModel, channelId, channels)
   if (videoCh) {
     return {
       apiKey: videoCh.apiKey,
@@ -147,10 +150,11 @@ export function resolveMiniMaxConfig(channelId?: string): ResolvedVideoEngineCon
       source: 'channel',
       channelId: videoCh.id,
       channelName: videoCh.name,
+      channelUpdatedAt: videoCh.updatedAt,
       model: videoCh.model ?? 'MiniMax-H3',
     }
   }
-  const ch = findUsableChannel('minimax', undefined, channelId)
+  const ch = findUsableChannel('minimax', undefined, channelId, channels)
   if (ch) {
     return {
       apiKey: ch.apiKey,
@@ -158,6 +162,7 @@ export function resolveMiniMaxConfig(channelId?: string): ResolvedVideoEngineCon
       source: 'channel',
       channelId: ch.id,
       channelName: ch.name,
+      channelUpdatedAt: ch.updatedAt,
       model: 'MiniMax-H3',
     }
   }
@@ -172,8 +177,22 @@ export function resolveMiniMaxConfig(channelId?: string): ResolvedVideoEngineCon
 
 /** 按引擎解析配置；可显式指定渠道 ID（缺省自动选首个可用渠道） */
 export function resolveVideoEngineConfig(
-  engine: 'seedance' | 'minimax-h3',
+  engine: EditorialVideoEngine,
   channelId?: string,
+  channels?: Channel[],
 ): ResolvedVideoEngineConfig {
-  return engine === 'minimax-h3' ? resolveMiniMaxConfig(channelId) : resolveSeedanceConfig(channelId)
+  return engine === 'minimax-h3' ? resolveMiniMaxConfig(channelId, channels) : resolveSeedanceConfig(channelId, channels)
+}
+
+/** 使用提交时的渠道快照校验选项，避免旧选项转到其他凭据、模型或渠道。 */
+export function resolveSelectedVideoEngine(selection: EditorialVideoSelection): ResolvedVideoEngineConfig {
+  const channels = listConfiguredChannels()
+  const config = resolveVideoEngineConfig(selection.engine, selection.channelId, channels)
+  const channel = channels.find(candidate => candidate.id === selection.channelId)
+  if (!config.apiKey || config.channelId !== selection.channelId || config.model !== selection.model
+    || config.channelUpdatedAt !== selection.channelUpdatedAt
+    || channel?.models.some(model => model.id === selection.model && model.enabled === false)) {
+    throw new Error('所选视频渠道或模型已变更，请刷新后重新选择')
+  }
+  return config
 }

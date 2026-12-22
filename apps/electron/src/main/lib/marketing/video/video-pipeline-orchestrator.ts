@@ -90,6 +90,8 @@ export interface VideoPipelineConfig {
   aspectRatio: '9:16' | '16:9' | '1:1' | '3:4'
   /** 生成引擎 */
   engine: 'seedance' | 'minimax-h3'
+  /** 用户通过渠道目录明确选择的模型。 */
+  engineModel?: string
   /** 引擎凭据配置（渠道优先，未传则使用环境变量兜底） */
   engineConfig?: VideoEngineConfig
   /** 首帧图生成器凭据（Proma Cloud GPT Image 2，用于 image_to_video 镜头；未传则降级文生视频） */
@@ -424,6 +426,7 @@ async function generateSingleShot(
       const request: VideoGenerationRequest = {
         prompt: shot.videoPrompt,
         engine: config.engine,
+        model: config.engineModel,
         method,
         duration: Math.max(5, Math.min(10, shot.duration)) as 5 | 10,
         aspectRatio: config.aspectRatio,

@@ -2322,7 +2322,8 @@ export interface ElectronAPI {
         getTopic: (topicId: string) => Promise<import('@gravitas/shared').EditorialTopicView>
         review: (input: import('@gravitas/shared').EditorialReviewInput) => Promise<import('@gravitas/shared').EditorialReview>
         generateImage: (input: import('@gravitas/shared').EditorialImageInput) => Promise<void>
-        generateVideo: (input: import('@gravitas/shared').EditorialCopyReference, engine: 'seedance' | 'minimax-h3', shot?: import('@gravitas/shared').EditorialVideoShotRevision) => Promise<void>
+        listVideoOptions: () => Promise<import('@gravitas/shared').EditorialVideoOption[]>
+        generateVideo: (input: import('@gravitas/shared').EditorialCopyReference, engine: import('@gravitas/shared').EditorialVideoEngine | import('@gravitas/shared').EditorialVideoSelection, shot?: import('@gravitas/shared').EditorialVideoShotRevision) => Promise<void>
         assetUrl: (input: import('@gravitas/shared').EditorialCopyReference, assetId: string) => Promise<string>
         exportVideo: (input: import('@gravitas/shared').EditorialCopyReference) => Promise<boolean>
         publishWechat: (input: import('@gravitas/shared').EditorialPublishInput & { confirmed: true }) => Promise<void>
@@ -5335,6 +5336,7 @@ const electronAPI: ElectronAPI = {
         getTopic: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_TOPIC, topicId),
         review: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REVIEW_EDITORIAL_COPY, input),
         generateImage: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_IMAGE, input),
+        listVideoOptions: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_OPTIONS),
         generateVideo: (input, engine, shot) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, input, engine, shot),
         assetUrl: (input, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_ASSET_URL, input, assetId),
         exportVideo: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, input),

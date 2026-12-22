@@ -24,7 +24,8 @@ import {
   type FrameGeneratorConfig,
 } from './video'
 import { decryptApiKey, listChannels } from '../channel-manager'
-import { resolveVideoEngineConfig } from './video/video-credential-resolver'
+import type { EditorialVideoSelection } from '@gravitas/shared'
+import { resolveSelectedVideoEngine, resolveVideoEngineConfig } from './video/video-credential-resolver'
 
 /** Proma Cloud（首帧图 GPT Image 2）默认 API 根地址 */
 const PROMA_CLOUD_DEFAULT_BASE_URL = 'https://api.proma.cool'
@@ -70,6 +71,7 @@ export interface CreativeVideoPipelineOptions {
   engine?: 'seedance' | 'minimax-h3'
   /** 显式指定引擎渠道 ID（默认自动选择该引擎首个可用渠道） */
   engineChannelId?: string
+  engineSelection?: EditorialVideoSelection
   /** 并发上限（默认 2） */
   concurrency?: number
   /** 是否字幕 burn-in（默认 true） */
@@ -90,8 +92,10 @@ export interface CreativeVideoPipelineOptions {
 export async function runCreativeVideoPipeline(
   options: CreativeVideoPipelineOptions,
 ): Promise<VideoPipelineResult> {
-  const engine = options.engine ?? 'seedance'
-  const engineConfig = resolveVideoEngineConfig(engine, options.engineChannelId)
+  const engine = options.engineSelection?.engine ?? options.engine ?? 'seedance'
+  const engineConfig = options.engineSelection
+    ? resolveSelectedVideoEngine(options.engineSelection)
+    : resolveVideoEngineConfig(engine, options.engineChannelId)
 
   if (options.engineChannelId && engineConfig.source !== 'channel') {
     // 显式指定了渠道但未能命中（禁用 / 无 Key / 解密失败）
@@ -122,6 +126,7 @@ export async function runCreativeVideoPipeline(
     storyboard: options.storyboard,
     aspectRatio: options.aspectRatio,
     engine,
+    engineModel: options.engineSelection?.model,
     engineConfig,
     frameGeneratorConfig: resolveFrameGeneratorConfig(),
     concurrency: options.concurrency ?? 2,

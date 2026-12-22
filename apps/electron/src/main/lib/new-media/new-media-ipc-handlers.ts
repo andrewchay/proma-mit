@@ -84,6 +84,8 @@ export function registerNewMediaIpcHandlers(): void {
       illustrationIndex: index,
     })
   })
+  handle(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_OPTIONS, async () =>
+    (await import('../marketing/video/video-catalog-service')).listEditorialVideoOptions())
   handle(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, async (_: unknown, input: unknown, engine: unknown, shot: unknown) => {
     const v = await nmValidation()
     const reference = await editorialReference(v.assertPlainObject(input, '成片'))
@@ -98,9 +100,18 @@ export function registerNewMediaIpcHandlers(): void {
         subtitle: part.subtitle === undefined ? undefined : v.requireRichText(part.subtitle, '新字幕', 60),
       }
     }
-    await (await import('./editorial-media')).generateEditorialVideo(
-      reference, v.requireEnum(engine, ['seedance', 'minimax-h3'] as const, '视频渠道'), revision,
-    )
+    const engines = ['seedance', 'minimax-h3'] as const
+    const selection = typeof engine === 'string' ? v.requireEnum(engine, engines, '视频渠道') : (() => {
+      const input = v.assertPlainObject(engine, '视频选项')
+      const channelId = input.channelId === undefined ? undefined : v.requireId(input.channelId, '视频渠道')
+      return {
+        engine: v.requireEnum(input.engine, engines, '视频引擎'),
+        model: v.requireRichText(input.model, '视频模型', 256),
+        channelId,
+        channelUpdatedAt: channelId ? v.requireFiniteNumber(input.channelUpdatedAt, '视频渠道版本', { min: 0 }) : undefined,
+      }
+    })()
+    await (await import('./editorial-media')).generateEditorialVideo(reference, selection, revision)
   })
   handle(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_ASSET_URL, async (_: unknown, input: unknown, assetId: unknown) => {
     const v = await nmValidation()

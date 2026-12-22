@@ -1,9 +1,10 @@
 import * as React from 'react'
-import { atom, useAtom } from 'jotai'
+import { atom, useAtom, useAtomValue } from 'jotai'
 import { ArrowRight, Clapperboard, ImageIcon, RefreshCw } from 'lucide-react'
 import type {
-  EditorialCopy, EditorialCopyReference, EditorialImageInput, EditorialTopic, EditorialTopicView, NewMediaConnectedAccount,
+  EditorialCopy, EditorialCopyReference, EditorialImageInput, EditorialTopic, EditorialTopicView, EditorialVideoOption, NewMediaConnectedAccount,
 } from '@gravitas/shared'
+import { channelsAtom } from '@/atoms/chat-atoms'
 import { PLATFORM_LABEL } from './labels'
 
 const inputClass = 'w-full rounded-lg bg-muted px-3 py-2 text-sm focus-visible:outline focus-visible:outline-ring'
@@ -192,17 +193,32 @@ function FeedbackPanel({ feedback, report }: { feedback?: EditorialCopy['feedbac
   </section>
 }
 
+function videoOptionKey(option: EditorialVideoOption): string {
+  return JSON.stringify([option.engine, option.channelId, option.model, option.channelUpdatedAt])
+}
+
+function VideoChannelSelect({ label, options }: { label: string; options: EditorialVideoOption[] }): React.ReactElement {
+  return <select key={JSON.stringify(options.map(videoOptionKey))} aria-label={label} name="videoOption" className={inputClass} defaultValue="" required disabled={!options.length}>
+    <option value="" disabled>{options.length ? '选择视频渠道' : '无可用视频渠道'}</option>
+    {options.map(option => {
+      const key = videoOptionKey(option)
+      return <option key={key} value={key}>{option.label} · {option.model}</option>
+    })}
+  </select>
+}
+
 interface EditorialCardProps {
   topic: EditorialTopic
   copy: EditorialCopy
   accounts: NewMediaConnectedAccount[]
   productionRunning: boolean
+  videoOptions: EditorialVideoOption[]
   refresh: () => Promise<void>
   onDirector: (topic: EditorialTopic, revise?: { platform: EditorialCopy['platform']; note: string }) => Promise<void>
   onHandoff: (platform: EditorialCopy['platform']) => void
 }
 
-function EditorialCard({ topic, copy, accounts, productionRunning, refresh, onDirector, onHandoff }: EditorialCardProps): React.ReactElement {
+function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions, refresh, onDirector, onHandoff }: EditorialCardProps): React.ReactElement {
   const api = window.electronAPI.paa.newMedia.editorial
   const [operation, setOperation] = useAtom(React.useMemo(() => atom({ busy: false, label: '', error: '' }), []))
   const reference = copyReference(topic, copy)
@@ -237,14 +253,16 @@ function EditorialCard({ topic, copy, accounts, productionRunning, refresh, onDi
     event.preventDefault()
     if (!reference) return
     const data = new FormData(event.currentTarget)
-    const engine = data.get('engine') === 'minimax-h3' ? 'minimax-h3' : 'seedance'
+    const option = videoOptions.find(candidate => videoOptionKey(candidate) === data.get('videoOption'))
+    if (!option) return
+    const { engine, model, channelId, channelUpdatedAt } = option
     const shotIndex = String(data.get('shotIndex') ?? '')
     const revision = shotIndex ? {
       index: Number(shotIndex),
       visual: String(data.get('visual') ?? '').trim() || undefined,
       subtitle: String(data.get('subtitle') ?? '').trim() || undefined,
     } : undefined
-    void run(revision ? '正在重做镜头并合成成片' : '正在生成成片', () => api.generateVideo(reference, engine, revision))
+    void run(revision ? '正在重做镜头并合成成片' : '正在生成成片', () => api.generateVideo(reference, { engine, model, channelId, channelUpdatedAt }, revision))
   }
 
   function putReview(event: React.FormEvent<HTMLFormElement>): void {
@@ -289,10 +307,8 @@ function EditorialCard({ topic, copy, accounts, productionRunning, refresh, onDi
         </form>
       </details>
       {copy.platform === 'douyin' && <form onSubmit={generateVideo} className="flex flex-wrap items-center gap-2">
-        <select aria-label="视频渠道" name="engine" className={inputClass}>
-          <option value="seedance">Seedance</option><option value="minimax-h3">MiniMax</option>
-        </select>
-        <button className={quietButton} disabled={!copy.hasStoryboard || operation.busy || productionRunning}><Clapperboard size={14} />{copy.videoAssetId ? '重新生成成片' : '生成带字幕的 MP4'}</button>
+        <VideoChannelSelect label="视频渠道" options={videoOptions} />
+        <button className={quietButton} disabled={!videoOptions.length || !copy.hasStoryboard || operation.busy || productionRunning}><Clapperboard size={14} />{copy.videoAssetId ? '重新生成成片' : '生成带字幕的 MP4'}</button>
         {!copy.hasStoryboard && <p className="text-xs text-muted-foreground">等待总监保存分镜</p>}
       </form>}
       {copy.platform === 'douyin' && !!copy.videoShotCount && <details className="rounded-lg bg-muted/40 p-3 text-sm">
@@ -303,10 +319,8 @@ function EditorialCard({ topic, copy, accounts, productionRunning, refresh, onDi
           </select>
           <textarea name="visual" aria-label="镜头的新画面描述" className={inputClass} placeholder="新画面描述（可选）" rows={2} maxLength={1500} />
           <input name="subtitle" aria-label="镜头的新字幕" className={inputClass} placeholder="新字幕（可选）" maxLength={60} />
-          <select name="engine" aria-label="单镜头视频渠道" className={inputClass}>
-            <option value="seedance">Seedance</option><option value="minimax-h3">MiniMax</option>
-          </select>
-          <button className={quietButton} disabled={operation.busy || productionRunning}>重做选中镜头</button>
+          <VideoChannelSelect label="单镜头视频渠道" options={videoOptions} />
+          <button className={quietButton} disabled={!videoOptions.length || operation.busy || productionRunning}>重做选中镜头</button>
         </form>
       </details>}
     </div>}
@@ -345,6 +359,19 @@ interface EditorialWorkbenchProps {
 
 export function EditorialWorkbench({ accounts, openingDirector, onDirector, onHandoff }: EditorialWorkbenchProps): React.ReactElement {
   const api = window.electronAPI.paa.newMedia.editorial
+  const channels = useAtomValue(channelsAtom)
+  const [videoOptions, setVideoOptions] = useAtom(React.useMemo(() => atom<{ options: EditorialVideoOption[]; error: boolean }>({ options: [], error: false }), []))
+  React.useEffect(() => {
+    let active = true
+    setVideoOptions({ options: [], error: false })
+    void api.listVideoOptions().then(options => {
+      if (active) setVideoOptions({ options, error: false })
+    }).catch(() => {
+      if (active) setVideoOptions({ options: [], error: true })
+    })
+    return () => { active = false }
+  }, [api, channels, setVideoOptions])
+
   const [topicId, setTopicId] = useAtom(selectedTopicAtom)
   const [topics, setTopics] = useAtom(React.useMemo(() => atom<EditorialTopic[]>([]), []))
   const [view, setView] = useAtom(React.useMemo(() => atom<EditorialTopicView | null>(null), []))
@@ -498,7 +525,8 @@ export function EditorialWorkbench({ accounts, openingDirector, onDirector, onHa
         </ul>}
       </aside>}
       {selected && <div className="grid items-start gap-3 xl:grid-cols-3">
-        {selected.copies.map(copy => <EditorialCard key={selected.topic.id + ':' + copy.platform} topic={selected.topic} copy={copy} accounts={accounts}
+        {videoOptions.error && selected.copies.some(copy => copy.platform === 'douyin') && <p role="alert" className="text-sm text-destructive">视频渠道读取失败，请重新打开工作台</p>}
+        {selected.copies.map(copy => <EditorialCard videoOptions={videoOptions.options} key={selected.topic.id + ':' + copy.platform} topic={selected.topic} copy={copy} accounts={accounts}
           productionRunning={productionRunning} refresh={reloadTopic} onDirector={onDirector} onHandoff={onHandoff} />)}
       </div>}
       {selected?.recap && <section className="space-y-3 rounded-2xl bg-background p-5 shadow-sm">

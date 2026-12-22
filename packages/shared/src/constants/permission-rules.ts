@@ -16,6 +16,7 @@ export const SAFE_TOOLS: readonly string[] = [
   'SearchProjectMemory', // 本地长期记忆限域检索（只读，范围由会话元数据与实时绑定决定）
   'ReadProjectMemory', // 本地长期记忆单条读取（只读，逐次经范围校验）
   'SearchKnowledge', // 知识库限域检索（只读，范围由会话元数据决定）
+  'ListEditorialVideoOptions', // 本机视频渠道与模型目录
   'ReadKnowledgeSource', // 知识库文档读取（只读，逐次经范围校验）
   'WebBridgeSnapshot', // 受管浏览器页面读取
   'WebBridgeScreenshot', // 受管浏览器截图
