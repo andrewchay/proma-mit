@@ -11,7 +11,7 @@ const viewAtom = atom<'list' | 'card' | null>(null)
 const filterAtom = atom<WorkbenchStatus | 'all'>('all')
 const archiveAtom = atom(false)
 const orderAtom = atom<'attention' | 'manual'>('attention')
-const followUpDate = new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const followUpDate = new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
 const buttonClass = 'rounded-md px-2.5 py-1.5 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 const statusColors: Partial<Record<WorkbenchStatus, string>> = {
@@ -64,7 +64,7 @@ export function WorkbenchProjectRow({ row, layout, onOpen, onArchive, onDelete, 
             onClick={() => onOpen(project.id)}><span className="truncate" title={project.title}>{project.title}</span><ArrowUpRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" /></button></h3>
           {objective && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground" title={objective}>{objective}</p>}
           {row.updatedAt > 0 && <time className="mt-1 block text-[11px] text-muted-foreground">
-            更新于 {new Date(row.updatedAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+            更新于 {new Date(row.updatedAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })}
           </time>}
         </div>
       </div>

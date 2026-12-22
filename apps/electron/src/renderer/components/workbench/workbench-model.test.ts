@@ -81,3 +81,39 @@ test('规划失败后管理授权已到期时，待办定位到授权设置，�
   expect(buildProjectViewModel(project, { snapshot: { ...snapshot, managementAuthorizationRequired: false } }).blocker).toBe('计划步骤存在未知字段')
   expect(buildProjectViewModel(project, { snapshot: { ...snapshot, paused: true } }).decisions).toEqual([])
 })
+
+test('已有交付后安排新跟进、重试或管理运行，项目状态继续反映尚未履行的工作', () => {
+  const snapshot: OwnerWorkbenchSnapshot = { projectId: project.id, decisions: [], errors: [], planChanges: [],
+    delivery: 'accepted', latestDeliveryAt: 20,
+    schedule: { projectId: project.id, state: 'archived', deliveryPublished: true, nextAction: 'none',
+      reason: '已交付', committedCostMicros: 0, reservedCostMicros: 0, runReservations: 0 } }
+  const followUp = { id: 'file', state: 'scheduled' as const, check: '等报告', filePath: '新版.csv', dueAt: 10000 }
+  const render = (changes: Partial<OwnerWorkbenchSnapshot>) => buildProjectViewModel(project, { snapshot: { ...snapshot, ...changes } })
+  expect(render({}).status).toBe('completed')
+  expect(render({ followUp })).toMatchObject({ status: 'waiting', next: '等待工作区文件 新版.csv' })
+  expect(render({ followUp: { ...followUp, state: 'queued' } }).status).toBe('ready')
+  expect(render({ retryAt: 123456 }).status).toBe('waiting')
+  expect(render({ followUp, paused: true }).status).toBe('paused')
+  expect(render({ runs: [{ id: 'r', taskId: 't', title: '正在复核', state: 'running', updatedAt: 21, management: true }] }))
+    .toMatchObject({ status: 'running', current: '正在复核' })
+})
+
+test('已关闭或归档项目不会抢占工作台下一条跟进', () => {
+  const snapshot: OwnerWorkbenchSnapshot = { projectId: project.id, decisions: [], errors: [], planChanges: [],
+    followUp: { id: 'old', state: 'scheduled', check: '旧提醒', dueAt: 1000 } }
+  const rows = [buildProjectViewModel({ ...project, archivedAt: 1 }, { snapshot }),
+    buildProjectViewModel({ ...project, status: 'cancelled' }, { snapshot }),
+    buildProjectViewModel({ ...project, status: 'completed' }, { snapshot })]
+  expect(nextWorkbenchFollowUp(rows)).toBeUndefined()
+})
+
+test('未来跟进与当前计划并存时保留正在推进的动作及等待资源提示', () => {
+  const schedule = { projectId: project.id, reason: '当前计划', committedCostMicros: 0, reservedCostMicros: 0, runReservations: 0 }
+  const render = (state: 'ready' | 'waiting', nextAction: 'execute' | 'await_local_resources') => buildProjectViewModel(project, {
+    snapshot: { projectId: project.id, decisions: [], errors: [], planChanges: [],
+      followUp: { id: 'later', state: 'scheduled', check: '五分钟后复查', dueAt: 300000 },
+      schedule: { ...schedule, state, nextAction } },
+  })
+  expect(render('ready', 'execute')).toMatchObject({ status: 'ready', next: '执行当前步骤' })
+  expect(render('waiting', 'await_local_resources')).toMatchObject({ status: 'waiting', next: '等待本机资源恢复' })
+})
