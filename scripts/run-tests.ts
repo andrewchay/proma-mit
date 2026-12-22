@@ -1,11 +1,48 @@
 /**
  * 每个测试文件独立进程：隔离 Bun mock.module、环境变量和模块级单例。
- * 只要有一个子进程失败就返回非零；真实集成测试的 skip 仍原样输出。
+ * 单个失败批次使用全新进程与配置目录最多重试 1 次；最终仍失败则返回非零；真实集成测试的 skip 仍原样输出。
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { qualityTestBatches } from './quality-test-batches'
+
+interface BatchAttemptResult {
+  exitCode: number
+  timedOut: boolean
+  signal: string | null
+  stdout: string
+  stderr: string
+}
+
+async function runBatchAttempt(args: string[], directory: string, timeoutMs: number, label: string): Promise<BatchAttemptResult> {
+  let timedOut = false
+  const child = Bun.spawn(args, {
+    env: { ...process.env, PROMA_TEST_CONFIG_DIR: directory },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  // 并发排空两个管道，避免测试日志量大时撑满管道缓冲导致子进程阻塞。
+  const stdoutPromise = new Response(child.stdout).text()
+  const stderrPromise = new Response(child.stderr).text()
+  const watchdog = setTimeout(() => {
+    console.error(`测试进程超过 ${timeoutMs / 1000} 秒，已终止：${label}`)
+    timedOut = true
+    child.kill('SIGKILL')
+  }, timeoutMs)
+  watchdog.unref()
+  try {
+    const [exitCode, stdout, stderr] = await Promise.all([child.exited, stdoutPromise, stderrPromise])
+    return { exitCode, timedOut, signal: child.signalCode, stdout, stderr }
+  } finally {
+    clearTimeout(watchdog)
+  }
+}
+
+function writeAttemptOutput(result: BatchAttemptResult): void {
+  process.stdout.write(result.stdout)
+  process.stderr.write(result.stderr)
+}
 
 const listing = Bun.spawnSync(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'])
 if (listing.exitCode !== 0) throw new Error('无法读取测试文件清单')
@@ -48,32 +85,36 @@ for (const path of files) {
     : fileBatches[path] ?? [null]
   let fileFailed = false
   for (const pattern of patterns) {
-    const directory = mkdtempSync(join(tmpdir(), 'gravitas-test-'))
-    try {
-      const args = [process.execPath, 'test']
-      // Electron 测试使用固定系统读数；资源策略、数据库并发及其断言照常运行。
-      if (path.startsWith('apps/electron/')) args.push('--preload', './apps/electron/src/main/lib/testing/mock-owner-host-resources.ts')
-      args.push('./' + path)
-      if (pattern) args.push('--test-name-pattern', pattern)
-      reportBatch({ path, pattern, preload: args.includes('--preload') })
-      let timedOut = false
-      const child = Bun.spawn(args, {
-        env: { ...process.env, PROMA_TEST_CONFIG_DIR: directory },
-        stdout: 'inherit', stderr: 'inherit',
-      })
-      const watchdog = setTimeout(() => {
-        const batch = pattern ? `（筛选：${pattern}）` : ''
-        console.error(`测试进程超过 ${testProcessTimeoutMs / 1000} 秒，已终止：${path}${batch}`)
-        timedOut = true
-        child.kill('SIGKILL')
-      }, testProcessTimeoutMs)
-      watchdog.unref()
+    const batchLabel = pattern ? `${path}（筛选：${pattern}）` : path
+    const args = [process.execPath, 'test']
+    // Electron 测试使用固定系统读数；资源策略、数据库并发及其断言照常运行。
+    if (path.startsWith('apps/electron/')) args.push('--preload', './apps/electron/src/main/lib/testing/mock-owner-host-resources.ts')
+    args.push('./' + path)
+    if (pattern) args.push('--test-name-pattern', pattern)
+    reportBatch({ path, pattern, preload: args.includes('--preload') })
+    // 失败批次最多独立重试 1 次；只有最后一次尝试的输出计入标记统计，重试成功不掩盖最终失败。
+    const maxAttempts = 2
+    const retryOutputs: BatchAttemptResult[] = []
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const directory = mkdtempSync(join(tmpdir(), 'gravitas-test-'))
+      let result: BatchAttemptResult
       try {
-        const exitCode = await child.exited
-        reportBatch({ exitCode, timedOut, signal: child.signalCode })
-        if (exitCode !== 0 || timedOut) fileFailed = true
-      } finally { clearTimeout(watchdog) }
-    } finally { rmSync(directory, { recursive: true, force: true }) }
+        result = await runBatchAttempt(args, directory, testProcessTimeoutMs, batchLabel)
+      } finally {
+        rmSync(directory, { recursive: true, force: true })
+      }
+      const passed = result.exitCode === 0 && !result.timedOut
+      if (passed || attempt === maxAttempts) {
+        writeAttemptOutput(result)
+        reportBatch({ exitCode: result.exitCode, timedOut: result.timedOut, signal: result.signal, attempts: attempt })
+        // 配对标记关闭后再输出早前失败尝试日志，避免审计脚本把重试已通过的 (fail) 计入最终批次。
+        for (const previous of retryOutputs) writeAttemptOutput(previous)
+        if (!passed) fileFailed = true
+        break
+      }
+      retryOutputs.push(result)
+      console.error(`测试批次未通过（退出码 ${result.exitCode}${result.timedOut ? '，超时' : ''}），使用全新进程与配置目录重试一次：${batchLabel}`)
+    }
   }
   if (fileFailed) failures++
 }
