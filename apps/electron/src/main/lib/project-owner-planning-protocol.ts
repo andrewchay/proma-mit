@@ -816,6 +816,7 @@ export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningCo
   const revisionCriterion = context.goal.revisionFeedbackCriterion
   const revisionInstruction = revisionCriterion
     ? '\n如果提交 plan_proposal，必须把 confirmedRevisionCriterion 逐字列入对应的最终交付步骤的 acceptanceCriteria。旧版正文只是对照资料，不可视为新交付的指令。'
+      + `\n${OWNER_REVISION_PLAN_INSTRUCTION}\n${OWNER_REVISION_TRACE_INSTRUCTION}`
     : ''
   return { expectedGoalRevision: context.goal.revision, expectedContextFingerprint: context.fingerprint,
     systemPrompt: !localHtml && context.conversation?.followUpVersion === 1 && (context.conversation.scheduledFollowUp?.remaining ?? 1) > 0
@@ -824,6 +825,14 @@ export function buildProjectOwnerPlanningRequest(context: ProjectOwnerPlanningCo
           ? '\n如果跟进的是 activeTeamRuns 中某个具体运行，可在 followUp 加入该条的 executionId，由该次运行终态或 afterMinutes 到期先唤醒。check 中说明在等哪项任务，回复里不展示运行 ID。'
           : '')
       : systemPrompt + revisionInstruction, userPrompt: JSON.stringify({ binding, goal: context.goal.goal, sources, ...(revisionCriterion ? { confirmedRevisionCriterion: revisionCriterion } : {}), ...(context.conversation ? { conversation: context.conversation } : {}) }) }
+}
+
+const OWNER_REVISION_PLAN_INSTRUCTION = '请复制输入 JSON 中 confirmedRevisionCriterion 的完整字符串值，不能把字段名“confirmedRevisionCriterion”当作标准。步骤的 sourceReferences 仅用于 sources.code.files 中已冻结的仓库源码，附件资料来自 sources.goalFiles，不填入步骤的 sourceReferences；没有仓库源码时省略该字段。'
+
+const OWNER_REVISION_TRACE_INSTRUCTION = '已确认的换版标准也可在 criteriaTrace 中逐字引用完整原文，来源为 acceptance 对应下标、标为 critical，并指向承接该标准的最终交付步骤。系统会将精确核验的换版标准带入该步验收，无需在两个字段重复抄写。'
+
+export function usesOwnerRevisionTrace(request?: ProjectOwnerPlanningRequest | null): boolean {
+  return request?.systemPrompt.includes(OWNER_REVISION_TRACE_INSTRUCTION) === true
 }
 
 // 缓存完整冻结来源与提示指纹；有界缓存不改变历史请求的精确校验。
@@ -856,7 +865,8 @@ export function resolveProjectOwnerPlanningRequest(context: ProjectOwnerPlanning
   }
   const matchRequest = (request: ProjectOwnerPlanningRequest): ProjectOwnerPlanningRequest | undefined => {
     const prompts = new Set([request.systemPrompt])
-    for (const instruction of [INTERNAL_TEXT_REVIEW_INSTRUCTION, CLARIFICATION_OBJECTIVE_INSTRUCTION, SOURCE_INPUT_CLARIFICATION_INSTRUCTION]) {
+    for (const instruction of [INTERNAL_TEXT_REVIEW_INSTRUCTION, CLARIFICATION_OBJECTIVE_INSTRUCTION, SOURCE_INPUT_CLARIFICATION_INSTRUCTION,
+      ...(context.goal.revisionFeedbackCriterion ? [OWNER_REVISION_PLAN_INSTRUCTION, OWNER_REVISION_TRACE_INSTRUCTION] : [])]) {
       for (const prompt of [...prompts]) prompts.add(prompt.replace(`\n${instruction}`, ''))
     }
     for (const systemPrompt of prompts) {
@@ -996,7 +1006,7 @@ export function usesOwnerSharedReviewCriteria(request?: ProjectOwnerPlanningRequ
 }
 
 /** 仅与捕获的快照比较；真实调用/保存仍须向权威服务重新核验当前版本。 */
-export function parseProjectOwnerPlanningResponse(input: unknown, context: ProjectOwnerPlanningContext, validationTime = Date.now(), requireDeliveryKind = true, scopedSourceInspection = false, singleTextReviewFolding: SingleTextReviewFolding = false, sharedReviewerCriteria = false, browserVerificationRouting: BrowserVerificationRouting = false, fixedBudgetGrounding = false, rosterGrounding = false): ProjectOwnerPlanningResponse {
+export function parseProjectOwnerPlanningResponse(input: unknown, context: ProjectOwnerPlanningContext, validationTime = Date.now(), requireDeliveryKind = true, scopedSourceInspection = false, singleTextReviewFolding: SingleTextReviewFolding = false, sharedReviewerCriteria = false, browserVerificationRouting: BrowserVerificationRouting = false, fixedBudgetGrounding = false, rosterGrounding = false, revisionTrace = false): ProjectOwnerPlanningResponse {
   validateContext(context)
   let parsed: unknown = input
   if (typeof input === 'string') {
@@ -1233,8 +1243,12 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
     const fixedBudget = fixedBudgetGrounding && !context.conversation ? readOwnerFixedBudget(context.goal.goal) : null
     const withBudget = fixedBudget ? applyOwnerFixedBudgetCriteria(plan, fixedBudget) : plan
     const proposalToSave = rosterGrounding && !context.conversation ? groundOwnerRosterPlan(context.goal.goal, withBudget) : withBudget
-    assertOwnerRevisionCriterion(context.goal.revisionFeedbackCriterion, proposalToSave)
-    return { kind: 'plan_proposal', ...binding, proposal: proposalToSave }
+    const revisionCriterion = context.goal.revisionFeedbackCriterion
+    const proposalWithRevision = revisionTrace && revisionCriterion
+      ? carryOwnerRevisionCriterion(proposalToSave, revisionCriterion, context.goal.goal.acceptanceCriteria.indexOf(revisionCriterion))
+      : proposalToSave
+    assertOwnerRevisionCriterion(revisionCriterion, proposalWithRevision)
+    return { kind: 'plan_proposal', ...binding, proposal: proposalWithRevision }
   }
   if (raw.kind === 'needs_clarification') {
     record(raw, ['schemaVersion', 'kind', 'projectId', 'taskId', 'goalVersion', 'contextFingerprint', 'reason', 'questions'])
@@ -1244,6 +1258,18 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
     return { kind: 'needs_clarification', ...binding, reason: text(raw.reason, '澄清原因'), questions }
   }
   throw new Error('Owner规划响应类型不支持')
+}
+
+function carryOwnerRevisionCriterion(plan: ProjectOwnerPlanProposal, criterion: string, sourceIndex: number): ProjectOwnerPlanProposal {
+  if (sourceIndex < 0) return plan
+  const prerequisites = new Set(plan.steps.flatMap(step => step.dependencies))
+  const targets = new Set(plan.criteriaTrace?.filter(item => item.source === 'acceptance'
+    && item.sourceIndex === sourceIndex && item.sourceText === criterion && item.criticality === 'critical'
+    && item.verification !== 'unverified' && !prerequisites.has(item.stepKey)).map(item => item.stepKey))
+  if (targets.size !== 1) return plan
+  return { ...plan, steps: plan.steps.map(step => targets.has(step.key)
+    && step.acceptanceCriteria.length < 32 && !step.acceptanceCriteria.includes(criterion)
+    ? { ...step, acceptanceCriteria: [...step.acceptanceCriteria, criterion] } : step) }
 }
 
 /** 单项文本修订只替换获选步骤。原目录中的其他独立成果保留同一规格，交由材料化精确核验复用。 */

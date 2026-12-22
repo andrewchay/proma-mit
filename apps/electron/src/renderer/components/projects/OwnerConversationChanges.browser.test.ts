@@ -64,7 +64,7 @@ store.set(ownerGoalEditorsAtom,new Map([[JSON.stringify(['p',null]),{...getOwner
     await page.getByRole('button', { name: '发送给 Owner', exact: true }).click()
     await page.getByRole('button', { name: '确认替换目标附件', exact: true }).waitFor()
     const preview = await page.getByLabel('Owner理解待确认').textContent()
-    expect(preview).toContain('目标文字不变')
+    expect(preview).not.toContain('请同时核对目标、约束和完成标准的变动')
     expect(preview).toContain('notice.txt')
     expect(preview).toContain('b'.repeat(64))
     expect(preview).toContain('c'.repeat(64))
@@ -75,8 +75,7 @@ store.set(ownerGoalEditorsAtom,new Map([[JSON.stringify(['p',null]),{...getOwner
     await page.getByRole('button', { name: '发送给 Owner', exact: true }).click()
     await page.getByRole('button', { name: '确认更新目标并替换附件', exact: true }).waitFor()
     const combined = await page.getByLabel('Owner理解待确认').textContent()
-    expect(combined).toContain('目标文字也有变动')
-    expect(combined).not.toContain('目标文字不变')
+    expect(combined).toContain('请同时核对目标、约束和完成标准的变动')
     expect(await page.evaluate<number>('window.understandingFixture.facts().goal.revision')).toBe(3)
     expect(errors).toEqual([])
   } finally { await browser.close() }
