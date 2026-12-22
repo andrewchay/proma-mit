@@ -69,7 +69,7 @@ mock.module('@gravitas/core', () => ({
   },
 }))
 
-let capturedSessionOptions: { noTools?: 'builtin'; customTools?: Array<{ name: string }> } | undefined
+let capturedSessionOptions: { noTools?: 'builtin'; customTools?: Array<{ name: string }>; thinkingLevel?: import('@gravitas/shared').AgentThinkingLevel } | undefined
 interface MockPiSessionManager {
   sessionId: string
   messages: Array<{ role?: string; content?: unknown }>
@@ -177,7 +177,7 @@ mock.module('./pi-sdk-loader', () => ({
         return {}
       },
     },
-    createAgentSession: async (options: { noTools?: 'builtin'; customTools?: Array<{ name: string }>; sessionManager?: MockPiSessionManager }) => {
+    createAgentSession: async (options: NonNullable<typeof capturedSessionOptions> & { sessionManager?: MockPiSessionManager }) => {
       if (sessionCreationError) throw sessionCreationError
       capturedSessionOptions = options
       sessionActivated = true
@@ -295,6 +295,24 @@ describe('shouldTreatStreamAsIdle（空闲看门狗判定）', () => {
 })
 
 describe('PiAgentAdapter', () => {
+  test.each([
+    ['k3.1-pro', undefined, 'low'],
+    ['k3.2-flash', 'off', 'low'],
+    ['k3.1-pro-highspeed', 'max', 'max'],
+    ['kimi-for-coding', 'off', 'off'],
+  ] as const)('Kimi 模型 %s 的思考档位 %s 以 %s 启动 Pi', async (model, thinkingLevel, expected) => {
+    const adapter = new PiAgentAdapter()
+    try {
+      for await (const _message of adapter.query({
+        sessionId: `test-thinking-${model}`, prompt: '你好', agentRuntime: 'pi',
+        provider: 'kimi-coding', apiKey: 'test-key', baseUrl: 'https://example.test', model, cwd: '/tmp', thinkingLevel,
+      })) { /* 使用模拟的 Pi 会话 */ }
+      expect(getCapturedSessionOptions()?.thinkingLevel).toBe(expected)
+    } finally {
+      adapter.dispose()
+    }
+  })
+
   test('Given Pi 会话已创建 When 初始化校验失败 Then 释放会话与 MCP 引用', async () => {
     let releases = 0
     const manager = { listAllTools: async () => [] } as unknown as import('../agent-runtime/mcp-client').McpClientManager

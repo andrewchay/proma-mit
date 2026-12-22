@@ -42,6 +42,7 @@ import {
   isAgentCompatibleProvider,
   normalizeAgentRuntime,
   resolveAgentRuntimeBaseUrl,
+  resolveKimiRequiredThinkingProfile,
   isWorkflowToolAllowed,
 } from '@gravitas/shared'
 import type { PermissionRequest, PromaPermissionMode, AskUserRequest, ExitPlanModeRequest } from '@gravitas/shared'
@@ -3188,7 +3189,9 @@ export class AgentOrchestrator {
         // 启用文件检查点，支持 rewindFiles 回退
         enableFileCheckpointing: true,
         // SDK 0.2.52+ 新增选项（从 settings 读取）
-        ...(appSettings.agentThinking && { thinking: appSettings.agentThinking }),
+        ...(resolveKimiRequiredThinkingProfile(modelId ?? undefined)
+          ? { thinking: { type: 'adaptive' as const } }
+          : appSettings.agentThinking && { thinking: appSettings.agentThinking }),
         effort: appSettings.agentEffort ?? 'high',
         ...(effectiveRuntimeBudgetLimitUsd !== undefined && {
           maxBudgetUsd: effectiveRuntimeBudgetLimitUsd,

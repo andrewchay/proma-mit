@@ -336,6 +336,9 @@ export class AnthropicAdapter implements ProviderAdapter {
     const url = this.normalizeUrl(input.baseUrl)
     const messages = toAnthropicMessages(input)
     const capability = detectThinkingCapability(this.providerType, input.modelId)
+    const reasoningProfile = resolveReasoningProfile({ modelId: input.modelId, transport: 'anthropic-messages' })
+    const requiresThinking = reasoningProfile?.id === 'kimi-required-thinking'
+    const thinkingEnabled = requiresThinking || !!input.thinkingEnabled
 
     // manual 模式：budget_tokens 必须 < max_tokens，所以开启时放大上限
     // adaptive / effort-based 模式：max_tokens 作为「思考+回答」的总硬上限，给充足空间
@@ -343,7 +346,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     let maxTokens: number
     if (this.providerType === 'minimax') {
       maxTokens = 2048
-    } else if (!input.thinkingEnabled) {
+    } else if (!thinkingEnabled) {
       maxTokens = 8192
     } else if (capability.mode === 'manual-only') {
       maxTokens = manualThinkingBudget + 16384
@@ -367,16 +370,13 @@ export class AnthropicAdapter implements ProviderAdapter {
     //
     // thinkingLevel（推理等级分级）优先：按 reasoning profile 的 effortMap 编码为
     // output_config.effort（DeepSeek v4 / 订阅制端点）或 adaptive effort。
-    const reasoningProfile = input.thinkingLevel !== undefined
-      ? resolveReasoningProfile({ modelId: input.modelId, transport: 'anthropic-messages' })
-      : undefined
-    if (reasoningProfile && input.thinkingLevel !== undefined) {
+    if (reasoningProfile && (requiresThinking || input.thinkingLevel !== undefined)) {
       const level = normalizeReasoningCapabilityLevel(reasoningProfile, input.thinkingLevel)
       if (level === 'off') {
         body.thinking = { type: 'disabled' }
       } else {
         const effort = encodeReasoningEffort(reasoningProfile, 'anthropic-messages', level)
-        body.thinking = { type: 'enabled' }
+        body.thinking = { type: requiresThinking ? 'adaptive' : 'enabled' }
         if (effort !== null && effort !== undefined) {
           body.output_config = { effort }
         }
@@ -413,7 +413,7 @@ export class AnthropicAdapter implements ProviderAdapter {
 
     // 工具续接消息
     if (input.continuationMessages && input.continuationMessages.length > 0) {
-      appendContinuationMessages(messages, input.continuationMessages, !!input.thinkingEnabled)
+      appendContinuationMessages(messages, input.continuationMessages, thinkingEnabled)
     }
 
     const requestBody = JSON.stringify(body)

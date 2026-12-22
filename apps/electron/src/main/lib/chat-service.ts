@@ -22,6 +22,7 @@ import {
   fetchTitle,
 } from '@gravitas/core'
 import type { ImageAttachmentData, ContinuationMessage } from '@gravitas/core'
+import { formatThinkingRequiredError } from '@gravitas/shared/utils'
 import { withRetry } from './agent-runtime/retry'
 import { isTransientNetworkError } from './error-patterns'
 import { listChannels, decryptApiKey } from './channel-manager'
@@ -625,7 +626,8 @@ export async function sendMessage(
       return
     }
 
-    const errorMessage = error instanceof Error ? error.message : '未知错误'
+    const originalError = getErrorMessage(error)
+    const errorMessage = formatThinkingRequiredError(modelId, originalError) ?? originalError
     console.error(`[聊天服务] 流式请求失败:`, error)
 
     // 保存已累积的部分助手消息（与 abort 逻辑一致，防止内容丢失）
