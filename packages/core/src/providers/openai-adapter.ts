@@ -239,14 +239,12 @@ export class OpenAIAdapter implements ProviderAdapter {
     }
 
     // 思考强度分级（推理等级矩阵）：按 reasoning profile 编码为 reasoning_effort
-    if (input.thinkingLevel !== undefined) {
-      const profile = resolveReasoningProfile({ modelId: input.modelId, transport: 'openai-completions' })
-      if (profile) {
-        const level = normalizeReasoningCapabilityLevel(profile, input.thinkingLevel)
-        const effort = encodeReasoningEffort(profile, 'openai-completions', level)
-        if (effort !== null && effort !== undefined) {
-          bodyObj.reasoning_effort = effort
-        }
+    const profile = resolveReasoningProfile({ modelId: input.modelId, transport: 'openai-completions' })
+    if (profile && (profile.id === 'kimi-required-thinking' || input.thinkingLevel !== undefined)) {
+      const level = normalizeReasoningCapabilityLevel(profile, input.thinkingLevel)
+      const effort = encodeReasoningEffort(profile, 'openai-completions', level)
+      if (effort !== null && effort !== undefined) {
+        bodyObj.reasoning_effort = effort
       }
     }
 

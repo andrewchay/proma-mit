@@ -8,7 +8,12 @@ function ChangeCard({ subject, change }: { subject: ProjectOwnerGoalSubject; cha
   const state = useMemo(() => atom(get => getOwnerConversationChangeEditor(get(ownerConversationChangeEditorsAtom), subject.projectId, change.id)), [subject.projectId, change.id])
   const editor = useAtomValue(state), decide = useSetAtom(decideOwnerConversationChangeAtom)
   const proposal = change.change
-  const combined = proposal.kind === 'goal_revision' && proposal.replacement && change.currentGoal.objective !== proposal.goal.objective
+  const combined = proposal.kind === 'goal_revision' && proposal.replacement && (
+    change.currentGoal.objective !== proposal.goal.objective
+    || JSON.stringify(change.currentGoal.constraints) !== JSON.stringify(proposal.goal.constraints)
+    || JSON.stringify(change.currentGoal.acceptanceCriteria)
+      !== JSON.stringify(proposal.goal.acceptanceCriteria.filter(item => item !== change.revisionFeedbackCriterion))
+  )
   const removedConstraints = proposal.kind === 'goal_revision' ? change.currentGoal.constraints.filter(item => !proposal.goal.constraints.includes(item)) : []
   const removedCriteria = proposal.kind === 'goal_revision' ? change.currentGoal.acceptanceCriteria.filter(item => !proposal.goal.acceptanceCriteria.includes(item)) : []
   return <section className="space-y-3 rounded-2xl bg-primary/5 p-4 text-sm shadow-sm" aria-label="Owner理解待确认">
@@ -26,7 +31,7 @@ function ChangeCard({ subject, change }: { subject: ProjectOwnerGoalSubject; cha
       {removedCriteria.length > 0 && <p className="rounded-lg bg-amber-500/10 p-2">将移除的原完成标准：{removedCriteria.join('；')}</p>}
       <details open={Boolean(combined)}><summary className="cursor-pointer text-xs text-muted-foreground">查看原目标</summary><p className="mt-2 whitespace-pre-wrap">{change.currentGoal.objective}</p></details>
       <p className="text-xs leading-5 text-muted-foreground">更新后，旧方案和执行范围需重新核对，旧管理委托不再使用；新范围和预算再与你确认。</p>
-      {change.change.replacement ? <p className="break-all rounded-lg bg-amber-500/10 p-2">{combined ? '目标文字也有变动，请同时核对原目标与新目标。' : '目标文字不变。'}确认后将替换目标附件 {change.change.replacement.filename}，旧版 SHA-256 为 {change.change.replacement.previousSha256}，新版为 {change.change.replacement.sha256}。</p>
+      {change.change.replacement ? <p className="break-all rounded-lg bg-amber-500/10 p-2">{combined && '请同时核对目标、约束和完成标准的变动。'}确认后将替换目标附件 {change.change.replacement.filename}，旧版 SHA-256 为 {change.change.replacement.previousSha256}，新版为 {change.change.replacement.sha256}。</p>
         : <p className="text-xs text-muted-foreground">普通对话中的附件不会自动转为新目标资料，如需使用，请在补充资料时重新提供对应版本。</p>}
       <p className="text-xs text-muted-foreground">已发送请求的状态与费用保留。</p>
     </div>}

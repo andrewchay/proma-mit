@@ -24,7 +24,7 @@ import * as store from './project-sqlite-store'
 import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManager } from './project-owner-management-store'
 import { evaluateDevelopmentValidationEvidence, DEVELOPMENT_VALIDATION_EVIDENCE_VALIDITY_MS, isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
 import { ownerQualityBrowserCheckFailed, ownerQualityBrowserRefreshIds, readOwnerBrowserRefreshAttempt, refreshOwnerQualityBrowserEvidence, readDevelopmentValidationEvidence } from './development-validation-service'
-import { assertLocalActorEnabled, getProjectOwnerPlanDraft, readOwnerTextRevisionSiblingHashes } from './project-owner-plan-service'
+import { assertLocalActorEnabled, getProjectOwnerPlanDraft, ownerSourceChanges, readOwnerTextRevisionSiblingHashes } from './project-owner-plan-service'
 
 type DeliveryBrowserRefreshRequest = { projectId: string; taskId?: string; messageId: string; stepKey: string; artifactHash: string; anchorId: string; failedValidationId?: string }
 type BrowserRefreshSource = Pick<OwnerQualityArtifact, 'taskId' | 'grantId' | 'stepLinkId' | 'sourceHash' | 'contentHash'> & { executorExecutionId: string; executorCommandId: string }
@@ -84,7 +84,15 @@ export function listOwnerDeliveryValidations(projectId: string, messages: readon
       if (!grant || (grant.task_id ?? undefined) !== message.taskId) continue
       const batch = getOwnerTaskMaterializationRecord(projectId, grant.materialization_id)
       if (batch.integrityHash !== grant.materialization_integrity_hash) continue
+      const invalidated = ownerSourceChanges(batch.preview.preparation.source.plan)
       for (const item of message.delivery.items) {
+        const changes = invalidated.get(item.stepKey)
+        if (changes) {
+          results.push({ messageId: message.id, stepKey: item.stepKey, artifactHash: item.artifactHash, checkedAt: Date.now(),
+            sourceChanges: changes.map(change => ({ sourceId: ownerExecutionHash(change.path), original: change.original, current: change.current })),
+            unavailable: true, validations: [] })
+          continue
+        }
         const links = batch.links.filter(link => link.stepKey === item.stepKey)
         if (links.length !== 1) continue
         const link = links[0]!
@@ -306,6 +314,15 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
     .map(item => findOwnerSourceFactIssue(goal.goal, item.content)).find(Boolean)
   const formatIssue = items.filter(item => !fileSteps.has(item.stepKey))
     .map(item => findOwnerTextConstraintIssue(item.acceptanceCriteria, item.content)).find(Boolean)
+  const invalidated = ownerSourceChanges(source.plan)
+  const affected = items.filter(item => invalidated.has(item.stepKey))
+  if (affected.length) {
+    const digest = ownerExecutionHash(affected.map(item => [item.stepKey, item.artifactHash, invalidated.get(item.stepKey)]))
+    appendOwnerManagementMessage({ projectId, eventId: `owner-source-invalid:${grant.id}:${digest}`, ...(subject.taskId ? { taskId: subject.taskId } : {}),
+      role: 'assistant', kind: 'attention', goalRevision: goal.revision,
+      content: `来源已变更或无法核对，暂缓交付。请复核以下步骤及原始版本：${affected.map(item => item.title).join('、').slice(0, 500)}` })
+    return false
+  }
   const originalGoalIssue = singleTextIssue ?? formatIssue ?? findOwnerDeliveredBudgetIssue(goal.goal, documentEvidence)
     ?? findOwnerDeliveredRosterConflict(goal.goal, documentEvidence) ?? worklistIssue ?? sourceIssue
   if (originalGoalIssue) {

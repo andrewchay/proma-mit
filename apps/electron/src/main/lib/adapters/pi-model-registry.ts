@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { Api, Model } from '@earendil-works/pi-ai'
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { ProviderType } from '@gravitas/shared'
-import { allowsKeylessChannel, getAgentProviderProtocol, PROVIDER_DEFAULT_URLS } from '@gravitas/shared'
+import { allowsKeylessChannel, getAgentProviderProtocol, PROVIDER_DEFAULT_URLS, resolveKimiRequiredThinkingProfile } from '@gravitas/shared'
 import { getConfigDir } from '../config-paths'
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { loadPiCodingAgent } from './pi-sdk-loader'
@@ -199,6 +199,13 @@ export async function registerPiModelFromChannel(input: PiModelRegistrationInput
     const builtin = modelRuntime.getModel(catalogProvider, input.modelId)
     if (builtin?.thinkingLevelMap && (builtin.api === api || catalogProvider === 'openai')) {
       channelModel.thinkingLevelMap = builtin.thinkingLevelMap
+    }
+  }
+  if (resolveKimiRequiredThinkingProfile(input.modelId)) {
+    // Pi 根据映射裁剪可选档位。没有 max 映射的自定义模型会被 SDK 降为 high。
+    channelModel.thinkingLevelMap = { off: null, minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max' }
+    if (api === 'anthropic-messages') {
+      channelModel.compat = { ...channelModel.compat, forceAdaptiveThinking: true } as Model<Api>['compat']
     }
   }
   const config: PiProviderConfigInput = {

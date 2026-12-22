@@ -5,7 +5,7 @@ import { assertOwnerPlanningAdmission, type OwnerPlanningAdmission } from './pro
 import type { SDKResultMessage, OwnerExecutionAssignmentProposal, ProjectOwnerPlanProposal } from '@gravitas/shared'
 import { getOwnerRuntimeBinding } from './project-owner-runtime-binding'
 import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
-import { ownerPlanResponseRequestsUserConfirmation, parseProjectOwnerPlanningResponse, usesOwnerRosterGrounding, usesOwnerFixedBudgetGrounding, usesOwnerBrowserVerificationRouting, usesOwnerSourceInspectionRouting, usesSingleTextReviewFolding, usesOwnerSharedReviewCriteria } from './project-owner-planning-protocol'
+import { ownerPlanResponseRequestsUserConfirmation, parseProjectOwnerPlanningResponse, usesOwnerRevisionTrace, usesOwnerRosterGrounding, usesOwnerFixedBudgetGrounding, usesOwnerBrowserVerificationRouting, usesOwnerSourceInspectionRouting, usesSingleTextReviewFolding, usesOwnerSharedReviewCriteria } from './project-owner-planning-protocol'
 import { isOwnerEvidenceGapRework } from './project-owner-quality-protocol'
 import { appendGeneratedOwnerPlan } from './project-owner-plan-service'
 import { OWNER_BROWSER_CASE_INSTRUCTION, OWNER_BROWSER_CHECK_COMPLETION_INSTRUCTION, OWNER_CONTROLLED_DEVELOPMENT_SCOPE_REJECTION, OWNER_ENDPOINT_CHECK_INSTRUCTION, parseOwnerExecutionAssignmentProposal } from './project-owner-execution-assignment-protocol'
@@ -196,7 +196,7 @@ function readStoredOwnerPlanningRunOutcome(executionId: string): OwnerPlanningRu
       } else {
         if (value.assignmentProposal !== undefined) throw new Error('Owner规划Run不能夹带人员安排结论')
         // 历史结论按原回执时间重验；新鲜度属于当时证据，不能在恢复读取时反向使已接受成果失效。
-        const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, !frozen.request || frozen.request.systemPrompt.includes('每个步骤必须包含deliveryKind'), usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
+        const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, !frozen.request || frozen.request.systemPrompt.includes('每个步骤必须包含deliveryKind'), usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request), usesOwnerRevisionTrace(frozen.request))
         if (value.state === 'replied') {
           if (!['conversation_reply', 'conversation_change', 'quality_decision', 'employee_decision'].includes(response.kind) || !('message' in response) || value.reply !== response.message || value.planRevision !== undefined || value.clarification !== undefined || JSON.stringify(value.changeProposal) !== JSON.stringify(response.kind === 'conversation_change' ? response.change : undefined) || JSON.stringify(value.qualityDecision) !== JSON.stringify(response.kind === 'quality_decision' ? response.decision : undefined) || JSON.stringify(value.employeeDecision) !== JSON.stringify(response.kind === 'employee_decision' ? response.decision : undefined) || JSON.stringify(value.followUp) !== JSON.stringify(response.kind === 'conversation_reply' ? response.followUp : undefined)) throw new Error('对话回应与原始响应不一致')
         } else if (value.employeeDecision !== undefined || value.qualityDecision !== undefined || value.reply !== undefined || value.changeProposal !== undefined || (value.state === 'proposed' ? response.kind !== 'plan_proposal' || !Number.isSafeInteger(value.planRevision) || value.planRevision !== frozen.link.planRevision + 1 || value.clarification !== undefined : response.kind !== 'needs_clarification' || JSON.stringify(response) !== JSON.stringify(value.clarification) || value.planRevision !== undefined)) throw new Error('结论与原始响应不一致')
@@ -221,7 +221,7 @@ export function recoverLegacyOwnerConversationReply(executionId: string): OwnerP
   const frozen = readOwnerPlanningSnapshot(receipt.planningTaskId, { allowUnknownPromptForHistory: true })
   if (!frozen || frozen.link.id !== receipt.linkId || frozen.link.projectId !== receipt.projectId || frozen.link.purpose !== 'owner_planning' || !frozen.link.conversationMessageId) return null
   let response: ReturnType<typeof parseProjectOwnerPlanningResponse>
-  try { response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request)) }
+  try { response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request), usesOwnerRevisionTrace(frozen.request)) }
   catch { return null }
   if (response.kind !== 'conversation_reply' && response.kind !== 'quality_decision') return null
   if (original.detail === 'Owner返工必须指出具体不满足标准及可执行修改'
@@ -293,7 +293,7 @@ export function recoverInitialOwnerPlanningResponse(executionId: string): boolea
   if (!recoverClarification && !recoverRevision && !recoverConversation && !(initial && initialFailure)) return false
   let response: ReturnType<typeof parseProjectOwnerPlanningResponse>
   try {
-    response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
+    response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request), usesOwnerRevisionTrace(frozen.request))
     if (response.kind !== (recoverClarification ? 'needs_clarification' : 'plan_proposal')) return false
     if ((initial || recoverClarification) && !resolveOwnerPlanningTask(receipt.planningTaskId, true)) return false
   } catch { return false }
@@ -342,13 +342,13 @@ export function getOwnerPlanningRunOutcome(executionId: string): OwnerPlanningRu
     if (recovered.recoveredOutcome.state === 'needs_clarification') {
       const initial = frozen.link.planRevision === 0 && !frozen.link.conversationMessageId
       if (!isRecoverableOwnerClarification(original, receipt, initial)) throw new Error('澄清恢复来源不符')
-      const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
+      const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request), usesOwnerRevisionTrace(frozen.request))
       const expected: OwnerPlanningRunOutcome = { executionId, receiptId: receipt.id, state: 'needs_clarification', detail: response.kind === 'needs_clarification' ? response.reason : '', clarification: response.kind === 'needs_clarification' ? response : undefined }
       if (response.kind !== 'needs_clarification' || hash(expected) !== hash(recovered.recoveredOutcome)) throw new Error('澄清恢复记录与原回执不一致')
       return recovered.recoveredOutcome
     }
     if (recovered.recoveredOutcome.state === 'proposed' && receipt.purpose === 'owner_planning') {
-      const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
+      const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request), usesOwnerRevisionTrace(frozen.request))
       const boundRevision = isRecoverableOwnerBoundRevisionReceipt(original, receipt) && Boolean(frozen.link.conversationMessageId)
         && frozen.link.planRevision >= 1 && frozen.context.conversation?.deliveryFeedbackBindingVersion === 1
         && Boolean(frozen.context.conversation.deliveryFeedback)
@@ -376,7 +376,7 @@ export function getOwnerPlanningRunOutcome(executionId: string): OwnerPlanningRu
     }
     if (recovered.recoveredOutcome.detail !== 'Owner旧格式回应已从本地原始回执重新校验；未重发请求，费用仍按原预留记录。') throw new Error('旧回应恢复说明不符')
     // 已追加的历史恢复按可信回执时间重验；当前质量动作仍独立检查实时证据有效期。
-    const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
+    const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, receipt.capturedAt, true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request), usesOwnerRevisionTrace(frozen.request))
     if ((response.kind !== 'conversation_reply' && response.kind !== 'quality_decision') || recovered.recoveredOutcome.reply !== response.message || JSON.stringify(recovered.recoveredOutcome.qualityDecision) !== JSON.stringify(response.kind === 'quality_decision' ? response.decision : undefined)) throw new Error('旧回应恢复记录与原文不一致')
     return recovered.recoveredOutcome
   } catch { throw new Error('Owner旧回应恢复记录无效，请保留原始回执核查') }
@@ -389,7 +389,7 @@ export function verifyGeneratedOwnerPlan(sourceRun: { receiptId: string; executi
   if (!frozen || frozen.link.id !== receipt.linkId || frozen.link.goalRevision !== goalRevision || frozen.link.contextFingerprint !== contextFingerprint) throw new Error('Owner生成计划与Run资料不匹配')
   // 历史提示无法重建时允许旧回执省略交付类型，解析后的提案仍须与冻结提案完全一致。
   const requiresDeliveryKind = frozen.request?.systemPrompt.includes('每个步骤必须包含deliveryKind') ?? false
-  const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, Date.now(), requiresDeliveryKind, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request))
+  const response = parseProjectOwnerPlanningResponse(receipt.responseText, frozen.context, Date.now(), requiresDeliveryKind, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request), usesOwnerRevisionTrace(frozen.request))
   if (response.kind !== 'plan_proposal' || JSON.stringify(response.proposal) !== JSON.stringify(proposal)) throw new Error('Owner计划不是该Run原始提案')
 }
 /** 仅用途检测，不接受此结果作为发送或生成许可；任一持久证据存在即不能降级。 */
@@ -472,7 +472,7 @@ export function recordOwnerPlanningRun(executionId: string, runtimeSource: strin
           outcome = { executionId, receiptId: receipt!.id, state: 'proposed', detail: 'Owner已提出执行安排，等待用户审核；不代表准备已保存或获得执行授权', assignmentProposal }
         } else {
           let response: ReturnType<typeof parseProjectOwnerPlanningResponse>
-          try { response = parseProjectOwnerPlanningResponse(responseText, frozen.context, Date.now(), true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request)) }
+          try { response = parseProjectOwnerPlanningResponse(responseText, frozen.context, Date.now(), true, usesOwnerSourceInspectionRouting(frozen.request), usesSingleTextReviewFolding(frozen.request), usesOwnerSharedReviewCriteria(frozen.request), usesOwnerBrowserVerificationRouting(frozen.request), usesOwnerFixedBudgetGrounding(frozen.request), usesOwnerRosterGrounding(frozen.request), usesOwnerRevisionTrace(frozen.request)) }
           catch (cause) { responseRejected = true; throw cause }
           if (response.kind === 'employee_decision') outcome = { executionId, receiptId: receipt!.id, state: 'replied', detail: 'Owner已形成员工问题决定，待权威回流核验', reply: response.message, employeeDecision: response.decision }
           else if (response.kind === 'quality_decision') outcome = { executionId, receiptId: receipt!.id, state: 'replied', detail: 'Owner已提出质量决定，等待权威服务核验执行', reply: response.message, qualityDecision: response.decision }

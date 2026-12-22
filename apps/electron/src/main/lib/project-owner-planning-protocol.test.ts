@@ -17,6 +17,30 @@ function proposal(c: ProjectOwnerPlanningContext) {
     proposal: { summary: '形成定位简报', assumptions: ['受众待验证'], risks: [], steps: [{ key: 'brief', title: '需求整理', outcome: '需求简报', acceptanceCriteria: ['范围明确'], dependencies: [], roleKey: 'requirements-analyst', deliveryKind: 'text' as const }] } }
 }
 
+test('目标附件引用逐项核对冻结摘录，历史无附件引用提示可按原指纹读取', async () => {
+  const protocol = await import('./project-owner-planning-protocol')
+  const c = context()
+  const file = { messageId: 'a'.repeat(64), filename: 'data.md', sha256: 'c'.repeat(64), bytes: 3, complete: true,
+    excerpts: [{ line: 1, text: '100' }] }
+  c.sources.goalFiles = [file]
+  c.fingerprint = createHash('sha256').update(JSON.stringify({ goalRevision: c.goal.revision, goal: c.goal.goal, sources: c.sources })).digest('hex')
+  const raw = proposal(c)
+  const withReference = (line: number, sha256 = file.sha256) => ({ ...raw, proposal: { ...raw.proposal,
+    steps: [{ ...raw.proposal.steps[0], goalFileReferences: [{ filename: file.filename, line, sha256 }] }],
+  } })
+  const parsed = protocol.parseProjectOwnerPlanningResponse(withReference(1), c)
+  expect(parsed).toMatchObject({ kind: 'plan_proposal', proposal: { steps: withReference(1).proposal.steps } })
+  expect(() => protocol.parseProjectOwnerPlanningResponse(withReference(2), c)).toThrow('冻结的目标附件摘录')
+  expect(() => protocol.parseProjectOwnerPlanningResponse(withReference(1, 'd'.repeat(64)), c)).toThrow('冻结的目标附件摘录')
+
+  const current = protocol.buildProjectOwnerPlanningRequest(c)
+  expect(current.systemPrompt).toContain('goalFileReferences')
+  const historical = { ...current, systemPrompt: current.systemPrompt.split('\n').filter(line => !line.includes('步骤实际使用 goalFiles')).join('\n')
+    .replace(',goalFileReferences?:[{filename,line,sha256}]', '') }
+  const priorHash = createHash('sha256').update(JSON.stringify(historical)).digest('hex')
+  expect(protocol.resolveProjectOwnerPlanningRequest(c, priorHash)).toEqual(historical)
+})
+
 test('Given 主流程的计划字段放错层级 When 本地解析 Then 只恢复唯一结构并严格核对来源和绑定', async () => {
   const { parseProjectOwnerPlanningResponse } = await import('./project-owner-planning-protocol')
   const c = context()
@@ -52,6 +76,35 @@ test('Given 主流程的计划字段放错层级 When 本地解析 Then 只恢�
   expect(() => parseProjectOwnerPlanningResponse({ ...displaced, contextFingerprint: 'other' }, c)).toThrow('目标或资料版本不匹配')
   expect(() => parseProjectOwnerPlanningResponse({ ...displaced, criteriaTrace: [{ ...criteriaTrace[0], sourceText: '伪造的原要求' }] }, c)).toThrow('追溯来源原文与目标不符')
   expect(() => parseProjectOwnerPlanningResponse({ ...raw, proposal: { ...raw.proposal, sourceReferences: [{ path: 'other.md' }] } }, c)).toThrow('未知字段')
+})
+
+test('换版追溯逐字匹配冻结标准时只进入最终交付步骤，历史请求仍按原规则核验', async () => {
+  const protocol = await import('./project-owner-planning-protocol')
+  const c = context()
+  const criterion = '只替换口令，其余字符逐字保留。'
+  c.goal.revisionFeedbackCriterion = criterion
+  c.goal.goal.acceptanceCriteria = [criterion]
+  c.fingerprint = createHash('sha256').update(JSON.stringify({ goalRevision: c.goal.revision, goal: c.goal.goal, sources: c.sources })).digest('hex')
+  const request = protocol.buildProjectOwnerPlanningRequest(c)
+  const legacy = { ...request, systemPrompt: request.systemPrompt.split('\n')
+    .filter(line => !line.startsWith('已确认的换版标准也可在 criteriaTrace')).join('\n') }
+  const legacyHash = createHash('sha256').update(JSON.stringify(legacy)).digest('hex')
+  expect(protocol.resolveProjectOwnerPlanningRequest(c, legacyHash)).toEqual(legacy)
+  const raw = proposal(c)
+  const first = raw.proposal.steps[0]!
+  const last = { ...first, key: 'delivery', dependencies: [first.key] }
+  const trace = { key: 'revision', source: 'acceptance', sourceIndex: 0, sourceText: criterion,
+    criticality: 'critical', stepKey: last.key, verification: 'manual_review' }
+  const objective = { ...trace, key: 'objective', source: 'objective', sourceText: c.goal.goal.objective }
+  const parse = (proposalTrace: typeof trace, system = request) => protocol.parseProjectOwnerPlanningResponse({
+    ...raw, proposal: { ...raw.proposal, steps: [first, last], criteriaTrace: [objective, proposalTrace] },
+  }, c, 1, true, false, false, false, false, false, false, protocol.usesOwnerRevisionTrace(system))
+  expect(parse(trace)).toMatchObject({ proposal: { steps: [first,
+    { ...last, acceptanceCriteria: [...last.acceptanceCriteria, criterion] }] } })
+  expect(() => parse(trace, legacy)).toThrow('缺少已确认的换版标准')
+  expect(() => parse({ ...trace, stepKey: first.key })).toThrow('缺少已确认的换版标准')
+  expect(() => parse({ ...trace, sourceText: '只替换口令' })).toThrow('缺少已确认的换版标准')
+  expect(() => parse({ ...trace, criticality: 'advisory' })).toThrow()
 })
 
 test('Given 模型额外标注待用户确认 When 解析 Then 只兼容计划顶层的 true 且仍校验绑定', async () => {

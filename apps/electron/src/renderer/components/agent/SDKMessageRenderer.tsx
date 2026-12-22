@@ -66,6 +66,7 @@ import {
   THINKING_SIGNATURE_ERROR_MESSAGE,
   isThinkingSignatureError,
 } from '@gravitas/shared'
+import { formatThinkingRequiredError } from '@gravitas/shared/utils'
 import type { ToolActivity } from '@/atoms/agent-atoms'
 
 // ===== SDKMessageRenderer Props =====
@@ -773,7 +774,8 @@ export function AssistantTurnRenderer({ turn, sessionId, allMessages, historical
           <div className="mt-3 text-sm text-destructive">
             {isThinkingSignatureError(errorContent.error?.message)
               ? `${THINKING_SIGNATURE_ERROR_TITLE}：${THINKING_SIGNATURE_ERROR_MESSAGE}`
-              : (errorContent.error?.message ?? '未知错误')}
+              : (formatThinkingRequiredError(errorContent._channelModelId ?? errorContent.message.model, errorContent.error?.message ?? '')
+                ?? errorContent.error?.message ?? '未知错误')}
           </div>
         )}
         {/* 任务完成态红绿灯：流式结束后展示 */}
@@ -1158,9 +1160,10 @@ function ErrorMessage({ message, onRetry, onRetryInNewSession, onCompact }: Erro
   const msgAny = message as unknown as Record<string, unknown>
   const errorTitle = typeof msgAny._errorTitle === 'string' ? msgAny._errorTitle : undefined
   const errorCode = typeof msgAny._errorCode === 'string' ? msgAny._errorCode : undefined
+  const thinkingRequired = formatThinkingRequiredError(message._channelModelId ?? message.message.model, errorText)
   const errorDetails = Array.isArray(msgAny._errorDetails)
     ? (msgAny._errorDetails as string[])
-    : undefined
+    : thinkingRequired ? [errorText] : undefined
   const errorActions = Array.isArray(msgAny._errorActions)
     ? (msgAny._errorActions as RecoveryAction[])
     : undefined
@@ -1177,8 +1180,8 @@ function ErrorMessage({ message, onRetry, onRetryInNewSession, onCompact }: Erro
     .join('\n') ?? errorText
   const isThinkingSignature = errorCode === THINKING_SIGNATURE_ERROR_CODE ||
     isThinkingSignatureError(contentText, errorText)
-  const displayTitle = errorTitle ?? (isThinkingSignature ? THINKING_SIGNATURE_ERROR_TITLE : undefined)
-  const displayContentText = isThinkingSignature ? THINKING_SIGNATURE_ERROR_MESSAGE : contentText
+  const displayTitle = errorTitle ?? (isThinkingSignature ? THINKING_SIGNATURE_ERROR_TITLE : thinkingRequired ? '模型要求开启思考' : undefined)
+  const displayContentText = isThinkingSignature ? THINKING_SIGNATURE_ERROR_MESSAGE : thinkingRequired ?? (contentText || errorText)
   const displayedErrorActions = (errorActions ?? []).filter((action) => {
     if (action.action === 'retry' && !onRetry) return false
     if (action.action === 'compact' && !onCompact) return false

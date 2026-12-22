@@ -19,7 +19,7 @@ import { getAgentTrace, traceHash } from '../agent-trace'
 import { markPiActivity } from '../pi-performance'
 import { traceModelFetch } from '../agent-trace-fetch'
 import { Type } from 'typebox'
-import { allowsKeylessChannel } from '@gravitas/shared'
+import { allowsKeylessChannel, resolveKimiRequiredThinkingProfile } from '@gravitas/shared'
 import type { AgentEvent, AgentProviderAdapter, AgentQueryInput, AgentThinkingLevel, McpServerEntry, PromaPermissionMode, RuntimeSpanSink, SDKAssistantMessage, SDKMessage, SDKUserMessageInput, SendQueuedMessageOptions } from '@gravitas/shared'
 import type { AssistantMessage as PiAssistantMessage } from '@earendil-works/pi-ai'
 import type { AgentSession, AgentSessionEvent, ToolDefinition } from '@earendil-works/pi-coding-agent'
@@ -77,7 +77,7 @@ export interface PiAgentQueryOptions extends AgentQueryInput {
   triggeredBy?: 'user' | 'automation' | 'delegation'
   /** 是否为协作子会话（由委派创建或处于协作链）；子会话不注入 collaboration 工具 */
   isDelegationSession?: boolean
-  /** 会话级思考级别（Pi runtime 支持）；缺省 off，仅 reasoning 模型生效 */
+  /** 会话级思考级别；强制思考的模型按模型档位归一化。 */
   thinkingLevel?: AgentThinkingLevel
   /** 运行 span 采集 sink（JSONL 版）；缺省不采集。 */
   spanSink?: RuntimeSpanSink
@@ -626,7 +626,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       agentDir: registration.agentDir,
       modelRuntime: registration.modelRuntime,
       model: registration.model,
-      thinkingLevel: thinkingLevel ?? 'off',
+      thinkingLevel: resolveKimiRequiredThinkingProfile(model)?.normalize(thinkingLevel) ?? thinkingLevel ?? 'off',
       // 禁用 Pi 内置文件/Shell 工具，但保留 customTools。Proma Bridge 是唯一工具
       // 执行入口，统一经过权限策略、工作区边界和审计。
       noTools: 'builtin',

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import { AnthropicAdapter } from './anthropic-adapter.ts'
 import { GoogleAdapter } from './google-adapter.ts'
 import { OpenAIAdapter } from './openai-adapter.ts'
+import { OpenAIResponsesAdapter } from './openai-responses-adapter.ts'
 import type { ProviderRequest, StreamRequestInput } from './types.ts'
 
 function buildInput(modelId: string): StreamRequestInput {
@@ -35,6 +37,19 @@ function requestBody(request: ProviderRequest): Record<string, unknown> {
 }
 
 describe('工具截图续接', () => {
+  test('Kimi 强制思考模型在首轮和工具续接按实际协议开启思考', () => {
+    const input = { ...buildInput('k3.2-flash'), providerType: 'kimi-coding' as const, thinkingEnabled: false }
+    const anthropic = new AnthropicAdapter('kimi-coding')
+    expect(requestBody(anthropic.buildStreamRequest({ ...input, continuationMessages: undefined })))
+      .toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort: 'low' } })
+    expect(requestBody(anthropic.buildStreamRequest({ ...input, thinkingLevel: 'max' })))
+      .toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort: 'max' } })
+    expect(requestBody(new OpenAIAdapter().buildStreamRequest({ ...input, thinkingLevel: 'off' })))
+      .toMatchObject({ reasoning_effort: 'low' })
+    expect(requestBody(new OpenAIResponsesAdapter().buildStreamRequest({ ...input, thinkingLevel: 'off' })))
+      .toMatchObject({ reasoning: { effort: 'low' } })
+  })
+
   test('given OpenAI Chat Completions screenshot result when building continuation then keeps tool result and appends a multimodal user message', () => {
     const body = requestBody(new OpenAIAdapter().buildStreamRequest(buildInput('gpt-5')))
     const messages = body.messages as Array<Record<string, unknown>>

@@ -111,7 +111,7 @@ import { sendWithCmdEnterAtom } from '@/atoms/shortcut-atoms'
 import { CollaborateDelegationDialog } from './CollaborateDelegationDialog'
 import type { AgentGoal, AgentRuntime, AgentSendInput, AgentPendingFile, FileAttachment, FileDialogLargeFile, ModelOption, SDKMessage, SDKTextBlock, SDKUserMessage } from '@gravitas/shared'
 import { resolveGoalVerificationStatus } from '../../lib/goal-verification-status'
-import { DEFAULT_AGENT_RUNTIME, MAX_ATTACHMENT_SIZE } from '@gravitas/shared'
+import { DEFAULT_AGENT_RUNTIME, MAX_ATTACHMENT_SIZE, resolveKimiRequiredThinkingProfile } from '@gravitas/shared'
 import { fileToBase64, formatFileNames, getFileParentPath } from '@/lib/file-utils'
 import { getAgentRuntimeChannelIds, isAgentRuntimeChannelUsable } from '@/lib/agent-runtime-channels'
 import { formatAgentRuntimeDisplayLabel } from '@/lib/agent-runtime-display'
@@ -193,6 +193,7 @@ interface AgentThinkingPopoverProps {
   onToggle: () => void
   /** Pi runtime：会话级思考级别（AgentThinkingLevel），提供时显示档位选择 */
   piThinkingLevel?: import('@gravitas/shared').AgentThinkingLevel
+  requiredThinkingProfile?: import('@gravitas/shared').ReasoningProfile
   onPiThinkingLevelChange?: (level: import('@gravitas/shared').AgentThinkingLevel) => void
 }
 
@@ -206,11 +207,14 @@ const PI_THINKING_LEVEL_OPTIONS: Array<{ value: import('@gravitas/shared').Agent
   { value: 'max', label: '最大' },
 ]
 
-function AgentThinkingPopover({ agentThinking, onToggle, piThinkingLevel, onPiThinkingLevelChange }: AgentThinkingPopoverProps): React.ReactElement {
+function AgentThinkingPopover({ agentThinking, onToggle, piThinkingLevel, requiredThinkingProfile, onPiThinkingLevelChange }: AgentThinkingPopoverProps): React.ReactElement {
   const [open, setOpen] = React.useState(false)
   const hoverTimeout = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const isEnabled = agentThinking?.type === 'adaptive'
+  const isEnabled = requiredThinkingProfile !== undefined || agentThinking?.type === 'adaptive'
+  const piOptions = requiredThinkingProfile
+    ? PI_THINKING_LEVEL_OPTIONS.filter(({ value }) => requiredThinkingProfile.levels.includes(value))
+    : PI_THINKING_LEVEL_OPTIONS
 
   const handleMouseEnter = React.useCallback(() => {
     if (hoverTimeout.current) clearTimeout(hoverTimeout.current)
@@ -238,7 +242,7 @@ function AgentThinkingPopover({ agentThinking, onToggle, piThinkingLevel, onPiTh
             'size-[36px] rounded-full',
             isEnabled ? 'text-green-500' : 'text-foreground/60 hover:text-foreground'
           )}
-          onClick={onToggle}
+          onClick={requiredThinkingProfile ? () => setOpen(true) : onToggle}
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
         >
@@ -257,11 +261,13 @@ function AgentThinkingPopover({ agentThinking, onToggle, piThinkingLevel, onPiTh
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-4">
             <span className="text-xs text-foreground/70">思考模式</span>
-            <Switch
-              checked={isEnabled}
-              onCheckedChange={onToggle}
-              className="h-4 w-7 [&>span]:size-3 [&>span]:data-[state=checked]:translate-x-3"
-            />
+            {requiredThinkingProfile ? <span className="text-xs text-muted-foreground">模型要求开启</span> : (
+              <Switch
+                checked={isEnabled}
+                onCheckedChange={onToggle}
+                className="h-4 w-7 [&>span]:size-3 [&>span]:data-[state=checked]:translate-x-3"
+              />
+            )}
           </div>
           {piThinkingLevel !== undefined && onPiThinkingLevelChange && (
             <div className="flex items-center justify-between gap-4">
@@ -274,7 +280,7 @@ function AgentThinkingPopover({ agentThinking, onToggle, piThinkingLevel, onPiTh
                   <SelectValue placeholder="选择" />
                 </SelectTrigger>
                 <SelectContent>
-                  {PI_THINKING_LEVEL_OPTIONS.map((option) => (
+                  {piOptions.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                       {option.label}
                     </SelectItem>
@@ -520,6 +526,7 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
   const [defaultModelId, setDefaultModelId] = useAtom(agentModelIdAtom)
   const agentChannelId = sessionChannelMap.get(sessionId) ?? defaultChannelId
   const agentModelId = sessionModelMap.get(sessionId) ?? defaultModelId
+  const requiredThinkingProfile = resolveKimiRequiredThinkingProfile(agentModelId ?? undefined)
   const agentChannelIds = useAtomValue(agentChannelIdsAtom)
   const setAgentChannelIds = useSetAtom(agentChannelIdsAtom)
   const [agentThinking, setAgentThinking] = useAtom(agentThinkingAtom)
@@ -2291,7 +2298,8 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
             setAgentThinking(next)
             window.electronAPI.updateSettings({ agentThinking: next })
           }}
-          piThinkingLevel={sessionAgentRuntime === 'pi' ? (piThinkingLevel ?? 'off') : undefined}
+          piThinkingLevel={sessionAgentRuntime === 'pi' ? (requiredThinkingProfile?.normalize(piThinkingLevel) ?? piThinkingLevel ?? 'off') : undefined}
+          requiredThinkingProfile={sessionAgentRuntime === 'pi' ? requiredThinkingProfile : undefined}
           onPiThinkingLevelChange={(level) => {
             setPiThinkingLevel(level)
             window.electronAPI.updateSettings({ agentThinkingLevel: level })
@@ -2366,6 +2374,7 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
     contextStatus.isCompacting,
     handleCompact,
     piThinkingLevel,
+    requiredThinkingProfile,
     currentChannel?.id,
     currentChannel?.updatedAt,
     currentChannel?.provider,

@@ -25,6 +25,19 @@ describe('resolveReasoningProfile：模型 ID + transport 匹配', () => {
     expect(resolveReasoningProfile({ modelId: 'k3-256k', transport: 'openai-completions' })?.id).toBe('kimi-k3')
   })
 
+  test('K3.1 Pro 和 K3.2 Flash 自动打开思考，保留有效档位', () => {
+    for (const modelId of ['k3.1-pro', 'k3.1-pro-highspeed', 'kimi-k3.1-pro', 'k3.2-flash']) {
+      const profile = resolveReasoningProfile({ modelId, transport: 'anthropic-messages' })
+      expect(profile?.levels).toEqual(['low', 'high', 'max'])
+      expect(normalizeReasoningCapabilityLevel(profile, undefined)).toBe('low')
+      expect(normalizeReasoningCapabilityLevel(profile, 'off')).toBe('low')
+      expect(normalizeReasoningCapabilityLevel(profile, 'medium')).toBe('high')
+      expect(normalizeReasoningCapabilityLevel(profile, 'max')).toBe('max')
+    }
+    expect(resolveReasoningProfile({ modelId: 'kimi-for-coding', transport: 'anthropic-messages' })).toBeUndefined()
+    expect(resolveReasoningProfile({ modelId: 'k3.2-flash-test', transport: 'anthropic-messages' })).toBeUndefined()
+  })
+
   test('GLM 5.3 不暴露 off；5.2 有 off', () => {
     const glm53 = resolveReasoningProfile({ modelId: 'glm-5.3', transport: 'anthropic-messages' })
     expect(glm53?.levels.includes('off')).toBe(false)

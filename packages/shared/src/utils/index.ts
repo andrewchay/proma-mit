@@ -18,6 +18,7 @@ export {
   normalizeThinkingSignatureError,
 } from './thinking-signature-error'
 export {
+  formatThinkingRequiredError,
   getRuntimeErrorMessage,
   normalizeAgentRuntimeError,
 } from './agent-runtime-error'

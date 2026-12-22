@@ -99,27 +99,36 @@ export async function runOwnerReworkReplay(projectId: string, run: BrowserAssert
   let root: string | undefined
   try {
     root = await mkdtemp(join(tmpdir(), 'gravitas-owner-replay-'))
-    const baseline: ReplayOutcome[] = [], candidate: ReplayOutcome[] = []
-    for (const [index, test] of cases.entries()) {
-      // 轮换顺序，减少首次浏览器启动对耗时比较的影响。
-      if (index % 2 === 0) {
-        baseline.push(await replay(root, test, false, run))
-        candidate.push(await replay(root, test, true, run))
-      } else {
-        candidate.push(await replay(root, test, true, run))
-        baseline.push(await replay(root, test, false, run))
+    row.rounds = []
+    row.syntheticPassed = true
+    for (let round = 0; round < 2; round++) {
+      const baseline: ReplayOutcome[] = [], candidate: ReplayOutcome[] = []
+      for (const [index, test] of cases.entries()) {
+        // 轮换顺序，减少首次浏览器启动对耗时比较的影响。
+        if ((index + round) % 2 === 0) {
+          baseline.push(await replay(root, test, false, run))
+          candidate.push(await replay(root, test, true, run))
+        } else {
+          candidate.push(await replay(root, test, true, run))
+          baseline.push(await replay(root, test, false, run))
+        }
       }
+      const inSample = compare(baseline.slice(0, 2), candidate.slice(0, 2))
+      const heldOut = compare(baseline.slice(2), candidate.slice(2))
+      const outcomes = { baseline: metrics(baseline.slice(0, 2)), candidate: metrics(candidate.slice(0, 2)),
+        heldOutBaseline: metrics(baseline.slice(2)), heldOutCandidate: metrics(candidate.slice(2)),
+        ...(heldOut.comparable ? { heldOutPairing: { improved: heldOut.improved, regressed: heldOut.regressed, unchanged: heldOut.unchanged } } : {}) }
+      row.rounds.push(outcomes)
+      row.outcomes ??= outcomes
+      row.syntheticPassed = row.syntheticPassed && inSample.comparable && inSample.verdict === 'candidate_better' && inSample.regressed === 0
+        && heldOut.comparable && heldOut.regressed === 0 && outcomes.candidate.falseAcceptances === 0 && outcomes.heldOutCandidate.falseAcceptances === 0
     }
-    const inSample = compare(baseline.slice(0, 2), candidate.slice(0, 2))
-    const heldOut = compare(baseline.slice(2), candidate.slice(2))
-    row.outcomes = { baseline: metrics(baseline.slice(0, 2)), candidate: metrics(candidate.slice(0, 2)),
-      heldOutBaseline: metrics(baseline.slice(2)), heldOutCandidate: metrics(candidate.slice(2)) }
-    row.eligible = inSample.comparable && inSample.verdict === 'candidate_better' && inSample.regressed === 0
-      && heldOut.comparable && heldOut.regressed === 0 && row.outcomes.candidate.falseAcceptances === 0 && row.outcomes.heldOutCandidate.falseAcceptances === 0
+    row.eligible = false
     row.status = 'completed'
     database.prepare("UPDATE project_owner_rework_evaluations SET state='completed',payload=? WHERE id=? AND state='running'").run(JSON.stringify(row), row.id)
     return row
   } catch (cause) {
+    row.syntheticPassed = false
     row.status = 'interrupted'
     database.prepare("UPDATE project_owner_rework_evaluations SET state='interrupted',payload=? WHERE id=? AND state='running'").run(JSON.stringify(row), row.id)
     throw cause
@@ -141,11 +150,13 @@ export function listOwnerReworkReplays(projectId: string): OwnerReworkReplay[] {
   const active = currentReplayDecision(projectId)
   return (getProjectDb().prepare(`SELECT e.payload, (SELECT d.decision FROM project_owner_rework_evaluation_decisions d
     WHERE d.evaluation_id=e.id ORDER BY d.rowid DESC LIMIT 1) AS decision
-    FROM project_owner_rework_evaluations e WHERE project_id=? ORDER BY created_at DESC LIMIT 12`).all(projectId) as { payload: string; decision?: OwnerReworkReplay['decision'] }[])
+    FROM project_owner_rework_evaluations e WHERE project_id=? AND (e.id=? OR e.id IN (
+      SELECT id FROM project_owner_rework_evaluations WHERE project_id=? ORDER BY created_at DESC, rowid DESC LIMIT 12
+    )) ORDER BY created_at DESC, rowid DESC`).all(projectId, active?.decision === 'adopted' ? active.evaluation_id : null, projectId) as { payload: string; decision?: OwnerReworkReplay['decision'] }[])
     .map(row => {
       const report = JSON.parse(row.payload) as OwnerReworkReplay
-      return { ...report, ...(row.decision ? { decision: row.decision } : {}),
-        ...(active?.evaluation_id === report.id && active.decision === 'adopted' && report.benchmarkHash === benchmarkHash ? { active: true } : {}) }
+      return { ...report, eligible: false, ...(row.decision ? { decision: row.decision } : {}),
+        ...(active?.evaluation_id === report.id && active.decision === 'adopted' ? { rollbackAvailable: true } : {}) }
     })
 }
 
@@ -154,21 +165,11 @@ export function decideOwnerReworkReplay(projectId: string, id: string, decision:
   if (!project || project.archivedAt != null) throw new Error('项目已归档或不存在')
   const db = getProjectDb()
   const current = currentReplayDecision(projectId)
+  if (decision === 'adopted') throw new Error('合成样例仅供演示，不能用于项目采纳')
   if (current?.evaluation_id === id && current.decision === decision) return
   if (decision === 'rolled_back' && (current?.decision !== 'adopted' || current.evaluation_id !== id)) throw new Error('只能回滚当前生效的候选')
   const row = db.prepare("SELECT payload FROM project_owner_rework_evaluations WHERE project_id=? AND id=? AND state='completed'").get(projectId, id) as { payload: string } | undefined
   if (!row) throw new Error('复跑记录不可用')
-  const replay = JSON.parse(row.payload) as OwnerReworkReplay
-  if (decision === 'adopted' && (!replay.eligible || replay.benchmarkHash !== benchmarkHash)) throw new Error('候选尚未通过当前基准和留出复核')
   db.prepare('INSERT INTO project_owner_rework_evaluation_decisions(evaluation_id,project_id,decision,created_at) VALUES (?,?,?,?)')
     .run(id, projectId, decision, Date.now())
-}
-
-/** 仅加强已有交互验收的执行提示，不改变验收合同、预算或工具权限。 */
-export function ownerAdoptedBrowserPreflight(projectId: string): string {
-  const row = getProjectDb().prepare(`SELECT d.decision, e.payload FROM project_owner_rework_evaluation_decisions d
-    JOIN project_owner_rework_evaluations e ON e.id=d.evaluation_id AND e.project_id=d.project_id
-    WHERE d.project_id=? ORDER BY d.rowid DESC LIMIT 1`).get(projectId) as { decision: string; payload: string } | undefined
-  if (row?.decision !== 'adopted' || (JSON.parse(row.payload) as OwnerReworkReplay).benchmarkHash !== benchmarkHash) return ''
-  return preflight
 }
