@@ -208,8 +208,8 @@ test('分步交付 Markdown 时，每步仅验证明确分配的成果且保留�
       expectedPolicyRevision: saved.policyRevision,
     })
     expect(materialization.projections).toMatchObject([
-      { stepKey: 'notice', dependencies: [], acceptanceCriteria: ['日期准确'], developmentScope: { targetPaths: ['notice.md'], verificationCommands: ['document:markdown'] } },
-      { stepKey: 'checklist', dependencies: ['notice'], acceptanceCriteria: ['行号正确'], developmentScope: { targetPaths: ['checklist.md'], verificationCommands: ['document:markdown'] } },
+      { stepKey: 'notice', dependencies: [], acceptanceCriteria: ['日期准确'], developmentScope: { targetPaths: ['notice.md'], ownerWritePaths: ['notice.md'], verificationCommands: ['document:markdown'] } },
+      { stepKey: 'checklist', dependencies: ['notice'], acceptanceCriteria: ['行号正确'], developmentScope: { targetPaths: ['checklist.md'], ownerWritePaths: ['checklist.md'], verificationCommands: ['document:markdown'] } },
     ])
   } finally { rmSync(repo, { recursive: true, force: true }) }
 })

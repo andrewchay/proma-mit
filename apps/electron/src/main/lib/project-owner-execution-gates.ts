@@ -68,7 +68,8 @@ export function isOwnerWorkspaceFileActionCandidate(sessionId: string, toolName:
     const scope = developmentScopeForExecution(context)
     if (scope) {
       const relativePath = normalizeRepoRelativePath(relative(root, target).split(sep).join('/'))
-      if (!pathWithinAllowed(relativePath, scope.allowedPaths) || isProtectedDevelopmentPath(relativePath)) return false
+      if (!pathWithinAllowed(relativePath, scope.allowedPaths) || isProtectedDevelopmentPath(relativePath)
+        || scope.ownerWritePaths && !scope.ownerWritePaths.includes(relativePath)) return false
     }
     const realRoot = realpathSync(root)
     const realParent = realpathSync(dirname(target))
@@ -454,7 +455,8 @@ export function assertOwnerCanonicalWorkspacePath(sessionId: string, canonicalPa
   const scope = developmentScopeForExecution(context)
   if (scope) {
     const relativePath = normalizeRepoRelativePath(relative(root, resolved).split(sep).join('/'))
-    if (isProtectedDevelopmentPath(relativePath) || !pathWithinAllowed(relativePath, scope.allowedPaths)) throw new Error('Owner代码真实路径不在已确认范围内')
+    if (isProtectedDevelopmentPath(relativePath) || !pathWithinAllowed(relativePath, scope.allowedPaths)
+      || scope.ownerWritePaths && !scope.ownerWritePaths.includes(relativePath)) throw new Error('Owner代码真实路径不在已确认范围内')
   }
 }
 /** 逐请求Owner分支（休眠）：旧guard先行拒绝后本函数对controlled_task用途立即返回；owner用途须全链核验。 */
