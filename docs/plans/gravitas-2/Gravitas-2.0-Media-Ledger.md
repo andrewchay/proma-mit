@@ -31,7 +31,7 @@
 | G39 | Runway | 文生、图生、重绘、显式超分规格与任务查询按模型回归，保留供应商估计积分。 | 单列 API 版本、视频转视频任务、查询和积分消耗，先以同源片对照 |
 | G40 | 图片与音频 | Runway 按任务类型下载唯一结果，模拟过期与多产物；使用真实 PNG、MP4、WAV 完成竖屏合成及摘要复核。 | 实际账户验证生成图和配音，再复跑合成 |
 | G41 | 实测选模 | 按同简报、同单位汇总成功数、耗时与人工时间。拒绝混合模拟样本，缺费保留未知。无真实排名。 | G18/G19/G25 后比较可用率、总成本和人工返工。样本不足不排名 |
-| G42 | 本地推理 | 已实现本机 ComfyUI 的 Wan、LTX 工作流配置、排队、受信恢复、撤销排队项及取回。未装载真实权重。 | ComfyUI 用 /prompt 与 /history 关联任务，Wan、LTX 分别验证许可、硬件与离线运行，失败不转云 |
+| G42 | 本地推理 | Wan、LTX 冻结工作流支持节点、明确指定的权重输入及主设备可用显存预检。覆盖排队、恢复、撤销与离线模拟。 | localhost 默认端口无服务。仍需以选定权重实测断网生成、资源不足及重启恢复 |
 
 ## 协议边界
 
@@ -54,7 +54,19 @@
 - [Gemini Omni](https://aistudio.google.com/docs/omni)、[Veo](https://docs.cloud.google.com/gemini/platform/models/veo/3-1-generate)、[Runway](https://docs.dev.runwayml.com/api/)
 - [ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes)、[Wan](https://github.com/Wan-Video/Wan2.2)、[LTX](https://github.com/Lightricks/LTX-2)
 
+## 本地 ComfyUI 预检
+
+```bash
+bun scripts/check-local-video.ts /绝对路径/已审阅配置.json
+```
+
+配置 JSON 的 `profile` 使用审阅后的 `LocalProfile`，包含 `family`、API 格式 `graph`、`promptNode`、`outputNode`、可选 `port` 和由 `workflowDigest` 计算的 `digest`。可通过 `requirements.minimumFreeVramBytes` 指定主设备最低剩余显存，并在 `requirements.modelInputs` 填入要核对的 `{nodeId, input}`；权重名读取自冻结图。预检只读固定回环上的系统信息和节点元数据，检查已声明的远端 API 节点。实际离线生成仍需切断自定义节点的外网访问。
+
+Wan 验收应锁定所选 checkpoint 和工作流。官方对其中一个 TI2V-5B 命令示例给出 24 GB 显存条件，其余组合须单独测量。LTX 的仓库代码采用 Apache-2.0，模型权重采用各版本自己的许可，安装前核对所选模型卡。按同一份 5 秒合成简报分别记运行设备、图摘要、权重版本、峰值内存、耗时、输出摘要和音轨，并在恢复时复核原任务 ID。[ComfyUI 路由](https://docs.comfy.org/development/comfyui-server/comms_routes) · [Wan2.2](https://github.com/Wan-Video/Wan2.2) · [LTX-2](https://github.com/Lightricks/LTX-2)
+
 ## 分批交付
+
+- 2026-12-22 · Core 0.2.41 · G42，11 个 Core 媒体测试文件共 71 项通过，含 Wan/LTX 两套节点架构模拟、缺权重、声明为 API 的节点、主设备显存不足、取消和离线。实际调用本机预检命令返回 `unavailable`，未运行模型。
 
 - 2026-12-22 · Core 0.2.40 · G38–G40，11 个 Core 媒体测试文件共 67 项通过。根据 [Gemini Omni REST](https://aistudio.google.com/docs/omni)、[Veo 首帧接口](https://docs.cloud.google.com/gemini/platform/models/video/generate-videos-from-an-image) 和 [Runway API](https://docs.dev.runwayml.com/api/) 校验请求契约。用真实 FFmpeg 合成模拟下载的图片、视频与语音。扩展新媒体回归运行了 63 个文件，其中三个既有 Chromium 套件在 macOS Mach 端口预检失败。真实渠道和账单待验。
 
