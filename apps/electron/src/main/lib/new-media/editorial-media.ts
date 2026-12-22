@@ -1,22 +1,25 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { nativeImage } from 'electron'
-import type { EditorialCopyReference, EditorialImageInput, EditorialVideoShotRevision, NewMediaContentDraft } from '@gravitas/shared'
+import type { EditorialCopyReference, EditorialImageInput, EditorialVideoEngine, EditorialVideoSelection, EditorialVideoShotRevision, NewMediaContentDraft } from '@gravitas/shared'
 import { getNewMediaDir } from '../config-paths'
 import { registerPromaFilePath } from '../local-file-protocol'
 import { resolveFrameGeneratorConfig, runCreativeVideoPipeline } from '../marketing/creative-video-service'
 import { generateFrames } from '../marketing/video/frame-generator'
-import { composeVideo } from '../marketing/video/video-composition-service'
+import { composeVideo, getVideoInfo } from '../marketing/video/video-composition-service'
 import type { Storyboard, StoryboardShot } from '../marketing/video/storyboard-engine'
 import { readDirectorDesign, saveDirectorRasterImage } from './director-design'
 import { renderDirectorSvg } from './director-design-renderer'
 import { withDirectorDraftLock } from './director-draft-lock'
 import { editorialHash, getEditorialTopicView, requireEditorialVersion } from './editorial-topics'
-import type { EditorialStoryboardRecord, EditorialVideoRecord } from './editorial-topics'
+import type { EditorialStoryboardRecord } from './editorial-topics'
+import {
+  editorialVideoPath, fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId,
+  type EditorialVideoRecord, type EditorialVideoVersionRecord,
+} from './editorial-video-versions'
 import { assertPlainObject, requireRichText } from './new-media-ipc-validation'
 import { getNewMediaRecord, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
 
@@ -133,17 +136,6 @@ export async function saveEditorialStoryboard(
   })
 }
 
-function videoPath(assetId: string): string {
-  if (!/^[a-f0-9-]{36}$/.test(assetId)) throw new Error('成片标识无效')
-  return join(getNewMediaDir(), 'editorial-assets', assetId + '.mp4')
-}
-
-async function fileDigest(path: string): Promise<string> {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest('hex')
-}
-
 function escapeXml(text: string): string {
   return text.replace(/[<>&]/g, char => char === '<' ? '&lt;' : char === '>' ? '&gt;' : '&amp;')
 }
@@ -178,18 +170,29 @@ async function burnEditorialCaptions(input: string, output: string, storyboard: 
 }
 
 function shotPath(assetId: string, index: number): string {
-  return videoPath(assetId).replace(/\.mp4$/, '-shot-' + (index + 1) + '.mp4')
+  return editorialVideoPath(assetId).replace(/\.mp4$/, '-shot-' + (index + 1) + '.mp4')
 }
 
-async function readReusableShots(record: EditorialVideoRecord | undefined, expectedHash: string, count: number, index: number): Promise<string[]> {
+async function snapshotReusableShots(
+  record: EditorialVideoRecord | undefined, expectedHash: string, count: number, index: number, scratch: string,
+): Promise<Array<string | undefined>> {
   if (!record?.shotHashes || record.shotHashes.length !== count || index >= count || record.sourceHash !== expectedHash) {
     throw new Error('当前分镜没有可复用的镜头素材，请先生成全片')
   }
-  return Promise.all(record.shotHashes.map(async (hash, shotIndex) => {
-    const path = shotPath(record.assetId, shotIndex)
-    if (shotIndex !== index && await fileDigest(path) !== hash) throw new Error('原镜头素材已修改，请重新生成全片')
-    return path
-  }))
+  const copies: Array<string | undefined> = []
+  for (const [shotIndex, hash] of record.shotHashes.entries()) {
+    if (shotIndex === index) {
+      copies.push(undefined)
+      continue
+    }
+    const source = shotPath(record.assetId, shotIndex)
+    const snapshot = join(scratch, 'reused-shot-' + shotIndex + '.mp4')
+    if (!(await lstat(source).catch(() => undefined))?.isFile()) throw new Error('原镜头素材不可读，请重新生成全片')
+    await copyFile(source, snapshot)
+    if (await fileDigest(snapshot) !== hash) throw new Error('原镜头素材已修改，请重新生成全片')
+    copies.push(snapshot)
+  }
+  return copies
 }
 
 function reviseStoryboard(storyboard: Storyboard, revision: EditorialVideoShotRevision): Storyboard {
@@ -203,7 +206,7 @@ function reviseStoryboard(storyboard: Storyboard, revision: EditorialVideoShotRe
 }
 
 export async function generateEditorialVideo(
-  input: EditorialCopyReference, engine: 'seedance' | 'minimax-h3', revision?: EditorialVideoShotRevision,
+  input: EditorialCopyReference, selection: EditorialVideoEngine | EditorialVideoSelection, revision?: EditorialVideoShotRevision,
 ): Promise<void> {
   const copy = await requireEditorialVersion(input)
   if (input.platform !== 'douyin' || !copy.hasStoryboard || copy.publication) throw new Error('请先准备该版本的抖音分镜')
@@ -219,17 +222,18 @@ export async function generateEditorialVideo(
     try {
       let storyboard = original.storyboard
       let renderInput = storyboard
-      let reusableShots: string[] | undefined
+      let reusableShots: Array<string | undefined> | undefined
+      const previous = await getNewMediaRecord<EditorialVideoRecord>('editorial-video', copy.draftId)
       if (revision) {
-        const existing = await getNewMediaRecord<EditorialVideoRecord>('editorial-video', copy.draftId)
-        reusableShots = await readReusableShots(existing, sourceHash, storyboard.shots.length, revision.index)
+        reusableShots = await snapshotReusableShots(previous, sourceHash, storyboard.shots.length, revision.index, scratch)
         storyboard = reviseStoryboard(storyboard, revision)
         const one = storyboard.shots[revision.index]
         if (!one) throw new Error('镜头不存在')
         renderInput = { ...storyboard, shots: [one], totalShots: 1, totalDuration: one.duration }
       }
       const result = await runCreativeVideoPipeline({
-        assetsRoot: scratch, storyboard: renderInput, aspectRatio: '9:16', engine, burnSubtitles: false,
+        assetsRoot: scratch, storyboard: renderInput, aspectRatio: '9:16', burnSubtitles: false,
+        ...(typeof selection === 'string' ? { engine: selection } : { engineSelection: selection }),
       })
       if (!result.success || !result.finalVideoPath || result.rawVideoPaths.length !== renderInput.shots.length) {
         throw new Error('视频管线未生成所需镜头，请检查视频渠道并重试')
@@ -237,14 +241,19 @@ export async function generateEditorialVideo(
       let rawPaths = result.rawVideoPaths
       let stitched = result.finalVideoPath
       if (revision && reusableShots) {
-        rawPaths = reusableShots.map((path, index) => index === revision.index ? result.rawVideoPaths[0]! : path)
+        rawPaths = reusableShots.map(path => path ?? result.rawVideoPaths[0]!)
         stitched = join(scratch, 'revision.mp4')
         const composition = await composeVideo({ inputVideos: rawPaths, outputPath: stitched, outputFormat: { resolution: '1080x1920' } })
         if (!composition.success) throw new Error('镜头已生成，重新拼接未成功')
       }
       const renderedPath = join(scratch, 'captioned.mp4')
       await burnEditorialCaptions(stitched, renderedPath, storyboard, scratch)
-      const [sha256, shotHashes] = await Promise.all([fileDigest(renderedPath), Promise.all(rawPaths.map(fileDigest))])
+      const [sha256, shotHashes, info] = await Promise.all([
+        fileDigest(renderedPath), Promise.all(rawPaths.map(fileDigest)), getVideoInfo(renderedPath),
+      ])
+      if (info.resolution !== '1080x1920' || !Number.isFinite(info.duration) || info.duration <= 0) {
+        throw new Error('成片校验失败，未生成可读取的竖屏视频')
+      }
       await withDirectorDraftLock(copy.draftId, async () => {
         await assertEditableVersion(input)
         const [current, draft] = await Promise.all([
@@ -255,16 +264,57 @@ export async function generateEditorialVideo(
           throw new Error('生成期间脚本或分镜已修改，请用新版本制作')
         }
         const assetId = randomUUID()
-        await rename(renderedPath, videoPath(assetId))
-        await Promise.all(rawPaths.map((path, index) => copyFile(path, shotPath(assetId, index))))
         const video: EditorialVideoRecord = {
           id: copy.draftId, assetId, sourceHash: editorialHash(storyboard), sha256, shotHashes,
         }
         const storyboardRecord: EditorialStoryboardRecord = { ...current, storyboard }
-        await putNewMediaRecords([
+        const version: EditorialVideoVersionRecord = {
+          ...video,
+          id: videoVersionId(input.topicId, assetId),
+          draftId: copy.draftId,
+          createdAt: Date.now(),
+          parentAssetId: previous?.assetId,
+          scriptHash: current.scriptHash,
+          storyboard,
+          revisedShotIndex: revision?.index,
+          hasAudio: info.hasAudio,
+          shotSources: rawPaths.map((_, index) => {
+            if (revision && index !== revision.index) return { reusedFromAssetId: previous?.assetId }
+            return typeof selection === 'string' ? { engine: selection } : {
+              engine: selection.engine, model: selection.model, channelId: selection.channelId,
+              channelUpdatedAt: selection.channelUpdatedAt,
+            }
+          }),
+        }
+        const records = [
           { kind: 'editorial-storyboard', value: storyboardRecord },
           { kind: 'editorial-video', value: video },
-        ])
+          { kind: VIDEO_VERSION_KIND, value: version },
+        ]
+        if (previous && !await getEditorialVideoVersion(input.topicId, previous.assetId)) {
+          const archived: EditorialVideoVersionRecord = {
+            ...previous,
+            id: videoVersionId(input.topicId, previous.assetId),
+            draftId: copy.draftId,
+            ...(previous.sourceHash === sourceHash ? { scriptHash: current.scriptHash, storyboard: current.storyboard } : {}),
+          }
+          records.push({ kind: VIDEO_VERSION_KIND, value: archived })
+        }
+        const assetPaths = [editorialVideoPath(assetId), ...rawPaths.map((_, index) => shotPath(assetId, index))]
+        try {
+          for (const [index, path] of rawPaths.entries()) {
+            const stored = assetPaths[index + 1]!
+            await copyFile(path, stored)
+            if (await fileDigest(stored) !== shotHashes[index]) throw new Error('镜头文件在保存时发生变化')
+          }
+          await rename(renderedPath, assetPaths[0]!)
+          await putNewMediaRecords(records)
+        } catch (error) {
+          // 无法确认落库结果时保留文件，避免删除已经被数据库引用的成片。
+          const persisted = await getEditorialVideoVersion(input.topicId, assetId).catch(() => null)
+          if (persisted === undefined) await Promise.allSettled(assetPaths.map(path => rm(path, { force: true })))
+          throw error
+        }
       })
     } finally {
       await rm(scratch, { recursive: true, force: true })
@@ -272,18 +322,24 @@ export async function generateEditorialVideo(
   })
 }
 
-export async function requireEditorialVideoPath(input: EditorialCopyReference): Promise<string> {
+export async function requireEditorialVideoPath(input: EditorialCopyReference, assetId?: string): Promise<string> {
   const copy = await requireEditorialVersion(input)
-  const video = await getNewMediaRecord<EditorialVideoRecord>('editorial-video', copy.draftId)
-  if (!copy.videoAssetId || video?.assetId !== copy.videoAssetId) throw new Error('当前成稿没有可用视频')
-  const path = videoPath(video.assetId)
-  if (await fileDigest(path) !== video.sha256) throw new Error('视频文件已修改或损坏')
+  const target = assetId ?? copy.videoAssetId
+  if (input.platform !== 'douyin' || !target) throw new Error('当前成稿没有可用视频')
+  const video = target === copy.videoAssetId
+    ? await getNewMediaRecord<EditorialVideoRecord>('editorial-video', copy.draftId)
+    : await getEditorialVideoVersion(input.topicId, target)
+  if (video?.assetId !== target) throw new Error('这段成片不属于当前选题')
+  const path = editorialVideoPath(target)
+  if (await fileDigest(path).catch(() => undefined) !== video.sha256) throw new Error('视频文件缺失、已修改或损坏')
   return path
 }
 
 export async function getEditorialAssetUrl(input: EditorialCopyReference, assetId: string): Promise<string> {
   const copy = await requireEditorialVersion(input)
-  if (assetId === copy.videoAssetId) return registerPromaFilePath(await requireEditorialVideoPath(input))
+  if (assetId === copy.videoAssetId || copy.videoVersions?.some(version => version.assetId === assetId)) {
+    return registerPromaFilePath(await requireEditorialVideoPath(input, assetId))
+  }
   if (assetId !== copy.coverAssetId && !copy.illustrationAssetIds.includes(assetId)) throw new Error('这张图片不属于当前成稿')
   const { png } = await readDirectorDesign(assetId)
   return 'data:image/png;base64,' + png.toString('base64')

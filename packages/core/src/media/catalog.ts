@@ -38,7 +38,7 @@ export const catalog = {
   happywan: {
     model: 'happywan',
     modes: ['text', 'frames', 'reference', 'edit', 'extend'],
-    durations: seconds(2, 45),
+    durations: [...seconds(2, 45), -1],
     resolutions: ['720p', '1080p'],
     audio: true,
     promptLimit: 25000,
@@ -105,7 +105,9 @@ export function videoOptions(provider: VideoProvider, mode: VideoMode, audio = f
   const adaptive = mode === 'edit' || mode === 'extend' || (mode === 'frames' && cap.adaptiveFrames)
   return {
     durations: mode === 'edit' ? [-1] : cap.durations,
-    ratios: adaptive ? ['adaptive'] : ['16:9', '9:16', '1:1'],
+    ratios: adaptive
+      ? ['adaptive']
+      : ['16:9', '9:16', '1:1', ...(provider === 'happywan' ? ['adaptive'] : [])],
     resolutions: provider === 'kling' && audio ? ['1080p'] : cap.resolutions,
   }
 }
