@@ -5,6 +5,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { qualityTestBatches } from './quality-test-batches'
 
 const listing = Bun.spawnSync(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'])
 if (listing.exitCode !== 0) throw new Error('无法读取测试文件清单')
@@ -43,26 +44,7 @@ for (const path of files) {
   // Owner 集成测试会累积数据及后台调度；互补筛选保证每项只运行一次，
   // 分进程隔离数据库、浏览器和异步任务，避免前一批超时污染后一批。
   const patterns = path === 'apps/electron/src/main/lib/project-owner-quality-actions.test.ts'
-    ? (() => {
-      const source = readFileSync(path, 'utf8')
-      const declarations = source.split('\n').filter(line => /^test(?:\.|\()/.test(line))
-      const names = declarations.map(line => {
-        const match = line.match(/^test(?:\.[^(]+\([^\n]*?\))?\('([^']+)'/)
-        if (!match) throw new Error(`无法识别质量测试名称：${line}`)
-        return match[1]!.split('%s').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')
-      })
-      if (new Set(names).size !== names.length) throw new Error('质量测试名称重复，无法安全分组')
-      // 重启持久库和多级交付链各用独立进程，隔离已退出用例的异步调度和历史数据。
-      const isolated = names.filter(name => /缺少公众号原文时只暂停竞品分析|最终手册经中间步骤依赖原始时间表/.test(name))
-      const remaining = names.filter(name => !isolated.includes(name))
-      const groups = isolated.map(name => `^${name}$`)
-      for (let start = 0; start < remaining.length; start += 8) {
-        groups.push(`^(?:${remaining.slice(start, start + 8).join('|')})$`)
-      }
-      // 动态生成的测试名称无法从静态声明中提取，补集确保它们也会执行。
-      groups.push(`^(?!(?:${names.join('|')})$).+$`)
-      return groups
-    })()
+    ? qualityTestBatches(readFileSync(path, 'utf8'))
     : fileBatches[path] ?? [null]
   let fileFailed = false
   for (const pattern of patterns) {
