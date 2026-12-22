@@ -329,7 +329,8 @@ test('Given Owner明确采用整份独立评审 When 核验 Then 复用有证据
   const parse = (value: unknown) => parseOwnerQualityDecision(value, c, Date.now(), true)
   expect(() => parseOwnerQualityDecision(decision, c)).toThrow()
   expect(parse(decision).criteria).toEqual(review.criteria.map(item => ({ ...item, status: 'met' as const })))
-  const { reviewerCommandId, artifactHash, ...body } = acceptDecision()
+  const { reviewerCommandId, artifactHash } = review
+  const { reviewerCommandId: _reviewer, artifactHash: _hash, ...body } = acceptDecision()
   const hostBoundDecision = { ...body, criteria: 'reviewer' }
   expect(parse(hostBoundDecision)).toMatchObject({ reviewerCommandId, artifactHash, verdict: 'accept' })
   expect(() => parse({ ...hostBoundDecision, reviewerCommandId: 'previous-review' })).toThrow('准确评审')
