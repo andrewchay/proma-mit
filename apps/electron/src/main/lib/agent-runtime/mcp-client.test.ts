@@ -175,7 +175,7 @@ describe('MCP 未知结果的执行约束', () => {
 })
 
 describe('真实 MCP stdio 连接', () => {
-  test('Given 本地 stdio 服务 When 连接并关闭 Then 可读取工具且退出状态保守记录', async () => {
+  test('Given 本地 stdio 服务 When 调用、关闭并重新连接 Then 工具恢复且保留退出证据', async () => {
     const server = `
       const readline = require('node:readline')
       const input = readline.createInterface({ input: process.stdin })
@@ -185,14 +185,19 @@ describe('真实 MCP stdio 连接', () => {
         let result
         if (request.method === 'initialize') result = { protocolVersion: request.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'test', version: '1' } }
         else if (request.method === 'tools/list') result = { tools: [{ name: 'echo', description: 'test', inputSchema: { type: 'object', properties: {} } }] }
+        else if (request.method === 'tools/call') result = { content: [{ type: 'text', text: request.params.arguments.message }] }
         else result = {}
         process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n')
       })
       input.on('close', () => process.exit(0))
     `
-    const manager = new McpClientManager({ local: { type: 'stdio', command: process.execPath, args: ['-e', server], enabled: true } }, process.cwd())
+    const { acquireMcpClientManager, clearMcpClientCache } = await import('./mcp-client-cache')
+    const acquire = () => acquireMcpClientManager('qa-local-echo', {
+      local: { type: 'stdio', command: process.execPath, args: ['-e', server], enabled: true },
+    }, process.cwd(), {})
+    const ctx = { sessionId: 'stdio-echo-qa', cwd: process.cwd() }
+    const { manager, release } = await acquire()
     try {
-      await manager.connectAll()
       expect(manager.isConnected).toBe(true)
       if (process.platform === 'darwin') {
         const { ManagedMcpStdioTransport } = await import('./mcp-managed-transport')
@@ -200,10 +205,22 @@ describe('真实 MCP stdio 连接', () => {
         expect(servers[0]?.transport).toBeInstanceOf(ManagedMcpStdioTransport)
       }
       expect((await manager.listAllTools()).map((item) => item.name)).toContain('mcp__local__echo')
+      expect(await manager.executeTool('local', 'echo', { message: 'first connection' }, ctx)).toMatchObject({ content: 'first connection' })
     } finally {
-      await manager.disconnect()
+      release()
+      await clearMcpClientCache()
     }
+    expect(manager.isConnected).toBe(false)
     expect(['unknown', 'unavailable']).toContain(manager.getReapEvidence()[0]?.status ?? '')
     expect(manager.getReapEvidence()[0]?.signals).toEqual([])
+
+    const next = await acquire()
+    try {
+      expect(next.manager).not.toBe(manager)
+      expect(await next.manager.executeTool('local', 'echo', { message: 'restored connection' }, ctx)).toMatchObject({ content: 'restored connection' })
+    } finally {
+      next.release()
+      await clearMcpClientCache()
+    }
   }, 15_000)
 })
