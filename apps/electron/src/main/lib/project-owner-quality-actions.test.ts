@@ -2801,10 +2801,13 @@ test('Given独立评审回调返回空文本 When收尾 Then持久说明无有�
 test('Given已恢复的accept尚未执行而验证随后过期 When首次应用 Then历史仍可读但动作阻断且任务不完成', async () => {
   const f = await fixture({ hold: true, development: true })
   try {
-    await until(() => pending.has(f.project.id), f.project.id); f.stop()
+    await until(() => pending.has(f.project.id), f.project.id)
+    await f.stop()
     const held = pending.get(f.project.id)!
     held.finish()
+    await until(() => Boolean(runs.getOwnerPlanningRunOutcome(held.executionId)), f.project.id)
     const outcome = runs.getOwnerPlanningRunOutcome(held.executionId)!
+    expect(outcome.state).toBe('replied')
     expect(outcome.qualityDecision?.verdict).toBe('accept')
     const failed = { executionId: outcome.executionId, receiptId: outcome.receiptId, state: 'failed', detail: 'Owner质量决定未按准确标准逐项判断或引用不符' }
     const integrityHash = createHash('sha256').update(JSON.stringify(failed)).digest('hex')
@@ -2818,7 +2821,7 @@ test('Given已恢复的accept尚未执行而验证随后过期 When首次应用 
       expect(action.detail).toContain('不能在独立检查未通过')
       expect(f.tasks()[0]!.status).toBe('paused')
     } finally { clock.mockRestore() }
-  } finally { f.stop() }
+  } finally { await f.stop() }
 }, 15000)
 
 
