@@ -117,6 +117,14 @@ window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',project
       '独立评审评审运行或费用待核对。',
       'Owner 决定等待独立评审及成果证据通过核对。',
     ])
+    const decisionSearch = history.getByRole('searchbox', { name: '查找已加载的目标、方案和决定' })
+    await decisionSearch.fill('产品定位')
+    await history.getByText('产品定位', { exact: true }).waitFor()
+    await decisionSearch.fill('资料不足时')
+    await history.getByText(/资料不足时再协商/).waitFor()
+    await decisionSearch.fill('外部确认的新方案')
+    await history.getByText('已加载的记录中没有匹配项。', { exact: true }).waitFor()
+    await decisionSearch.clear()
     const risks = page.getByLabel('项目风险')
     await risks.locator('summary').first().click()
     const risk = risks.getByText('资料不足时再协商')
