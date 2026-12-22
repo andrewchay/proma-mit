@@ -20,6 +20,7 @@ const { bindWorkspaceToProject } = await import('./project-workspace-bindings')
 const { saveProjectOwnerGoalDraft } = await import('./project-owner-goal-service')
 const plans = await import('./project-owner-plan-service')
 const prep = await import('./project-owner-execution-preparation')
+const { previewOwnerTaskMaterialization } = await import('./project-owner-task-materialization')
 
 beforeAll(async () => { await store.initProjectDb() })
 afterAll(() => {
@@ -43,7 +44,7 @@ function gitRepository(withCommit: boolean): string {
 }
 
 /** 绿地准备夹具：目标是本次新建 index.html，验证只用内置断言。 */
-function fixture(rootPath: string, deliveryKind?: 'text' | 'development' | 'mixed' | 'mixed-roles') {
+function fixture(rootPath: string, deliveryKind?: 'text' | 'development' | 'mixed' | 'mixed-roles' | 'markdown') {
   const project = store.createProject({ title: '绿地2048', description: '' })
   const workspace = createAgentWorkspace(`owner-greenfield-${randomUUID()}`, rootPath)
   bindWorkspaceToProject(project.id, workspace.id)
@@ -54,7 +55,9 @@ function fixture(rootPath: string, deliveryKind?: 'text' | 'development' | 'mixe
   const writer = deliveryKind === 'mixed-roles' ? employees.createAgentEmployee({ name: '文字执行者', role: '分析', description: '', executionProfile: 'controlled', permissionMode: 'safe', runtime: 'ai-sdk', channelId: channel.id, modelId, workspaceIds: [workspace.id] }) : undefined
   saveProjectOwnerGoalDraft(project.id, 0, { objective: '从零做一个可玩的 2048 单页' })
   const context = plans.getProjectOwnerPlanningContext(project.id)
-  const steps = deliveryKind === 'mixed' || deliveryKind === 'mixed-roles'
+  const steps = deliveryKind === 'markdown'
+    ? [{ key: 'notice', title: '生成 notice.md', outcome: '通知正文', acceptanceCriteria: ['日期准确'], dependencies: [], roleKey: context.sources.roles[0]!.key, deliveryKind: 'development' as const }, { key: 'checklist', title: '核对 checklist.md', outcome: '核对 notice.md 并注明来源行号', acceptanceCriteria: ['行号正确'], dependencies: ['notice'], roleKey: context.sources.roles[0]!.key, deliveryKind: 'development' as const }]
+    : deliveryKind === 'mixed' || deliveryKind === 'mixed-roles'
     ? [{ key: 'spec', title: '需求说明', outcome: '文本说明', acceptanceCriteria: ['规则明确'], dependencies: [], roleKey: context.sources.roles[0]!.key, deliveryKind: 'text' as const }, { key: 'build', title: '实现页面', outcome: '单页文件', acceptanceCriteria: ['可玩'], dependencies: ['spec'], roleKey: deliveryKind === 'mixed-roles' ? context.sources.roles[1]!.key : context.sources.roles[0]!.key, deliveryKind: 'development' as const }]
     : [{ key: 'build', title: '实现页面', outcome: '单页文件', acceptanceCriteria: ['可玩'], dependencies: [], roleKey: context.sources.roles[0]!.key, ...(deliveryKind ? { deliveryKind } : {}) }]
   const roleAssignments = writer ? [{ roleKey: steps[0]!.roleKey, employeeId: writer.id }, { roleKey: steps[1]!.roleKey, employeeId: executor.id }].sort((a, b) => a.roleKey.localeCompare(b.roleKey)) : [{ roleKey: steps[0]!.roleKey, employeeId: executor.id }]
@@ -71,7 +74,9 @@ function fixture(rootPath: string, deliveryKind?: 'text' | 'development' | 'mixe
       roleAssignments, workspaceId: workspace.id,
       knowledgeSourceIds: [], maxCostMicros: 500000, maxRuns: 4, maxRework: 1, expiresAt: Date.now() + 3_600_000,
       changeReason: '绿地研发准备',
-      developmentScope: { workspaceId: workspace.id, targetPaths: ['index.html'], allowedPaths: ['index.html'], verificationCommands: ['browser:html.loads+dom.board+behavior.merge'] },
+      developmentScope: deliveryKind === 'markdown'
+        ? { workspaceId: workspace.id, targetPaths: ['notice.md', 'checklist.md'], allowedPaths: ['notice.md', 'checklist.md'], verificationCommands: ['document:markdown'] }
+        : { workspaceId: workspace.id, targetPaths: ['index.html'], allowedPaths: ['index.html'], verificationCommands: ['browser:html.loads+dom.board+behavior.merge'] },
     },
     writer, executor, reviewer,
   }
@@ -187,5 +192,24 @@ test('Given 研发任务已获授权 When 员工排队 Then 提示明确允许�
     expect(prompt).toContain('仅可修改已授权路径 ["index.html"]')
     expect(prompt).toContain('本步骤需要产生可核验的文件变更')
     expect(prompt).not.toContain('启动其他员工或写回/发布成果')
+  } finally { rmSync(repo, { recursive: true, force: true }) }
+})
+
+
+test('分步交付 Markdown 时，每步仅验证明确分配的成果且保留依赖', () => {
+  const repo = gitRepository(true)
+  try {
+    const f = fixture(repo, 'markdown')
+    const preview = prep.previewOwnerExecutionPreparation(f.subject, f.input)
+    const saved = prep.saveOwnerExecutionPreparation(f.subject, f.input, preview.previewFingerprint)
+    const materialization = previewOwnerTaskMaterialization(f.subject, {
+      requestId: randomUUID(), expectedMaterializationRevision: 0, expectedPreparationId: saved.id,
+      expectedPreparationRevision: saved.revision, expectedPreparationHash: saved.integrityHash,
+      expectedPolicyRevision: saved.policyRevision,
+    })
+    expect(materialization.projections).toMatchObject([
+      { stepKey: 'notice', dependencies: [], acceptanceCriteria: ['日期准确'], developmentScope: { targetPaths: ['notice.md'], verificationCommands: ['document:markdown'] } },
+      { stepKey: 'checklist', dependencies: ['notice'], acceptanceCriteria: ['行号正确'], developmentScope: { targetPaths: ['checklist.md'], verificationCommands: ['document:markdown'] } },
+    ])
   } finally { rmSync(repo, { recursive: true, force: true }) }
 })
