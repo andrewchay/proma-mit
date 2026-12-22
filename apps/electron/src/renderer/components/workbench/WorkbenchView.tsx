@@ -1,4 +1,6 @@
 import { portfolioHints } from './portfolio'
+import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
+import type { OwnerScheduledFollowUp } from '@gravitas/shared'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
@@ -87,6 +89,8 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="border-t border-border/40 px-4 py-4 text-sm text-muted-foreground">{children}</p>
 }
 
+const portfolioRescheduleAtom = atom<{ projectId: string; followUp: OwnerScheduledFollowUp; suggestedAt: number } | null>(null)
+
 export function WorkbenchView(): React.ReactElement {
   const projectSource = useAtomValue(workbenchProjectsAtom)
   const fileSource = useAtomValue(workbenchFilesAtom)
@@ -98,6 +102,13 @@ export function WorkbenchView(): React.ReactElement {
   const projectReadings = useOwnerWorkbench(projectSource.data.map(project => project.id), projectRefresh)
   const projects = projectSource.data.map(project => buildProjectViewModel(project, projectReadings.get(project.id)))
   const hints = portfolioHints(projects, Date.now())
+  const [reschedule, setReschedule] = useAtom(portfolioRescheduleAtom)
+  const selectedReschedule = reschedule && hints.flatMap(hint => hint.sources).find(source => {
+    const current = source.reschedule
+    return current?.projectId === reschedule.projectId && current.followUp.id === reschedule.followUp.id
+      && current.followUp.revision === reschedule.followUp.revision && current.suggestedAt === reschedule.suggestedAt
+  })
+  const validReschedule = selectedReschedule && selectedReschedule.reschedule
   const mediaVisible = useAtomValue(visibleExtendedWorkModulesAtom).some(module => module.id === 'new-media')
   const agents = useAtomValue(agentSessionsAtom)
   const chats = useAtomValue(conversationsAtom)
@@ -221,13 +232,24 @@ export function WorkbenchView(): React.ReactElement {
             <p className="my-2 text-xs text-muted-foreground">按已加载项目的跟进和自动重试时间逐项估算。若多项同时改期，请核对彼此冲突、其他日程和截止时间。</p>
             {hints.map(hint => <div key={hint.key} className="mt-3 break-words">
               <p className="font-medium">{hint.title} · {hint.sources.length} 个项目</p>
-              {hint.sources.map(source => <button key={source.id} type="button" className="mr-3 py-1 text-primary hover:underline"
+              {hint.sources.map(source => <div key={source.id} className="flex flex-wrap items-center gap-x-3"><button type="button" className="py-1 text-primary hover:underline"
                 onClick={() => openTarget({ kind: 'project', projectId: source.id, taskId: source.taskId })}>
                 {source.title} · {source.basis}{source.suggestedAt !== undefined
                   && ` · 可考虑 ${new Date(source.suggestedAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}（推迟 ${source.delayMinutes} 分钟）`}
-              </button>)}
+              </button>
+                {source.reschedule && <button type="button" className="text-xs text-primary underline"
+                  onClick={() => setReschedule(source.reschedule!)}>审核改期</button>}
+              </div>)}
             </div>)}
           </details>}
+          {validReschedule && <section aria-label="核对改期">
+            <p className="mb-2 text-sm">{selectedReschedule.title} · 原时间 {dateTime.format(validReschedule.followUp.dueAt)}</p>
+            <OwnerFollowUpEditor
+              key={JSON.stringify([validReschedule.projectId, validReschedule.followUp.id, validReschedule.followUp.revision, validReschedule.suggestedAt])}
+              projectId={validReschedule.projectId} taskId={validReschedule.followUp.taskId} current={validReschedule.followUp}
+              suggestedAt={validReschedule.suggestedAt} onClose={() => setReschedule(null)}
+              onSaved={() => { setReschedule(null); refresh() }} />
+          </section>}
           <Section title="项目进展">
             {projects.length > 0 ? <ul className="max-h-[32rem] divide-y divide-border/40 overflow-y-auto">
               {projects.map(row => <li key={row.project.id}>

@@ -5,13 +5,14 @@ import { findOwnerSourceFactIssue } from './project-owner-source-facts'
 import { findOwnerTextConstraintIssue } from './project-owner-delivery-content'
 import { findOwnerDeliveredRosterConflict } from './project-owner-roster-scenario'
 import { readLatestAcceptedArtifact } from './project-owner-accepted-artifact'
+import { readOwnerKnowledgeImpact } from './project-owner-knowledge-impact'
 import { listProjectOwnerGoalHistory } from './project-owner-goal-service'
 import { deliveryContentMatchesArtifact } from './project-owner-delivery-content'
 import { OWNER_REVIEW_EVIDENCE_ONLY_CONTENT } from './project-owner-snapshot-pages'
 import { readOwnerGrantUsage } from './project-owner-execution-settlement'
 import { createHash } from 'node:crypto'
 /** 将准确成果及逐项检查送入Owner分析；不授予验收或业务动作权限。 */
-import type { OwnerDeliveryValidationRecord, OwnerExecutionObservation, OwnerExecutionRevalidationRecord, OwnerExecutionRevalidationTask, OwnerManagementDeliveryItem, OwnerManagementDeliveryReview, OwnerManagementMessage, ProjectOwnerPlanDraft } from '@gravitas/shared'
+import type { OwnerDeliveryValidationRecord, OwnerExecutionObservation, OwnerExecutionRevalidationRecord, OwnerExecutionRevalidationTask, OwnerManagementDelivery, OwnerManagementDeliveryItem, OwnerManagementDeliveryReview, OwnerManagementMessage, ProjectOwnerPlanDraft } from '@gravitas/shared'
 import { readOwnerTextDelivery, assertOwnerReviewerTextDelivery, ownerTextDeliveryLengthViolation } from './project-owner-text-delivery'
 import { listOwnerTechnicalReviewEvidence } from './project-owner-technical-review'
 import { ownerTaskDeliveryKind, ownerTaskHasTextDelivery, readOwnerCommandFrozenSource } from './project-owner-employee-runtime'
@@ -84,10 +85,12 @@ export function listOwnerDeliveryValidations(projectId: string, messages: readon
       if (!grant || (grant.task_id ?? undefined) !== message.taskId) continue
       const batch = getOwnerTaskMaterializationRecord(projectId, grant.materialization_id)
       if (batch.integrityHash !== grant.materialization_integrity_hash) continue
-      const invalidated = ownerSourceChanges(batch.preview.preparation.source.plan)
+      const plan = batch.preview.preparation.source.plan
+      const invalidated = ownerSourceChanges(plan)
+      const knowledge = readOwnerKnowledgeImpact(projectId, [...message.delivery.items, ...(message.delivery.retainedReviewBindings ?? [])], plan.proposal.steps)
       for (const item of message.delivery.items) {
-        const changes = invalidated.get(item.stepKey)
-        if (changes) {
+        const changes = [...(invalidated.get(item.stepKey) ?? []), ...(knowledge.get(item.stepKey) ?? [])]
+        if (changes.length) {
           results.push({ messageId: message.id, stepKey: item.stepKey, artifactHash: item.artifactHash, checkedAt: Date.now(),
             sourceChanges: changes.map(change => ({ sourceId: ownerExecutionHash(change.path), original: change.original, current: change.current })),
             unavailable: true, validations: [] })
@@ -281,10 +284,12 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
       && item.artifactHash === artifactHash && item.verdict === 'approved')
     if (!review) return false
     items.push({ stepKey: link.stepKey, title: link.projection.title, acceptanceCriteria: link.projection.acceptanceCriteria,
-      artifactHash, content: artifactContent, ownerDecision: action.detail, reviewerSummary: review.summary })
+      artifactHash, content: artifactContent, ownerDecision: action.detail, reviewerSummary: review.summary,
+      reviewBinding: { executorCommandId: review.executorCommandId, reviewerCommandId: review.reviewerCommandId } })
     documentEvidence.push({ content: artifactContent, stepKey: link.stepKey, dependencies: planSteps.get(link.stepKey)?.dependencies,
       ...(developmentArtifact ? { fileSnapshot: true } : {}) })
   }
+  const retainedReviewBindings: NonNullable<OwnerManagementDelivery['retainedReviewBindings']> = []
   const unchangedText = readOwnerTextRevisionSiblingHashes(source.plan)
   for (const retained of batch.preview.retainedSteps ?? []) {
     const artifact = readLatestAcceptedArtifact(projectId, retained.taskId)
@@ -297,8 +302,11 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
       if (!step || artifact.artifactHash !== expectedHash || ownerTaskDeliveryKind(frozen, retained.taskId) !== 'text') return false
       items.push({ stepKey: retained.stepKey, title: step.title, acceptanceCriteria: artifact.acceptanceCriteria,
         artifactHash: artifact.artifactHash, content: artifact.content, ownerDecision: artifact.ownerDecision, reviewerSummary: artifact.reviewerSummary,
+        reviewBinding: { executorCommandId: artifact.executorCommandId, reviewerCommandId: artifact.reviewerCommandId },
         ...(artifact.localTextRevision ? { localTextRevision: artifact.localTextRevision } : {}) })
     }
+    if (!expectedHash) retainedReviewBindings.push({ stepKey: retained.stepKey,
+      reviewBinding: { executorCommandId: artifact.executorCommandId, reviewerCommandId: artifact.reviewerCommandId } })
     documentEvidence.push({ content: artifact.content, stepKey: retained.stepKey, dependencies: planSteps.get(retained.stepKey)?.dependencies,
       ...(ownerTaskDeliveryKind(frozen, retained.taskId) === 'development' ? { fileSnapshot: true } : {}) })
   }
@@ -315,6 +323,8 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
   const formatIssue = items.filter(item => !fileSteps.has(item.stepKey))
     .map(item => findOwnerTextConstraintIssue(item.acceptanceCriteria, item.content)).find(Boolean)
   const invalidated = ownerSourceChanges(source.plan)
+  const knowledge = readOwnerKnowledgeImpact(projectId, [...items, ...retainedReviewBindings], source.plan.proposal.steps)
+  for (const [stepKey, changes] of knowledge) invalidated.set(stepKey, [...(invalidated.get(stepKey) ?? []), ...changes])
   const affected = items.filter(item => invalidated.has(item.stepKey))
   if (affected.length) {
     const digest = ownerExecutionHash(affected.map(item => [item.stepKey, item.artifactHash, invalidated.get(item.stepKey)]))
@@ -335,7 +345,8 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
     const order = new Map([...planSteps.keys()].map((stepKey, index) => [stepKey, index]))
     items.sort((left, right) => order.get(left.stepKey)! - order.get(right.stepKey)!)
   }
-  const delivery = { schemaVersion: 1 as const, planVersion: record.source.planVersion, items }
+  const delivery = { schemaVersion: 1 as const, planVersion: record.source.planVersion, items,
+    ...(retainedReviewBindings.length ? { retainedReviewBindings } : {}) }
   if (JSON.stringify(delivery).length > 2_000_000) return false
   const bundleHash = ownerExecutionHash(delivery)
   appendOwnerManagementMessage({ projectId, eventId: `owner-delivery:${grant.id}:${bundleHash}`, ...(grant.task_id ? { taskId: grant.task_id } : {}),

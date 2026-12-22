@@ -23,11 +23,20 @@ export function qualityTestBatches(source: string): string[] {
   const batches = isolated.map(name => [name])
   for (let start = 0; start < remaining.length; start += 8) batches.push(remaining.slice(start, start + 8))
 
+  // 切换全局时钟的到期用例单独运行，其他用例保留原分组。
+  const expiryCase = remaining.find(name => name.startsWith('Given已恢复的accept尚未执行而验证随后过期'))
+  if (expiryCase) {
+    const batch = batches.find(group => group.includes(expiryCase))!
+    batch.splice(batch.indexOf(expiryCase), 1)
+    batches.push([expiryCase])
+  }
+
   // 先匹配的分组优先，避免参数模板与另一批的固定标题重叠。动态标题落在补集。
   const seen: string[] = []
   const patterns: string[] = []
   const excludeSeen = () => seen.length ? '(?!(?:' + seen.join('|') + ')$)' : ''
   for (const batch of batches) {
+    if (!batch.length) continue
     patterns.push('^' + excludeSeen() + '(?:' + batch.join('|') + ')$')
     seen.push(...batch)
   }

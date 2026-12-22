@@ -212,7 +212,11 @@ async function executeReadKnowledgeSourceUnchecked(input: unknown, ctx: ToolCont
     .map((c) => `## 片段 ${c.chunkIndex}${c.heading ? ` · ${c.heading}` : ''}（字符 ${c.charStart}-${c.charEnd}）\n\n${c.content}`)
     .join('\n\n')
 
-  try { assertOwnerToolPermission(ctx.sessionId, ctx.ownerWorkspaceWrite, READ_KNOWLEDGE_SOURCE_TOOL_NAME, { documentId }, { recordKnowledgeRead: true }) }
+  const charStart = selected.reduce((low, chunk) => Math.min(low, chunk.charStart), Infinity)
+  const charEnd = selected.reduce((high, chunk) => Math.max(high, chunk.charEnd), 0)
+  const knowledgeSpan = charEnd > charStart ? { contentHash: doc.contentHash, charStart, charEnd } : undefined
+  try { assertOwnerToolPermission(ctx.sessionId, ctx.ownerWorkspaceWrite, READ_KNOWLEDGE_SOURCE_TOOL_NAME, { documentId },
+    { recordKnowledgeRead: true, knowledgeSpan }) }
   catch (error) { return { toolCallId: '', content: formatToolError(error), isError: true } }
   getAgentTrace(ctx.sessionId)?.asset('knowledge', documentId, doc.contentHash)
   return { toolCallId: '', content: `${header}\n${body}` }

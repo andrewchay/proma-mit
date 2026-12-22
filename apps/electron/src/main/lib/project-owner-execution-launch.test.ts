@@ -631,6 +631,14 @@ test('Given项目资料已索引但应用重开句柄为空 When自主启动员�
         const allowedRead = await knowledge.executeReadKnowledgeSourceTool({ documentId: allowedId }, toolContext)
         expect(allowedRead.content).toContain('冻结项目资料')
         expect(countReads()).toBe(beforeReads + 1)
+        const receipt = store.getProjectDb().prepare(
+          'SELECT document_id AS documentId, content_hash AS contentHash, char_end-char_start AS observedCharacters FROM project_owner_execution_knowledge_reads WHERE session_id=? ORDER BY read_at DESC LIMIT 1',
+        ).get(input.sessionId) as { observedCharacters: number }
+        expect(receipt).toMatchObject({ documentId: allowedId, contentHash: expect.stringMatching(/^[a-f0-9]{64}$/) })
+        expect(receipt.observedCharacters).toBeGreaterThan(0)
+        const missingChunk = await knowledge.executeReadKnowledgeSourceTool({ documentId: allowedId, chunkIndex: 10000 }, toolContext)
+        expect(missingChunk.isError).toBe(true)
+        expect(countReads()).toBe(beforeReads + 1)
         const extraDocument = index.getStoreHandle()!.knowledge.listDocumentsBySource(f.extraKnowledgeSourceId!)[0]!
         const denied = await knowledge.executeReadKnowledgeSourceTool({ documentId: extraDocument.id }, toolContext)
         expect(denied.isError).toBe(true)

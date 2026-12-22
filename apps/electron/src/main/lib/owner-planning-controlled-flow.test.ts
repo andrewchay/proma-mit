@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, mock, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -199,13 +199,34 @@ test('Given source/费用范围更新 When 旧preview或Runner之前变化 Then 
   const result=await start(next);await Promise.allSettled(inFlight);expect(bodies).toHaveLength(0);expect(plans.getProjectOwnerPlanDraft(next.project.id)).toBeNull();expect(store.getAgentExecution(result.executionId)?.status).not.toBe('completed')
 })
 test('Given SDK length/网络失败/断流/302 When 单真实准入后终态 Then 保留证据不重发，不推断零费用', async () => {
-  for (const mode of ['length','network','partial','redirect']) {
-    bodies.length=0;inFlight.length=0;fault=mode==='length'?'':mode;finishReason=mode==='length'?'length':'stop'
-    const f=prepared();responseText=JSON.stringify(proposal(f));const result=await start(f);await settle()
-    const outcome=runService.getOwnerPlanningRunOutcome(result.executionId)!,receipt=runService.getOwnerPlanningRunReceipt(outcome.receiptId)!
-    expect(outcome.state).toBe('failed');expect(receipt.cost).toEqual({source:'unknown',usd:null});expect(plans.getProjectOwnerPlanDraft(f.project.id)).toBeNull();expect(bodies).toHaveLength(1);if(mode==='partial')expect(receipt.responseText).toBe('partial-evidence')
-    const admission=store.getProjectDb().prepare('SELECT execution_id FROM project_owner_planning_admissions WHERE execution_id=?').get(result.executionId);expect(admission).toBeDefined()
-    const again=await controlled.startControlledTask({taskId:f.link.planningTaskId,previewHash:result.preview.previewHash,acknowledgeModelCosts:true});expect(again.executionId).toBe(result.executionId);expect(bodies).toHaveLength(1)
+  // 这里验证已发送请求的 SDK 终态。固定在预检窗口内，过期拦截由专用用例验证。
+  const now = Date.now()
+  const clock = spyOn(Date, 'now').mockReturnValue(now)
+  try {
+    for (const mode of ['length', 'network', 'partial', 'redirect']) {
+      bodies.length = 0
+      inFlight.length = 0
+      fault = mode === 'length' ? '' : mode
+      finishReason = mode === 'length' ? 'length' : 'stop'
+      const f = prepared()
+      responseText = JSON.stringify(proposal(f))
+      const result = await start(f)
+      await settle()
+      const outcome = runService.getOwnerPlanningRunOutcome(result.executionId)!
+      const receipt = runService.getOwnerPlanningRunReceipt(outcome.receiptId)!
+      expect(outcome.state).toBe('failed')
+      expect(receipt.cost).toEqual({ source: 'unknown', usd: null })
+      expect(plans.getProjectOwnerPlanDraft(f.project.id)).toBeNull()
+      expect(bodies, mode).toHaveLength(1)
+      if (mode === 'partial') expect(receipt.responseText).toBe('partial-evidence')
+      const admission = store.getProjectDb().prepare('SELECT execution_id FROM project_owner_planning_admissions WHERE execution_id=?').get(result.executionId)
+      expect(admission).toBeDefined()
+      const again = await controlled.startControlledTask({taskId:f.link.planningTaskId,previewHash:result.preview.previewHash,acknowledgeModelCosts:true})
+      expect(again.executionId).toBe(result.executionId)
+      expect(bodies).toHaveLength(1)
+    }
+  } finally {
+    clock.mockRestore()
   }
 })
 test('Given HTTP已发送而心跳失联 When late success Then 原文保留但stale不生成不补发',async () => {

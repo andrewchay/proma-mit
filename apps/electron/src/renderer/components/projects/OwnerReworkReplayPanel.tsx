@@ -1,6 +1,6 @@
 import { atom, useAtom } from 'jotai'
 import { useMemo } from 'react'
-import type { OwnerReworkReplay, OwnerReworkReport, OwnerReworkRetest, ProjectOwnerGoalResult } from '@gravitas/shared'
+import type { OwnerHistoricalPolicyReplay, OwnerReworkReplay, OwnerReworkReport, OwnerReworkRetest, ProjectOwnerGoalResult } from '@gravitas/shared'
 
 function ReplayRange({ report }: { report: OwnerReworkReplay }) {
   if (report.status !== 'completed' || !report.rounds || report.rounds.length < 2
@@ -29,29 +29,38 @@ function ObservedTrials({ reports }: { reports?: readonly OwnerReworkReport[] })
   </p>
 }
 
-export function OwnerReworkReplayPanel({ projectId, observations }: { projectId: string; observations?: readonly OwnerReworkReport[] }) {
+export function OwnerReworkReplayPanel({ projectId, taskId, observations, historical }: { projectId: string; taskId?: string; observations?: readonly OwnerReworkReport[]; historical?: OwnerHistoricalPolicyReplay }) {
   const api = window.electronAPI?.paa?.project
-  const state = useMemo(() => atom<{ reports: OwnerReworkReplay[]; loaded: boolean; busy: boolean; error: string }>(
+  const state = useMemo(() => atom<{ reports: OwnerReworkReplay[]; historical?: OwnerHistoricalPolicyReplay; loaded: boolean; busy: boolean; error: string }>(
     { reports: [], loaded: false, busy: false, error: '' },
-  ), [projectId])
+  ), [projectId, taskId])
   const [view, setView] = useAtom(state)
+  const policyReplay = view.historical ?? historical
   async function update(action?: () => Promise<ProjectOwnerGoalResult<unknown>>) {
     if (!api?.listOwnerReworkReplays) return
     setView(previous => ({ ...previous, busy: true, error: '' }))
     try {
       const result = await action?.()
-      const listed = await api.listOwnerReworkReplays({ projectId })
+      const [listed, fromHistory] = await Promise.all([
+        api.listOwnerReworkReplays({ projectId }),
+        api.getOwnerManagement({ projectId, taskId, detail: 'rework' }).catch(() => undefined),
+      ])
       if (!listed.ok) throw new Error(listed.error.message)
-      setView({ reports: listed.value, loaded: true, busy: false, error: result && !result.ok ? result.error.message : '' })
+      setView({ reports: listed.value, historical: fromHistory?.ok ? fromHistory.value.historicalPolicyReplay : undefined, loaded: true, busy: false, error: result && !result.ok ? result.error.message : '' })
     } catch (error) {
       setView(previous => ({ ...previous, busy: false, error: error instanceof Error ? error.message : String(error) }))
     }
   }
   if (!api?.listOwnerReworkReplays) return null
   return <details className="mt-3 rounded-lg border p-3 text-xs" onToggle={event => { if (event.currentTarget.open && !view.loaded && !view.busy) void update() }}>
-    <summary className="cursor-pointer text-sm font-medium">汇率兑换器复跑演示</summary>
+    <summary className="cursor-pointer text-sm font-medium">交付策略复盘</summary>
     <p className="mt-2 text-muted-foreground">用同一组冻结的汇率兑换器样例，对比只检查加载和实际执行换算。交替先后顺序运行两轮，结果仅供演示，不改变项目执行提示。复跑使用本地浏览器与合成样例，不消耗模型额度。</p>
     <ObservedTrials reports={observations} />
+    {policyReplay?.compared ? <section aria-label="历史交付规则对照" className="mt-2 space-y-1">
+      <p>以 {policyReplay.compared} 份已核验的项目回执重放两套验收规则，判定分歧 {policyReplay.disagreements} 项，证据不足 {policyReplay.excluded} 项。</p>
+      <p>只看评审结论预计误收 {policyReplay.baseline.unsafeAccepts} 项；加入逐项核对后预计误收 {policyReplay.candidate.unsafeAccepts} 项，可能多暂缓 {Math.max(0, policyReplay.candidate.heldAccepted - policyReplay.baseline.heldAccepted)} 项。</p>
+      <p className="text-muted-foreground">对照只使用已归档的回执，模型、费用和用时的变化没有实测。</p>
+    </section> : <p className="mt-2 text-muted-foreground">暂无可用于策略对照的历史交付回执。</p>}
     <div className="mt-2 flex gap-3">
       <button type="button" disabled={view.busy} onClick={() => void update(() => api.runOwnerReworkReplay({ projectId }))} className="rounded border px-2 py-1 text-primary">运行合成样例</button>
       <button type="button" disabled={view.busy} onClick={() => void update()} className="text-primary underline">刷新</button>

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { OwnerExecutionObservation, OwnerManagementDelivery, OwnerManagementEvent, OwnerManagementMessage, OwnerManagementTraceEntry, OwnerManagementView, ProjectOwnerGoalDraft, ProjectOwnerPlanDraft, ProjectOwnerManager } from '@gravitas/shared'
+import type { OwnerExecutionObservation, OwnerManagementDelivery, OwnerManagementDeliveryItem, OwnerManagementEvent, OwnerManagementMessage, OwnerManagementTraceEntry, OwnerManagementView, ProjectOwnerGoalDraft, ProjectOwnerPlanDraft, ProjectOwnerManager } from '@gravitas/shared'
 import { deliveryContentMatchesArtifact, deliverySnapshotMatchesArtifact } from './project-owner-delivery-content'
 import * as store from './project-sqlite-store'
 import { requestOwnerManagementChanged, requestOwnerManagementWake } from './project-owner-management-events'
@@ -70,6 +70,18 @@ function assertDeliveryMessage(message: Pick<OwnerManagementMessage, 'role' | 'k
     || delivery.planVersion < 1 || !Array.isArray(delivery.items) || delivery.items.length < 1 || delivery.items.length > 32) throw new Error('Owner成果包结构无效')
   if (delivery.localTextRevisionOf !== undefined && (typeof delivery.localTextRevisionOf !== 'string'
     || !/^[a-f0-9]{64}$/.test(delivery.localTextRevisionOf))) throw new Error('Owner本地修订没有准确的前一版本')
+  const retained = delivery.retainedReviewBindings
+  if (retained !== undefined) {
+    if (!Array.isArray(retained) || retained.length > 32) throw new Error('Owner复用成果绑定无效')
+    const seen = new Set<string>()
+    for (const row of retained) {
+      if (!row || typeof row.stepKey !== 'string' || !row.stepKey || row.stepKey.length > 100 || seen.has(row.stepKey)) {
+        throw new Error('Owner复用成果步骤无效')
+      }
+      validateDeliveryReviewBinding(row.reviewBinding)
+      seen.add(row.stepKey)
+    }
+  }
   let totalBytes = 0
   for (const item of delivery.items) {
     const bytes = typeof item?.content === 'string' ? Buffer.byteLength(item.content, 'utf8') : 0
@@ -80,12 +92,20 @@ function assertDeliveryMessage(message: Pick<OwnerManagementMessage, 'role' | 'k
       || !(bytes > 65_536 ? deliverySnapshotMatchesArtifact(item.content, item.artifactHash) : deliveryContentMatchesArtifact(item.content, item.artifactHash))
       || typeof item.ownerDecision !== 'string' || !item.ownerDecision.trim() || item.ownerDecision.length > 4000
       || typeof item.reviewerSummary !== 'string' || !item.reviewerSummary.trim() || item.reviewerSummary.length > 2000) throw new Error('Owner成果条目无效')
+    if (item.reviewBinding !== undefined) validateDeliveryReviewBinding(item.reviewBinding)
     const revision = item.localTextRevision
     if (revision !== undefined && (!revision || [revision.requestMessageId, revision.previousMessageId, revision.baseMessageId, revision.baseArtifactHash]
       .some(value => typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)))) throw new Error('Owner本地修订来源无效')
     totalBytes += bytes
   }
 }
+function validateDeliveryReviewBinding(binding: OwnerManagementDeliveryItem['reviewBinding']): void {
+  if (!binding || binding.executorCommandId === binding.reviewerCommandId
+    || [binding.executorCommandId, binding.reviewerCommandId].some(value => typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value))) {
+    throw new Error('Owner交付评审绑定无效')
+  }
+}
+
 function transaction<T>(operation: () => T): T {
   let result: T | undefined
   store.getProjectDb().transaction(() => { result = operation() })()

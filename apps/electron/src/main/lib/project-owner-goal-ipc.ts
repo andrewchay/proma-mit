@@ -94,7 +94,7 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
   }))
   ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT, (_, request) => result(() => {
     const { projectId, detail, deliveryReference, messageId, taskId } = requestFields(request, ['projectId', 'detail', 'deliveryReference', 'messageId', 'taskId'])
-    if (taskId !== undefined && ((detail !== 'summary' && detail !== 'history') || typeof taskId !== 'string' || !taskId.trim() || taskId.length > 128)) throw new Error('Owner任务范围无效')
+    if (taskId !== undefined && ((detail !== 'summary' && detail !== 'history' && detail !== 'rework') || typeof taskId !== 'string' || !taskId.trim() || taskId.length > 128)) throw new Error('Owner任务范围无效')
     if (messageId !== undefined && (detail !== 'notification' || typeof messageId !== 'string' || !/^[a-f0-9]{64}$/.test(messageId))) throw new Error('Owner通知消息身份无效')
     if (detail === 'delivery' && deliveryReference && typeof deliveryReference === 'object' && !Array.isArray(deliveryReference)) {
       const { messageId, stepKey, artifactHash, ...unknown } = deliveryReference as Record<string, unknown>
