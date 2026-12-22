@@ -945,7 +945,7 @@ test('Given接替批次 When B 带 A 的已验收正文完成交付 Then整份�
     const deliveredId = managementStore.getLatestOwnerDeliveryMessageId(f.project.id)!
     const delivered = managementStore.getOwnerManagementMessage(f.project.id, deliveredId)?.delivery
     expect(delivered?.retainedReviewBindings).toContainEqual({
-      stepKey: originalReview.stepKey,
+      stepKey: originalReview.stepKey!,
       reviewBinding: { executorCommandId: originalExecution.commandId, reviewerCommandId: originalReview.commandId },
     })
   } finally {
