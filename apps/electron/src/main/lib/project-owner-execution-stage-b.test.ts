@@ -87,7 +87,7 @@ function fixture(modelId = 'glm-5.3-flash', dispatchMode: 'manual' | 'autonomous
   const firstRoleKey = orderedRoleKeys[0]!
   const secondRoleKey = splitRoleEmployee ? orderedRoleKeys[1]! : firstRoleKey
   const steps = [
-    { key: 'brief', title: '研究', outcome: '材料', acceptanceCriteria: ['范围'], dependencies: [] as string[], roleKey: firstRoleKey },
+    { key: 'brief', title: '研究', outcome: '材料', acceptanceCriteria: ['范围', context.goal.goal.objective], dependencies: [] as string[], roleKey: firstRoleKey },
     ...(withDependentTask ? [{ key: 'delivery', title: '交付', outcome: '提交', acceptanceCriteria: ['完成'], dependencies: splitRoleEmployee || independentTasks ? [] : ['brief'], roleKey: secondRoleKey }] : []),
   ]
   plans.saveProjectOwnerPlanDraft(project.id, 1, 0, { expectedContextFingerprint: context.fingerprint, summary: '计划', assumptions: [], risks: [], steps, changeReason: '建立' }, goalTask?.id)
@@ -103,6 +103,11 @@ function fixture(modelId = 'glm-5.3-flash', dispatchMode: 'manual' | 'autonomous
   const ip = grantIssue.previewOwnerExecutionGrantIssue(subject, issueInput), grant = grantIssue.confirmOwnerExecutionGrantIssue(subject, { input: issueInput, preview: ip, confirmedFingerprint: ip.approvalFingerprint })
   const tasks = store.listTasks(project.id).filter(item => item.ownerStepLinkId), task = tasks[0]!
   return { project, subject, record, batch, grant, task, tasks, workspace, channel, executor, secondExecutor, reviewer, goalTask }
+}
+
+function briefReviewCriteria(f: ReturnType<typeof fixture>, status: 'met' | 'not_met', evidence: string) {
+  return f.batch.links.find(link => link.taskId === f.task.id)!.projection.acceptanceCriteria
+    .map(criterion => ({ criterion, status, evidence }))
 }
 /** 终态回调已改为异步（需等待逐请求结算落库），测试用轮询等待权威终态而不是假定同步完成。 */
 async function waitForExecutionTerminal(executionId: string, timeoutMs = 8000): Promise<string> {
@@ -659,7 +664,7 @@ test('Given自主授权与fake Provider When执行/评审依次结算 Then只运
         schemaVersion: 1,
         verdict: 'approved',
         summary: 'fake-only 技术评审通过',
-        criteria: [{ criterion: '范围', status: 'met', evidence: 'fake-only 检查' }],
+        criteria: briefReviewCriteria(f, 'met', 'fake-only 检查'),
         findings: [],
         blockerReason: null,
       }) : 'fake result'
@@ -699,12 +704,13 @@ test('Given自主授权允许一次返工 When Reviewer请求修改 Then下一�
     return store.getAgentExecution(queued.executionId)!
   }
   runAndSettle('executor', 0)
-  const requestedChanges = JSON.stringify({ schemaVersion: 1, verdict: 'changes_requested', summary: '缺少回归测试。', criteria: [{ criterion: '范围', status: 'not_met', evidence: '没有失败输入覆盖' }], findings: [{ severity: 'medium', description: '缺少回归断言。', requestedChange: '补充覆盖失败输入的测试。' }], blockerReason: null })
+  const requestedChanges = JSON.stringify({ schemaVersion: 1, verdict: 'changes_requested', summary: '缺少回归测试。', criteria: briefReviewCriteria(f, 'not_met', '没有失败输入覆盖'), findings: [{ severity: 'medium', description: '缺少回归断言。', requestedChange: '补充覆盖失败输入的测试。' }], blockerReason: null })
   runAndSettle('reviewer', 0, requestedChanges)
   const reworkExecution = runAndSettle('executor', 1)
   expect(reworkExecution.prompt).toContain('补充覆盖失败输入的测试')
   expect(technicalReview.listOwnerTechnicalReviewEvidence(f.project.id, f.task.id)).toMatchObject([{ verdict: 'changes_requested', reworkOrdinal: 0 }])
-  const approved = JSON.stringify({ schemaVersion: 1, verdict: 'approved', summary: '已满足冻结标准。', criteria: [{ criterion: '范围', status: 'met', evidence: 'fake-only复核' }], findings: [], blockerReason: null })
+  const approvedCriteria = briefReviewCriteria(f, 'met', 'fake-only复核')
+  const approved = JSON.stringify({ schemaVersion: 1, verdict: 'approved', summary: '已满足冻结标准。', criteria: approvedCriteria, findings: [], blockerReason: null })
   runAndSettle('reviewer', 1, approved)
   expect(technicalReview.listOwnerTechnicalReviewEvidence(f.project.id, f.task.id).map(review => review.verdict)).toEqual(['changes_requested', 'approved'])
   expect(() => store.getProjectDb().prepare('UPDATE project_owner_technical_reviews SET verdict=? WHERE task_id=?').run('approved', f.task.id)).toThrow(/immutable/)
@@ -712,7 +718,7 @@ test('Given自主授权允许一次返工 When Reviewer请求修改 Then下一�
   expect(store.getTask(f.task.id)?.status).toBe('paused')
   const reviewViews = command.listOwnerExecutionCommands(f.subject).filter(item => item.role === 'reviewer')
   expect(reviewViews.map(item => item.technicalReview?.verdict).sort()).toEqual(['approved', 'changes_requested'])
-  expect(reviewViews.find(item => item.technicalReview?.verdict === 'approved')?.technicalReview).toMatchObject({ summary: '已满足冻结标准。', criteria: [{ criterion: '范围', status: 'met', evidence: 'fake-only复核' }] })
+  expect(reviewViews.find(item => item.technicalReview?.verdict === 'approved')?.technicalReview).toMatchObject({ summary: '已满足冻结标准。', criteria: approvedCriteria })
   expect(command.listOwnerExecutionCommands(f.subject).filter(item => item.role === 'executor').every(item => !item.technicalReview)).toBe(true)
 })
 
@@ -816,7 +822,7 @@ test('Given有效返工意见但授权运行次数耗尽 WhenScheduler恢复 The
     settlement.settleOwnerCommandUsage(queued.commandId, { source: 'traceable_estimate', priceSource: 'fixture', inputTokens: 1, outputTokens: 1, costMicros: 1, executionId: queued.executionId, sessionId, channelId: f.channel.id, modelId: 'glm-5.3-flash', capturedAt: now })
     if (review) technicalReview.recordOwnerTechnicalReviewEvidence(queued.commandId, queued.executionId, review, now)
   }
-  const changesRequested = JSON.stringify({ schemaVersion: 1, verdict: 'changes_requested', summary: '需要返工。', criteria: [{ criterion: '范围', status: 'not_met', evidence: '缺少覆盖' }], findings: [{ severity: 'medium', description: '缺少回归覆盖。', requestedChange: '补充测试。' }], blockerReason: null })
+  const changesRequested = JSON.stringify({ schemaVersion: 1, verdict: 'changes_requested', summary: '需要返工。', criteria: briefReviewCriteria(f, 'not_met', '缺少覆盖'), findings: [{ severity: 'medium', description: '缺少回归覆盖。', requestedChange: '补充测试。' }], blockerReason: null })
   settleRole('executor')
   settleRole('reviewer', changesRequested)
   const schedule = scheduler.getOwnerAutonomousScheduleStatus(f.project.id)
