@@ -128,6 +128,13 @@ test('Given两份Markdown交付 When模型逐文件声明内置验证 Then仅在
   const expected = { ...proposal, developmentScope: { ...scope, verificationCommands: ['document:markdown'] } }
   expect(parseOwnerExecutionAssignmentProposal(proposal, greenfieldContext, true, true, { enforceVerificationTargets: true })).toEqual(expected)
   expect(parseOwnerExecutionAssignmentProposal(proposal, greenfieldContext)).toEqual(expected)
+  const duplicate = { ...proposal, developmentScope: { ...scope, verificationCommands: ['document:markdown', 'document:markdown'] } }
+  expect(parseOwnerExecutionAssignmentProposal(duplicate, greenfieldContext, true, true, { enforceVerificationTargets: true })).toEqual(expected)
+  const multilinePath = 'notice\nextra.md'
+  const multiline = { ...proposal, developmentScope: { ...scope, targetPaths: [multilinePath], allowedPaths: [multilinePath], verificationCommands: [`document:markdown:${multilinePath}`] } }
+  expect(() => parseOwnerExecutionAssignmentProposal(multiline, greenfieldContext)).toThrow('验证命令重复或格式无效')
+  const duplicateBrowser = { ...greenfieldResponse, developmentScope: { ...greenfieldResponse.developmentScope!, verificationCommands: ['browser:html.loads', 'browser:html.loads'] } }
+  expect(() => parseOwnerExecutionAssignmentProposal(duplicateBrowser, greenfieldContext)).toThrow('验证命令重复')
   const codeFiles = [{ path: 'notice.md', line: 1, matchedTerms: [], sha256: 'a'.repeat(64) }]
   const existing = { ...greenfieldContext, greenfieldDevelopment: false, codeFiles, steps: greenfieldContext.steps.map(step => ({ ...step, sourceReferences: codeFiles })) }
   const historical = { ...proposal, developmentScope: { ...scope, targetPaths: ['notice.md'], allowedPaths: ['notice.md'], verificationCommands: ['document:markdown:notice.md'] } }
