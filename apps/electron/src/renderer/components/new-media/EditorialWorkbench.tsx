@@ -217,7 +217,7 @@ function HistoricalVideo({ version, reference, busy, onExport }: {
   const title = [
     version.createdAt ? new Date(version.createdAt).toLocaleString() : '旧版成片',
     version.revisedShotIndex === undefined ? undefined : '重做镜头 ' + (version.revisedShotIndex + 1),
-    version.hasAudio === undefined ? undefined : version.hasAudio ? '含音轨' : '无音轨',
+    version.hasNarration ? '本地配音' : version.hasAudio === undefined ? undefined : version.hasAudio ? '含音轨' : '无音轨',
   ].filter(Boolean).join(' · ')
   return <details className="rounded-lg bg-muted/40 px-3 py-2 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer">{title}</summary>
@@ -244,6 +244,7 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
   const [operation, setOperation] = useAtom(React.useMemo(() => atom({ busy: false, label: '', error: '' }), []))
   const reference = copyReference(topic, copy)
   const { draftId, publication } = copy
+  const hasNarration = copy.videoVersions?.find(version => version.assetId === copy.videoAssetId)?.hasNarration
   const previousVideos = copy.videoVersions?.filter(version => version.assetId !== copy.videoAssetId) ?? []
   const approved = copy.review?.verdict === 'approved'
   const reviewNote = copy.review?.verdict === 'changes-requested' ? copy.review.note : undefined
@@ -335,6 +336,9 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
           <button className={quietButton} disabled={operation.busy || productionRunning}>生成图片</button>
         </form>
       </details>
+      {copy.videoRecovery === 'needs-reconciliation' && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">Seedance 提交结果待对账。请先在供应商后台核对任务。</p>}
+      {copy.videoRecovery === 'resumable' && <p role="status" className="text-sm text-muted-foreground">有已受理的 Seedance 任务。按原渠道和分镜再次操作可查询原任务。</p>}
+      {copy.videoRecovery === 'unavailable' && <p role="status" className="text-sm text-muted-foreground">暂时无法读取 Seedance 恢复记录。</p>}
       {copy.platform === 'douyin' && <form onSubmit={generateVideo} className="flex flex-wrap items-center gap-2">
         <VideoChannelSelect label="视频渠道" options={videoOptions} />
         <button className={quietButton} disabled={!videoOptions.length || !copy.hasStoryboard || operation.busy || productionRunning}><Clapperboard size={14} />{copy.videoAssetId ? '重新生成成片' : '生成带字幕的 MP4'}</button>
@@ -353,7 +357,15 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
         </form>
       </details>}
     </div>}
-    {reference && copy.videoAssetId && <button className={quietButton + ' mt-3'} disabled={operation.busy} onClick={() => void run('正在导出成片', () => api.exportVideo(reference))}>导出 MP4</button>}
+    {reference && copy.videoAssetId && <div className="mt-3 flex flex-wrap gap-2">
+      <button className={quietButton} disabled={operation.busy} onClick={() => void run('正在导出成片', () => api.exportVideo(reference))}>导出 MP4</button>
+      {editableReference && <button
+        className={quietButton}
+        disabled={operation.busy || productionRunning}
+        title="使用本地音频替换成片音轨并保存新版本"
+        onClick={() => void run('正在制作配音版', () => api.replaceVideoNarration(editableReference))}
+      >{hasNarration ? '更换本地配音' : '选择本地配音'}</button>}
+    </div>}
 
     {editableReference && <section className="mt-4 space-y-3 border-t border-border/60 pt-3">
       {copy.missing.length > 0 && <p className="text-xs text-muted-foreground">待补齐 {copy.missing.join('、')}</p>}

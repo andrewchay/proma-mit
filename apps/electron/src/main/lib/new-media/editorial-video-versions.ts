@@ -13,6 +13,7 @@ export interface EditorialVideoRecord {
   sourceHash: string
   sha256: string
   shotHashes?: string[]
+  rawShotAssetId?: string
 }
 
 interface EditorialShotSource {
@@ -23,11 +24,18 @@ interface EditorialShotSource {
   channelUpdatedAt?: number
 }
 
+export interface EditorialNarration {
+  assetId: string
+  format: 'wav' | 'mp3' | 'm4a'
+  sha256: string
+}
+
 export interface EditorialVideoVersionRecord extends EditorialVideoRecord, EditorialVideoVersion {
   draftId: string
   parentAssetId?: string
   scriptHash?: string
   storyboard?: Storyboard
+  narration?: EditorialNarration
   shotSources?: EditorialShotSource[]
 }
 
@@ -47,7 +55,9 @@ export async function listEditorialVideoVersions(topicId: string): Promise<Edito
     idFrom: topicId + ':', idBefore: topicId + ';',
   })
   records.sort((first, second) => (second.createdAt ?? 0) - (first.createdAt ?? 0))
-  return records.map(({ assetId, createdAt, revisedShotIndex, hasAudio }) => ({ assetId, createdAt, revisedShotIndex, hasAudio }))
+  return records.map(({ assetId, createdAt, revisedShotIndex, hasAudio, narration }) => ({
+    assetId, createdAt, revisedShotIndex, hasAudio, hasNarration: narration ? true : undefined,
+  }))
 }
 
 export function editorialVideoPath(assetId: string): string {

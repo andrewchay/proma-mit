@@ -18,9 +18,11 @@ mock.module('./director-design-renderer', () => ({
 }))
 
 const generations: string[][] = []
+const seedanceJobs: CreativeVideoPipelineOptions['editorialSeedanceJob'][] = []
 mock.module('../marketing/creative-video-service', () => ({
   resolveFrameGeneratorConfig: () => undefined,
-  runCreativeVideoPipeline: async ({ assetsRoot, storyboard }: CreativeVideoPipelineOptions) => {
+  runCreativeVideoPipeline: async ({ assetsRoot, storyboard, editorialSeedanceJob }: CreativeVideoPipelineOptions) => {
+    seedanceJobs.push(editorialSeedanceJob)
     generations.push(storyboard.shots.map(shot => shot.visualDescription))
     const rawVideoPaths = storyboard.shots.map((shot, index) => {
       const path = join(assetsRoot, "镜头 '原片' " + index + '.mp4')
@@ -40,9 +42,10 @@ mock.module('../marketing/creative-video-service', () => ({
 }))
 
 const { createEditorialTopic, getEditorialTopicView } = await import('./editorial-topics')
-const { generateEditorialVideo, saveEditorialStoryboard, requireEditorialVideoPath } = await import('./editorial-media')
+const { generateEditorialVideo, saveEditorialStoryboard, requireEditorialVideoPath, replaceEditorialVideoNarration } = await import('./editorial-media')
 const { saveDouyinDraft } = await import('./douyin-operations')
 const { closeNewMediaDb, deleteNewMediaRecord } = await import('./new-media-sqlite-store')
+const { editorialNarrationPath } = await import('./editorial-narration')
 const { fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId } = await import('./editorial-video-versions')
 
 const originalConfig = process.env.PROMA_TEST_CONFIG_DIR
@@ -60,24 +63,25 @@ afterAll(() => {
   rmSync(temporaryRoot, { recursive: true, force: true })
 })
 
+async function fixture(title: string) {
+  const topic = await createEditorialTopic({ title, brief: '使用合成素材测试' })
+  const draft = await saveDouyinDraft({ title, caption: '说明', script: '说明脚本', hashtags: [] }, { planId: topic.planIds.douyin, beforeWrite: () => {} })
+  await saveEditorialStoryboard(topic.id, draft.id, [
+    { seconds: 5, visual: '第一个镜头', subtitle: '第一幕' },
+    { seconds: 5, visual: '第二个镜头', subtitle: '第二幕' },
+  ], () => {})
+  return topic
+}
+async function current(topicId: string) {
+  const copy = (await getEditorialTopicView(topicId)).copies.find(item => item.platform === 'douyin')
+  if (!copy?.fingerprint) throw new Error('缺少当前版本')
+  const reference: EditorialCopyReference = { topicId, platform: 'douyin', fingerprint: copy.fingerprint }
+  return { copy, reference }
+}
+
+
 const testWithVideoTools = Bun.which('ffmpeg') && Bun.which('ffprobe') ? test : test.skip
 testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重开库后按选题读取并校验摘要', async () => {
-  async function fixture(title: string) {
-    const topic = await createEditorialTopic({ title, brief: '使用合成素材测试' })
-    const draft = await saveDouyinDraft({ title, caption: '说明', script: '说明脚本', hashtags: [] }, { planId: topic.planIds.douyin, beforeWrite: () => {} })
-    await saveEditorialStoryboard(topic.id, draft.id, [
-      { seconds: 5, visual: '第一个镜头', subtitle: '第一幕' },
-      { seconds: 5, visual: '第二个镜头', subtitle: '第二幕' },
-    ], () => {})
-    return topic
-  }
-  async function current(topicId: string) {
-    const copy = (await getEditorialTopicView(topicId)).copies.find(item => item.platform === 'douyin')
-    if (!copy?.fingerprint) throw new Error('缺少当前版本')
-    const reference: EditorialCopyReference = { topicId, platform: 'douyin', fingerprint: copy.fingerprint }
-    return { copy, reference }
-  }
-
   const topic = await fixture('历史成片')
   await generateEditorialVideo((await current(topic.id)).reference, 'seedance')
   const first = await current(topic.id)
@@ -89,7 +93,9 @@ testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重
   // 模拟升级前数据库，仅保留旧的当前成片记录。
   await deleteNewMediaRecord(VIDEO_VERSION_KIND, videoVersionId(topic.id, firstId))
   await generateEditorialVideo(first.reference, 'seedance', { index: 0, visual: '重做', subtitle: '修订版' })
-  expect(generations).toEqual([['第一个镜头', '第二个镜头'], ['重做']])
+  expect(generations.slice(-2)).toEqual([['第一个镜头', '第二个镜头'], ['重做']])
+  expect(seedanceJobs.at(-1)).toMatchObject({ draftId: first.copy.draftId, fingerprint: first.reference.fingerprint })
+  expect(seedanceJobs.at(-2)?.operation).not.toBe(seedanceJobs.at(-1)?.operation)
 
   closeNewMediaDb()
   const second = await current(topic.id)
@@ -116,7 +122,51 @@ testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重
   await expect(requireEditorialVideoPath(second.reference, firstId)).rejects.toThrow('已修改或损坏')
   const secondPath = await requireEditorialVideoPath(second.reference)
   await appendFile(secondPath.replace(/\.mp4$/, '-shot-2.mp4'), '变更')
+  const requestsBeforeTamper = generations.length
   await expect(generateEditorialVideo(second.reference, 'seedance', { index: 0 })).rejects.toThrow('原镜头素材已修改')
-  expect(generations).toHaveLength(2)
+  expect(generations).toHaveLength(requestsBeforeTamper)
   expect((await current(topic.id)).copy.videoAssetId).toBe(secondId)
+}, 60_000)
+
+testWithVideoTools('本地配音保留原画面、生成新版本并在单镜重做和重开库后沿用', async () => {
+  const topic = await fixture('本地配音')
+  await generateEditorialVideo((await current(topic.id)).reference, 'seedance')
+  const base = await current(topic.id)
+  const previous = await getEditorialVideoVersion(topic.id, base.copy.videoAssetId!)
+  const oldPath = await requireEditorialVideoPath(base.reference)
+  const audio = join(temporaryRoot, '测试配音.wav')
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=3', audio])
+
+  await expect(replaceEditorialVideoNarration(base.reference, oldPath)).rejects.toThrow('请选择')
+  expect((await current(topic.id)).copy.videoAssetId).toBe(previous?.assetId)
+  await replaceEditorialVideoNarration(base.reference, audio)
+  await expect(replaceEditorialVideoNarration(base.reference, audio)).rejects.toThrow('成稿版本已更新')
+  const named = await current(topic.id)
+  const version = await getEditorialVideoVersion(topic.id, named.copy.videoAssetId!)
+  const narration = version?.narration
+  if (!narration) throw new Error('缺少配音来源')
+  expect(version).toMatchObject({ parentAssetId: previous?.assetId, rawShotAssetId: previous?.assetId, hasAudio: true })
+  expect(narration.sha256).toBe(await fileDigest(audio))
+  expect(named.copy.videoVersions).toContainEqual(expect.objectContaining({ assetId: version?.assetId, hasNarration: true }))
+  expect(await requireEditorialVideoPath(named.reference, previous?.assetId)).toBe(oldPath)
+  const dubbedPath = await requireEditorialVideoPath(named.reference)
+  const streamDigest = (path: string, stream: 'v' | 'a') => execFileSync('ffmpeg', [
+    '-v', 'error', '-i', path, '-map', '0:' + stream + ':0', '-c', 'copy', '-f', 'hash', '-',
+  ], { encoding: 'utf8' })
+  expect(streamDigest(dubbedPath, 'v')).toBe(streamDigest(oldPath, 'v'))
+  expect(streamDigest(dubbedPath, 'a')).not.toBe(streamDigest(oldPath, 'a'))
+  await Bun.write(audio, '原文件已更改')
+  closeNewMediaDb()
+  const restored = await current(topic.id)
+  await generateEditorialVideo(restored.reference, 'seedance', { index: 0, visual: '重做' })
+  const revised = await current(topic.id)
+  const revisedManifest = await getEditorialVideoVersion(topic.id, revised.copy.videoAssetId!)
+  expect(revisedManifest?.shotHashes?.[1]).toEqual(previous?.shotHashes?.[1])
+  expect(revisedManifest?.narration).toEqual(narration)
+  expect(await fileDigest(editorialNarrationPath(narration))).toBe(narration.sha256)
+  expect(await requireEditorialVideoPath(revised.reference, version?.assetId)).toBe(dubbedPath)
+  await appendFile(editorialNarrationPath(narration), '篡改配音')
+  const requestsBeforeTamper = generations.length
+  await expect(generateEditorialVideo(revised.reference, 'seedance', { index: 0 })).rejects.toThrow('来源素材已修改或损坏')
+  expect(generations).toHaveLength(requestsBeforeTamper)
 }, 60_000)

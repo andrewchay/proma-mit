@@ -2326,6 +2326,7 @@ export interface ElectronAPI {
         generateVideo: (input: import('@gravitas/shared').EditorialCopyReference, engine: import('@gravitas/shared').EditorialVideoEngine | import('@gravitas/shared').EditorialVideoSelection, shot?: import('@gravitas/shared').EditorialVideoShotRevision) => Promise<void>
         assetUrl: (input: import('@gravitas/shared').EditorialCopyReference, assetId: string) => Promise<string>
         exportVideo: (input: import('@gravitas/shared').EditorialCopyReference, assetId?: string) => Promise<boolean>
+        replaceVideoNarration: (input: import('@gravitas/shared').EditorialCopyReference) => Promise<boolean>
         publishWechat: (input: import('@gravitas/shared').EditorialPublishInput & { confirmed: true }) => Promise<void>
         refreshWechat: (topicId: string) => Promise<void>
         publishDouyin: (input: import('@gravitas/shared').EditorialPublishInput & { confirmed: true }) => Promise<void>
@@ -5340,6 +5341,7 @@ const electronAPI: ElectronAPI = {
         generateVideo: (input, engine, shot) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, input, engine, shot),
         assetUrl: (input, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_ASSET_URL, input, assetId),
         exportVideo: (input, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, input, assetId),
+        replaceVideoNarration: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REPLACE_EDITORIAL_VIDEO_NARRATION, input),
         publishWechat: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_WECHAT, input),
         refreshWechat: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REFRESH_EDITORIAL_WECHAT, topicId),
         publishDouyin: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_DOUYIN, input),

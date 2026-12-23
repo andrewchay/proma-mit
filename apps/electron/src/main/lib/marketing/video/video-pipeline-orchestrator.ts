@@ -23,6 +23,7 @@ import {
   downloadVideo,
   type VideoGenerationRequest,
   type VideoEngineConfig,
+  type SeedanceSubmit,
 } from './video-generation-service'
 import {
   generateFrames,
@@ -92,6 +93,7 @@ export interface VideoPipelineConfig {
   engine: 'seedance' | 'minimax-h3'
   /** 用户通过渠道目录明确选择的模型。 */
   engineModel?: string
+  seedanceSubmit?: (shotId: string) => SeedanceSubmit
   /** 引擎凭据配置（渠道优先，未传则使用环境变量兜底） */
   engineConfig?: VideoEngineConfig
   /** 首帧图生成器凭据（Proma Cloud GPT Image 2，用于 image_to_video 镜头；未传则降级文生视频） */
@@ -353,7 +355,7 @@ async function runShotsWithConcurrency(
   emit: () => void,
 ): Promise<ShotProgress[]> {
   const concurrency = config.concurrency ?? DEFAULT_CONCURRENCY
-  const maxRetries = config.maxRetries ?? DEFAULT_MAX_RETRIES
+  const maxRetries = config.seedanceSubmit ? 0 : (config.maxRetries ?? DEFAULT_MAX_RETRIES)
 
   const results = new Array<ShotProgress>(config.storyboard.shots.length)
   let cursor = 0
@@ -433,7 +435,7 @@ async function generateSingleShot(
         ...(useImageToVideo && firstFrame ? { firstFrameImage: firstFrame } : {}),
       }
 
-      const result = await generateVideo(request, config.engineConfig)
+      const result = await generateVideo(request, config.engineConfig, config.seedanceSubmit?.(shot.shotId))
 
       if (result.status !== 'success' || !result.videoUrl) {
         // 鉴权错误不重试，直接失败

@@ -136,6 +136,23 @@ export function registerNewMediaIpcHandlers(): void {
     await copyFile(path, result.filePath)
     return true
   })
+  handle(NEW_MEDIA_IPC_CHANNELS.REPLACE_EDITORIAL_VIDEO_NARRATION, async (event, input: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, '替换配音'))
+    const { requireEditorialVersion } = await import('./editorial-topics')
+    const copy = await requireEditorialVersion(reference)
+    if (reference.platform !== 'douyin' || !copy.videoAssetId || copy.publication) throw new Error('该成片当前不可替换配音')
+    const owner = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+    const options: OpenDialogOptions = {
+      title: '选择本地配音文件',
+      properties: ['openFile'],
+      filters: [{ name: '配音音频', extensions: ['wav', 'mp3', 'm4a'] }],
+    }
+    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length !== 1) return false
+    await (await import('./editorial-media')).replaceEditorialVideoNarration(reference, result.filePaths[0]!)
+    return true
+  })
   handle(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_WECHAT, async (_: unknown, input: unknown) => {
     const v = await nmValidation()
     const publish = v.assertPlainObject(input, '确认发布')
