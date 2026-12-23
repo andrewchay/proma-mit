@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { qualityTestBatches } from './quality-test-batches'
+import { selectQualityTestShard } from './quality-test-shards'
 
 interface BatchAttemptResult {
   exitCode: number
@@ -46,12 +47,22 @@ function writeAttemptOutput(result: BatchAttemptResult): void {
 
 const listing = Bun.spawnSync(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'])
 if (listing.exitCode !== 0) throw new Error('无法读取测试文件清单')
-const selectors = process.argv.slice(2)
-const files = [...new Set(listing.stdout.toString().split('\0'))]
+const options = process.argv.slice(2)
+const shardOptions = options.filter(option => option === '--shard' || option.startsWith('--shard='))
+if (shardOptions.length > 1) throw new Error('只能指定一个测试分片')
+const listFiles = options.includes('--list-files')
+const selectors = options.filter(option => option !== '--list-files' && !shardOptions.includes(option))
+const matchingFiles = [...new Set(listing.stdout.toString().split('\0'))]
   .filter((path) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(path))
   .filter((path) => selectors.length === 0 || selectors.some((selector) => path.includes(selector)))
   .sort()
-if (!files.length) throw new Error('没有匹配的测试文件')
+if (!matchingFiles.length) throw new Error('没有匹配的测试文件')
+const shardOption = shardOptions[0]
+const files = shardOption ? selectQualityTestShard(matchingFiles, shardOption.slice('--shard='.length)) : matchingFiles
+if (listFiles) {
+  console.log(files.join('\n'))
+  process.exit(0)
+}
 const testProcessTimeoutMs = 4 * 60 * 1000
 const disabledEmployeeScenario = 'Given 首次授权前已有待审方案且项目员工被停用'
 const quotedFileRestartScenario = 'Given 等指定工作区报价文件'
