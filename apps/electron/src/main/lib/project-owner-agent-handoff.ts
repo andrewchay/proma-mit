@@ -28,18 +28,59 @@ interface HandoffSnapshot extends Omit<OwnerAgentHandoff, 'returnedMessageId'> {
 interface HandoffRow {
   session_id: string
   project_id: string
+  source_key: string
   payload: string
   integrity_hash: string
   returned_message_id: string | null
 }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
+type HandoffSource = Pick<HandoffSnapshot, 'projectId' | 'taskId' | 'deliveryReference' | 'questionId'
+  | 'goalRevision' | 'planRevision' | 'bindingRevision'>
+
+function sourceIdentity(source: HandoffSource, legacy = false): string {
+  const ref = source.deliveryReference
+  const artifact = !legacy && ref ? [ref.messageId, ref.artifactHash, ref.stepKey] : ref
+  return digest([source.projectId, source.taskId, artifact, source.questionId,
+    source.goalRevision, source.planRevision, source.bindingRevision])
+}
+
 function read(sessionId: string): { row: HandoffRow; snapshot: HandoffSnapshot } | undefined {
   const row = getProjectDb().prepare('SELECT * FROM project_owner_agent_handoffs WHERE session_id=?').get(sessionId) as HandoffRow | undefined
   if (!row) return undefined
   const snapshot = JSON.parse(row.payload) as HandoffSnapshot
-  if (digest(snapshot) !== row.integrity_hash || snapshot.sessionId !== sessionId || snapshot.projectId !== row.project_id) throw new Error('Owner 交接记录无法核验')
+  if (digest(snapshot) !== row.integrity_hash || snapshot.sessionId !== sessionId || snapshot.projectId !== row.project_id
+    || (row.source_key !== sourceIdentity(snapshot) && row.source_key !== sourceIdentity(snapshot, true))) throw new Error('Owner 交接记录无法核验')
   return { row, snapshot }
+}
+
+function findSourceHandoffs(source: HandoffSource) {
+  const identity = sourceIdentity(source)
+  const candidates = getProjectDb().prepare(`SELECT session_id FROM project_owner_agent_handoffs
+    WHERE project_id=? AND (source_key=? OR (
+      json_extract(payload, '$.goalRevision')=? AND json_extract(payload, '$.planRevision')=?
+      AND json_extract(payload, '$.bindingRevision')=?
+      AND json_extract(payload, '$.taskId') IS ?
+      AND json_extract(payload, '$.questionId') IS ?
+      AND json_extract(payload, '$.deliveryReference.messageId') IS ?
+      AND json_extract(payload, '$.deliveryReference.stepKey') IS ?
+      AND json_extract(payload, '$.deliveryReference.artifactHash') IS ?))
+    ORDER BY (returned_message_id IS NOT NULL) DESC, rowid ASC`)
+    .all(source.projectId, identity, source.goalRevision, source.planRevision, source.bindingRevision,
+      source.taskId ?? null, source.questionId ?? null, source.deliveryReference?.messageId ?? null,
+      source.deliveryReference?.stepKey ?? null, source.deliveryReference?.artifactHash ?? null) as Array<{ session_id: string }>
+  return candidates.map(candidate => read(candidate.session_id)!).filter(candidate => sourceIdentity(candidate.snapshot) === identity)
+}
+
+/** 旧版可能为同一来源打开多个会话；只允许其中一条结果交回。 */
+function findReturnedMessage(handoff: NonNullable<ReturnType<typeof read>>): OwnerManagementMessage | undefined {
+  const returned = handoff.row.returned_message_id ? handoff : findSourceHandoffs(handoff.snapshot).find(item => item.row.returned_message_id)
+  if (!returned?.row.returned_message_id) return undefined
+  const { projectId, sessionId, taskId } = returned.snapshot
+  const message = getOwnerManagementMessage(projectId, returned.row.returned_message_id)
+  if (!message || message.eventId !== `conversation:${projectId}:agent-return:${sessionId}`
+    || message.role !== 'user' || message.kind !== 'conversation' || message.taskId !== taskId) throw new Error('交回记录与项目消息不一致')
+  return message
 }
 
 function publicHandoff(snapshot: HandoffSnapshot, returnedMessageId?: string): OwnerAgentHandoff {
@@ -78,14 +119,18 @@ export function openOwnerAgentHandoff(request: OpenOwnerAgentHandoffRequest) {
   const question = openQuestions.find(item => item.id === request.questionId)
   if (request.questionId && !question) throw new Error('所选待办问题已变化')
   const questions = (question ? [question] : openQuestions).flatMap(item => item.questions.map(entry => entry.question)).slice(0, 12)
-  const sourceKey = digest([project.id, request.taskId, request.deliveryReference, request.questionId, goal.revision, plan?.revision ?? 0, binding.revision])
+  const identity = { ...request, goalRevision: goal.revision, planRevision: plan?.revision ?? 0, bindingRevision: binding.revision }
+  const sourceKey = sourceIdentity(identity)
   const database = getProjectDb()
-  const previous = database.prepare('SELECT session_id FROM project_owner_agent_handoffs WHERE project_id=? AND source_key=? AND returned_message_id IS NULL ORDER BY rowid DESC').all(project.id, sourceKey) as Array<{ session_id: string }>
-  for (const row of previous) {
-    const session = getAgentSessionMeta(row.session_id)
-    const existing = session && !session.archived && session.projectId === project.id && session.workspaceId === workspace.id && read(session.id)
-    if (session && existing) return { session, handoff: publicHandoff(existing.snapshot) }
+  const previous = findSourceHandoffs(identity)
+  const returned = previous.filter(existing => existing.row.returned_message_id)
+  for (const existing of returned.length ? returned : previous) {
+    const session = getAgentSessionMeta(existing.row.session_id)
+    if (session && !session.archived && session.projectId === project.id && session.workspaceId === workspace.id) {
+      return { session, handoff: publicHandoff(existing.snapshot, findReturnedMessage(existing)?.id) }
+    }
   }
+  if (returned.length) throw new Error('本来源已有交回记录，原 Agent 会话已归档或不可用。请在 Owner 对话查看交回结果。')
   const created = createAgentSession(`接手 · ${artifact?.title ?? task?.title ?? project.title}`, binding.channelId, workspace.id, binding.modelId, 'ai-sdk')
   try {
     const session = updateAgentSessionMeta(created.id, { projectId: project.id, permissionMode: 'safe', ownerHandoff: true })
@@ -108,7 +153,7 @@ export function openOwnerAgentHandoff(request: OpenOwnerAgentHandoffRequest) {
 
 export function getOwnerAgentHandoff(sessionId: string): OwnerAgentHandoff | null {
   const handoff = read(sessionId)
-  return handoff ? publicHandoff(handoff.snapshot, handoff.row.returned_message_id ?? undefined) : null
+  return handoff ? publicHandoff(handoff.snapshot, findReturnedMessage(handoff)?.id) : null
 }
 
 function assertCurrent(snapshot: HandoffSnapshot) {
@@ -133,7 +178,7 @@ function assertCurrent(snapshot: HandoffSnapshot) {
 export function ownerAgentHandoffInstruction(sessionId: string, workspaceId?: string) {
   const handoff = read(sessionId)
   if (!handoff) throw new Error('找不到该项目的 Owner 交接记录')
-  if (handoff.row.returned_message_id) return undefined
+  if (findReturnedMessage(handoff)) return undefined
   const snapshot = handoff.snapshot
   assertCurrent(snapshot)
   if (workspaceId !== undefined && workspaceId !== snapshot.workspaceId) throw new Error('本会话必须使用交接时的工作区')
@@ -176,12 +221,9 @@ export async function returnOwnerAgentHandoff(sessionId: string, submittedEviden
   if (submittedEvidence.length > 4000) throw new Error('证据说明需在 4000 字以内')
   const handoff = read(sessionId)
   if (!handoff) throw new Error('找不到该 Agent 会话的 Owner 交接记录')
-  const { snapshot, row } = handoff
-  if (row.returned_message_id) {
-    const existing = getOwnerManagementMessage(snapshot.projectId, row.returned_message_id)
-    if (existing) return existing
-    throw new Error('交回记录与项目消息不一致')
-  }
+  const { snapshot } = handoff
+  const previous = findReturnedMessage(handoff)
+  if (previous) return previous
   const { manager } = assertCurrent(snapshot)
   const { isAgentSessionActive } = await import('./agent-service')
   if (isAgentSessionActive(sessionId)) throw new Error('Agent 本轮还在运行')
@@ -204,10 +246,8 @@ export async function returnOwnerAgentHandoff(sessionId: string, submittedEviden
     let saved: OwnerManagementMessage | undefined
     getProjectDb().transaction(() => {
       const current = read(sessionId)!
-      if (current.row.returned_message_id) {
-        saved = getOwnerManagementMessage(snapshot.projectId, current.row.returned_message_id) ?? undefined
-        return
-      }
+      saved = findReturnedMessage(current)
+      if (saved) return
       saved = sendOwnerManagementMessage({
         projectId: snapshot.projectId, taskId: snapshot.taskId, conversationId: manager.conversationId,
         requestId: `agent-return:${sessionId}`, expectedGoalRevision: snapshot.goalRevision,
