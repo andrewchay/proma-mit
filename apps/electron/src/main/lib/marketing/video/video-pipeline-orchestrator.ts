@@ -383,13 +383,15 @@ async function runShotsWithConcurrency(
       progress.succeededShots = results.filter((r) => r?.status === 'succeeded').length
       progress.failedShots = results.filter((r) => r?.status === 'failed').length
       emit()
+      // 受控 Seedance 串行执行，当前镜头失败时停止创造后续付费任务。
+      if (config.seedanceSubmit && result.status === 'failed') return
     }
   }
 
   const workers = Array.from({ length: Math.min(concurrency, config.storyboard.shots.length) }, worker)
   await Promise.all(workers)
 
-  return results
+  return results.filter(Boolean)
 }
 
 /** 生成单个镜头（含重试） */

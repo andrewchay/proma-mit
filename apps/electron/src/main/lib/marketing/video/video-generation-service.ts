@@ -97,7 +97,10 @@ export interface SeedanceContentItem {
 }
 
 /** 提交包装器负责在网络调用前登记、在轮询前保存任务号。 */
-export type SeedanceSubmit = (body: object, create: () => Promise<string>) => Promise<string>
+export type SeedanceSubmit = (
+  body: { model: string; content: SeedanceContentItem[] },
+  create: () => Promise<string>,
+) => Promise<string>
 
 /**
  * 使用 Seedance 生成视频（火山方舟 contents/generations/tasks 接口）

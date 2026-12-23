@@ -6,6 +6,7 @@ import type {
 } from '@gravitas/shared'
 import { channelsAtom } from '@/atoms/chat-atoms'
 import { PLATFORM_LABEL } from './labels'
+import { EditorialVideoOwnerReview } from './EditorialVideoOwnerReview'
 
 const inputClass = 'w-full rounded-lg bg-muted px-3 py-2 text-sm focus-visible:outline focus-visible:outline-ring'
 const button = 'rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-45'
@@ -223,7 +224,11 @@ function HistoricalVideo({ version, reference, busy, onExport }: {
     <summary className="cursor-pointer">{title}</summary>
     {open && <div className="mt-2 space-y-2">
       <AssetPreview reference={reference} assetId={version.assetId} label={'历史成片 · ' + title} video />
-      <button className={quietButton} disabled={busy} onClick={() => onExport(version.assetId)}>导出此版本</button>
+      <p className="break-all text-xs text-muted-foreground">版本 <code>{version.assetId}</code></p>
+      <div className="flex flex-wrap gap-2">
+        <button className={quietButton} disabled={busy} onClick={() => onExport(version.assetId)}>导出此版本</button>
+        <EditorialVideoOwnerReview key={reference.fingerprint + ':' + version.assetId} reference={reference} assetId={version.assetId} disabled={busy} />
+      </div>
     </div>}
   </details>
 }
@@ -241,7 +246,7 @@ interface EditorialCardProps {
 
 function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions, refresh, onDirector, onHandoff }: EditorialCardProps): React.ReactElement {
   const api = window.electronAPI.paa.newMedia.editorial
-  const [operation, setOperation] = useAtom(React.useMemo(() => atom({ busy: false, label: '', error: '' }), []))
+  const [operation, setOperation] = useAtom(React.useMemo(() => atom<{ busy: boolean; label: string; error: string; cancelSeedance?: boolean }>({ busy: false, label: '', error: '' }), []))
   const reference = copyReference(topic, copy)
   const { draftId, publication } = copy
   const hasNarration = copy.videoVersions?.find(version => version.assetId === copy.videoAssetId)?.hasNarration
@@ -251,8 +256,8 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
   const editableReference = publication ? undefined : reference
   const defaultImageSlot = copy.coverAssetId && copy.platform !== 'douyin' ? 'illustration' : 'cover'
 
-  async function run(label: string, work: () => Promise<unknown>): Promise<void> {
-    setOperation({ busy: true, label, error: '' })
+  async function run(label: string, work: () => Promise<unknown>, cancelSeedance = false): Promise<void> {
+    setOperation({ busy: true, label, error: '', cancelSeedance })
     try {
       await work()
       await refresh()
@@ -285,7 +290,15 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
       visual: String(data.get('visual') ?? '').trim() || undefined,
       subtitle: String(data.get('subtitle') ?? '').trim() || undefined,
     } : undefined
-    void run(revision ? '正在重做镜头并合成成片' : '正在生成成片', () => api.generateVideo(reference, { engine, model, channelId, channelUpdatedAt }, revision))
+    const seedance = engine === 'seedance'
+    void run(revision ? '正在重做镜头并合成成片' : '正在生成成片', async () => {
+      try {
+        await api.generateVideo(reference, { engine, model, channelId, channelUpdatedAt }, revision)
+      } catch (error) {
+        if (seedance) await refresh().catch(() => undefined)
+        throw error
+      }
+    }, seedance && !!channelId)
   }
 
   function putReview(event: React.FormEvent<HTMLFormElement>): void {
@@ -314,7 +327,10 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
       {copy.illustrationAssetIds.length > 0 && <div className="grid grid-cols-2 gap-2">
         {copy.illustrationAssetIds.map((assetId, index) => <AssetPreview key={assetId} reference={reference} assetId={assetId} label={'配图 ' + (index + 1)} />)}
       </div>}
-      {copy.videoAssetId && <AssetPreview reference={reference} assetId={copy.videoAssetId} label="抖音成片" video />}
+      {copy.videoAssetId && <>
+        <AssetPreview reference={reference} assetId={copy.videoAssetId} label="抖音成片" video />
+        <p className="break-all text-xs text-muted-foreground">版本 <code>{copy.videoAssetId}</code></p>
+      </>}
     </div>}
     {reference && previousVideos.length > 0 && <section className="mt-3 space-y-2">
       <h4 className="text-sm font-medium">历史成片</h4>
@@ -336,12 +352,25 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
           <button className={quietButton} disabled={operation.busy || productionRunning}>生成图片</button>
         </form>
       </details>
+      {reference && operation.cancelSeedance && <button className={quietButton} onClick={() => {
+        void api.revokeSeedance(reference).then(
+          () => setOperation(current => current.busy ? { ...current, cancelSeedance: false, label: '已撤销授权，正在核对已发送任务' } : current),
+          () => setOperation(current => ({ ...current, error: '撤销 Seedance 授权失败' })),
+        )
+      }}>撤销 Seedance 授权</button>}
       {copy.videoRecovery === 'needs-reconciliation' && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">Seedance 提交结果待对账。请先在供应商后台核对任务。</p>}
       {copy.videoRecovery === 'resumable' && <p role="status" className="text-sm text-muted-foreground">有已受理的 Seedance 任务。按原渠道和分镜再次操作可查询原任务。</p>}
       {copy.videoRecovery === 'unavailable' && <p role="status" className="text-sm text-muted-foreground">暂时无法读取 Seedance 恢复记录。</p>}
       {copy.platform === 'douyin' && <form onSubmit={generateVideo} className="flex flex-wrap items-center gap-2">
         <VideoChannelSelect label="视频渠道" options={videoOptions} />
         <button className={quietButton} disabled={!videoOptions.length || !copy.hasStoryboard || operation.busy || productionRunning}><Clapperboard size={14} />{copy.videoAssetId ? '重新生成成片' : '生成带字幕的 MP4'}</button>
+        {editableReference && copy.hasStoryboard && videoOptions.some(option => option.engine === 'seedance' && !!option.channelId)
+          && <button type="button" className={quietButton} disabled={operation.busy || productionRunning} onClick={() => {
+            const target = JSON.stringify({ topicId: editableReference.topicId, fingerprint: editableReference.fingerprint })
+            void run('正在复制 Agent 制作指令', () => navigator.clipboard.writeText(
+              '请按当前抖音分镜使用 Seedance 制作视频。用 ListEditorialVideoOptions 查询渠道，等我选定后用 GenerateEditorialSeedanceVideo 发起制作。选题与成稿版本：' + target,
+            ))
+          }}>复制 Agent 制作指令</button>}
         {!copy.hasStoryboard && <p className="text-xs text-muted-foreground">等待总监保存分镜</p>}
       </form>}
       {copy.platform === 'douyin' && !!copy.videoShotCount && <details className="rounded-lg bg-muted/40 p-3 text-sm">
@@ -359,6 +388,7 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
     </div>}
     {reference && copy.videoAssetId && <div className="mt-3 flex flex-wrap gap-2">
       <button className={quietButton} disabled={operation.busy} onClick={() => void run('正在导出成片', () => api.exportVideo(reference))}>导出 MP4</button>
+      <EditorialVideoOwnerReview key={reference.fingerprint + ':' + copy.videoAssetId} reference={reference} assetId={copy.videoAssetId} disabled={operation.busy} />
       {editableReference && <button
         className={quietButton}
         disabled={operation.busy || productionRunning}

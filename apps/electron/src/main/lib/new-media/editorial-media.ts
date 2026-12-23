@@ -23,6 +23,7 @@ import {
 import { editorialNarrationPath, renderEditorialNarration, snapshotNarration } from './editorial-narration'
 import { assertPlainObject, requireRichText } from './new-media-ipc-validation'
 import { SEEDANCE_RECONCILIATION_REQUIRED, SEEDANCE_SOURCE_CHANGED } from './editorial-seedance-dispatch'
+import { SEEDANCE_AUTHORIZATION_PREFIX, SeedanceAuthorizationError, type SeedanceApprovalRequest } from './editorial-seedance-budget'
 import { getNewMediaRecord, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
 
 const generating = new Set<string>()
@@ -209,13 +210,15 @@ function reviseStoryboard(storyboard: Storyboard, revision: EditorialVideoShotRe
 
 export async function generateEditorialVideo(
   input: EditorialCopyReference, selection: EditorialVideoEngine | EditorialVideoSelection, revision?: EditorialVideoShotRevision,
-): Promise<void> {
+  seedanceApproval?: SeedanceApprovalRequest,
+): Promise<string> {
   const copy = await requireEditorialVersion(input)
   if (input.platform !== 'douyin' || !copy.hasStoryboard || copy.publication) throw new Error('请先准备该版本的抖音分镜')
   const original = await getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId)
   if (!original) throw new Error('该草稿的分镜不存在')
   const sourceHash = editorialHash(original.storyboard)
-  await withMediaJob(copy.draftId, async () => {
+  return withMediaJob(copy.draftId, async () => {
+    seedanceApproval?.assertAccess?.()
     const ffmpeg = await runCommand('ffmpeg', ['-hide_banner', '-filters'], { timeout: 5000 }).catch(() => undefined)
     if (!ffmpeg || !/\boverlay\s+VV/.test(ffmpeg.stdout)) throw new Error('成片需要可用的 FFmpeg 视频工具')
     const root = join(getNewMediaDir(), 'editorial-assets')
@@ -245,12 +248,25 @@ export async function generateEditorialVideo(
         editorialSeedanceJob: {
           draftId: copy.draftId, fingerprint: input.fingerprint,
           operation: editorialHash([input.fingerprint, sourceHash, revision]),
+          assertAccess: seedanceApproval?.assertAccess,
         },
+        ...(seedanceApproval ? { editorialSeedanceApproval: {
+          ...seedanceApproval,
+          validateDraft: async () => {
+            seedanceApproval.assertAccess?.()
+            await assertEditableVersion(input)
+            const latest = await getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId)
+            if (!latest || editorialHash(latest.storyboard) !== sourceHash) {
+              throw new SeedanceAuthorizationError('分镜已更新，请重新打开当前稿件')
+            }
+          },
+        } } : {}),
         ...(typeof selection === 'string' ? { engine: selection } : { engineSelection: selection }),
       })
       if (!result.success || !result.finalVideoPath || result.rawVideoPaths.length !== renderInput.shots.length) {
         const blockingError = result.shots.find(shot =>
-          shot.error === SEEDANCE_RECONCILIATION_REQUIRED || shot.error === SEEDANCE_SOURCE_CHANGED,
+          shot.error === SEEDANCE_RECONCILIATION_REQUIRED || shot.error === SEEDANCE_SOURCE_CHANGED
+          || shot.error?.startsWith(SEEDANCE_AUTHORIZATION_PREFIX),
         )?.error
         throw new Error(blockingError ?? '视频管线未生成所需镜头，请检查视频渠道并重试')
       }
@@ -272,7 +288,8 @@ export async function generateEditorialVideo(
       if (info.resolution !== '1080x1920' || !Number.isFinite(info.duration) || info.duration <= 0 || (narration && !info.hasAudio)) {
         throw new Error('成片校验失败，未生成可读取的竖屏视频')
       }
-      await withDirectorDraftLock(copy.draftId, async () => {
+      return await withDirectorDraftLock(copy.draftId, async () => {
+        seedanceApproval?.assertAccess?.()
         await assertEditableVersion(input)
         const [current, draft] = await Promise.all([
           getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId),
@@ -308,6 +325,7 @@ export async function generateEditorialVideo(
         await saveEditorialVideoFiles({
           topicId: input.topicId, video, version, previous, current, storyboardRecord, renderedPath, rawPaths,
         })
+        return assetId
       })
     } finally {
       await rm(scratch, { recursive: true, force: true })
@@ -419,7 +437,7 @@ export async function replaceEditorialVideoNarration(input: EditorialCopyReferen
   })
 }
 
-export async function requireEditorialVideoPath(input: EditorialCopyReference, assetId?: string): Promise<string> {
+export async function requireVerifiedEditorialVideo(input: EditorialCopyReference, assetId?: string) {
   const copy = await requireEditorialVersion(input)
   const target = assetId ?? copy.videoAssetId
   if (input.platform !== 'douyin' || !target) throw new Error('当前成稿没有可用视频')
@@ -429,7 +447,11 @@ export async function requireEditorialVideoPath(input: EditorialCopyReference, a
   if (video?.assetId !== target) throw new Error('这段成片不属于当前选题')
   const path = editorialVideoPath(target)
   if (await fileDigest(path).catch(() => undefined) !== video.sha256) throw new Error('视频文件缺失、已修改或损坏')
-  return path
+  return { path, video }
+}
+
+export async function requireEditorialVideoPath(input: EditorialCopyReference, assetId?: string): Promise<string> {
+  return (await requireVerifiedEditorialVideo(input, assetId)).path
 }
 
 export async function getEditorialAssetUrl(input: EditorialCopyReference, assetId: string): Promise<string> {

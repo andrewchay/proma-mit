@@ -86,7 +86,16 @@ export function registerNewMediaIpcHandlers(): void {
   })
   handle(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_OPTIONS, async () =>
     (await import('../marketing/video/video-catalog-service')).listEditorialVideoOptions())
-  handle(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, async (_: unknown, input: unknown, engine: unknown, shot: unknown) => {
+  const seedanceApprovals = new Map<string, AbortController>()
+  const seedanceApprovalKey = (sender: WebContents, reference: { topicId: string, fingerprint: string }) =>
+    JSON.stringify([sender.id, reference.topicId, reference.fingerprint])
+  handle(NEW_MEDIA_IPC_CHANNELS.REVOKE_EDITORIAL_SEEDANCE, async (event, input: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, 'Seedance 授权'))
+    if (reference.platform !== 'douyin') return
+    seedanceApprovals.get(seedanceApprovalKey(event.sender, reference))?.abort()
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, async (event, input: unknown, engine: unknown, shot: unknown) => {
     const v = await nmValidation()
     const reference = await editorialReference(v.assertPlainObject(input, '成片'))
     let revision: import('@gravitas/shared').EditorialVideoShotRevision | undefined
@@ -111,7 +120,37 @@ export function registerNewMediaIpcHandlers(): void {
         channelUpdatedAt: channelId ? v.requireFiniteNumber(input.channelUpdatedAt, '视频渠道版本', { min: 0 }) : undefined,
       }
     })()
-    await (await import('./editorial-media')).generateEditorialVideo(reference, selection, revision)
+    const { generateEditorialVideo } = await import('./editorial-media')
+    if (typeof selection === 'string' || selection.engine !== 'seedance' || !selection.channelId) {
+      await generateEditorialVideo(reference, selection, revision)
+      return
+    }
+    const key = seedanceApprovalKey(event.sender, reference)
+    if (seedanceApprovals.has(key)) throw new Error('此稿件正在生成 Seedance 素材')
+    const grant = new AbortController()
+    seedanceApprovals.set(key, grant)
+    try {
+      await generateEditorialVideo(reference, selection, revision, {
+        isRevoked: () => grant.signal.aborted || event.sender.isDestroyed(),
+        confirm: async ({ channelId, model, origin, shotCount, additionalFen, committedFen, limitFen }) => {
+          const owner = BrowserWindow.fromWebContents(event.sender)
+          if (!owner || owner.isDestroyed()) return false
+          const yuan = (fen: number) => (fen / 100).toFixed(2)
+          const answer = await dialog.showMessageBox(owner, {
+            type: 'warning',
+            title: '确认 Seedance 外发与预算',
+            message: '允许向 ' + origin + ' 发送本稿件的镜头提示词？',
+            detail: channelId + ' · ' + model + ' · ' + shotCount + ' 个待提交镜头\n'
+              + '新增预留 ¥' + yuan(additionalFen) + '，已有预留 ¥' + yuan(committedFen)
+              + '，本次作业上限 ¥' + yuan(limitFen) + '。本次使用文生视频，实际费用以供应商账单为准。授权最长 1 小时。',
+            buttons: ['取消', '授权并生成'], defaultId: 0, cancelId: 0, noLink: true,
+          })
+          return answer.response === 1
+        },
+      })
+    } finally {
+      seedanceApprovals.delete(key)
+    }
   })
   handle(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_ASSET_URL, async (_: unknown, input: unknown, assetId: unknown) => {
     const v = await nmValidation()
@@ -135,6 +174,11 @@ export function registerNewMediaIpcHandlers(): void {
     const path = await requireEditorialVideoPath(reference, target)
     await copyFile(path, result.filePath)
     return true
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_EDITORIAL_VIDEO_OWNER_REVIEW, async (_: unknown, input: unknown, assetId: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, '成片审阅'))
+    return (await import('./editorial-video-owner-review')).prepareEditorialVideoOwnerReview(reference, v.requireId(assetId, '成片版本'))
   })
   handle(NEW_MEDIA_IPC_CHANNELS.REPLACE_EDITORIAL_VIDEO_NARRATION, async (event, input: unknown) => {
     const v = await nmValidation()
