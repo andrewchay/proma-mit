@@ -1,117 +1,42 @@
-/**
- * 跨员工能力迁移。
- *
- * 默认关闭，且永不复制样本正文或直接复用来源分数：
- * - 只生成“可复用模式摘要”，来源为已脱敏样本的结构化结果（outcome 计数、版本数量）。
- * - 目标员工必须在自己的人工脱敏样本与 held-out 上重新评测，不能继承来源员工分数。
- * - 只创建待审批候选，不自动激活。
- */
-
+import { createHash } from 'node:crypto'
+import { scanSampleForSensitiveContent } from './agent-employee-sample-scan'
 import { getGovernancePolicy } from './employee-capability-governance-policy'
 import * as store from './project-sqlite-store'
-import type { AgentEmployeeCapabilityScope } from './project-types'
+import type { AgentEmployeeLearningSample } from './project-types'
 
-export interface CapabilityTransferInput {
-  sourceAgentId: string
-  targetAgentId: string
-  scope: AgentEmployeeCapabilityScope
-  workspaceId?: string
-  /** 显式确认：跨员工迁移默认关闭，必须由用户显式开启。 */
-  allowTransfer: boolean
-  now?: number
+export interface CapabilityTransferSource {
+  agentId: string
+  versionId: string
+  contentHash: string
 }
 
-export interface CapabilityTransferResult {
-  status: 'prepared' | 'disabled' | 'source_insufficient' | 'target_insufficient'
-  message: string
-  /** 供人工评审的模式摘要，不含样本正文。 */
-  patternSummary?: string
-  /** 目标员工仍需完成的步骤。 */
-  requiredSteps?: string[]
-}
-
-const MIN_SOURCE_SAMPLES = 3
-const MIN_TARGET_SAMPLES = 3
-
-/** 只统计结构化结果，不读取样本摘要正文。 */
-function summarizePatterns(agentId: string): { total: number; sanitized: number; byOutcome: Record<string, number>; versionCount: number } {
-  const samples = store.listAgentEmployeeLearningSamples(agentId)
-  const byOutcome: Record<string, number> = {}
-  for (const sample of samples.filter((item) => item.privacyStatus === 'sanitized')) {
-    byOutcome[sample.outcome] = (byOutcome[sample.outcome] ?? 0) + 1
-  }
+/** 只允许迁移来源员工已激活的角色级方法。来源样本用于分隔项目，正文不进入目标评测。 */
+export function prepareCapabilityTransfer(sourceAgentId: string, targetAgentId: string) {
+  if (!sourceAgentId || sourceAgentId === targetAgentId) throw new Error('请选择不同的来源员工')
+  if (!store.getAgentEmployee(sourceAgentId)?.enabled) throw new Error('来源 AI 员工不存在或已停用')
+  const version = store.getActiveAgentEmployeeCapabilityVersions(sourceAgentId).find((item) => item.scope === 'role')
+  const content = version?.content.trim()
+  if (!version || !content) throw new Error('来源员工没有已激活的角色级方法')
+  if (scanSampleForSensitiveContent(content).length > 0) throw new Error('来源方法包含疑似敏感信息，须先在来源侧脱敏')
+  const sourceProjectIds = new Set(store.listAgentEmployeeLearningSamples(sourceAgentId).map((sample) => sample.projectId))
   return {
-    total: samples.length,
-    sanitized: samples.filter((item) => item.privacyStatus === 'sanitized').length,
-    byOutcome,
-    versionCount: store.listAgentEmployeeCapabilityVersions(agentId).length,
+    content,
+    sourceProjectIds,
+    minTargetSamples: Math.max(3, getGovernancePolicy().minSanitizedSamples),
+    evidence: { agentId: sourceAgentId, versionId: version.id, contentHash: createHash('sha256').update(content).digest('hex') } satisfies CapabilityTransferSource,
   }
 }
 
-/**
- * 准备迁移候选。
- * 注意：本函数不创建可批准候选，只返回摘要与所需步骤；真正的候选必须由目标员工自己的评测产生。
- */
-export function prepareCapabilityTransfer(input: CapabilityTransferInput): CapabilityTransferResult {
-  if (!input.allowTransfer) {
-    return { status: 'disabled', message: '跨员工迁移默认关闭；需显式开启后才会生成迁移摘要。' }
+export function assertCapabilityTransferEvidence(
+  source: CapabilityTransferSource,
+  targetAgentId: string,
+  samples: readonly AgentEmployeeLearningSample[],
+): void {
+  const current = prepareCapabilityTransfer(source.agentId, targetAgentId)
+  if (current.evidence.versionId !== source.versionId || current.evidence.contentHash !== source.contentHash) {
+    throw new Error('来源方法已变化，请重新运行迁移评测')
   }
-  const source = store.getAgentEmployee(input.sourceAgentId)
-  const target = store.getAgentEmployee(input.targetAgentId)
-  if (!source?.enabled || !target?.enabled) return { status: 'source_insufficient', message: '来源或目标 AI 员工不存在或已停用' }
-  if (input.sourceAgentId === input.targetAgentId) return { status: 'disabled', message: '来源与目标为同一员工，无需迁移' }
-
-  const sourcePatterns = summarizePatterns(input.sourceAgentId)
-  if (sourcePatterns.sanitized < MIN_SOURCE_SAMPLES) return { status: 'source_insufficient', message: `来源员工已脱敏样本不足 ${MIN_SOURCE_SAMPLES} 条` }
-
-  const targetPatterns = summarizePatterns(input.targetAgentId)
-  if (targetPatterns.sanitized < MIN_TARGET_SAMPLES) {
-    return {
-      status: 'target_insufficient',
-      message: `目标员工已脱敏样本不足 ${MIN_TARGET_SAMPLES} 条，无法在本员工上重新评测`,
-      requiredSteps: ['在目标员工上积累并人工脱敏至少 3 条学习样本', '运行目标员工自己的受控评测', '等待 held-out 门禁与独立评判通过'],
-    }
+  if (samples.length < current.minTargetSamples || samples.some((sample) => current.sourceProjectIds.has(sample.projectId))) {
+    throw new Error('目标迁移评测样本不再满足独立项目范围，请重新运行评测')
   }
-
-  const outcomeText = Object.entries(sourcePatterns.byOutcome).map(([outcome, count]) => `${outcome}=${count}`).join(' · ')
-  return {
-    status: 'prepared',
-    message: '已生成迁移摘要；目标员工的可追溯评测尚未接入，暂不能创建迁移候选。',
-    patternSummary: [
-      `来源员工：${source.name}（${sourcePatterns.sanitized} 条已脱敏样本，${sourcePatterns.versionCount} 个版本）`,
-      `结果分布：${outcomeText || '无'}`,
-      `范围：${input.scope === 'role' ? '角色级' : `工作区级 · ${input.workspaceId ?? '未指定'}`}`,
-    ].join('\n'),
-    requiredSteps: [
-      '接入目标员工样本、候选内容和评判来源可追溯的受控评测',
-      'held-out 分数不得低于目标员工自身基线',
-      '评判者必须独立',
-      '通过后在审批页人工确认',
-    ],
-  }
-}
-
-/**
- * 暂停创建迁移候选：调用方提供的分数和布尔值不能证明目标员工真实完成评测。
- * 待实现可追溯到目标员工、样本、候选内容与评判来源的评测记录后再开放。
- */
-export function createTransferCandidate(input: {
-  targetAgentId: string
-  scope: AgentEmployeeCapabilityScope
-  workspaceId?: string
-  content: string
-  /** 必须来自目标员工自己的评测。 */
-  trainingScore: number
-  heldOutScore: number
-  judgeIndependent: boolean
-  evidenceSampleIds: string[]
-}): { approvalId: string } {
-  if (!input.judgeIndependent) throw new Error('评判者不独立，不能创建迁移候选')
-  const targetSamples = store.listAgentEmployeeLearningSamples(input.targetAgentId).filter((sample) => input.evidenceSampleIds.includes(sample.id))
-  if (targetSamples.length < MIN_TARGET_SAMPLES || targetSamples.some((sample) => sample.privacyStatus !== 'sanitized')) {
-    throw new Error('迁移候选必须引用目标员工自己的至少 3 条已脱敏样本')
-  }
-  const policy = getGovernancePolicy()
-  if (targetSamples.length < policy.minSanitizedSamples) throw new Error(`目标员工样本低于治理阈值 ${policy.minSanitizedSamples} 条`)
-  throw new Error('迁移候选尚未接入可追溯的目标员工评测记录，不能仅凭调用方分数创建')
 }

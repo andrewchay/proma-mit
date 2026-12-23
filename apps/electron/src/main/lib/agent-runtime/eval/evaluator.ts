@@ -126,7 +126,11 @@ export async function evaluateCaseRun(
       task: prompt,
       workspaceDir,
       runId,
-      target: { type: benchmark.targetType ?? 'agent', id: benchmark.targetAgentId },
+      target: {
+        type: benchmark.targetType ?? 'agent',
+        id: benchmark.targetAgentId,
+        ...(benchmark.targetType === 'employee_capability' ? { scope: benchmark.targetScope, workspaceId: benchmark.targetWorkspaceId } : {}),
+      },
       maxTurns: opts.maxTurns ?? 12,
       abortSignal: opts.abortSignal,
       systemPrompt: opts.systemPrompt,

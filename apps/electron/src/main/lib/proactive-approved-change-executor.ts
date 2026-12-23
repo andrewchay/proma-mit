@@ -4,9 +4,10 @@ import { createMemoryItem } from './memory-plugin-service'
 import { createApprovedWorkspaceSkill } from './agent-workspace-manager'
 import type { CreateMonitorInput } from './monitor-service'
 import type { MemoryItemKind } from './memory-plugin-service'
-import { adoptAgentEmployeeCapabilityVersion, getAgentEmployee, listAgentEmployeeLearningSamples } from './project-sqlite-store'
+import { adoptAgentEmployeeCapabilityVersion, getActiveAgentEmployeeCapabilityVersions, getAgentEmployee, listAgentEmployeeLearningSamples } from './project-sqlite-store'
 import { createHash } from 'node:crypto'
 import { fingerprintCapabilityEvidence } from './employee-capability-evidence'
+import { assertCapabilityTransferEvidence } from './employee-capability-transfer'
 
 export interface ApprovedChangeExecutorDependencies {
   createSchedule: (input: CreateProactiveScheduleInput) => void
@@ -50,6 +51,7 @@ export async function executeApprovedChange(
       return
     }
     case 'employee_capability_adopt': {
+      if (approval.sourceType !== 'employee_capability') throw new Error('员工能力候选必须来自专用审批')
       if (!isString(change.agentId) || !isString(change.scope) || !isString(change.content) || !isString(change.contentHash) || !isNumber(change.versionNumber)) {
         throw new Error('员工能力推广审批缺少必要字段')
       }
@@ -89,6 +91,17 @@ export async function executeApprovedChange(
           throw new Error('能力推广证据已删除、排除或不属于目标工作区，请重新生成候选')
         }
         if (!isString(change.evidenceFingerprint) || fingerprintCapabilityEvidence(evidence) !== change.evidenceFingerprint) throw new Error('能力推广证据已变更或缺少冻结摘要，请重新生成候选')
+        if (isRecord(change.evaluation) && change.scope === 'workspace') {
+          const inheritedRole = getActiveAgentEmployeeCapabilityVersions(agentId).find((version) => version.scope === 'role')
+          if (inheritedRole?.id !== change.evaluation.inheritedRoleVersionId) throw new Error('目标角色基线已变化，请重新评测')
+        }
+        if (isRecord(change.evaluation) && change.evaluation.transferSource !== undefined) {
+          const source = change.evaluation.transferSource
+          if (!isRecord(source) || !isString(source.agentId) || !isString(source.versionId) || !isString(source.contentHash)) {
+            throw new Error('迁移审批缺少来源方法版本')
+          }
+          assertCapabilityTransferEvidence({ agentId: source.agentId, versionId: source.versionId, contentHash: source.contentHash }, agentId, evidence)
+        }
       } })
       return
     }
