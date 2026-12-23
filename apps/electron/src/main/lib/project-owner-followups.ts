@@ -245,8 +245,16 @@ export function getNextOwnerProjectFollowUp(projectId: string): OwnerScheduledFo
 }
 
 export function nextOwnerScheduledFollowUp(projectId: string): number {
-  const row = getProjectDb().prepare("SELECT MIN(due_at) AS at FROM project_owner_followups WHERE project_id=? AND state='scheduled'").get(projectId) as { at: number | null }
-  return row.at ?? Infinity
+  // 到期时间只用于唤醒。是否仍有授权由对账时的完整范围校验决定。
+  const row = getProjectDb().prepare(`
+    SELECT MIN(f.due_at) AS dueAt,
+           MIN(CASE WHEN json_valid(d.payload) THEN json_extract(d.payload, '$.expiresAt') END) AS expiresAt
+    FROM project_owner_followups f
+    LEFT JOIN project_owner_management_delegations d ON d.id=f.delegation_id AND d.project_id=f.project_id
+    WHERE f.project_id=? AND f.state='scheduled'
+  `).get(projectId) as { dueAt: number | null; expiresAt: unknown }
+  const expiresAt = typeof row.expiresAt === 'number' && Number.isSafeInteger(row.expiresAt) ? row.expiresAt : Infinity
+  return Math.min(row.dueAt ?? Infinity, expiresAt)
 }
 
 function readFollowUpRun(projectId: string, messageId: string) {
@@ -275,7 +283,10 @@ export function reconcileOwnerScheduledFollowUps(projectId: string, now = Date.n
     const watch = fileWatch(row)
     if (watch) {
       if (!hasCurrentFileScope(row, watch)) {
-        completeOwnerScheduledFollowUp(projectId, row.id, 'skipped', '目标、方案、工作区或文件跟进授权已变化。原跟进已停止，请核对后重新安排。')
+        const authorization = getOwnerManagementDelegation(projectId, row.subject_key || undefined)
+        completeOwnerScheduledFollowUp(projectId, row.id, 'skipped', authorization.state === 'expired'
+          ? '管理授权已到期，已停止等待文件。本次没有发送模型请求。已保存的资料和跟进记录仍可查看。'
+          : '目标、方案、工作区或文件跟进授权已变化。原跟进已停止，请核对后重新安排。')
         continue
       }
       if (row.due_at <= now) completeOwnerScheduledFollowUp(projectId, row.id, 'skipped', `已到提醒时间，尚未收到可用于续跑的 ${watch.path}。原资料、任务和授权记录已保留。`)

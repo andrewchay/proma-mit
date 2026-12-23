@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test as bunTest } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test as bunTest } from 'bun:test'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -950,6 +950,33 @@ test('Given 文件变化请求已准备 When 忽略范围改变又恢复 Then �
   rmSync(join(root, '.gravitasignore'))
   expect(() => resolveOwnerPlanningTask(row.planning_task_id)).toThrow('授权已失效')
   expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
+})
+
+test('Given 文件提醒晚于管理授权期限 When 授权到期 Then 提前停止跟进且只提醒一次', async () => {
+  const { saveOwnerFollowUp, listOwnerScheduledFollowUps, nextOwnerScheduledFollowUp } = await import('./project-owner-followups')
+  const { setProjectFileChangePolicy } = await import('./project-file-change-policy')
+  const root = realpathSync(mkdtempSync(join(directory, 'followup-expiry-wake-')))
+  const f = fixture(false, root)
+  const grant = f.issue(true)
+  setProjectFileChangePolicy(f.project.id, f.workspace.id, true)
+  const followup = saveOwnerFollowUp({ projectId: f.project.id, requestId: randomUUID(),
+    check: '核对隔离报告', dueAt: grant.expiresAt + 60_000, filePath: '报告.md' })
+
+  expect(nextOwnerScheduledFollowUp(f.project.id)).toBe(grant.expiresAt)
+  const clock = spyOn(Date, 'now').mockReturnValue(grant.expiresAt)
+  try {
+    reconcileOwnerScheduledFollowUps(f.project.id)
+    reconcileOwnerScheduledFollowUps(f.project.id)
+  } finally {
+    clock.mockRestore()
+  }
+  expect(listOwnerScheduledFollowUps(f.project.id)).toMatchObject([{ id: followup.id, state: 'skipped' }])
+  const notices = getOwnerManagementView(f.project.id).messages
+    .filter(message => message.eventId === 'owner-followup-skipped:' + followup.id)
+  expect(notices).toHaveLength(1)
+  expect(notices[0]?.content).toContain('管理授权已到期')
+  expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
+  expect(nextOwnerScheduledFollowUp(f.project.id)).toBe(Infinity)
 })
 
 test('Given 指定文件及提醒时间 When 修改、取消、到期或收到新版 Then 只消费当前跟进的实际资料', async () => {

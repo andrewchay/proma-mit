@@ -140,6 +140,29 @@ describe('增量更新', () => {
     store.close()
   })
 
+  test('共享来源新增成员库后可检索，删除原件后清除所有成员库的索引', async () => {
+    const path = join(vaultDir, 'shared.md')
+    writeFileSync(path, '# 共享资料\n\n共同线索。\n', 'utf-8')
+    const { catalog, sourceId, knowledgeBaseId } = await setupKnowledgeBase()
+    const index = await loadIndex()
+    await index.indexAllEnabledSources()
+
+    const second = catalog.createKnowledgeBase({ name: '另一测试库', sourceIds: [sourceId] })
+    const knowledgeBaseIds = [knowledgeBaseId, second.id]
+    await index.indexAllEnabledSources()
+    const store = await index.openKnowledgeIndexStore()
+    for (const id of knowledgeBaseIds) {
+      expect(store.knowledge.search('共同线索', { allowedKnowledgeBaseIds: [id] }).hits).toHaveLength(1)
+    }
+
+    rmSync(path)
+    await index.indexAllEnabledSources()
+    for (const id of knowledgeBaseIds) {
+      expect(store.knowledge.search('共同线索', { allowedKnowledgeBaseIds: [id] }).hits).toHaveLength(0)
+    }
+    store.close()
+  })
+
   test('文件删除后索引内容不再可检索', async () => {
     writeFileSync(join(vaultDir, 'gone.md'), '# 会消失\n\n临时内容。\n', 'utf-8')
     await setupKnowledgeBase()

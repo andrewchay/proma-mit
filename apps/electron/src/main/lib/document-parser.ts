@@ -102,7 +102,8 @@ export async function extractTextFromFile(filePath: string): Promise<string> {
 async function extractPdf(filePath: string): Promise<string> {
   const pdfParse = (await import('pdf-parse/lib/pdf-parse.js')).default
   const buffer = readFileSync(filePath)
-  const result = await pdfParse(buffer)
+  // 旧版 PDF.js 将 Buffer 当作文件数据处理时可能报 bad XRef entry。
+  const result = await pdfParse(Uint8Array.from(buffer))
   console.log(`[文档解析] PDF 提取完成: ${result.numpages} 页, ${result.text.length} 字符`)
   return result.text
 }
