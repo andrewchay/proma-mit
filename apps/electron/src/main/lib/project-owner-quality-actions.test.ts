@@ -416,8 +416,8 @@ async function useFreshTestProfile(name: string): Promise<void> {
   process.env.PROMA_TEST_CONFIG_DIR = join(directory, name)
   await store.initProjectDb()
 }
-async function until(predicate: () => boolean, projectId?: string) {
-  for (let i = 0; i < 300; i++) {
+async function until(predicate: () => boolean, projectId?: string, maxPolls = 300) {
+  for (let i = 0; i < maxPolls; i++) {
     if (predicate()) return
     await new Promise(resolve => setTimeout(resolve, 10))
   }
@@ -657,6 +657,8 @@ test.each(['success', 'failed', 'unknown'] as const)('Given原研发成果的验
   const nativeRunner = process.platform === 'darwin'
     ? (await import('./testing/owner-electron-browser-runner')).createOwnerElectronBrowserRunner(directory)
     : undefined
+  // 这组用例实际启动 Electron 并落盘回执，共用 CI runner 时允许本轮浏览器验证先结束。
+  const maxPolls = nativeRunner ? 1500 : 300
   let browserRuns = 0
   browser.setOwnerRuntimeBrowserRunner(async input => {
     browserRuns++
@@ -672,7 +674,7 @@ test.each(['success', 'failed', 'unknown'] as const)('Given原研发成果的验
   try {
     f = await fixture({ development: true, browserValidation: true, truncatedQualityDecision: true, citeValidationId: true })
     const projectId = f.project.id
-    await until(() => delegation.getOwnerManagementDelegation(projectId).state === 'attention', projectId)
+    await until(() => delegation.getOwnerManagementDelegation(projectId).state === 'attention', projectId, maxPolls)
     const view = delegation.getOwnerManagementDelegation(projectId)
     expect(browserRuns).toBe(1)
     const later = Date.now() + 31 * 60_000
@@ -700,14 +702,14 @@ test.each(['success', 'failed', 'unknown'] as const)('Given原研发成果的验
     const results = await Promise.all([retry(undefined, nextRequest), retry(undefined, nextRequest)])
     expect(results[0]).toMatchObject({ ok: true })
     expect(results[0]).toEqual(results[1])
-    await until(() => managementConversation.getOwnerManagementConversation(projectId).messages.some(message => message.kind === 'delivery'), projectId)
+    await until(() => managementConversation.getOwnerManagementConversation(projectId).messages.some(message => message.kind === 'delivery'), projectId, maxPolls)
     expect(browserRuns).toBe(mode === 'failed' ? 3 : 2)
     expect(traces.get(projectId)?.map(item => item.role)).toEqual(['executor', 'reviewer', 'owner_quality', 'owner_quality'])
     expect(actionRows(projectId)[0]?.state).toBe('accepted')
     const validations = managementConversation.getOwnerManagementConversation(projectId).deliveryValidations
     expect(validations?.[0]?.validations[0]?.expired).toBe(false)
   } finally { clock?.mockRestore(); if (f) await f.stop(); browser.setOwnerRuntimeBrowserRunner(null) }
-}, 30000)
+}, 60_000)
 
 test('Given独立评审回执包有围栏并遗漏引用字段 When已有逐字依据可核验 Then原文留存且同一次评审进入Owner决定', async () => {
   const f = await fixture({ fencedReview: true, missingReviewQuote: 'verbatim' })
