@@ -28,13 +28,9 @@ jobs:
           # Electron 完整类型图超过默认堆，保留全部检查。
           NODE_OPTIONS: --max-old-space-size=4096
   quality-tests:
-    name: quality tests ${{ matrix.shard }}/${{ strategy.job-total }}
+    name: quality tests (macOS)
     runs-on: macos-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -42,7 +38,30 @@ jobs:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
       - run: bunx playwright install chromium
-      - run: bun run test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: 并行运行两个全量测试分片
+        shell: bash
+        run: |
+          logs=$(mktemp -d)
+          trap 'rm -rf -- "$logs"' EXIT
+          # 共用一台 macOS runner，各分片仍逐文件运行独立测试进程。
+          pids=()
+          for shard in 1 2; do
+            (time bun run test --shard="$shard/2") > "$logs/$shard.log" 2>&1 &
+            pids+=("$!")
+          done
+
+          failed=0
+          for shard in 1 2; do
+            if wait "${pids[shard - 1]}"; then
+              status=0
+            else
+              status=$?
+              failed=1
+            fi
+            printf '分片 %s/2，退出码 %s\n' "$shard" "$status"
+            cat "$logs/$shard.log"
+          done
+          exit "$failed"
   quality:
     # 保留原检查名称，已有的分支保护继续用同一个检查结果。
     if: ${{ always() }}
