@@ -1104,6 +1104,7 @@ export const NEW_MEDIA_IPC_CHANNELS = {
   REVOKE_EDITORIAL_SEEDANCE: 'new-media:revoke-editorial-seedance',
   GET_EDITORIAL_ASSET_URL: 'new-media:get-editorial-asset-url',
   EXPORT_EDITORIAL_VIDEO: 'new-media:export-editorial-video',
+  PREPARE_EDITORIAL_VIDEO_OWNER_REVIEW: 'new-media:prepare-editorial-video-owner-review',
   REPLACE_EDITORIAL_VIDEO_NARRATION: 'new-media:replace-editorial-video-narration',
   PUBLISH_EDITORIAL_WECHAT: 'new-media:publish-editorial-wechat',
   REFRESH_EDITORIAL_WECHAT: 'new-media:refresh-editorial-wechat',

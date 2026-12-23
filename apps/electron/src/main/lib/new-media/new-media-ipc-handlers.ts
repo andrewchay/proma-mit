@@ -175,6 +175,11 @@ export function registerNewMediaIpcHandlers(): void {
     await copyFile(path, result.filePath)
     return true
   })
+  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_EDITORIAL_VIDEO_OWNER_REVIEW, async (_: unknown, input: unknown, assetId: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, '成片审阅'))
+    return (await import('./editorial-video-owner-review')).prepareEditorialVideoOwnerReview(reference, v.requireId(assetId, '成片版本'))
+  })
   handle(NEW_MEDIA_IPC_CHANNELS.REPLACE_EDITORIAL_VIDEO_NARRATION, async (event, input: unknown) => {
     const v = await nmValidation()
     const reference = await editorialReference(v.assertPlainObject(input, '替换配音'))

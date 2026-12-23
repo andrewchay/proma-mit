@@ -6,6 +6,7 @@ import type {
 } from '@gravitas/shared'
 import { channelsAtom } from '@/atoms/chat-atoms'
 import { PLATFORM_LABEL } from './labels'
+import { EditorialVideoOwnerReview } from './EditorialVideoOwnerReview'
 
 const inputClass = 'w-full rounded-lg bg-muted px-3 py-2 text-sm focus-visible:outline focus-visible:outline-ring'
 const button = 'rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-45'
@@ -223,7 +224,11 @@ function HistoricalVideo({ version, reference, busy, onExport }: {
     <summary className="cursor-pointer">{title}</summary>
     {open && <div className="mt-2 space-y-2">
       <AssetPreview reference={reference} assetId={version.assetId} label={'历史成片 · ' + title} video />
-      <button className={quietButton} disabled={busy} onClick={() => onExport(version.assetId)}>导出此版本</button>
+      <p className="break-all text-xs text-muted-foreground">版本 <code>{version.assetId}</code></p>
+      <div className="flex flex-wrap gap-2">
+        <button className={quietButton} disabled={busy} onClick={() => onExport(version.assetId)}>导出此版本</button>
+        <EditorialVideoOwnerReview key={reference.fingerprint + ':' + version.assetId} reference={reference} assetId={version.assetId} disabled={busy} />
+      </div>
     </div>}
   </details>
 }
@@ -322,7 +327,10 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
       {copy.illustrationAssetIds.length > 0 && <div className="grid grid-cols-2 gap-2">
         {copy.illustrationAssetIds.map((assetId, index) => <AssetPreview key={assetId} reference={reference} assetId={assetId} label={'配图 ' + (index + 1)} />)}
       </div>}
-      {copy.videoAssetId && <AssetPreview reference={reference} assetId={copy.videoAssetId} label="抖音成片" video />}
+      {copy.videoAssetId && <>
+        <AssetPreview reference={reference} assetId={copy.videoAssetId} label="抖音成片" video />
+        <p className="break-all text-xs text-muted-foreground">版本 <code>{copy.videoAssetId}</code></p>
+      </>}
     </div>}
     {reference && previousVideos.length > 0 && <section className="mt-3 space-y-2">
       <h4 className="text-sm font-medium">历史成片</h4>
@@ -380,6 +388,7 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
     </div>}
     {reference && copy.videoAssetId && <div className="mt-3 flex flex-wrap gap-2">
       <button className={quietButton} disabled={operation.busy} onClick={() => void run('正在导出成片', () => api.exportVideo(reference))}>导出 MP4</button>
+      <EditorialVideoOwnerReview key={reference.fingerprint + ':' + copy.videoAssetId} reference={reference} assetId={copy.videoAssetId} disabled={operation.busy} />
       {editableReference && <button
         className={quietButton}
         disabled={operation.busy || productionRunning}

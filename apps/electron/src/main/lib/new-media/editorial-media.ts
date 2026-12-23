@@ -437,7 +437,7 @@ export async function replaceEditorialVideoNarration(input: EditorialCopyReferen
   })
 }
 
-export async function requireEditorialVideoPath(input: EditorialCopyReference, assetId?: string): Promise<string> {
+export async function requireVerifiedEditorialVideo(input: EditorialCopyReference, assetId?: string) {
   const copy = await requireEditorialVersion(input)
   const target = assetId ?? copy.videoAssetId
   if (input.platform !== 'douyin' || !target) throw new Error('当前成稿没有可用视频')
@@ -447,7 +447,11 @@ export async function requireEditorialVideoPath(input: EditorialCopyReference, a
   if (video?.assetId !== target) throw new Error('这段成片不属于当前选题')
   const path = editorialVideoPath(target)
   if (await fileDigest(path).catch(() => undefined) !== video.sha256) throw new Error('视频文件缺失、已修改或损坏')
-  return path
+  return { path, video }
+}
+
+export async function requireEditorialVideoPath(input: EditorialCopyReference, assetId?: string): Promise<string> {
+  return (await requireVerifiedEditorialVideo(input, assetId)).path
 }
 
 export async function getEditorialAssetUrl(input: EditorialCopyReference, assetId: string): Promise<string> {
