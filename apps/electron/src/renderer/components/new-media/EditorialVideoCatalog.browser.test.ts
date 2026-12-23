@@ -32,12 +32,18 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
       window.calls = []
       window.historyCalls = []
       window.narrationCalls = []
+      window.revocationCalls = []
+      let releaseSeedance
       window.disableMiniMax = () => { options = [seedance]; store.set(channelsAtom, [{ id: 'h3', enabled: false }]) }
       window.electronAPI = { paa: { newMedia: { editorial: {
         listTopics: async () => [topic],
         getTopic: async () => ({ topic, copies: [copy] }),
         listVideoOptions: async () => options,
-        generateVideo: async (...args) => { window.calls.push(args) },
+        generateVideo: async (...args) => {
+          window.calls.push(args)
+          if (args[1].engine === 'seedance') await new Promise(resolve => { releaseSeedance = resolve })
+        },
+        revokeSeedance: async (...args) => { window.revocationCalls.push(args); releaseSeedance() },
         assetUrl: async (...args) => { if (args[1] === 'historical') window.historyCalls.push(['preview', ...args]); return 'data:video/mp4;base64,' },
         replaceVideoNarration: async (...args) => { window.narrationCalls.push(args); return false },
         exportVideo: async (...args) => { window.historyCalls.push(['export', ...args]); return true },
@@ -75,6 +81,12 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
       [{ topicId: 'topic-1', fingerprint: 'v1' }, { engine: 'minimax-h3', channelId: 'h3', channelUpdatedAt: 1 }, null],
       [{ topicId: 'topic-1', fingerprint: 'v1' }, { engine: 'seedance', channelId: 'ark', channelUpdatedAt: 2 }, { index: 0 }],
     ])
+    await page.getByRole('button', { name: '撤销 Seedance 授权' }).click()
+    const revocationCalls: unknown = await page.evaluate('window.revocationCalls')
+    expect(revocationCalls).toEqual([
+      [{ topicId: 'topic-1', platform: 'douyin', fingerprint: 'v1' }],
+    ])
+    await page.getByRole('button', { name: '撤销 Seedance 授权' }).waitFor({ state: 'hidden' })
     expect(Number(await page.evaluate('window.historyCalls.length'))).toBe(0)
     await page.getByText('旧版成片', { exact: true }).click()
     await page.getByLabel('历史成片 · 旧版成片').waitFor()

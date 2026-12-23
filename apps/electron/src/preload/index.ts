@@ -2324,6 +2324,7 @@ export interface ElectronAPI {
         generateImage: (input: import('@gravitas/shared').EditorialImageInput) => Promise<void>
         listVideoOptions: () => Promise<import('@gravitas/shared').EditorialVideoOption[]>
         generateVideo: (input: import('@gravitas/shared').EditorialCopyReference, engine: import('@gravitas/shared').EditorialVideoEngine | import('@gravitas/shared').EditorialVideoSelection, shot?: import('@gravitas/shared').EditorialVideoShotRevision) => Promise<void>
+        revokeSeedance: (input: import('@gravitas/shared').EditorialCopyReference) => Promise<void>
         assetUrl: (input: import('@gravitas/shared').EditorialCopyReference, assetId: string) => Promise<string>
         exportVideo: (input: import('@gravitas/shared').EditorialCopyReference, assetId?: string) => Promise<boolean>
         replaceVideoNarration: (input: import('@gravitas/shared').EditorialCopyReference) => Promise<boolean>
@@ -5339,6 +5340,7 @@ const electronAPI: ElectronAPI = {
         generateImage: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_IMAGE, input),
         listVideoOptions: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_OPTIONS),
         generateVideo: (input, engine, shot) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, input, engine, shot),
+        revokeSeedance: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REVOKE_EDITORIAL_SEEDANCE, input),
         assetUrl: (input, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_ASSET_URL, input, assetId),
         exportVideo: (input, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, input, assetId),
         replaceVideoNarration: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REPLACE_EDITORIAL_VIDEO_NARRATION, input),

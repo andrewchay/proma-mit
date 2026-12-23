@@ -23,6 +23,7 @@ import {
 import { editorialNarrationPath, renderEditorialNarration, snapshotNarration } from './editorial-narration'
 import { assertPlainObject, requireRichText } from './new-media-ipc-validation'
 import { SEEDANCE_RECONCILIATION_REQUIRED, SEEDANCE_SOURCE_CHANGED } from './editorial-seedance-dispatch'
+import { SEEDANCE_AUTHORIZATION_PREFIX, SeedanceAuthorizationError, type SeedanceApprovalRequest } from './editorial-seedance-budget'
 import { getNewMediaRecord, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
 
 const generating = new Set<string>()
@@ -209,6 +210,7 @@ function reviseStoryboard(storyboard: Storyboard, revision: EditorialVideoShotRe
 
 export async function generateEditorialVideo(
   input: EditorialCopyReference, selection: EditorialVideoEngine | EditorialVideoSelection, revision?: EditorialVideoShotRevision,
+  seedanceApproval?: SeedanceApprovalRequest,
 ): Promise<void> {
   const copy = await requireEditorialVersion(input)
   if (input.platform !== 'douyin' || !copy.hasStoryboard || copy.publication) throw new Error('请先准备该版本的抖音分镜')
@@ -246,11 +248,22 @@ export async function generateEditorialVideo(
           draftId: copy.draftId, fingerprint: input.fingerprint,
           operation: editorialHash([input.fingerprint, sourceHash, revision]),
         },
+        ...(seedanceApproval ? { editorialSeedanceApproval: {
+          ...seedanceApproval,
+          validateDraft: async () => {
+            await assertEditableVersion(input)
+            const latest = await getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId)
+            if (!latest || editorialHash(latest.storyboard) !== sourceHash) {
+              throw new SeedanceAuthorizationError('分镜已更新，请重新打开当前稿件')
+            }
+          },
+        } } : {}),
         ...(typeof selection === 'string' ? { engine: selection } : { engineSelection: selection }),
       })
       if (!result.success || !result.finalVideoPath || result.rawVideoPaths.length !== renderInput.shots.length) {
         const blockingError = result.shots.find(shot =>
-          shot.error === SEEDANCE_RECONCILIATION_REQUIRED || shot.error === SEEDANCE_SOURCE_CHANGED,
+          shot.error === SEEDANCE_RECONCILIATION_REQUIRED || shot.error === SEEDANCE_SOURCE_CHANGED
+          || shot.error?.startsWith(SEEDANCE_AUTHORIZATION_PREFIX),
         )?.error
         throw new Error(blockingError ?? '视频管线未生成所需镜头，请检查视频渠道并重试')
       }

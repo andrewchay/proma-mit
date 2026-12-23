@@ -292,7 +292,7 @@ export async function finishTrackedAction(record: UnknownActionRecord, completed
   const key = cacheKey(record.sessionId, record.actionKey)
   inFlight.delete(key)
   if (completed) {
-    await resolveUnknownAction({ sessionId: record.sessionId, id: record.id, resolution: '服务调用已返回成功' })
+    await resolveUnknownAction({ sessionId: record.sessionId, id: record.id, resolution: reason ?? '服务调用已返回成功' })
     return
   }
 

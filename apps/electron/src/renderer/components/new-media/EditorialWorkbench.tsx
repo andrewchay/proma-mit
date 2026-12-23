@@ -241,7 +241,7 @@ interface EditorialCardProps {
 
 function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions, refresh, onDirector, onHandoff }: EditorialCardProps): React.ReactElement {
   const api = window.electronAPI.paa.newMedia.editorial
-  const [operation, setOperation] = useAtom(React.useMemo(() => atom({ busy: false, label: '', error: '' }), []))
+  const [operation, setOperation] = useAtom(React.useMemo(() => atom<{ busy: boolean; label: string; error: string; cancelSeedance?: boolean }>({ busy: false, label: '', error: '' }), []))
   const reference = copyReference(topic, copy)
   const { draftId, publication } = copy
   const hasNarration = copy.videoVersions?.find(version => version.assetId === copy.videoAssetId)?.hasNarration
@@ -251,8 +251,8 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
   const editableReference = publication ? undefined : reference
   const defaultImageSlot = copy.coverAssetId && copy.platform !== 'douyin' ? 'illustration' : 'cover'
 
-  async function run(label: string, work: () => Promise<unknown>): Promise<void> {
-    setOperation({ busy: true, label, error: '' })
+  async function run(label: string, work: () => Promise<unknown>, cancelSeedance = false): Promise<void> {
+    setOperation({ busy: true, label, error: '', cancelSeedance })
     try {
       await work()
       await refresh()
@@ -285,7 +285,15 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
       visual: String(data.get('visual') ?? '').trim() || undefined,
       subtitle: String(data.get('subtitle') ?? '').trim() || undefined,
     } : undefined
-    void run(revision ? '正在重做镜头并合成成片' : '正在生成成片', () => api.generateVideo(reference, { engine, model, channelId, channelUpdatedAt }, revision))
+    const seedance = engine === 'seedance'
+    void run(revision ? '正在重做镜头并合成成片' : '正在生成成片', async () => {
+      try {
+        await api.generateVideo(reference, { engine, model, channelId, channelUpdatedAt }, revision)
+      } catch (error) {
+        if (seedance) await refresh().catch(() => undefined)
+        throw error
+      }
+    }, seedance && !!channelId)
   }
 
   function putReview(event: React.FormEvent<HTMLFormElement>): void {
@@ -336,6 +344,12 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
           <button className={quietButton} disabled={operation.busy || productionRunning}>生成图片</button>
         </form>
       </details>
+      {reference && operation.cancelSeedance && <button className={quietButton} onClick={() => {
+        void api.revokeSeedance(reference).then(
+          () => setOperation(current => current.busy ? { ...current, cancelSeedance: false, label: '已撤销授权，正在核对已发送任务' } : current),
+          () => setOperation(current => ({ ...current, error: '撤销 Seedance 授权失败' })),
+        )
+      }}>撤销 Seedance 授权</button>}
       {copy.videoRecovery === 'needs-reconciliation' && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">Seedance 提交结果待对账。请先在供应商后台核对任务。</p>}
       {copy.videoRecovery === 'resumable' && <p role="status" className="text-sm text-muted-foreground">有已受理的 Seedance 任务。按原渠道和分镜再次操作可查询原任务。</p>}
       {copy.videoRecovery === 'unavailable' && <p role="status" className="text-sm text-muted-foreground">暂时无法读取 Seedance 恢复记录。</p>}

@@ -1101,6 +1101,7 @@ export const NEW_MEDIA_IPC_CHANNELS = {
   GENERATE_EDITORIAL_IMAGE: 'new-media:generate-editorial-image',
   LIST_EDITORIAL_VIDEO_OPTIONS: 'new-media:list-editorial-video-options',
   GENERATE_EDITORIAL_VIDEO: 'new-media:generate-editorial-video',
+  REVOKE_EDITORIAL_SEEDANCE: 'new-media:revoke-editorial-seedance',
   GET_EDITORIAL_ASSET_URL: 'new-media:get-editorial-asset-url',
   EXPORT_EDITORIAL_VIDEO: 'new-media:export-editorial-video',
   REPLACE_EDITORIAL_VIDEO_NARRATION: 'new-media:replace-editorial-video-narration',
