@@ -163,7 +163,8 @@ export async function indexSource(request: IndexSourceRequest): Promise<IndexRun
 
   const store = await openKnowledgeIndexStore()
   const files = scanMarkdownFiles(source.locator, source.scopePath)
-  const existing = new Map(store.knowledge.listDocumentsBySource(source.id).map((d) => [d.relativePath, d]))
+  const existing = store.knowledge.listDocumentsBySource(source.id)
+  const hashesByDocumentId = new Map(existing.map((document) => [document.id, document.contentHash]))
 
   let indexed = 0
   let unchanged = 0
@@ -185,8 +186,10 @@ export async function indexSource(request: IndexSourceRequest): Promise<IndexRun
     }
 
     const hash = contentHash(rawContent)
-    const previous = existing.get(file.relativePath)
-    if (previous && previous.contentHash === hash) {
+    const pendingCopies = knowledgeBaseIds
+      .map((kbId) => ({ kbId, id: `${source.id}:${file.relativePath}:${kbId}` }))
+      .filter(({ id }) => hashesByDocumentId.get(id) !== hash)
+    if (pendingCopies.length === 0) {
       unchanged += 1
       continue
     }
@@ -204,10 +207,10 @@ export async function indexSource(request: IndexSourceRequest): Promise<IndexRun
 
       // 一个文件被多个知识库共享时，为每个成员库各写一份文档记录，
       // 让 SQL 层范围过滤天然生效（而不是检索后过滤）。
-      for (const kbId of knowledgeBaseIds) {
+      for (const { kbId, id } of pendingCopies) {
         store.knowledge.upsertDocument({
           document: {
-            id: `${source.id}:${file.relativePath}:${kbId}`,
+            id,
             knowledgeBaseId: kbId,
             sourceId: source.id,
             relativePath: file.relativePath,
@@ -219,7 +222,7 @@ export async function indexSource(request: IndexSourceRequest): Promise<IndexRun
             updatedAt: now,
           },
           chunks: chunks.map((c) => ({
-            id: `${source.id}:${file.relativePath}:${kbId}:${c.chunkIndex}`,
+            id: `${id}:${c.chunkIndex}`,
             chunkIndex: c.chunkIndex,
             heading: c.heading,
             content: c.content,
@@ -236,8 +239,8 @@ export async function indexSource(request: IndexSourceRequest): Promise<IndexRun
   }
 
   // 磁盘上已消失的文件从索引中移除
-  for (const [relativePath, doc] of existing) {
-    if (!seenPaths.has(relativePath)) store.knowledge.deleteDocument(doc.id)
+  for (const doc of existing) {
+    if (!seenPaths.has(doc.relativePath)) store.knowledge.deleteDocument(doc.id)
   }
 
   store.persist()
