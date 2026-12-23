@@ -356,6 +356,13 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
       {copy.platform === 'douyin' && <form onSubmit={generateVideo} className="flex flex-wrap items-center gap-2">
         <VideoChannelSelect label="视频渠道" options={videoOptions} />
         <button className={quietButton} disabled={!videoOptions.length || !copy.hasStoryboard || operation.busy || productionRunning}><Clapperboard size={14} />{copy.videoAssetId ? '重新生成成片' : '生成带字幕的 MP4'}</button>
+        {editableReference && copy.hasStoryboard && videoOptions.some(option => option.engine === 'seedance' && !!option.channelId)
+          && <button type="button" className={quietButton} disabled={operation.busy || productionRunning} onClick={() => {
+            const target = JSON.stringify({ topicId: editableReference.topicId, fingerprint: editableReference.fingerprint })
+            void run('正在复制 Agent 制作指令', () => navigator.clipboard.writeText(
+              '请按当前抖音分镜使用 Seedance 制作视频。用 ListEditorialVideoOptions 查询渠道，等我选定后用 GenerateEditorialSeedanceVideo 发起制作。选题与成稿版本：' + target,
+            ))
+          }}>复制 Agent 制作指令</button>}
         {!copy.hasStoryboard && <p className="text-xs text-muted-foreground">等待总监保存分镜</p>}
       </form>}
       {copy.platform === 'douyin' && !!copy.videoShotCount && <details className="rounded-lg bg-muted/40 p-3 text-sm">

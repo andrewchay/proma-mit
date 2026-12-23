@@ -211,13 +211,14 @@ function reviseStoryboard(storyboard: Storyboard, revision: EditorialVideoShotRe
 export async function generateEditorialVideo(
   input: EditorialCopyReference, selection: EditorialVideoEngine | EditorialVideoSelection, revision?: EditorialVideoShotRevision,
   seedanceApproval?: SeedanceApprovalRequest,
-): Promise<void> {
+): Promise<string> {
   const copy = await requireEditorialVersion(input)
   if (input.platform !== 'douyin' || !copy.hasStoryboard || copy.publication) throw new Error('请先准备该版本的抖音分镜')
   const original = await getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId)
   if (!original) throw new Error('该草稿的分镜不存在')
   const sourceHash = editorialHash(original.storyboard)
-  await withMediaJob(copy.draftId, async () => {
+  return withMediaJob(copy.draftId, async () => {
+    seedanceApproval?.assertAccess?.()
     const ffmpeg = await runCommand('ffmpeg', ['-hide_banner', '-filters'], { timeout: 5000 }).catch(() => undefined)
     if (!ffmpeg || !/\boverlay\s+VV/.test(ffmpeg.stdout)) throw new Error('成片需要可用的 FFmpeg 视频工具')
     const root = join(getNewMediaDir(), 'editorial-assets')
@@ -247,10 +248,12 @@ export async function generateEditorialVideo(
         editorialSeedanceJob: {
           draftId: copy.draftId, fingerprint: input.fingerprint,
           operation: editorialHash([input.fingerprint, sourceHash, revision]),
+          assertAccess: seedanceApproval?.assertAccess,
         },
         ...(seedanceApproval ? { editorialSeedanceApproval: {
           ...seedanceApproval,
           validateDraft: async () => {
+            seedanceApproval.assertAccess?.()
             await assertEditableVersion(input)
             const latest = await getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId)
             if (!latest || editorialHash(latest.storyboard) !== sourceHash) {
@@ -285,7 +288,8 @@ export async function generateEditorialVideo(
       if (info.resolution !== '1080x1920' || !Number.isFinite(info.duration) || info.duration <= 0 || (narration && !info.hasAudio)) {
         throw new Error('成片校验失败，未生成可读取的竖屏视频')
       }
-      await withDirectorDraftLock(copy.draftId, async () => {
+      return await withDirectorDraftLock(copy.draftId, async () => {
+        seedanceApproval?.assertAccess?.()
         await assertEditableVersion(input)
         const [current, draft] = await Promise.all([
           getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId),
@@ -321,6 +325,7 @@ export async function generateEditorialVideo(
         await saveEditorialVideoFiles({
           topicId: input.topicId, video, version, previous, current, storyboardRecord, renderedPath, rawPaths,
         })
+        return assetId
       })
     } finally {
       await rm(scratch, { recursive: true, force: true })

@@ -32,6 +32,7 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
       window.calls = []
       window.historyCalls = []
       window.narrationCalls = []
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.agentInstruction = text } } })
       window.revocationCalls = []
       let releaseSeedance
       window.disableMiniMax = () => { options = [seedance]; store.set(channelsAtom, [{ id: 'h3', enabled: false }]) }
@@ -63,6 +64,10 @@ browserTest('旧抖音草稿的成片与单镜重做共用渠道目录，渠道�
     await page.addScriptTag({ path: bundle })
     await page.getByLabel('切换选题').selectOption('topic-1')
     await page.getByText('Seedance 提交结果待对账。请先在供应商后台核对任务。').waitFor()
+    await page.getByRole('button', { name: '复制 Agent 制作指令' }).click()
+    const instruction: unknown = await page.evaluate('window.agentInstruction')
+    expect(instruction).toContain('GenerateEditorialSeedanceVideo')
+    expect(instruction).toContain('"topicId":"topic-1","fingerprint":"v1"')
     const channel = page.getByLabel('视频渠道', { exact: true })
     await channel.selectOption({ label: 'MiniMax · MiniMax-H3' })
     await page.getByRole('button', { name: '重新生成成片' }).click()

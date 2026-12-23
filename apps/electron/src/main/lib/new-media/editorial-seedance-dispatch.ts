@@ -13,6 +13,7 @@ export interface EditorialSeedanceJob {
   draftId: string
   fingerprint: string
   operation: string
+  assertAccess?: () => void
 }
 
 interface SeedanceChannelBinding extends VideoEngineConfig {
@@ -124,6 +125,7 @@ export function editorialSeedanceSubmit(
   const id = receiptId(job, shotId)
   const actionKey = buildActionKey(tool, shotId)
   return async (body, create) => {
+    job.assertAccess?.()
     // 仅存请求摘要。渠道地址、凭据、提示词及素材地址留在当前进程。
     const { channelId, channelUpdatedAt, baseUrl, apiKey } = config
     const requestHash = createHash('sha256')
@@ -142,6 +144,7 @@ export function editorialSeedanceSubmit(
       if (pending?.id === saved.actionId) {
         await resolveUnknownAction({ sessionId, id: saved.actionId, resolution: 'Seedance 任务回执已核对，可查询原任务' })
       }
+      job.assertAccess?.()
       return task
     }
 
@@ -170,6 +173,7 @@ export function editorialSeedanceSubmit(
         taskId = taskFromReceipt(existing)
       } else {
         await approval.validateCurrent()
+        job.assertAccess?.()
         approval.reserve(shotId)
         posted = true
         taskId = await create()

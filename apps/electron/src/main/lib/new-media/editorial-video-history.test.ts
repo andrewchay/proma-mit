@@ -83,9 +83,9 @@ async function current(topicId: string) {
 const testWithVideoTools = Bun.which('ffmpeg') && Bun.which('ffprobe') ? test : test.skip
 testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重开库后按选题读取并校验摘要', async () => {
   const topic = await fixture('历史成片')
-  await generateEditorialVideo((await current(topic.id)).reference, 'seedance')
+  const firstId = await generateEditorialVideo((await current(topic.id)).reference, 'seedance')
   const first = await current(topic.id)
-  const firstId = first.copy.videoAssetId!
+  expect(first.copy.videoAssetId).toBe(firstId)
   const firstPath = await requireEditorialVideoPath(first.reference)
   const firstManifest = await getEditorialVideoVersion(topic.id, firstId)
   expect(firstManifest?.hasAudio).toBe(true)

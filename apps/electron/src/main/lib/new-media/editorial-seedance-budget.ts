@@ -44,6 +44,7 @@ export interface SeedanceApproval {
 export interface SeedanceApprovalRequest {
   confirm: (details: SeedanceApproval) => Promise<boolean>
   isRevoked: () => boolean
+  assertAccess?: () => void
 }
 
 export const SEEDANCE_AUTHORIZATION_PREFIX = 'Seedance 授权：'

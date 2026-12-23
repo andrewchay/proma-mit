@@ -122,7 +122,8 @@ export function registerNewMediaIpcHandlers(): void {
     })()
     const { generateEditorialVideo } = await import('./editorial-media')
     if (typeof selection === 'string' || selection.engine !== 'seedance' || !selection.channelId) {
-      return generateEditorialVideo(reference, selection, revision)
+      await generateEditorialVideo(reference, selection, revision)
+      return
     }
     const key = seedanceApprovalKey(event.sender, reference)
     if (seedanceApprovals.has(key)) throw new Error('此稿件正在生成 Seedance 素材')

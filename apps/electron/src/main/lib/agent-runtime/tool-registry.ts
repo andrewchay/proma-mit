@@ -163,6 +163,7 @@ import { RECALL_MEMORY_TOOL_NAME, ADD_MEMORY_TOOL_NAME, createRecallMemoryToolDe
 import { SEARCH_PROJECT_MEMORY_TOOL_NAME, READ_PROJECT_MEMORY_TOOL_NAME, createSearchProjectMemoryToolDefinition, createReadProjectMemoryToolDefinition, executeSearchProjectMemoryTool, executeReadProjectMemoryTool } from './tool-impls/project-memory-tool.ts'
 import { SEARCH_KNOWLEDGE_TOOL_NAME, READ_KNOWLEDGE_SOURCE_TOOL_NAME, createSearchKnowledgeToolDefinition, createReadKnowledgeSourceToolDefinition, executeSearchKnowledgeTool, executeReadKnowledgeSourceTool } from './tool-impls/knowledge-tool.ts'
 import { VIDEO_CATALOG_TOOL_NAME, videoCatalogTool } from './tool-impls/video-catalog-tool'
+import { EDITORIAL_SEEDANCE_TOOL_NAME, editorialSeedanceTool } from './tool-impls/editorial-seedance-tool'
 import { COMPACT_CONTEXT_TOOL_NAME, createCompactContextToolDefinition } from './context-compaction'
 import { GOAL_CHECKPOINT_TOOL_NAME, createGoalCheckpointToolDefinition } from './tool-impls/goal-checkpoint-tool.ts'
 import { READ_SKILL_TOOL_NAME, createSkillToolDefinition, executeSkillTool } from './tool-impls/skill-tool.ts'
@@ -194,6 +195,7 @@ export function createCoreTools(options?: CreateCoreToolsOptions): RuntimeToolDe
     { ...createSearchKnowledgeToolDefinition(), execute: executeSearchKnowledgeTool },
     { ...createReadKnowledgeSourceToolDefinition(), execute: executeReadKnowledgeSourceTool },
     videoCatalogTool,
+    editorialSeedanceTool,
     createCompactContextToolDefinition(),
     createEnterPlanModeToolDefinition(),
     createExitPlanModeToolDefinition(),
@@ -280,6 +282,7 @@ export const CORE_TOOL_NAMES: readonly string[] = [
   SEARCH_KNOWLEDGE_TOOL_NAME,
   READ_KNOWLEDGE_SOURCE_TOOL_NAME,
   VIDEO_CATALOG_TOOL_NAME,
+  EDITORIAL_SEEDANCE_TOOL_NAME,
   COMPACT_CONTEXT_TOOL_NAME,
   READ_SKILL_TOOL_NAME,
   ENTER_PLAN_MODE_TOOL_NAME,
