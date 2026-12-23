@@ -99,6 +99,7 @@ export function parseCriteriaTrace(input: unknown, goal: ProjectOwnerGoalBrief, 
   const browserVerificationRequested = sources.some(item => /浏览器|\bbrowser\b/i.test(item.sourceText))
   const soleTextDelivery = steps.length === 1 && steps[0]?.deliveryKind === 'text'
     && ownerGoalRequiresSingleTextDelivery(goal)
+  const fileOnlyDelivery = steps.every(step => step.deliveryKind === 'development')
   const stepByKey = new Map(steps.map(step => [step.key, step]))
   const seen = new Set<string>()
   const trace: ProjectOwnerCriterionTrace[] = input.map((raw) => {
@@ -124,8 +125,12 @@ export function parseCriteriaTrace(input: unknown, goal: ProjectOwnerGoalBrief, 
     const verification = browserAlias && browserVerificationRequested && step.deliveryKind === 'development'
       ? 'automated' : value.verification
     if (!VERIFICATIONS.includes(verification as typeof VERIFICATIONS[number])) throw new Error('目标追溯检验方式无效')
-    // 用户明确只要一份正文时，逐份元数据多余，保留同一条完整正文验收原文。
-    const verificationScope = soleTextDelivery && value.verificationScope === 'own_text' && value.criticality === 'critical'
+    // 仅保留本机的文件交付约束不属于逐份文本核验，原始标准仍完整进入验收。
+    const localFileConstraint = fileOnlyDelivery
+      && /^(?:(?:两|2)个\s*Markdown\s*文件)?\s*(?:仅|只)保存在本机[，,]\s*禁止发布[。]?$/i.test(sourceText)
+      && !PER_OUTPUT_WORDING.test(matched.sourceText) && !JOINT_OUTPUT_WORDING.test(matched.sourceText)
+    const verificationScope = (soleTextDelivery || localFileConstraint)
+      && value.verificationScope === 'own_text' && value.criticality === 'critical'
       ? undefined : value.verificationScope
     if (verificationScope !== undefined && (verificationScope !== 'own_text' || value.criticality !== 'critical'
       || !PER_OUTPUT_WORDING.test(sourceText) || JOINT_OUTPUT_WORDING.test(sourceText))) throw new Error('逐份文本核验必须引用可独立核验的明确逐份要求')

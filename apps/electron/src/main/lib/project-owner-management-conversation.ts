@@ -385,6 +385,10 @@ function pendingOwnerObservation(projectId: string, taskId: string | undefined, 
       AND json_extract(m.payload, '$.createdAt') > ?)
       OR EXISTS (SELECT 1 FROM project_owner_followups f WHERE f.id=json_extract(m.payload, '$.scheduledFollowUpId')
         AND f.project_id=m.project_id AND f.message_id=m.id AND f.state='queued'))
+    AND NOT COALESCE(json_extract(m.payload, '$.executionObservation.trigger')='terminal'
+      AND json_extract(m.payload, '$.executionObservation.executionStatus')<>'completed'
+      AND (json_extract(m.payload, '$.executionObservation.commandState')='needs_reconcile'
+        OR json_type(m.payload, '$.executionObservation.actualCostMicros')='null'), 0)
     AND NOT EXISTS (SELECT 1 FROM project_owner_management_messages ignored WHERE ignored.project_id=m.project_id AND ignored.event_id='conversation-stale:' || m.id)
     AND NOT EXISTS (SELECT 1 FROM project_owner_planning_links l WHERE l.project_id=m.project_id AND json_extract(l.payload, '$.conversationMessageId')=m.id)
     ORDER BY m.rowid LIMIT 1`).get(projectId, taskId ?? null, cutoff) as { id: string } | undefined

@@ -46,7 +46,7 @@ export function ProjectOwnerConversation({ projectId, taskId, showProjectDetails
   const needsWorkspaceApproval = setup.newWorkspace || !workspaceBound
   const canConfirm = goalReady && !busy && !setup.needsRefresh && !!selectedModel && (setup.newWorkspace || !!workspace)
     && (!needsWorkspaceApproval || setup.authorizeWorkspace)
-  const canSubmitGoal = !busy && !files.busy && !goal.loading && !goal.conflict && !goal.requiresReview && canSaveOwnerGoal(goal)
+  const canSubmitGoal = !busy && !files.busy && !goal.loading && !goal.conflict && !goal.requiresReview && canSaveOwnerGoal(goal, files.files.length > 0)
   const showSetupSummary = !configured || setup.editingConfiguration
   const canAutoPrepare = goalReady && !configured && Boolean(facts) && !setup.needsRefresh && !setup.dirty && !setup.editingConfiguration
     && !setup.newWorkspace && Boolean(selectedModel && workspace && workspaceBound)
@@ -90,6 +90,7 @@ export function ProjectOwnerConversation({ projectId, taskId, showProjectDetails
         {taskId && <label className="flex items-start gap-2 text-xs leading-5"><input type="checkbox" className="mt-1" checked={goal.codeSourceAccess === 'bound_workspace'} onChange={event => editGoal({ subject, patch: { codeSourceAccess: event.target.checked ? 'bound_workspace' : 'none' } })} />允许在当前绑定工作区检索与目标相关的有限源码；只会在已确认的项目资料和费用范围内使用。</label>}
         <button type="button" disabled={busy || files.busy} onClick={() => void files.pick()} className="text-sm font-medium text-primary underline">添加文件</button>
         <OwnerDraftFiles files={files.files} disabled={busy || files.busy} onRemove={files.remove} />
+        {goal.snapshot && files.files.length > 0 && <p className="text-xs text-muted-foreground">保存后，本次所选文件将成为新目标版本的正式附件。历史版本保留原附件。</p>}
         {files.error && <p role="alert" className="text-xs text-destructive">{files.error}</p>}
         {goal.error && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{goal.error}</p><button type="button" className="text-sm text-primary underline" disabled={busy || goal.loading} onClick={() => void loadGoal(subject)}>重新读取目标（保留输入）</button></div>}
         {(goal.conflict || goal.requiresReview) && <ProjectOwnerGoalPanel projectId={projectId} taskId={taskId} includePlanningPanels={false} />}

@@ -545,6 +545,13 @@ test('Given业务用量未知 When员工失败 Then明确停在人工核对且�
     expect(observation.readOwnerExecutionObservation(f.project.id, f.execution.id, 'terminal').observation).toMatchObject({ executionStatus: 'failed', actualCostMicros: null })
     await until(() => getOwnerManagementConversation(f.project.id).messages.some(item => item.kind === 'attention' && item.content.includes('外部账单核对结果写回应用')))
     const attention = getOwnerManagementConversation(f.project.id).messages.find(item => item.kind === 'attention' && item.content.includes('外部账单核对结果写回应用'))!
+    const { preparePendingOwnerConversation, hasUnstartedOwnerConversation } = await import('./project-owner-management-conversation')
+    expect(hasUnstartedOwnerConversation(f.project.id)).toBe(false)
+    expect(preparePendingOwnerConversation(f.project.id)).toBe(false)
+    const database = store.getProjectDb()
+    const sourceMessage = database.prepare("SELECT id FROM project_owner_management_messages WHERE project_id=? AND json_extract(payload, '$.kind')='execution_observation'").get(f.project.id) as { id: string }
+    expect(sourceMessage).toBeTruthy()
+    expect(database.prepare("SELECT 1 FROM project_owner_planning_links WHERE json_extract(payload, '$.conversationMessageId')=?").get(sourceMessage.id)).toBeUndefined()
     expect(attention.content).toContain('没有可核验成果')
     expect(attention.content).toContain('不会自动重发')
     expect(store.listAgentExecutionsByProject(f.project.id).filter(item => item.ownerCommandId)).toHaveLength(1)

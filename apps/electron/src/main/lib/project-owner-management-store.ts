@@ -437,6 +437,11 @@ export function recordOwnerManagementStartBlocked(projectId: string, intentId: s
   })
 }
 
+export function ownerObservationNeedsReconciliation(observation?: OwnerExecutionObservation): boolean {
+  return observation?.trigger === 'terminal' && observation.executionStatus !== 'completed'
+    && (observation.commandState === 'needs_reconcile' || observation.actualCostMicros === null)
+}
+
 /** 仅由后台准确业务事实生成；assistant来源不伪装人类输入或授权。 */
 export function recordOwnerManagementObservation(projectId: string, goalRevision: number, observation: OwnerExecutionObservation, taskId: string | undefined, observationHash: string): void {
   transaction(() => {
@@ -445,10 +450,7 @@ export function recordOwnerManagementObservation(projectId: string, goalRevision
     const state = observation.trigger === 'terminal' ? observation.executionStatus === 'completed' ? 'completed' : 'failed' : observation.trigger === 'expired' ? 'expired' : 'stalled'
     appendOwnerManagementTrace({ eventId: `${eventId}:trace`, projectId, ...(taskId ? { taskId } : {}), phase: observation.role, state, createdAt: message.createdAt, detailCode: observation.trigger === 'terminal' ? 'result_ready' : observation.trigger === 'expired' ? 'grant_expired' : 'no_update' })
     const subject = observation.role === 'reviewer' ? '独立检查' : '员工执行'
-    const needsManualReconciliation = observation.trigger === 'terminal'
-      && observation.executionStatus !== 'completed'
-      && (observation.commandState === 'needs_reconcile' || observation.actualCostMicros === null)
-    if (needsManualReconciliation) {
+    if (ownerObservationNeedsReconciliation(observation)) {
       appendOwnerManagementMessage({ projectId, eventId: `${eventId}:progress`, role: 'assistant', kind: 'attention', ...(taskId ? { taskId } : {}), goalRevision,
         content: observation.requestsSent === 0
           ? `${subject}失败，没有可核验成果。本次失败发生在发送模型请求之前，没有产生模型费用，保守预留会在核对后退回；系统不会自动重发。失败原因：${observation.error.trim().slice(0, 300) || '未记录'}`

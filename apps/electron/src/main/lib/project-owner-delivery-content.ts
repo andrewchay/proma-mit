@@ -134,6 +134,27 @@ export function parseOwnerExactTextInsertion(feedback: string): { line: string; 
   return { line, ...(request[1] ? { placement: request[1] } : {}) }
 }
 
+/** 只识别明确指定 Markdown 文件、末尾追加一行并保留其余原文的反馈。 */
+export function parseOwnerExactMarkdownAppend(feedback: string): { path: string; line: string } | null {
+  const text = feedback.trim().replace(/^这个成果版本需要修改。\s+/, '')
+    .replace(/^((?:请)?(?:只|仅)修改\s*)\[([\w./-]+\.md)\]\(<https?:\/\/\2>\)/i, '$1$2')
+  const request = /^(?:请)?(?:只|仅)修改\s*([\w./-]+\.md)\s*[：:]\s*在(?:最后|末尾)(?:新增|添加|追加)一行\s*(?:「([^」\r\n]{1,240})」|“([^”\r\n]{1,240})”)\s*[，,]\s*其余(?:原文保留|内容保持不变)[。！]?([\s\S]*)$/i.exec(text)
+  const line = request?.[2] ?? request?.[3]
+  if (!request || !line?.trim()) return null
+  const trailing = request[4]!.replace(/\[([\w./-]+\.md)\]\(<https?:\/\/\1>\)/gi, '$1').split(/[。！？\r\n]+/).map(part => part.trim()).filter(Boolean)
+  if (trailing.some(part => {
+    const unchanged = /^([\w./-]+\.md)\s*保持逐字节不变$/i.exec(part)
+    return unchanged ? unchanged[1] === request[1] : part !== '请按现有授权完成并重新独立核验'
+  })) return null
+  return { path: request[1]!, line }
+}
+
+export function matchesOwnerExactMarkdownAppend(original: string, revised: string, line: string): boolean {
+  const newline = original.includes('\r\n') ? '\r\n' : '\n'
+  const insertion = original.endsWith(newline) ? line + newline : newline + line
+  return revised === original + insertion
+}
+
 export function matchesOwnerExactTextInsertion(original: string, revised: string, line: string, placement?: string): boolean {
   const newline = original.includes('\r\n') ? '\r\n' : '\n'
   const before = original.split(newline)

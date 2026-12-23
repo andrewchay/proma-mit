@@ -980,6 +980,13 @@ test('Given 指定文件及提醒时间 When 修改、取消、到期或收到�
   expect(listOwnerScheduledFollowUps(projectId)[0]?.state).toBe('cancelled')
   expect(getOwnerManagementView(projectId).messages.some(message => message.eventId === 'owner-followup-skipped:' + edited.id)).toBe(false)
 
+  // 取消以后同名文件仍可作为独立变化观察，不能把该文件回挂到已取消的跟进。
+  writeFileSync(join(root, '新报告.md'), '在取消确认后才到达的报告')
+  await scanProjectFileChanges(f.workspace.id, root)
+  await reconcileProjectFileChangeObservations(f.workspace.id, root)
+  expect(listOwnerScheduledFollowUps(projectId).find(item => item.id === edited.id)?.state).toBe('cancelled')
+  expect(getOwnerManagementView(projectId).messages.some(message => message.eventId.endsWith('followup-file:' + edited.id))).toBe(false)
+
   const expired = saveOwnerFollowUp({ projectId, requestId: randomUUID(), check, dueAt, filePath: '迟到.md' })
   reconcileOwnerScheduledFollowUps(projectId, dueAt)
   reconcileOwnerScheduledFollowUps(projectId, dueAt + 1)
@@ -1042,6 +1049,10 @@ test('Given 成果由用户在 Agent 接手 When 一轮成功并交回 Then 原�
   f.issue()
   const saved = await returnOwnerAgentHandoff(session.id, '报告版本 2，来源访谈记录第 5 页')
   expect(await returnOwnerAgentHandoff(session.id, '')).toEqual(saved)
+  const reopened = openOwnerAgentHandoff({ ...f.subject, deliveryReference: { artifactHash, stepKey: 'brief', messageId: delivery.id } })
+  expect(reopened.session.id).toBe(session.id)
+  expect(reopened.handoff.returnedMessageId).toBe(saved.id)
+  expect(store.getProjectDb().prepare('SELECT COUNT(*) AS count FROM project_owner_agent_handoffs WHERE project_id=?').get(projectId)).toEqual({ count: 1 })
   expect(saved.deliveryReference).toEqual(deliveryReference)
   const evidence = saved.files?.[0]?.excerpts.map(excerpt => excerpt.text).join('\n')
   expect(evidence).toContain('报告版本 2')
