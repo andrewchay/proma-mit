@@ -20,8 +20,8 @@ function createFixtureRepo(fileName: string, source: string): string {
   return dir
 }
 
-function runRunner(cwd: string, selector: string): { exitCode: number; output: string; markers: Record<string, unknown>[] } {
-  const result = Bun.spawnSync([process.execPath, runnerPath, selector], {
+function runRunner(cwd: string, ...args: string[]): { exitCode: number; output: string; markers: Record<string, unknown>[] } {
+  const result = Bun.spawnSync([process.execPath, runnerPath, ...args], {
     cwd,
     env: { ...process.env, GRAVITAS_TEST_MARKER: 'TEST_MARKER:' },
   })
@@ -89,3 +89,40 @@ test('Given 批次持续失败 When 运行测试入口 Then 只重试一次后�
     delete process.env.FIXTURE_STATE_DIR
   }
 }, 60_000)
+
+test('Given 三个测试分片 When 枚举和运行 Then 每个文件只分到一片且运行入口遵守分片', () => {
+  const source = "import { test } from 'bun:test'; test('分片夹具', () => {})"
+  const dir = createFixtureRepo('shard-case-1.test.ts', source)
+  for (let index = 2; index <= 7; index++) {
+    writeFileSync(join(dir, 'scripts', `shard-case-${index}.test.ts`), source)
+  }
+  const tracked = Bun.spawnSync(['git', 'add', 'scripts/shard-case-1.test.ts'], { cwd: dir })
+  expect(tracked.exitCode).toBe(0)
+  const baseline = runRunner(dir, '--list-files')
+  expect(baseline.exitCode).toBe(0)
+  const expected = baseline.output.trim().split('\n')
+  expect(expected).toHaveLength(7)
+  const shards = [1, 2, 3].map(index => {
+    const args = ['--list-files', `--shard=${index}/3`]
+    const listed = runRunner(dir, ...args)
+    expect(listed.exitCode).toBe(0)
+    expect(runRunner(dir, ...args).output).toBe(listed.output)
+    return listed.output.trim().split('\n')
+  })
+  expect(shards.flat().sort()).toEqual(expected)
+
+  const result = runRunner(dir, '--shard=2/3')
+  expect(result.exitCode).toBe(0)
+  expect(result.markers.filter(item => 'path' in item).map(item => item.path)).toEqual(shards[1]!)
+  expect(result.markers.filter(item => 'exitCode' in item)).toHaveLength(shards[1]!.length)
+}, 60_000)
+
+test('Given 不合法的分片 When 启动测试 Then 返回失败而不启动任何测试批次', () => {
+  const dir = createFixtureRepo('invalid-shard.test.ts', '')
+  for (const args of [['--shard=0/1'], ['--shard=2/1'], ['--shard=1/2'], ['--shard'], ['--shard=1/1', '--shard=1/1']]) {
+    const result = runRunner(dir, ...args)
+    expect(result.exitCode).not.toBe(0)
+    expect(result.output).toContain('测试分片')
+    expect(result.markers).toEqual([])
+  }
+})
