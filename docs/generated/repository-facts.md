@@ -4,7 +4,7 @@
 
 | 项目 | 当前值 |
 |---|---:|
-| @gravitas/electron | 0.14.140 |
+| @gravitas/electron | 0.14.141 |
 | @gravitas/shared | 0.2.220 |
 | @gravitas/core | 0.2.41 |
 | @gravitas/ui | 0.1.4 |
