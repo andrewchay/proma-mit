@@ -29,6 +29,12 @@ function hashConfigs(configs: Record<string, McpServerEntry>): string {
   return JSON.stringify(entries)
 }
 
+function disconnectEntry(entry: CachedEntry): void {
+  void entry.manager.disconnect().catch((error: unknown) => {
+    console.warn('[MCP 客户端缓存] 断开连接失败:', error)
+  })
+}
+
 /** 使用期间不计空闲时间，最后一个会话归还后才开始倒计时。 */
 function acquireLease(entry: CachedEntry) {
   clearTimeout(entry.ttlTimer)
@@ -40,13 +46,15 @@ function acquireLease(entry: CachedEntry) {
       if (released) return
       released = true
       entry.leases--
-      if (entry.leases || cache.get(entry.key) !== entry) return
+      if (entry.leases) return
+      if (cache.get(entry.key) !== entry) {
+        disconnectEntry(entry)
+        return
+      }
       entry.ttlTimer = setTimeout(() => {
         if (entry.leases || cache.get(entry.key) !== entry) return
         cache.delete(entry.key)
-        void entry.manager.disconnect().catch((error: unknown) => {
-          console.warn('[MCP 客户端缓存] 断开连接失败:', error)
-        })
+        disconnectEntry(entry)
       }, TTL_MS)
     },
   }
@@ -71,17 +79,15 @@ export async function acquireMcpClientManager(
   const configsHash = hashConfigs(configs)
   const existing = cache.get(key)
 
-  if (existing && existing.configsHash === configsHash) {
+  if (existing && existing.configsHash === configsHash && !existing.manager.hasClosedConnection) {
     return acquireLease(existing)
   }
 
-  // 配置变化时先清理旧缓存
+  // 淘汰旧连接时保留仍有会话使用的租约。
   if (existing) {
     clearTimeout(existing.ttlTimer)
-    existing.manager.disconnect().catch((err: unknown) => {
-      console.warn('[MCP 客户端缓存] 配置变化，断开旧连接失败:', err)
-    })
     cache.delete(key)
+    if (!existing.leases) disconnectEntry(existing)
   }
 
   let incomplete = false
@@ -102,9 +108,8 @@ export async function acquireMcpClientManager(
   // 并发初始化可能已有会话先完成，不能覆盖正在使用的管理器。
   const current = cache.get(key)
   if (current) {
-    if (current.configsHash !== configsHash) {
-      void manager.disconnect().catch(() => undefined)
-      throw new Error('MCP 连接期间配置发生变化，请重试')
+    if (current.configsHash !== configsHash || current.manager.hasClosedConnection) {
+      return { manager, release: () => { void manager.disconnect().catch(() => undefined) } }
     }
     void manager.disconnect().catch(() => undefined)
     return acquireLease(current)
