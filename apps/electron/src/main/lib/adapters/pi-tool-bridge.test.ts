@@ -118,6 +118,27 @@ describe('Pi Tool Bridge', () => {
     expect(controlled.some(tool => tool.name === 'nm_director_plan')).toBe(false)
   })
 
+  test('Pi 将 Seedance 制作交给核心工具，并先检查运行时权限', async () => {
+    const seedanceName = 'GenerateEditorialSeedanceVideo'
+    const params = { topicId: 'topic', fingerprint: 'version', channelId: 'channel', channelUpdatedAt: 1, model: 'seedance' }
+    const execute = mock(async () => ({ toolCallId: '', content: '已交回工作台' }))
+    const coreTools = [...createCoreTools(async () => ({ toolCallId: '', content: 'ok' })), {
+      name: seedanceName, description: '交互式 Seedance 制作',
+      parameters: { type: 'object' as const, properties: {} }, execute,
+    }]
+    const canUseTool = mock(async () => ({ allowed: false }))
+    const options = { toolContext: { cwd: '/workspace', sessionId: 'pi-video' }, assertToolSession: () => {}, canUseTool, coreTools }
+    const tool = createPiToolBridge(options).find(item => item.name === seedanceName)!
+    await tool.execute('denied', params, undefined, undefined, {} as never)
+    expect(execute).not.toHaveBeenCalled()
+    canUseTool.mockResolvedValue({ allowed: true })
+    const signal = new AbortController().signal
+    const reply = await tool.execute('allowed', params, signal, undefined, {} as never)
+    expect(canUseTool).toHaveBeenLastCalledWith(seedanceName, params, signal)
+    expect(execute).toHaveBeenCalledWith(params, expect.objectContaining({ sessionId: 'pi-video', abortSignal: signal }))
+    expect(reply.content).toEqual([{ type: 'text', text: '已交回工作台' }])
+  })
+
   test('Given Pi 工具集已创建 When 来源上下文被改写 Then 仍使用初始会话与目录', async () => {
     const context = { cwd: '/workspace/original', sessionId: 'pi-original' }
     let seen: { cwd: string; sessionId: string; frozen: boolean } | undefined

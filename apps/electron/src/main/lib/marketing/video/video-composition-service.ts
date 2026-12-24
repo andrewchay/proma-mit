@@ -1,7 +1,8 @@
-import { writeFile, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 
 const execFileAsync = promisify(execFile)
 
@@ -69,6 +70,7 @@ export interface VideoInfo {
   fileSize: string;
   /** 码率 */
   bitrate: string;
+  hasAudio?: boolean;
 }
 
 // ============================================================
@@ -108,26 +110,18 @@ export async function composeVideo(
       };
     }
 
-    // 3. 生成 concat 文件
-    const concatFile = await generateConcatFile(config.inputVideos);
-
-    // 4. 构建 FFmpeg 命令
-    const ffmpegCmd = buildFFmpegCommand(config, concatFile);
-
-    // 5. 执行合成
-    const _ffmpegResult = await execFileAsync('ffmpeg', ffmpegCmd.split(' ').filter(Boolean))
-
-    // 6. 获取视频信息
-    const videoInfo = await getVideoInfo(config.outputPath);
-
-    // 7. 清理临时文件
-    await cleanup(concatFile);
-
-    return {
-      success: true,
-      outputPath: config.outputPath,
-      videoInfo,
-    };
+    const scratch = await mkdtemp(join(tmpdir(), 'gravitas-concat-'));
+    try {
+      const concatFile = join(scratch, 'inputs.txt');
+      if (config.inputVideos.some(path => /[\r\n]/.test(path))) throw new Error('视频素材路径包含换行符');
+      const entries = config.inputVideos.map((path) => "file '" + resolve(path).replaceAll("'", "'\\''") + "'");
+      await writeFile(concatFile, entries.join("\n"));
+      await execFileAsync('ffmpeg', buildFFmpegArgs(config, concatFile), { timeout: 5 * 60_000 });
+      const videoInfo = await getVideoInfo(config.outputPath);
+      return { success: true, outputPath: config.outputPath, videoInfo };
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
   } catch (error) {
     return {
       success: false,
@@ -143,57 +137,24 @@ export async function composeVideo(
 /**
  * 构建 FFmpeg 命令
  */
-function buildFFmpegCommand(
-  config: VideoCompositionConfig,
-  concatFile: string
-): string {
-  const format = config.outputFormat || DEFAULT_OUTPUT_FORMAT;
-  const [_width, _height] = format.resolution.split("x");
+function buildFFmpegArgs(config: VideoCompositionConfig, concatFile: string): string[] {
+  const format = { ...DEFAULT_OUTPUT_FORMAT, ...config.outputFormat };
+  const args = ['-nostdin', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-protocol_whitelist', 'file', '-i', concatFile];
 
-  let cmd = `ffmpeg -y -f concat -safe 0 -i "${concatFile}"`;
-
-  // 添加字幕
-  if (config.subtitlePath) {
-    cmd += ` -vf "subtitles=${config.subtitlePath}:force_style='FontSize=24,PrimaryColour=&HFFFFFF&,OutlineColour=&H000000&,Outline=2'"`;
-  }
-
-  // 添加 BGM
   if (config.bgmPath) {
-    cmd += ` -i "${config.bgmPath}" -shortest`;
-    cmd += ` -c:a aac -b:a ${format.audioBitrate}`;
+    args.push('-i', config.bgmPath, '-shortest', '-c:a', 'aac', '-b:a', format.audioBitrate ?? '128k');
   } else {
-    cmd += " -c:a copy";
+    args.push('-c:a', 'copy');
+  }
+  if (config.subtitlePath) {
+    args.push('-vf', "subtitles=" + config.subtitlePath + ":force_style='FontSize=24,PrimaryColour=&HFFFFFF&,OutlineColour=&H000000&,Outline=2'");
   }
 
-  // 视频编码参数
-  cmd += ` -c:v libx264 -preset fast -crf 23`;
-  cmd += ` -r ${format.fps}`;
-  cmd += ` -b:v ${format.videoBitrate}`;
-  cmd += ` -s ${format.resolution}`;
-
-  // 输出格式优化（平台适配）
-  if (config.outputFormat?.resolution === "1080x1920") {
-    // 抖音 9:16 优化
-    cmd += " -pix_fmt yuv420p -tag:v hvc1";
-  }
-
-  // 输出路径
-  cmd += ` "${config.outputPath}"`;
-
-  return cmd;
-}
-
-/**
- * 生成 concat 文件（用于无转场拼接）
- */
-async function generateConcatFile(videoPaths: string[]): Promise<string> {
-  const concatContent = videoPaths
-    .map(path => `file '${path}'`)
-    .join("\n");
-
-  const concatFile = `/tmp/video_concat_${Date.now()}.txt`;
-  await writeFile(concatFile, concatContent);
-  return concatFile;
+  args.push(
+    '-c:v', 'libx264', '-preset', 'fast', '-crf', '23', '-r', String(format.fps ?? 30),
+    '-b:v', format.videoBitrate ?? '5000k', '-s', format.resolution, '-pix_fmt', 'yuv420p', config.outputPath,
+  );
+  return args;
 }
 
 // ============================================================
@@ -395,7 +356,7 @@ function formatTime(seconds: number): string {
  */
 export async function getVideoInfo(videoPath: string): Promise<VideoInfo> {
   try {
-    const result = await execFileAsync('ffprobe', ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', videoPath])
+    const result = await execFileAsync('ffprobe', ['-v', 'quiet', '-protocol_whitelist', 'file', '-print_format', 'json', '-show_format', '-show_streams', videoPath], { timeout: 10000 })
     const info = JSON.parse(result.stdout)
     const videoStream = info.streams.find((s: { codec_type: string; width?: number; height?: number }) => s.codec_type === "video");
     const format = info.format;
@@ -405,6 +366,7 @@ export async function getVideoInfo(videoPath: string): Promise<VideoInfo> {
       resolution: `${videoStream.width}x${videoStream.height}`,
       fileSize: formatSize(parseInt(format.size)),
       bitrate: format.bit_rate,
+      hasAudio: info.streams.some((stream: { codec_type: string }) => stream.codec_type === 'audio'),
     };
   } catch {
     return {

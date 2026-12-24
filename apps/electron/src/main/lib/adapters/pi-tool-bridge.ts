@@ -25,6 +25,8 @@ import { WEB_FETCH_TOOL_NAME } from '../agent-runtime/tool-impls/web-fetch-tool'
 import { RECALL_MEMORY_TOOL_NAME, ADD_MEMORY_TOOL_NAME } from '../agent-runtime/tool-impls/memory-tool'
 import { SEARCH_PROJECT_MEMORY_TOOL_NAME, READ_PROJECT_MEMORY_TOOL_NAME } from '../agent-runtime/tool-impls/project-memory-tool'
 import { SEARCH_KNOWLEDGE_TOOL_NAME, READ_KNOWLEDGE_SOURCE_TOOL_NAME } from '../agent-runtime/tool-impls/knowledge-tool'
+import { VIDEO_CATALOG_DESCRIPTION, VIDEO_CATALOG_TOOL_NAME } from '../agent-runtime/tool-impls/video-catalog-tool'
+import { EDITORIAL_SEEDANCE_DESCRIPTION, EDITORIAL_SEEDANCE_TOOL_NAME } from '../agent-runtime/tool-impls/editorial-seedance-tool'
 import { EDIT_TOOL_NAME } from '../agent-runtime/tool-impls/edit-tool'
 import { GREP_TOOL_NAME } from '../agent-runtime/tool-impls/grep-tool'
 import { READ_TOOL_NAME } from '../agent-runtime/tool-impls/read-tool'
@@ -463,6 +465,30 @@ export function createPiToolBridge(inputOptions: CreatePiToolBridgeOptions): Too
         promptSnippet: `${READ_KNOWLEDGE_SOURCE_TOOL_NAME}: 读取知识库文档全文或指定片段，documentId 必须来自检索结果。`,
       }, readKnowledge, options))
     }
+  }
+  const videoCatalog = coreTools.find(tool => tool.name === VIDEO_CATALOG_TOOL_NAME)
+  if (videoCatalog) {
+    tools.push(createBridgeTool({
+      piName: VIDEO_CATALOG_TOOL_NAME,
+      runtimeName: VIDEO_CATALOG_TOOL_NAME,
+      parameters: Type.Object({}),
+      promptSnippet: VIDEO_CATALOG_DESCRIPTION,
+    }, videoCatalog, options))
+  }
+  const seedanceTool = coreTools.find(tool => tool.name === EDITORIAL_SEEDANCE_TOOL_NAME)
+  if (seedanceTool) {
+    tools.push(createBridgeTool({
+      piName: EDITORIAL_SEEDANCE_TOOL_NAME,
+      runtimeName: EDITORIAL_SEEDANCE_TOOL_NAME,
+      parameters: Type.Object({
+        topicId: Type.String(),
+        fingerprint: Type.String(),
+        channelId: Type.String(),
+        channelUpdatedAt: Type.Number(),
+        model: Type.String(),
+      }),
+      promptSnippet: EDITORIAL_SEEDANCE_DESCRIPTION,
+    }, seedanceTool, options))
   }
   if (PI_RUNTIME_TOOL_CAPABILITIES.plan) {
     tools.push(createBridgeTool({

@@ -237,17 +237,20 @@ export async function runPackageDesignSmoke(root: string): Promise<Record<string
     assert.equal(uiInstalledReference.tokens, uiBundledReference.reference.tokens, 'Owner 界面安装的令牌与打包资源不一致')
     await window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(item => item.textContent === '安装到 Owner 工作区').click()`, true)
     await waitRenderer(window, `document.querySelector('details[aria-label="设计任务草稿"]')?.textContent.includes('目标存在冲突')`, '重复安装冲突结果')
-    // 安装刷新可能重建窄屏讨论面板；重新打开后仍须验证用户可见的冲突反馈。
+    // 安装刷新可能收起讨论内容。宽屏下标题仍可见，也要检查展开状态。
     await window.webContents.executeJavaScript(`(() => {
       const panel = document.querySelector('[aria-label="与项目Owner讨论"]')
       if (panel instanceof HTMLElement && !panel.getClientRects().length) {
         const launcher = [...document.querySelectorAll('button')].find(item => item.textContent?.trim() === '与 Owner 讨论')
         if (!(launcher instanceof HTMLElement)) throw new Error('讨论入口缺失')
         launcher.click()
+      } else {
+        panel?.querySelector('button[aria-expanded="false"]')?.click()
       }
       const brief = document.querySelector('details[aria-label="设计任务草稿"]')
-      const history = brief?.closest('details:not([aria-label])')
-      if (history instanceof HTMLDetailsElement) history.open = true
+      for (let parent = brief?.parentElement; parent; parent = parent.parentElement) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true
+      }
       if (brief instanceof HTMLDetailsElement) brief.open = true
     })()`, true)
     await waitRenderer(window, `document.body.innerText.includes('目标存在冲突')`, '重复安装冲突提示')

@@ -47,6 +47,8 @@ export const NEW_MEDIA_KIND_REGISTRY: readonly NewMediaKindDefinition[] = [
   { kind: 'editorial-topic', domain: 'content', description: '多平台内容选题' },
   { kind: 'editorial-review', domain: 'governance', description: '按成稿版本绑定的审稿结论' },
   { kind: 'editorial-storyboard', domain: 'content', description: '抖音成片分镜' },
+  { kind: 'editorial-seedance-task', domain: 'media', description: '抖音镜头的 Seedance 已受理回执' },
+  { kind: 'editorial-video-version', domain: 'media', description: '选题的历史成片及镜头来源' },
   { kind: 'editorial-video', domain: 'media', description: '选题的短视频成片' },
   { kind: 'editorial-publication', domain: 'handoff', description: '选题的发布与反馈' },
   { kind: 'editorial-feedback', domain: 'handoff', description: '按平台作品保存的反馈快照' },
@@ -488,12 +490,14 @@ export async function getNewMediaRecord<T>(kind: string, id: string): Promise<T 
   }
 }
 
-export async function listNewMediaRecords<T>(kind: string): Promise<T[]> {
+export async function listNewMediaRecords<T>(kind: string, scope?: { idFrom: string; idBefore: string }): Promise<T[]> {
   await initNewMediaDb()
-  const statement = requireDb().prepare('SELECT payload FROM nm_record WHERE kind = ? ORDER BY created_at DESC')
+  const statement = requireDb().prepare(scope
+    ? 'SELECT payload FROM nm_record WHERE kind = ? AND id >= ? AND id < ? ORDER BY created_at DESC, id DESC'
+    : 'SELECT payload FROM nm_record WHERE kind = ? ORDER BY created_at DESC')
   const values: T[] = []
   try {
-    statement.bind([kind])
+    statement.bind(scope ? [kind, scope.idFrom, scope.idBefore] : [kind])
     while (statement.step()) values.push(JSON.parse(String(statement.getAsObject().payload)) as T)
     return values
   } finally {

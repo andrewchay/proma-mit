@@ -108,6 +108,19 @@ test('Given 用户要求每份文本独立满足同一标准 When 登记逐份�
   expect(() => parseCriteriaTrace(records.map(item => ({ ...item, sourceText: long })), goal({ objective: long }), textSteps)).toThrow('标准过长')
 })
 
+test('纯工作区文件的禁止发布要求保留原验收标准并去掉逐份正文标记', () => {
+  const sourceText = '两个 Markdown 文件只保存在本机，禁止发布'
+  const fileSteps = steps.map(item => ({ ...item, deliveryKind: 'development' as const }))
+  const entries = fileSteps.map(item => ({ ...OBJECTIVE_ITEM, sourceText, key: item.key, stepKey: item.key, verificationScope: 'own_text' }))
+  const parsed = parseCriteriaTrace(entries, goal({ objective: sourceText }), fileSteps)
+  expect(parsed).toEqual(entries.map(({ verificationScope: _, ...entry }) => ({ ...entry, assumptions: [] })))
+  expect(() => parseCriteriaTrace(entries, goal({ objective: sourceText }), [
+    fileSteps[0]!, { ...fileSteps[1]!, deliveryKind: 'text' },
+  ])).toThrow('明确逐份')
+  expect(() => parseCriteriaTrace(entries, goal({ objective: `每份须注明日期。${sourceText}` }), fileSteps)).toThrow('明确逐份')
+  expect(() => parseCriteriaTrace(entries.map(item => ({ ...item, sourceText: '禁止发布' })), goal({ objective: sourceText }), fileSteps)).toThrow('明确逐份')
+})
+
 test('Given 追溯键重复或字段非法 When 解析追溯 Then 拒绝', () => {
   const item = { key: 'c1', source: 'acceptance' as const, sourceIndex: 0, sourceText: '打印后为一页', criticality: 'critical' as const, stepKey: 'sheet', verification: 'automated' as const, assumptions: [] }
   expect(() => parseCriteriaTrace([item, item], goal(), steps)).toThrow('重复')

@@ -52,13 +52,8 @@ function entries() {
     all.push({ provider: 'runway', operation, ...info, local: false })
   for (const operation of ['generate', 'revise'])
     all.push({ provider: 'google-omni', operation, model: googleModels.omni, local: false, kind: 'video' })
-  all.push({
-    provider: 'google-veo',
-    model: googleModels.veo,
-    operation: 'text',
-    local: false,
-    kind: 'video',
-  })
+  for (const operation of ['text', 'frames'])
+    all.push({ provider: 'google-veo', operation, model: googleModels.veo, local: false, kind: 'video' })
   for (const model of ['wan', 'ltx'])
     all.push({ provider: 'comfy', model, operation: 'workflow', local: true, kind: 'video' })
   return all

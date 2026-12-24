@@ -86,6 +86,14 @@ function scheduleProjectScan(workspaceId: string, root: string, delay = PROJECT_
   }, Math.max(delay, (failure?.retryAt ?? 0) - Date.now())))
 }
 
+function invalidateProjectRootPolicies(root: string): void {
+  for (const workspace of listAgentWorkspaces()) {
+    if (workspace.rootPath !== root) continue
+    try { invalidateWorkspaceFileChangePolicies(workspace.id) }
+    catch (error) { console.error('[项目变化授权] 撤销失败:', error) }
+  }
+}
+
 /** 同步本地项目根目录监听，独立于会话附加目录的生命周期。 */
 export function syncProjectRootWatchers(): void {
   if (!mainWin || mainWin.isDestroyed()) return
@@ -98,25 +106,33 @@ export function syncProjectRootWatchers(): void {
     }
   }
   for (const path of roots) {
-    if (projectRootWatchers.has(path) || !existsSync(path)) continue
+    if (!existsSync(path)) {
+      const existing = projectRootWatchers.get(path)
+      projectRootWatchers.delete(path)
+      invalidateProjectRootPolicies(path)
+      existing?.close()
+      continue
+    }
+    if (projectRootWatchers.has(path)) continue
     try {
       const rootWatcher = watch(path, { recursive: true }, (_eventType, filename) => {
         if (filename && isHighNoisePath(filename.replace(/\\/g, '/'))) return
         scheduleAttachedFilesRefresh()
+        const ignoreChanged = filename?.replace(/\\/g, '/') === '.gravitasignore'
+        if (!filename || ignoreChanged) invalidateProjectRootPolicies(path)
         for (const workspace of listAgentWorkspaces()) {
           if (workspace.rootPath !== path) continue
-          if (!filename || filename.replace(/\\/g, '/') === '.gravitasignore') {
-            try { invalidateWorkspaceFileChangePolicies(workspace.id) }
-            catch (error) { console.error('[项目变化授权] 撤销失败:', error) }
-            if (filename) projectScanFailures.delete(workspace.id)
-          }
+          if (ignoreChanged) projectScanFailures.delete(workspace.id)
           scheduleProjectScan(workspace.id, path)
         }
       })
       rootWatcher.on('error', (error) => {
+        if (projectRootWatchers.get(path) !== rootWatcher) return
         console.error('[项目目录监听] 运行时错误:', path, error)
-        rootWatcher.close()
         projectRootWatchers.delete(path)
+        // 监听中断期间可能漏掉规则变化，恢复后不能沿用旧授权。
+        invalidateProjectRootPolicies(path)
+        rootWatcher.close()
       })
       projectRootWatchers.set(path, rootWatcher)
       for (const workspace of workspaces) {
@@ -124,6 +140,7 @@ export function syncProjectRootWatchers(): void {
       }
     } catch (error) {
       console.error('[项目目录监听] 启动失败:', path, error)
+      invalidateProjectRootPolicies(path)
     }
   }
 }

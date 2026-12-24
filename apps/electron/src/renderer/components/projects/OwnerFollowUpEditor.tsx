@@ -32,12 +32,13 @@ export function readFollowUpDraft(text: string, now = Date.now()): { path: strin
   return { path: mentionedPath ?? path?.[1] ?? path?.[2] ?? path?.[3] ?? path?.[4] ?? '', due }
 }
 
-export function OwnerFollowUpEditor({ projectId, taskId, original, current, preferredTime, onSaved, onClose }: {
+export function OwnerFollowUpEditor({ projectId, taskId, original, current, preferredTime, suggestedAt, onSaved, onClose }: {
   projectId: string
   taskId?: string
   original?: string
   current?: OwnerScheduledFollowUp
   preferredTime?: string
+  suggestedAt?: number
   onSaved: () => void
   onClose: () => void
 }) {
@@ -49,9 +50,9 @@ export function OwnerFollowUpEditor({ projectId, taskId, original, current, pref
       tomorrow.setHours(hours!, minutes!, 0, 0)
     }
     return atom({ check: original ?? current?.check ?? '', path: parsed?.path || current?.filePath || '',
-      due: parsed?.due || (current ? localFollowUpTime(current.dueAt) : localFollowUpTime(tomorrow.getTime())),
+      due: parsed?.due || localFollowUpTime(suggestedAt ?? current?.dueAt ?? tomorrow.getTime()),
       file: Boolean(current?.filePath || parsed), remember: false, busy: false, error: '', requestId: crypto.randomUUID() })
-  }, [current, original, preferredTime])
+  }, [current, original, preferredTime, suggestedAt])
   const [draft, setDraft] = useAtom(editorAtom)
   const update = (values: Partial<typeof draft>) => setDraft({ ...draft, ...values, requestId: crypto.randomUUID(), error: '' })
   const save = async () => {

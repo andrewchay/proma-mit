@@ -37,6 +37,29 @@ describe('文档解析服务', () => {
     expect(text).toBe('hello world')
   })
 
+  test('读取带交叉引用表的小型 PDF', async () => {
+    const stream = 'BT /F1 12 Tf 25 150 Td (PDF facts) Tj ET'
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    ]
+    let pdf = '%PDF-1.4\n'
+    const offsets = objects.map((object, index) => {
+      const offset = pdf.length
+      pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
+      return String(offset).padStart(10, '0')
+    })
+    const xref = pdf.length
+    pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.map(offset => `${offset} 00000 n \n`).join('')}`
+    pdf += `trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n${xref}\n%%EOF\n`
+    const filePath = join(tempDir, 'small.pdf')
+    writeFileSync(filePath, pdf, 'ascii')
+    expect((await extractTextFromFile(filePath)).trim()).toBe('PDF facts')
+  })
+
   test('extractTextFromAttachment 支持相对路径', async () => {
     // 模拟 Chat 附件相对路径：需要在配置目录 attachments/ 下
     const configDir = getConfigDir()

@@ -102,13 +102,32 @@ test('Jotai→IPC处理器→数据库保存及冲突恢复使用真实草案服
 
 test('Given 新项目随目标附文件 When 冻结规划资料 Then 引用准确正文且不透出本地地址', async () => {
   const project = fixture()
-  const request = { projectId: project.id, expectedRevision: 0, input: { objective: '汇总库存表' },
+  const request = { projectId: project.id, expectedRevision: 0, input: { objective: '汇总库存表', acceptanceCriteria: ['核对原值\n保留来源行号'] },
     fileInputs: [{ filename: 'stock.csv', data: Buffer.from('item,quantity\nA,19\n').toString('base64') }] }
   expect(await handlers.get(saveChannel)!({}, request)).toMatchObject({ ok: true, value: { revision: 1 } })
   const { getProjectOwnerPlanningContext } = await import('./project-owner-plan-service')
   const context = getProjectOwnerPlanningContext(project.id)
-  expect(context.sources.goalFiles?.[0]).toMatchObject({ filename: 'stock.csv', complete: true, excerpts: [{ line: 1, text: 'item,quantity\nA,19\n' }] })
+  expect(context.sources.goalFiles?.[0]).toMatchObject({ filename: 'stock.csv', complete: true, excerpts: [{ line: 1, text: 'item,quantity' }, { line: 2, text: 'A,19' }] })
   expect(context.sources.goalFiles?.[0]).not.toHaveProperty('attachment')
   expect(invoke(saveChannel, { projectId: project.id, expectedRevision: 1, input: request.input, reprepare: true })).toMatchObject({ ok: true, value: { revision: 2 } })
   expect(getProjectOwnerPlanningContext(project.id).sources.goalFiles).toEqual(context.sources.goalFiles)
+
+  // 在正式目标表单中只换附件，编辑器不应要求修改目标文字。
+  const subject = { projectId: project.id }
+  const store = createStore()
+  store.set(ownerGoalApiAtom, {
+    getOwnerGoalDraft: async target => invoke(getChannel, target),
+    saveOwnerGoalDraft: async payload => (await invoke(saveChannel, payload)) as ProjectOwnerGoalResult<ProjectOwnerGoalDraft>,
+  })
+  await store.set(loadOwnerGoalAtom, subject)
+  expect(getOwnerGoalEditor(store.get(ownerGoalEditorsAtom), subject).dirty).toBe(false)
+  expect(await store.set(saveOwnerGoalAtom, subject, [
+    { filename: 'stock.csv', data: Buffer.from('item,quantity\nA,24\n').toString('base64') },
+  ])).toBe(true)
+  expect(getOwnerGoalEditor(store.get(ownerGoalEditorsAtom), subject).snapshot).toMatchObject({
+    revision: 3, goal: request.input,
+  })
+  const updatedFiles = getProjectOwnerPlanningContext(project.id).sources.goalFiles
+  expect(updatedFiles?.[0]).toMatchObject({ filename: 'stock.csv', excerpts: [{ line: 1, text: 'item,quantity' }, { line: 2, text: 'A,24' }] })
+  expect(updatedFiles?.[0]?.sha256).not.toBe(context.sources.goalFiles?.[0]?.sha256)
 })

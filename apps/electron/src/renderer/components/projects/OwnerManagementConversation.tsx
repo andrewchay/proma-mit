@@ -886,7 +886,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           {history.loading && <p role="status" className="text-xs text-muted-foreground">正在读取历史…</p>}
           {history.error && <button type="button" className="text-xs text-primary underline" onClick={loadHistory}>历史读取失败，重试</button>}
           <OwnerReworkReviewPanel reports={reworkReports} />
-          <OwnerReworkReplayPanel projectId={projectId} observations={reworkReports} />
+          <OwnerReworkReplayPanel projectId={projectId} taskId={taskId} observations={reworkReports} historical={history.view?.historicalPolicyReplay ?? editor.view?.historicalPolicyReplay} />
           {(reviewHistory.length > 0 || savedGoal) && <details data-owner-review-history className="mt-3 rounded-xl bg-muted/40 p-4">
             <summary className="cursor-pointer text-sm font-medium">查看进展与决策依据</summary>
             <label className="mt-2 block text-xs">查找已加载的目标、方案和决定

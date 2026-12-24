@@ -54,8 +54,14 @@ export interface VideoEngineConfig {
   timeout?: number;
 }
 
+interface SeedanceOutput {
+  video_url?: string
+  url?: string
+}
+
 /** 视频任务创建/查询响应（按厂商返回字段宽松建模） */
 interface VideoTaskResponse {
+  model?: string
   id?: string
   task_id?: string
   status?: string
@@ -65,8 +71,8 @@ interface VideoTaskResponse {
   error_message?: string
   error?: string | { message?: string; code?: string }
   message?: string
-  content?: Array<{ type?: string; text?: string; video_url?: string; url?: string }>
-  data?: { content?: Array<{ type?: string; video_url?: string; url?: string }> }
+  content?: SeedanceOutput | SeedanceOutput[]
+  data?: { content?: SeedanceOutput | SeedanceOutput[] }
 }
 
 type VideoTaskJson = VideoTaskResponse
@@ -90,52 +96,54 @@ export interface SeedanceContentItem {
   image_url?: { url: string };
 }
 
+/** 提交包装器负责在网络调用前登记、在轮询前保存任务号。 */
+export type SeedanceSubmit = (
+  body: { model: string; content: SeedanceContentItem[] },
+  create: () => Promise<string>,
+) => Promise<string>
+
 /**
  * 使用 Seedance 生成视频（火山方舟 contents/generations/tasks 接口）
  *
  * 创建任务：POST {baseUrl}/contents/generations/tasks
  *   返回 { id: "cgt-xxx" }
  * 查询任务：GET  {baseUrl}/contents/generations/tasks/{id}
- *   成功时 status=succeeded，视频 URL 位于 content[].video_url
+ *   成功时 status=succeeded，方舟原生视频地址位于 content.video_url
  */
 export async function generateVideoWithSeedance(
   request: VideoGenerationRequest,
-  config: VideoEngineConfig = SEEDANCE_DEFAULT_CONFIG
+  config: VideoEngineConfig = SEEDANCE_DEFAULT_CONFIG,
+  submit?: SeedanceSubmit,
 ): Promise<VideoGenerationResult> {
   const startTime = Date.now();
   const model = request.model ?? SEEDANCE_DEFAULT_MODEL;
 
   try {
-    // 1. 创建视频生成任务
-    const createUrl = `${config.baseUrl}/contents/generations/tasks`;
-    const content = buildSeedanceContent(request);
+    const body = { model, content: buildSeedanceContent(request) };
+    const create = async (): Promise<string> => {
+      const createResponse = await fetch(`${config.baseUrl}/contents/generations/tasks`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${config.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        ...(submit ? { redirect: 'error', signal: AbortSignal.timeout(30_000) } as const : {}),
+      });
+      if (!createResponse.ok) {
+        if (submit) throw new Error(`Seedance API error: ${createResponse.status}`);
+        throw new Error(`Seedance API error: ${createResponse.status} - ${await createResponse.text()}`);
+      }
 
-    const createResponse = await fetch(createUrl, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${config.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        content,
-      }),
-    });
-
-    if (!createResponse.ok) {
-      const errorText = await createResponse.text();
-      throw new Error(`Seedance API error: ${createResponse.status} - ${errorText}`);
-    }
-
-    const createData = await createResponse.json() as VideoTaskJson;
-    const taskId = createData.id || createData.task_id;
-
-    if (!taskId) {
-      throw new Error("Seedance API returned no task id");
-    }
-
-    // 2. 轮询任务状态
-    const result = await pollSeedanceTask(taskId, config);
+      const data = await createResponse.json() as VideoTaskJson;
+      const taskId = data.id || data.task_id;
+      if (!taskId || (submit && (createResponse.redirected || data.error || (data.id && data.task_id && data.id !== data.task_id)))) {
+        throw new Error("Seedance API returned no reliable task id");
+      }
+      return taskId;
+    };
+    const taskId = submit ? await submit(body, create) : await create();
+    const result = await pollSeedanceTask(taskId, config, submit ? model : undefined);
 
     return {
       ...result,
@@ -200,17 +208,19 @@ export function buildSeedanceContent(request: VideoGenerationRequest): SeedanceC
 async function pollSeedanceTask(
   taskId: string,
   config: VideoEngineConfig,
-  maxAttempts: number = 60
+  expectedModel?: string,
+  maxAttempts: number = 60,
 ): Promise<VideoGenerationResult> {
   const pollInterval = 5000; // 5 秒
   const statusUrl = `${config.baseUrl}/contents/generations/tasks/${taskId}`;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, pollInterval));
+    if (!expectedModel || attempt > 0) await new Promise((resolve) => setTimeout(resolve, pollInterval));
 
     try {
       const response = await fetch(statusUrl, {
         headers: { "Authorization": `Bearer ${config.apiKey}` },
+        ...(expectedModel ? { redirect: 'error', signal: AbortSignal.timeout(30_000) } as const : {}),
       });
 
       if (!response.ok) {
@@ -219,11 +229,18 @@ async function pollSeedanceTask(
       }
 
       const data = await response.json() as VideoTaskJson;
+      if (expectedModel && (
+        response.redirected || (data.id !== undefined && data.id !== taskId) ||
+        (data.task_id !== undefined && data.task_id !== taskId) ||
+        (data.model !== undefined && data.model !== expectedModel)
+      )) {
+        return { status: "failed", taskId, error: "Seedance 回执与原任务或模型不匹配", engine: "seedance", createdAt: Date.now() };
+      }
       const status = data.status;
 
       if (status === "succeeded" || status === "completed") {
         const videoUrl = extractSeedanceVideoUrl(data);
-        if (!videoUrl) {
+        if (!videoUrl || (expectedModel && !videoUrl.startsWith("https://"))) {
           return {
             status: "failed",
             taskId,
@@ -241,7 +258,7 @@ async function pollSeedanceTask(
         };
       }
 
-      if (status === "failed") {
+      if (status === "failed" || (expectedModel && (status === "expired" || status === "cancelled" || status === "canceled"))) {
         return {
           status: "failed",
           taskId,
@@ -273,17 +290,9 @@ async function pollSeedanceTask(
  * 兼容火山方舟标准结构（content[].video_url）与部分聚合商的兼容结构（result_url / data.content）。
  */
 function extractSeedanceVideoUrl(data: VideoTaskJson): string | undefined {
-  // 标准结构：content 数组里 type=video_url 的项
-  const contentUrl = data.content
-    ?.map((item) => item.video_url || item.url)
-    .find((url): url is string => !!url);
+  const outputs = [data.content, data.data?.content].flatMap(content => content ?? []);
+  const contentUrl = outputs.map(item => item.video_url || item.url).find(url => typeof url === 'string' && url.length > 0);
   if (contentUrl) return contentUrl;
-
-  // 嵌套兼容结构（老张 API 等聚合商）
-  const nestedUrl = data.data?.content
-    ?.map((item) => item.video_url || item.url)
-    .find((url): url is string => !!url);
-  if (nestedUrl) return nestedUrl;
 
   // 顶层 result_url / output_url / video_url 兜底
   return data.result_url || data.output_url || data.video_url;
@@ -414,11 +423,12 @@ export async function generateVideoWithMiniMax(
  */
 export async function generateVideo(
   request: VideoGenerationRequest,
-  engineConfig?: VideoEngineConfig
+  engineConfig?: VideoEngineConfig,
+  seedanceSubmit?: SeedanceSubmit,
 ): Promise<VideoGenerationResult> {
   switch (request.engine) {
     case "seedance":
-      return generateVideoWithSeedance(request, engineConfig);
+      return generateVideoWithSeedance(request, engineConfig, seedanceSubmit);
     case "minimax-h3":
       return generateVideoWithMiniMax(request, engineConfig);
     default:

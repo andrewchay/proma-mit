@@ -17,6 +17,10 @@ export interface LocalProfile {
   outputNode: string
   port?: number
 }
+export interface LocalVideoRequirements {
+  minimumFreeVramBytes?: number
+  modelInputs?: readonly { nodeId: string; input: string }[]
+}
 export interface LocalTask {
   id: string
   endpoint: string
@@ -47,6 +51,42 @@ function outputFile(value: unknown) {
   )
     return
   return { filename, subfolder, type: 'output' }
+}
+
+function modelChoices(metadata: Record<string, unknown>, inputName: string): unknown[] | undefined {
+  const inputs = object(metadata.input)
+  const field = object(inputs.required)[inputName] ?? object(inputs.optional)[inputName]
+  if (!Array.isArray(field)) return
+  if (Array.isArray(field[0])) return field[0]
+  if (field[0] === 'COMBO') {
+    const choices = object(field[1]).options
+    if (Array.isArray(choices)) return choices
+  }
+}
+
+function primaryFreeVram(devices: unknown[]): number | undefined {
+  // ComfyUI 将当前主设备放在首位，空闲的备用 GPU 不能替主设备通过预检。
+  const { type, vram_free: bytes } = object(devices[0])
+  if (
+    typeof type === 'string' &&
+    type !== 'cpu' &&
+    typeof bytes === 'number' &&
+    Number.isSafeInteger(bytes) &&
+    bytes >= 0
+  )
+    return bytes
+}
+
+interface ProbeIssue {
+  kind:
+    | 'memory-unknown'
+    | 'insufficient-memory'
+    | 'missing-node'
+    | 'api-node'
+    | 'model-unverified'
+    | 'missing-model'
+  node?: string
+  input?: string
 }
 
 // 仅接收本机用户预先审阅并锁定摘要的 API 格式工作流。调用方不得从模型消息中直接构造配置。
@@ -128,7 +168,77 @@ export function createLocalVideo(
     }
     return { status: 'unknown' } as const
   }
+  async function probe(requirements: LocalVideoRequirements = {}, signal?: AbortSignal) {
+    const { minimumFreeVramBytes, modelInputs = [] } = requirements
+    if (
+      (minimumFreeVramBytes !== undefined &&
+        (!Number.isSafeInteger(minimumFreeVramBytes) || minimumFreeVramBytes < 1)) ||
+      !Array.isArray(modelInputs) ||
+      modelInputs.some(
+        (entry) =>
+          !entry ||
+          typeof entry.nodeId !== 'string' ||
+          typeof entry.input !== 'string' ||
+          !Object.hasOwn(graph, entry.nodeId) ||
+          typeof graph[entry.nodeId]?.inputs[entry.input] !== 'string',
+      )
+    )
+      throw new Error('本地预检要求无效')
+
+    const classes = [...new Set(Object.values(graph).map((node) => node.class_type))]
+    if (
+      classes.length > 64 ||
+      classes.some(
+        (name) =>
+          typeof name !== 'string' ||
+          !name.trim() ||
+          /[\u0000-\u001f/\\]/.test(name) ||
+          name === '.' ||
+          name === '..',
+      )
+    )
+      throw new Error('预检节点类型无效或过多')
+    signal?.throwIfAborted()
+    const timeout = AbortSignal.timeout(5000)
+    const active = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const issues: ProbeIssue[] = []
+    let freeVramBytes: number | undefined
+    try {
+      const stats = await read('/system_stats', active)
+      if (!Array.isArray(stats.devices)) return { status: 'unavailable' } as const
+      freeVramBytes = primaryFreeVram(stats.devices)
+      if (minimumFreeVramBytes !== undefined) {
+        if (freeVramBytes === undefined) issues.push({ kind: 'memory-unknown' })
+        else if (freeVramBytes < minimumFreeVramBytes) issues.push({ kind: 'insufficient-memory' })
+      }
+
+      const manifests = new Map<string, Record<string, unknown>>()
+      for (const node of classes) {
+        const result = await read('/object_info/' + encodeURIComponent(node), active)
+        const metadata = object(result[node])
+        if (!Object.keys(metadata).length) issues.push({ kind: 'missing-node', node })
+        else if (metadata.api_node === true) issues.push({ kind: 'api-node', node })
+        manifests.set(node, metadata)
+      }
+
+      for (const { nodeId, input } of modelInputs) {
+        const node = graph[nodeId]!
+        const metadata = manifests.get(node.class_type)!
+        if (!Object.keys(metadata).length) continue
+        const choices = modelChoices(metadata, input)
+        if (!choices) issues.push({ kind: 'model-unverified', node: nodeId, input })
+        else if (!choices.includes(node.inputs[input]))
+          issues.push({ kind: 'missing-model', node: nodeId, input })
+      }
+      return { status: issues.length ? 'blocked' : 'ready', freeVramBytes, issues } as const
+    } catch {
+      signal?.throwIfAborted()
+      return { status: 'unavailable' } as const
+    }
+  }
+
   return {
+    probe,
     async submit(prompt: string, signal?: AbortSignal): Promise<LocalTask> {
       requireText(prompt, 5000)
       signal?.throwIfAborted()
@@ -150,7 +260,8 @@ export function createLocalVideo(
       const id = check(task)
       const status = await queue(id, signal)
       if (status !== 'queued') return status
-      await send('/queue', signal, { delete: [id] })
+      const response = await send('/queue', signal, { delete: [id] })
+      void response.body?.cancel().catch(() => {})
       return 'requested'
     },
     async collect(task: LocalTask, root: string, maxBytes: number, signal?: AbortSignal) {

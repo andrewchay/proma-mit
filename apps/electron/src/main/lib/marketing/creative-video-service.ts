@@ -24,7 +24,12 @@ import {
   type FrameGeneratorConfig,
 } from './video'
 import { decryptApiKey, listChannels } from '../channel-manager'
-import { resolveVideoEngineConfig } from './video/video-credential-resolver'
+import type { EditorialVideoSelection } from '@gravitas/shared'
+import {
+  editorialSeedanceSubmit, prepareEditorialSeedanceDispatch, type EditorialSeedanceApproval, type EditorialSeedanceJob,
+} from '../new-media/editorial-seedance-dispatch'
+import { SeedanceAuthorizationError } from '../new-media/editorial-seedance-budget'
+import { resolveSelectedVideoEngine, resolveVideoEngineConfig } from './video/video-credential-resolver'
 
 /** Proma Cloud（首帧图 GPT Image 2）默认 API 根地址 */
 const PROMA_CLOUD_DEFAULT_BASE_URL = 'https://api.proma.cool'
@@ -70,6 +75,9 @@ export interface CreativeVideoPipelineOptions {
   engine?: 'seedance' | 'minimax-h3'
   /** 显式指定引擎渠道 ID（默认自动选择该引擎首个可用渠道） */
   engineChannelId?: string
+  engineSelection?: EditorialVideoSelection
+  editorialSeedanceJob?: EditorialSeedanceJob
+  editorialSeedanceApproval?: EditorialSeedanceApproval
   /** 并发上限（默认 2） */
   concurrency?: number
   /** 是否字幕 burn-in（默认 true） */
@@ -90,8 +98,10 @@ export interface CreativeVideoPipelineOptions {
 export async function runCreativeVideoPipeline(
   options: CreativeVideoPipelineOptions,
 ): Promise<VideoPipelineResult> {
-  const engine = options.engine ?? 'seedance'
-  const engineConfig = resolveVideoEngineConfig(engine, options.engineChannelId)
+  const engine = options.engineSelection?.engine ?? options.engine ?? 'seedance'
+  const engineConfig = options.engineSelection
+    ? resolveSelectedVideoEngine(options.engineSelection)
+    : resolveVideoEngineConfig(engine, options.engineChannelId)
 
   if (options.engineChannelId && engineConfig.source !== 'channel') {
     // 显式指定了渠道但未能命中（禁用 / 无 Key / 解密失败）
@@ -116,15 +126,29 @@ export async function runCreativeVideoPipeline(
 
   ensureVideoAssetsDirs(options.assetsRoot)
 
+  const seedanceJob = engine === 'seedance' ? options.editorialSeedanceJob : undefined
+  const selection = options.engineSelection
+  const approval = seedanceJob && selection?.channelId
+    ? await prepareEditorialSeedanceDispatch(seedanceJob, options.storyboard.shots.map(shot => shot.shotId),
+      { ...engineConfig, model: selection.model }, options.editorialSeedanceApproval, () => {
+        const current = resolveSelectedVideoEngine(selection)
+        if (current.apiKey !== engineConfig.apiKey || current.baseUrl !== engineConfig.baseUrl) {
+          throw new SeedanceAuthorizationError('渠道在确认后发生变化')
+        }
+      })
+    : undefined
   const config: VideoPipelineConfig = {
     campaignId: 'creative',
     assetsRoot: options.assetsRoot,
     storyboard: options.storyboard,
     aspectRatio: options.aspectRatio,
     engine,
+    engineModel: options.engineSelection?.model,
     engineConfig,
-    frameGeneratorConfig: resolveFrameGeneratorConfig(),
-    concurrency: options.concurrency ?? 2,
+    seedanceSubmit: seedanceJob ? shotId => editorialSeedanceSubmit(seedanceJob, shotId, engineConfig, approval) : undefined,
+    // 本次外发只许可 Seedance 文生视频，首帧生图会另走外部服务。
+    frameGeneratorConfig: seedanceJob ? undefined : resolveFrameGeneratorConfig(),
+    concurrency: seedanceJob ? 1 : options.concurrency ?? 2,
     burnSubtitles: options.burnSubtitles ?? true,
     outputFormat: options.outputFormat ?? '1080x1920',
     onProgress: options.onProgress,

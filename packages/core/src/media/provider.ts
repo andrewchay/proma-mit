@@ -50,8 +50,11 @@ export function createVideoProvider(channel: VideoChannel, transport: VideoTrans
     } catch {
       throw new VideoSubmissionError('transport')
     }
-    if (!response.ok) throw new VideoSubmissionError('http', response.status)
-    const taskId = createdId(provider, await response.json().catch(() => null))
+    if (!response.ok || response.redirected) {
+      void response.body?.cancel().catch(() => {})
+      throw new VideoSubmissionError('http', response.status)
+    }
+    const taskId = createdId(provider, await response.json().catch(() => null), model)
     if (!validTaskId(taskId)) throw new VideoSubmissionError('invalid-response')
     // 创建后即使用户取消也要保留任务标识，以便对账。
     return { channelId, endpoint: base, model, taskId }
@@ -76,11 +79,14 @@ export function createVideoProvider(channel: VideoChannel, transport: VideoTrans
         signal,
       })
       signal?.throwIfAborted()
-      if (!response.ok) return { status: 'unknown', errorKind: 'http', httpStatus: response.status }
+      if (!response.ok || response.redirected) {
+        void response.body?.cancel().catch(() => {})
+        return { status: 'unknown', errorKind: 'http', httpStatus: response.status }
+      }
       const data: unknown = await response.json().catch(() => null)
       signal?.throwIfAborted()
       if (data === null) return { status: 'unknown', errorKind: 'invalid-response' }
-      return receipt(provider, taskId, data)
+      return receipt(provider, taskId, data, model)
     } catch {
       signal?.throwIfAborted()
       return { status: 'unknown', errorKind: 'transport' }

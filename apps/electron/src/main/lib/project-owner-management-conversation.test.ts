@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test as bunTest } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test as bunTest } from 'bun:test'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -190,7 +190,7 @@ test('Given @引用或直接给路径 When 主进程读取 Then 锁定当前工�
   writeFileSync(join(root, 'Release notes.md'), '# 发布说明\n更新负责人看板')
   const f = fixture(false, root)
   const saved = await sendOwnerManagementMessageWithFiles(f.message('读 @file:<Release%20notes.md>'))
-  expect(saved.files?.[0]).toMatchObject({ filename: 'Release notes.md', complete: true, excerpts: [{ line: 1, text: '# 发布说明\n更新负责人看板' }] })
+  expect(saved.files?.[0]).toMatchObject({ filename: 'Release notes.md', complete: true, excerpts: [{ line: 1, text: '# 发布说明' }, { line: 2, text: '更新负责人看板' }] })
   const outside = join(directory, 'owner-outside.md')
   writeFileSync(outside, '工作区外正文')
   await expect(sendOwnerManagementMessageWithFiles(f.message(`检查 \`${outside}\``))).rejects.toThrow('不在 Owner 工作区')
@@ -952,6 +952,33 @@ test('Given 文件变化请求已准备 When 忽略范围改变又恢复 Then �
   expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
 })
 
+test('Given 文件提醒晚于管理授权期限 When 授权到期 Then 提前停止跟进且只提醒一次', async () => {
+  const { saveOwnerFollowUp, listOwnerScheduledFollowUps, nextOwnerScheduledFollowUp } = await import('./project-owner-followups')
+  const { setProjectFileChangePolicy } = await import('./project-file-change-policy')
+  const root = realpathSync(mkdtempSync(join(directory, 'followup-expiry-wake-')))
+  const f = fixture(false, root)
+  const grant = f.issue(true)
+  setProjectFileChangePolicy(f.project.id, f.workspace.id, true)
+  const followup = saveOwnerFollowUp({ projectId: f.project.id, requestId: randomUUID(),
+    check: '核对隔离报告', dueAt: grant.expiresAt + 60_000, filePath: '报告.md' })
+
+  expect(nextOwnerScheduledFollowUp(f.project.id)).toBe(grant.expiresAt)
+  const clock = spyOn(Date, 'now').mockReturnValue(grant.expiresAt)
+  try {
+    reconcileOwnerScheduledFollowUps(f.project.id)
+    reconcileOwnerScheduledFollowUps(f.project.id)
+  } finally {
+    clock.mockRestore()
+  }
+  expect(listOwnerScheduledFollowUps(f.project.id)).toMatchObject([{ id: followup.id, state: 'skipped' }])
+  const notices = getOwnerManagementView(f.project.id).messages
+    .filter(message => message.eventId === 'owner-followup-skipped:' + followup.id)
+  expect(notices).toHaveLength(1)
+  expect(notices[0]?.content).toContain('管理授权已到期')
+  expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
+  expect(nextOwnerScheduledFollowUp(f.project.id)).toBe(Infinity)
+})
+
 test('Given 指定文件及提醒时间 When 修改、取消、到期或收到新版 Then 只消费当前跟进的实际资料', async () => {
   const { saveOwnerFollowUp, listOwnerScheduledFollowUps, readOwnerFollowUpPreferredTime } = await import('./project-owner-followups')
   const { setProjectFileChangePolicy } = await import('./project-file-change-policy')
@@ -979,6 +1006,13 @@ test('Given 指定文件及提醒时间 When 修改、取消、到期或收到�
   reconcileOwnerScheduledFollowUps(projectId, edit.dueAt)
   expect(listOwnerScheduledFollowUps(projectId)[0]?.state).toBe('cancelled')
   expect(getOwnerManagementView(projectId).messages.some(message => message.eventId === 'owner-followup-skipped:' + edited.id)).toBe(false)
+
+  // 取消以后同名文件仍可作为独立变化观察，不能把该文件回挂到已取消的跟进。
+  writeFileSync(join(root, '新报告.md'), '在取消确认后才到达的报告')
+  await scanProjectFileChanges(f.workspace.id, root)
+  await reconcileProjectFileChangeObservations(f.workspace.id, root)
+  expect(listOwnerScheduledFollowUps(projectId).find(item => item.id === edited.id)?.state).toBe('cancelled')
+  expect(getOwnerManagementView(projectId).messages.some(message => message.eventId.endsWith('followup-file:' + edited.id))).toBe(false)
 
   const expired = saveOwnerFollowUp({ projectId, requestId: randomUUID(), check, dueAt, filePath: '迟到.md' })
   reconcileOwnerScheduledFollowUps(projectId, dueAt)
@@ -1042,9 +1076,14 @@ test('Given 成果由用户在 Agent 接手 When 一轮成功并交回 Then 原�
   f.issue()
   const saved = await returnOwnerAgentHandoff(session.id, '报告版本 2，来源访谈记录第 5 页')
   expect(await returnOwnerAgentHandoff(session.id, '')).toEqual(saved)
+  const reopened = openOwnerAgentHandoff({ ...f.subject, deliveryReference: { artifactHash, stepKey: 'brief', messageId: delivery.id } })
+  expect(reopened.session.id).toBe(session.id)
+  expect(reopened.handoff.returnedMessageId).toBe(saved.id)
+  expect(store.getProjectDb().prepare('SELECT COUNT(*) AS count FROM project_owner_agent_handoffs WHERE project_id=?').get(projectId)).toEqual({ count: 1 })
   expect(saved.deliveryReference).toEqual(deliveryReference)
-  expect(saved.files?.[0]?.excerpts[0]?.text).toContain('报告版本 2')
-  expect(saved.files?.[0]?.excerpts[0]?.text).toContain('成功终态')
+  const evidence = saved.files?.[0]?.excerpts.map(excerpt => excerpt.text).join('\n')
+  expect(evidence).toContain('报告版本 2')
+  expect(evidence).toContain('成功终态')
   expect(saved.content).toContain('核对结果来自访谈记录第 5 页')
   expect(preparePendingOwnerConversation(projectId, f.taskId)).toBe(true)
   const link = store.getProjectDb().prepare("SELECT planning_task_id AS id FROM project_owner_planning_links WHERE project_id=? AND json_extract(payload, '$.conversationMessageId')=?")

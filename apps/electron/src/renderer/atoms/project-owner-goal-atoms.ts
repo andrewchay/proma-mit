@@ -32,9 +32,9 @@ export const ownerGoalApiAtom = atom<ProjectOwnerGoalApi>({
 export function getOwnerGoalEditor(entries: ReadonlyMap<string, OwnerGoalEditor>, subject: ProjectOwnerGoalSubject): OwnerGoalEditor {
   return entries.get(subjectKey(subject)) ?? emptyEditor
 }
-export function canSaveOwnerGoal(editor: OwnerGoalEditor): boolean {
+export function canSaveOwnerGoal(editor: OwnerGoalEditor, hasFiles = false): boolean {
   return editor.loaded && !editor.loading && !editor.saving && !editor.conflict && !editor.requiresReview
-    && editor.dirty && Boolean(editor.objective.trim())
+    && (editor.dirty || hasFiles) && Boolean(editor.objective.trim())
 }
 function read(get: Getter, subject: ProjectOwnerGoalSubject): OwnerGoalEditor {
   return getOwnerGoalEditor(get(ownerGoalEditorsAtom), subject)
@@ -97,15 +97,17 @@ export const acknowledgeOwnerGoalComparisonAtom = atom(null, (get, set, subject:
 export const saveOwnerGoalAtom = atom(null, async (get, set, subject: ProjectOwnerGoalSubject, fileInputs?: import('@gravitas/shared').OwnerMessageFileInput[], reprepare?: true) => {
   const before = read(get, subject)
   const canReprepare = before.loaded && !before.loading && !before.saving && !before.conflict && !before.requiresReview && !before.dirty && Boolean(before.snapshot)
-  if (reprepare ? !canReprepare : !canSaveOwnerGoal(before)) return
+  if (reprepare ? !canReprepare : !canSaveOwnerGoal(before, Boolean(fileInputs?.length))) return
   update(get, set, subject, { saving: true, error: '' })
-  const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
+  const lines = (text: string, original?: readonly string[]) => original?.join('\n') === text
+    ? [...original] : text.split('\n').map((line) => line.trim()).filter(Boolean)
+  const savedGoal = before.snapshot?.goal
   try {
     const response = await get(ownerGoalApiAtom).saveOwnerGoalDraft({
       ...subject, expectedRevision: before.snapshot?.revision ?? 0,
       ...(fileInputs?.length ? { fileInputs } : {}),
       ...(reprepare ? { reprepare } : {}),
-      input: { objective: before.objective, constraints: lines(before.constraintsText), acceptanceCriteria: lines(before.criteriaText), codeSourceAccess: before.codeSourceAccess },
+      input: { objective: before.objective, constraints: lines(before.constraintsText, savedGoal?.constraints), acceptanceCriteria: lines(before.criteriaText, savedGoal?.acceptanceCriteria), codeSourceAccess: before.codeSourceAccess },
     })
     if (!response.ok) {
       update(get, set, subject, { error: response.error.message, conflict: response.error.code === 'conflict' })

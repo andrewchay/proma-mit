@@ -1200,7 +1200,7 @@ test('Given 等指定工作区报价文件 When 文件到达、重开并重复�
     stop = startOwnerManagementLoop()
     await until(() => ready().length === 2)
     const second = ready().find(run => run.id !== first.id)!
-    expect(readOwnerPlanningSnapshot(second.entityId)?.context.sources.goalFiles?.[0]).toMatchObject({ filename: 'quote.csv', excerpts: [{ line: 1, text: 'item,amount\nA,19\n' }] })
+    expect(readOwnerPlanningSnapshot(second.entityId)?.context.sources.goalFiles?.[0]).toMatchObject({ filename: 'quote.csv', excerpts: [{ line: 1, text: 'item,amount' }, { line: 2, text: 'A,19' }] })
     expect(getOwnerManagementConversation(f.project.id).messages.filter(message => message.kind === 'answer' && message.role === 'assistant')).toHaveLength(1)
     setProjectFileChangePolicy(f.project.id, f.workspace.id, false)
     expect(service.getOwnerManagementDelegation(f.project.id).state).toBe('stale')

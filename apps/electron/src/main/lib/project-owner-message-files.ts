@@ -9,6 +9,7 @@ import { htmlExcerpts } from './project-owner-local-html'
 const OFFICE = new Set(['.pdf', '.doc', '.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp'])
 const TEXT = new Set(['.htm', '.jsx', '.tsx', '.css', '.sql', '.swift', '.rs', '.go', '.java', '.c', '.cpp', '.h', '.vue', '.svelte'])
 const EXCERPT_CHARS = 8000
+export const OWNER_FILE_EXCERPT_LIMIT = 128
 
 export interface OwnerMessageFileBatch {
   files: OwnerMessageFile[]
@@ -56,7 +57,7 @@ export function parseOwnerFileSources(raw: unknown): NonNullable<OwnerPlanningCo
       || typeof filename !== 'string' || !filename.trim() || filename.length > 255 || /[\\/\u0000-\u001f]/u.test(filename)
       || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)
       || typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > OWNER_MESSAGE_FILE_BYTES
-      || typeof complete !== 'boolean' || !Array.isArray(excerpts) || excerpts.length > 8
+      || typeof complete !== 'boolean' || !Array.isArray(excerpts) || excerpts.length > OWNER_FILE_EXCERPT_LIMIT
       || excerpts.some((excerpt: unknown) => {
         if (!excerpt || typeof excerpt !== 'object' || Object.keys(excerpt).length !== 2) return true
         const part = excerpt as Record<string, unknown>
@@ -121,7 +122,13 @@ export function ownerTextEvidence(filename: string, source: string): Pick<OwnerM
   const lines = source.split(/\r?\n/u)
   const clean = redactOwnerSourceLines(lines)
   const text = clean.join('\n')
-  if (text.length <= EXCERPT_CHARS) return { excerpts: [{ line: 1, text }], complete: !OFFICE.has(extname(filename).toLowerCase()) && clean.every((line, index) => line === lines[index]) }
+  if (text.length <= EXCERPT_CHARS) {
+    const extracted = OFFICE.has(extname(filename).toLowerCase())
+    const complete = !extracted && clean.every((line, index) => line === lines[index])
+    const rows = clean.flatMap((text, index) => text.trim() ? [{ line: index + 1, text }] : [])
+    const excerpts = !extracted && rows.length <= OWNER_FILE_EXCERPT_LIMIT ? rows : [{ line: 1, text }]
+    return { excerpts, complete }
+  }
   if (/\.html?$/iu.test(filename)) {
     const { excerpts } = htmlExcerpts(filename, source)
     return { excerpts: excerpts.map(({ line, text }) => ({ line, text })), complete: false }

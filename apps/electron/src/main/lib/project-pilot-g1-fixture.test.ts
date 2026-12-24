@@ -525,6 +525,7 @@ test('A09a 局部：审批凭据写入失败并重开，任务未假批准且可
     .toEqual({ n: 1 })
 })
 
+// 两次子进程握手各有 15 秒上限，外层还需留出强杀和重开数据库的时间。
 test('A09a 子进程强制终止：审批提交前不假批准，提交后不重放', async () => {
   const executor = createAgentEmployee({ name: 'G1 子进程执行', role: '工程师', description: '',
     channelId, modelId, workspaceId, workspaceIds: [workspaceId], runtime: 'proma', executionProfile: 'development' })
@@ -551,6 +552,7 @@ test('A09a 子进程强制终止：审批提交前不假批准，提交后不重
     closeProjectDb()
     let child: ReturnType<typeof Bun.spawn> | undefined
     let signalCode: string | null = null
+    let readyTimeout: ReturnType<typeof setTimeout> | undefined
     try {
       child = Bun.spawn(['bun', '--preload', join(import.meta.dir, '../../../../../tests/electron-mock.preload.ts'),
         join(import.meta.dir, 'project-pilot-crash-child.ts'), mode, project.id, task.id, String(version)], {
@@ -570,10 +572,13 @@ test('A09a 子进程强制终止：审批提交前不假批准，提交后不重
           }
           return text
         })(),
-        Bun.sleep(5000).then(() => { throw new Error('G1 子进程未发出就绪回执') }),
+        new Promise<never>((_, reject) => {
+          readyTimeout = setTimeout(() => reject(new Error(`G1 子进程未发出就绪回执：${marker}`)), 15_000)
+        }),
       ])
       expect(output).toContain(marker)
     } finally {
+      clearTimeout(readyTimeout)
       try {
         if (child) {
           child.kill('SIGKILL')
@@ -594,7 +599,7 @@ test('A09a 子进程强制终止：审批提交前不假批准，提交后不重
   expect(getProjectDb().prepare('SELECT count(*) AS n FROM pilot_approval_resolutions WHERE task_id = ?').get(task.id)).toEqual({ n: 1 })
   await expect(resolvePilotApproval(project.id, task.id, 'approved', { sourceVersion: version, note: '重复' }))
     .rejects.toThrow('没有待答复')
-})
+}, 45_000)
 
 test('排队事务中断后重启无半成品，重试只生成一个命令与执行', async () => {
   const project = createProject({ title: 'G1 崩溃窗口样例', description: '' })

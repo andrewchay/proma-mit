@@ -4,7 +4,13 @@ const url = 'https://cdn.example.org/asset'
 const id = '497f6eca-6276-4993-bfeb-53cbbbba6f08'
 const examples: RunwayInput[] = [
   { op: 'text_to_video', prompt: '天际', duration: 5, ratio: '9:16' },
-  { op: 'image_to_video', image: url, prompt: '日落', duration: 5, ratio: '16:9' },
+  {
+    op: 'image_to_video',
+    image: url,
+    prompt: '日落',
+    duration: 5,
+    ratio: '16:9',
+  },
   { op: 'video_to_video', video: url, prompt: '换色' },
   { op: 'video_upscale', video: url },
   { op: 'text_to_image', ratio: '16:9', prompt: '红日' },
@@ -26,7 +32,9 @@ for (const input of examples)
     const task = await api.submit(input)
     expect(await api.query(task)).toEqual({ status: 'succeeded', urls: [url] })
     expect(calls[0]![0]).toEndWith('/v1/' + input.op)
-    expect(calls[0]![1].headers).toMatchObject({ 'X-Runway-Version': '2024-11-06' })
+    expect(calls[0]![1].headers).toMatchObject({
+      'X-Runway-Version': '2024-11-06',
+    })
     expect(JSON.parse(String(calls[0]![1].body)).model).toBe(runwayModels[input.op].model)
     expect(calls[1]![0]).toEndWith('/tasks/' + id)
   })
@@ -40,7 +48,11 @@ test('错误输入不计费，跨账户、错 ID 和无成片禁止交付', asyn
       return Response.json(
         sends === 1
           ? { id }
-          : { id: sends === 2 ? 'other' : id, status: 'SUCCEEDED', output: sends === 2 ? [url] : [] },
+          : {
+              id: sends === 2 ? 'other' : id,
+              status: 'SUCCEEDED',
+              output: sends === 2 ? [url] : [],
+            },
       )
     },
   })
@@ -64,4 +76,64 @@ test('缺失画幅拒绝出站，查询限流保留状态码', async () => {
     kind: 'http',
     httpStatus: 429,
   })
+})
+
+test('超分发送所选规格，供应商估计积分与恢复查询分开记录', async () => {
+  const calls: RequestInit[] = []
+  const options = {
+    key: 'fake',
+    channelId: 'a',
+    fetcher: async (_: string, init: RequestInit) => {
+      calls.push(init)
+      return Response.json(
+        init.method === 'POST' ? { id, estimatedCost: { credits: 2.3 } } : { id, status: 'THROTTLED' },
+      )
+    },
+  }
+  await expect(
+    createRunway(options).submit({
+      op: 'video_upscale',
+      video: url,
+      resolution: '8k' as '4k',
+    }),
+  ).rejects.toThrow('分辨率')
+  expect(calls).toHaveLength(0)
+  const task = await createRunway(options).submit({
+    op: 'video_upscale',
+    video: url,
+    resolution: '4k',
+  })
+  expect(task.estimatedCredits).toBe(2.3)
+  expect(JSON.parse(String(calls[0]!.body))).toMatchObject({
+    resolution: '4k',
+    videoUri: url,
+  })
+  expect(await createRunway(options).query(structuredClone(task))).toEqual({
+    status: 'queued',
+  })
+  expect(calls.map((call) => call.method)).toEqual(['POST', 'GET'])
+})
+
+test('已过期或不唯一的 Runway 产物只阻塞取回，保留可重查的远端任务', async () => {
+  const outputs = [[url], [url, url], [url]]
+  let downloads = 0
+  const api = createRunway({
+    key: 'fake',
+    channelId: 'a',
+    fetcher: async (_, init) =>
+      Response.json(init.method === 'POST' ? { id } : { id, status: 'SUCCEEDED', output: outputs.shift() }),
+  })
+  const task = await api.submit(examples[4]!)
+  const policy = {
+    allowedHosts: ['cdn.example.org'],
+    maxBytes: 1000,
+    transport: async () => {
+      downloads++
+      return new Response(null, { status: 403 })
+    },
+  }
+  await expect(api.collect(task, '/unused', policy)).rejects.toThrow('媒体响应')
+  await expect(api.collect(task, '/unused', policy)).rejects.toThrow('唯一')
+  expect(await api.query(task)).toEqual({ status: 'succeeded', urls: [url] })
+  expect(downloads).toBe(1)
 })

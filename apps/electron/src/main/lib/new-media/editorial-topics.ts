@@ -11,19 +11,13 @@ import { buildEditorialRecap, getEditorialFeedback } from './editorial-feedback'
 import { withDirectorDraftLock } from './director-draft-lock'
 import { getNewMediaRecord, listNewMediaRecords, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
 import { requireRichText } from './new-media-ipc-validation'
+import { getEditorialSeedanceRecovery } from './editorial-seedance-dispatch'
+import { listEditorialVideoVersions, type EditorialVideoRecord } from './editorial-video-versions'
 
 export interface EditorialStoryboardRecord {
   id: string
   scriptHash: string
   storyboard: Storyboard
-}
-
-export interface EditorialVideoRecord {
-  id: string
-  assetId: string
-  sourceHash: string
-  sha256: string
-  shotHashes?: string[]
 }
 
 export const activeEditorialProductionJobs = new Set<string>()
@@ -78,12 +72,13 @@ async function editorialCopyView(topic: EditorialTopic, platform: NewMediaPlatfo
   const copy = draft?.platformCopies[platform]
   if (!copy || !draft) return { platform, illustrationAssetIds: [], hasStoryboard: false, missing: ['文案'], publication }
 
-  const [cover, illustrations, storyboard, video, review] = await Promise.all([
+  const [cover, illustrations, storyboard, video, review, videoVersions] = await Promise.all([
     getLatestDirectorDesign(draft.id),
     listDirectorBodyImages(draft.id),
     platform === 'douyin' ? getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', draft.id) : undefined,
     platform === 'douyin' ? getNewMediaRecord<EditorialVideoRecord>('editorial-video', draft.id) : undefined,
     getNewMediaRecord<EditorialReview>('editorial-review', id),
+    platform === 'douyin' ? listEditorialVideoVersions(topic.id) : undefined,
   ])
   const liveStoryboard = storyboard?.scriptHash === editorialHash(draft.douyinScript ?? '') ? storyboard : undefined
   const videoAssetId = liveStoryboard && video?.sourceHash === editorialHash(liveStoryboard.storyboard) ? video.assetId : undefined
@@ -98,6 +93,10 @@ async function editorialCopyView(topic: EditorialTopic, platform: NewMediaPlatfo
   return {
     platform, draftId: draft.id, ...copy, script: draft.douyinScript, coverAssetId: cover?.id,
     illustrationAssetIds, videoAssetId, videoShotCount: videoAssetId ? video?.shotHashes?.length : undefined, hasStoryboard: Boolean(liveStoryboard), fingerprint, missing,
+    videoVersions,
+    videoRecovery: platform === 'douyin' && liveStoryboard
+      ? await getEditorialSeedanceRecovery(draft.id, fingerprint).catch(() => 'unavailable' as const)
+      : undefined,
     review: review?.fingerprint === fingerprint ? review : undefined,
     publication,
   }

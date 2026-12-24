@@ -83,3 +83,88 @@ test('端口变化须重审，重启后仅能恢复受信记录', async () => {
   expect(await restored.query(task)).toEqual({ status: 'running' })
   await expect(restored.query({ ...task, id: 'y' })).rejects.toThrow()
 })
+
+function modelProfile(family: 'wan' | 'ltx') {
+  const config = {
+    ...profile,
+    family,
+    graph: {
+      ...graph,
+      '3': { class_type: 'UNETLoader', inputs: { unet_name: family + '.safetensors' } },
+    },
+  }
+  return { ...config, digest: workflowDigest(config) }
+}
+
+const modelInputs = [{ nodeId: '3', input: 'unet_name' }] as const
+for (const family of ['wan', 'ltx'] as const) {
+  test(family + ' 只读预检核对已审阅工作流的节点、模型和主设备显存', async () => {
+    const paths: string[] = []
+    const api = createLocalVideo(modelProfile(family), async (url, init) => {
+      expect(url).toStartWith('http://127.0.0.1:8188/')
+      expect(init.method).toBe('GET')
+      expect(init.redirect).toBe('error')
+      paths.push(new URL(url).pathname)
+      if (url.endsWith('/system_stats'))
+        return Response.json({
+          devices: [
+            { type: 'cuda', vram_free: 8000 },
+            { type: 'cpu', vram_free: 10000 },
+          ],
+        })
+      const node = url.split('/').at(-1)!
+      const field =
+        family === 'wan' ? [[family + '.safetensors']] : ['COMBO', { options: [family + '.safetensors'] }]
+      return Response.json({ [node]: { name: node, input: { required: { unet_name: field } } } })
+    })
+    expect(await api.probe({ minimumFreeVramBytes: 4000, modelInputs })).toEqual({
+      status: 'ready',
+      freeVramBytes: 8000,
+      issues: [],
+    })
+    expect(paths).toEqual([
+      '/system_stats',
+      '/object_info/CLIPTextEncode',
+      '/object_info/SaveVideo',
+      '/object_info/UNETLoader',
+    ])
+  })
+}
+
+test('主设备余量不足、缺节点或权重以及宿主 API 节点均不得通过预检', async () => {
+  const api = createLocalVideo(modelProfile('wan'), async (url) => {
+    if (url.endsWith('/system_stats'))
+      return Response.json({
+        devices: [
+          { type: 'mps', vram_free: 3000 },
+          { type: 'cuda', vram_free: 9900 },
+        ],
+      })
+    if (url.endsWith('/CLIPTextEncode')) return Response.json({})
+    if (url.endsWith('/SaveVideo')) return Response.json({ SaveVideo: { api_node: true } })
+    return Response.json({ UNETLoader: { input: { required: { unet_name: [['other.safetensors']] } } } })
+  })
+  expect(await api.probe({ minimumFreeVramBytes: 4000, modelInputs })).toEqual({
+    status: 'blocked',
+    freeVramBytes: 3000,
+    issues: [
+      { kind: 'insufficient-memory' },
+      { kind: 'missing-node', node: 'CLIPTextEncode' },
+      { kind: 'api-node', node: 'SaveVideo' },
+      { kind: 'missing-model', node: '3', input: 'unet_name' },
+    ],
+  })
+})
+
+test('本地离线预检只尝试回环一次，等待被用户取消时停止', async () => {
+  const urls: string[] = []
+  const api = createLocalVideo(profile, async (url) => {
+    urls.push(url)
+    throw new Error('offline')
+  })
+  expect(await api.probe()).toEqual({ status: 'unavailable' })
+  const controller = new AbortController()
+  controller.abort(new Error('已取消'))
+  await expect(api.probe({}, controller.signal)).rejects.toThrow('已取消')
+  expect(urls).toEqual(['http://127.0.0.1:8188/system_stats'])
+})

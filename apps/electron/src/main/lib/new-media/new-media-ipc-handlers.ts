@@ -84,7 +84,18 @@ export function registerNewMediaIpcHandlers(): void {
       illustrationIndex: index,
     })
   })
-  handle(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, async (_: unknown, input: unknown, engine: unknown, shot: unknown) => {
+  handle(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_OPTIONS, async () =>
+    (await import('../marketing/video/video-catalog-service')).listEditorialVideoOptions())
+  const seedanceApprovals = new Map<string, AbortController>()
+  const seedanceApprovalKey = (sender: WebContents, reference: { topicId: string, fingerprint: string }) =>
+    JSON.stringify([sender.id, reference.topicId, reference.fingerprint])
+  handle(NEW_MEDIA_IPC_CHANNELS.REVOKE_EDITORIAL_SEEDANCE, async (event, input: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, 'Seedance 授权'))
+    if (reference.platform !== 'douyin') return
+    seedanceApprovals.get(seedanceApprovalKey(event.sender, reference))?.abort()
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, async (event, input: unknown, engine: unknown, shot: unknown) => {
     const v = await nmValidation()
     const reference = await editorialReference(v.assertPlainObject(input, '成片'))
     let revision: import('@gravitas/shared').EditorialVideoShotRevision | undefined
@@ -98,26 +109,92 @@ export function registerNewMediaIpcHandlers(): void {
         subtitle: part.subtitle === undefined ? undefined : v.requireRichText(part.subtitle, '新字幕', 60),
       }
     }
-    await (await import('./editorial-media')).generateEditorialVideo(
-      reference, v.requireEnum(engine, ['seedance', 'minimax-h3'] as const, '视频渠道'), revision,
-    )
+    const engines = ['seedance', 'minimax-h3'] as const
+    const selection = typeof engine === 'string' ? v.requireEnum(engine, engines, '视频渠道') : (() => {
+      const input = v.assertPlainObject(engine, '视频选项')
+      const channelId = input.channelId === undefined ? undefined : v.requireId(input.channelId, '视频渠道')
+      return {
+        engine: v.requireEnum(input.engine, engines, '视频引擎'),
+        model: v.requireRichText(input.model, '视频模型', 256),
+        channelId,
+        channelUpdatedAt: channelId ? v.requireFiniteNumber(input.channelUpdatedAt, '视频渠道版本', { min: 0 }) : undefined,
+      }
+    })()
+    const { generateEditorialVideo } = await import('./editorial-media')
+    if (typeof selection === 'string' || selection.engine !== 'seedance' || !selection.channelId) {
+      await generateEditorialVideo(reference, selection, revision)
+      return
+    }
+    const key = seedanceApprovalKey(event.sender, reference)
+    if (seedanceApprovals.has(key)) throw new Error('此稿件正在生成 Seedance 素材')
+    const grant = new AbortController()
+    seedanceApprovals.set(key, grant)
+    try {
+      await generateEditorialVideo(reference, selection, revision, {
+        isRevoked: () => grant.signal.aborted || event.sender.isDestroyed(),
+        confirm: async ({ channelId, model, origin, shotCount, additionalFen, committedFen, limitFen }) => {
+          const owner = BrowserWindow.fromWebContents(event.sender)
+          if (!owner || owner.isDestroyed()) return false
+          const yuan = (fen: number) => (fen / 100).toFixed(2)
+          const answer = await dialog.showMessageBox(owner, {
+            type: 'warning',
+            title: '确认 Seedance 外发与预算',
+            message: '允许向 ' + origin + ' 发送本稿件的镜头提示词？',
+            detail: channelId + ' · ' + model + ' · ' + shotCount + ' 个待提交镜头\n'
+              + '新增预留 ¥' + yuan(additionalFen) + '，已有预留 ¥' + yuan(committedFen)
+              + '，本次作业上限 ¥' + yuan(limitFen) + '。本次使用文生视频，实际费用以供应商账单为准。授权最长 1 小时。',
+            buttons: ['取消', '授权并生成'], defaultId: 0, cancelId: 0, noLink: true,
+          })
+          return answer.response === 1
+        },
+      })
+    } finally {
+      seedanceApprovals.delete(key)
+    }
   })
   handle(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_ASSET_URL, async (_: unknown, input: unknown, assetId: unknown) => {
     const v = await nmValidation()
     const reference = await editorialReference(v.assertPlainObject(input, '素材'))
     return (await import('./editorial-media')).getEditorialAssetUrl(reference, v.requireId(assetId, '素材'))
   })
-  handle(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, async (event, input: unknown) => {
+  handle(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, async (event, input: unknown, assetId: unknown) => {
     const v = await nmValidation()
     const reference = await editorialReference(v.assertPlainObject(input, '成片'))
+    const target = assetId === undefined ? undefined : v.requireId(assetId, '成片版本')
     const { requireEditorialVideoPath } = await import('./editorial-media')
-    await requireEditorialVideoPath(reference)
+    await requireEditorialVideoPath(reference, target)
     const owner = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
-    const options = { title: '导出抖音成片', defaultPath: '抖音成片.mp4', filters: [{ name: 'MP4 视频', extensions: ['mp4'] }] }
+    const options = {
+      title: '导出抖音成片',
+      defaultPath: target ? '抖音成片-' + target.slice(0, 8) + '.mp4' : '抖音成片.mp4',
+      filters: [{ name: 'MP4 视频', extensions: ['mp4'] }],
+    }
     const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return false
-    const path = await requireEditorialVideoPath(reference)
+    const path = await requireEditorialVideoPath(reference, target)
     await copyFile(path, result.filePath)
+    return true
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_EDITORIAL_VIDEO_OWNER_REVIEW, async (_: unknown, input: unknown, assetId: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, '成片审阅'))
+    return (await import('./editorial-video-owner-review')).prepareEditorialVideoOwnerReview(reference, v.requireId(assetId, '成片版本'))
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.REPLACE_EDITORIAL_VIDEO_NARRATION, async (event, input: unknown) => {
+    const v = await nmValidation()
+    const reference = await editorialReference(v.assertPlainObject(input, '替换配音'))
+    const { requireEditorialVersion } = await import('./editorial-topics')
+    const copy = await requireEditorialVersion(reference)
+    if (reference.platform !== 'douyin' || !copy.videoAssetId || copy.publication) throw new Error('该成片当前不可替换配音')
+    const owner = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+    const options: OpenDialogOptions = {
+      title: '选择本地配音文件',
+      properties: ['openFile'],
+      filters: [{ name: '配音音频', extensions: ['wav', 'mp3', 'm4a'] }],
+    }
+    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length !== 1) return false
+    await (await import('./editorial-media')).replaceEditorialVideoNarration(reference, result.filePaths[0]!)
     return true
   })
   handle(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_WECHAT, async (_: unknown, input: unknown) => {

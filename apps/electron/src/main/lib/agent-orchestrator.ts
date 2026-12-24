@@ -2775,6 +2775,21 @@ export class AgentOrchestrator {
       const mcpServers = await this.buildMcpServers(workspaceSlug, workflowMcpNames)
       await this.injectMemoryTools(sdk, mcpServers)
       await this.injectLocalContextTools(sdk, mcpServers, workspaceSlug)
+      if (!workflowCapabilityPolicy && !mcpServers.gravitas_media_catalog) {
+        try {
+          const { VIDEO_CATALOG_DESCRIPTION, VIDEO_CATALOG_TOOL_NAME } = await import('./agent-runtime/tool-impls/video-catalog-tool')
+          mcpServers.gravitas_media_catalog = sdk.createSdkMcpServer({
+            name: 'gravitas_media_catalog',
+            version: '1.0.0',
+            tools: [sdk.tool(VIDEO_CATALOG_TOOL_NAME, VIDEO_CATALOG_DESCRIPTION, {}, async () => {
+              const { listEditorialVideoOptions } = await import('./marketing/video/video-catalog-service')
+              return { content: [{ type: 'text' as const, text: JSON.stringify(listEditorialVideoOptions()) }] }
+            }, { annotations: { readOnlyHint: true } })],
+          }) as unknown as Record<string, unknown>
+        } catch (error) {
+          console.warn('[Agent 编排] 视频目录工具注册失败:', error)
+        }
+      }
       await this.injectNanoBananaTools(sdk, mcpServers, sessionId, agentCwd)
       await this.injectGoalTools(sdk, mcpServers, sessionId)
       // 项目看板工具：会话绑定项目任务时，AI 员工可直接查看/移动/交付看板任务

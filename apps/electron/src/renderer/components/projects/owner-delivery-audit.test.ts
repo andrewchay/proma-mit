@@ -64,3 +64,14 @@ test('本地修订只沿指定基础版本查找原执行和评审，用户反�
   expect(deliveryAudit('p', revisedRef, [revised], [execution, review])?.linkStatus).toBe('review_unavailable')
   expect(deliveryAudit('p', revisedRef, messages, [{ ...execution, executionId: 'unrelated' }, review])?.linkStatus).toBe('execution_unavailable')
 })
+
+test('显式交付绑定可定位沿用的旧授权评审，排除同摘要的其他验收', () => {
+  const run = { ...command, grantId: 'original', role: 'executor' as const, commandId: 'execution', executionId: 'run', createdAt: 2, technicalReview: undefined }
+  const review = { ...command, grantId: 'original', reviewedExecution: { commandId: run.commandId, executionId: 'run' } }
+  const carried = { ...delivery, delivery: { ...delivery.delivery, items: [{ ...artifact, reviewBinding: {
+    executorCommandId: run.commandId, reviewerCommandId: review.commandId,
+  } }] } }
+  const other = { ...review, grantId: 'other', commandId: 'other-review' }
+  expect(deliveryAudit('p', reference, [carried], [run, review, other])?.attempts.map(row => row.evidenceForVersion)).toEqual(['execution', 'review'])
+  expect(deliveryAudit('p', reference, [carried], [run, other])?.linkStatus).toBe('review_unavailable')
+})

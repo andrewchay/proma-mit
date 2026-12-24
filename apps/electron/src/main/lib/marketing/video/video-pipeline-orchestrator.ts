@@ -23,6 +23,7 @@ import {
   downloadVideo,
   type VideoGenerationRequest,
   type VideoEngineConfig,
+  type SeedanceSubmit,
 } from './video-generation-service'
 import {
   generateFrames,
@@ -90,6 +91,9 @@ export interface VideoPipelineConfig {
   aspectRatio: '9:16' | '16:9' | '1:1' | '3:4'
   /** 生成引擎 */
   engine: 'seedance' | 'minimax-h3'
+  /** 用户通过渠道目录明确选择的模型。 */
+  engineModel?: string
+  seedanceSubmit?: (shotId: string) => SeedanceSubmit
   /** 引擎凭据配置（渠道优先，未传则使用环境变量兜底） */
   engineConfig?: VideoEngineConfig
   /** 首帧图生成器凭据（Proma Cloud GPT Image 2，用于 image_to_video 镜头；未传则降级文生视频） */
@@ -351,7 +355,7 @@ async function runShotsWithConcurrency(
   emit: () => void,
 ): Promise<ShotProgress[]> {
   const concurrency = config.concurrency ?? DEFAULT_CONCURRENCY
-  const maxRetries = config.maxRetries ?? DEFAULT_MAX_RETRIES
+  const maxRetries = config.seedanceSubmit ? 0 : (config.maxRetries ?? DEFAULT_MAX_RETRIES)
 
   const results = new Array<ShotProgress>(config.storyboard.shots.length)
   let cursor = 0
@@ -379,13 +383,15 @@ async function runShotsWithConcurrency(
       progress.succeededShots = results.filter((r) => r?.status === 'succeeded').length
       progress.failedShots = results.filter((r) => r?.status === 'failed').length
       emit()
+      // 受控 Seedance 串行执行，当前镜头失败时停止创造后续付费任务。
+      if (config.seedanceSubmit && result.status === 'failed') return
     }
   }
 
   const workers = Array.from({ length: Math.min(concurrency, config.storyboard.shots.length) }, worker)
   await Promise.all(workers)
 
-  return results
+  return results.filter(Boolean)
 }
 
 /** 生成单个镜头（含重试） */
@@ -424,13 +430,14 @@ async function generateSingleShot(
       const request: VideoGenerationRequest = {
         prompt: shot.videoPrompt,
         engine: config.engine,
+        model: config.engineModel,
         method,
         duration: Math.max(5, Math.min(10, shot.duration)) as 5 | 10,
         aspectRatio: config.aspectRatio,
         ...(useImageToVideo && firstFrame ? { firstFrameImage: firstFrame } : {}),
       }
 
-      const result = await generateVideo(request, config.engineConfig)
+      const result = await generateVideo(request, config.engineConfig, config.seedanceSubmit?.(shot.shotId))
 
       if (result.status !== 'success' || !result.videoUrl) {
         // 鉴权错误不重试，直接失败

@@ -68,7 +68,8 @@ export function isOwnerWorkspaceFileActionCandidate(sessionId: string, toolName:
     const scope = developmentScopeForExecution(context)
     if (scope) {
       const relativePath = normalizeRepoRelativePath(relative(root, target).split(sep).join('/'))
-      if (!pathWithinAllowed(relativePath, scope.allowedPaths) || isProtectedDevelopmentPath(relativePath)) return false
+      if (!pathWithinAllowed(relativePath, scope.allowedPaths) || isProtectedDevelopmentPath(relativePath)
+        || scope.ownerWritePaths && !scope.ownerWritePaths.includes(relativePath)) return false
     }
     const realRoot = realpathSync(root)
     const realParent = realpathSync(dirname(target))
@@ -238,10 +239,15 @@ export function admitOwnerExecutionGateSession(executionId: string, sessionId: s
   database.prepare('INSERT INTO project_owner_execution_gate_sessions(session_id,execution_id,revalidation_id,revalidation_integrity_hash,content_snapshot_hash,provider_admitted_at,created_at) VALUES(?,?,?,?,?,NULL,?)').run(sessionId, executionId, context.record.id, context.record.integrityHash, snapshot, timestamp)
   return { sessionId, executionId, revalidationId: context.record.id, revalidationIntegrityHash: context.record.integrityHash, contentSnapshotHash: snapshot, providerAdmittedAt: null, createdAt: timestamp }
 }
-/** 记录一次被fence放行的ReadKnowledgeSource授权（出处级，不存正文）。 */
-function recordKnowledgeReadPermission(context: Extract<OwnerSessionGateContext, { kind: 'owner_business' }>, sourceId: string, knowledgeBaseId: string | null, documentId: string | null, contentHash: string | null): void {
+export interface OwnerToolGateOptions {
+  recordKnowledgeRead?: boolean
+  knowledgeSpan?: { contentHash: string; charStart: number; charEnd: number }
+}
+
+/** 兼容门禁许可记录，只有工具已取到正文时才记录字符范围。 */
+function recordKnowledgeReadPermission(context: Extract<OwnerSessionGateContext, { kind: 'owner_business' }>, sourceId: string, knowledgeBaseId: string | null, documentId: string | null, contentHash: string | null, span?: OwnerToolGateOptions['knowledgeSpan']): void {
   // 出处级审计：只存IDs/hash/时间戳，不存正文；id由随机UUID保证非NULL主键。
-  store.getProjectDb().prepare('INSERT INTO project_owner_execution_knowledge_reads(id,session_id,execution_id,revalidation_id,source_id,knowledge_base_id,document_id,content_hash,char_start,char_end,read_at) VALUES(?,?,?,?,?,?,?,?,NULL,NULL,?)').run(randomUUID(), context.gate!.sessionId, context.gate!.executionId, context.record.id, sourceId, knowledgeBaseId, documentId, contentHash, Date.now())
+  store.getProjectDb().prepare('INSERT INTO project_owner_execution_knowledge_reads(id,session_id,execution_id,revalidation_id,source_id,knowledge_base_id,document_id,content_hash,char_start,char_end,read_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), context.gate!.sessionId, context.gate!.executionId, context.record.id, sourceId, knowledgeBaseId, documentId, contentHash, span?.charStart ?? null, span?.charEnd ?? null, Date.now())
 }
 /** purpose感知工具谓词：Owner知识读取走资料fence，工作区Write/Edit须先通过逐次审批。 */
 /** 覆盖已有文件、受保护路径、敏感文件名与研发范围外一律视为高危写入；其余为工作区内新建。 */
@@ -339,7 +345,7 @@ export function assertBoundToolSession(ctx: { sessionId: string; cwd?: string; b
   if (ctx.runtime !== undefined && bound.runtime !== ctx.runtime) throw new Error('工具执行 Runtime 与会话绑定不一致，拒绝执行')
 }
 
-export function assertToolAllowedForSessionPurpose(sessionId: string, toolName: string, args?: Record<string, unknown>, options?: { recordKnowledgeRead?: boolean }): void {
+export function assertToolAllowedForSessionPurpose(sessionId: string, toolName: string, args?: Record<string, unknown>, options?: OwnerToolGateOptions): void {
   const context = resolveOwnerExecutionGateSession(sessionId)
   if (toolName === READ_OWNER_SNAPSHOT_TOOL) {
     if (context.kind !== 'owner_business' || !context.reviewer || !context.gate?.providerAdmittedAt
@@ -407,7 +413,12 @@ export function assertToolAllowedForSessionPurpose(sessionId: string, toolName: 
     const doc = documentId && handle ? handle.knowledge.getDocument(documentId) : null
     const sourceId = doc?.sourceId ?? ''
     if (!sourceId || !frozen.has(sourceId) || !allowed.includes(sourceId)) throw new Error('目标资料不在Owner冻结白名单内，读取拒绝')
-    if (options?.recordKnowledgeRead !== false) recordKnowledgeReadPermission(context, sourceId, doc?.knowledgeBaseId ?? null, doc?.id ?? null, doc?.contentHash ?? null)
+    const span = options?.knowledgeSpan
+    if (span && (span.contentHash !== doc?.contentHash || !Number.isSafeInteger(span.charStart) || !Number.isSafeInteger(span.charEnd)
+      || span.charStart < 0 || span.charEnd <= span.charStart)) throw new Error('Owner知识正文版本或范围无法核验')
+    if (options?.recordKnowledgeRead !== false) {
+      recordKnowledgeReadPermission(context, sourceId, doc?.knowledgeBaseId ?? null, doc?.id ?? null, doc?.contentHash ?? null, span)
+    }
   }
   if (!allowed.length) throw new Error('Owner冻结资料集合与当前会话范围无交集，读取拒绝')
 }
@@ -444,7 +455,8 @@ export function assertOwnerCanonicalWorkspacePath(sessionId: string, canonicalPa
   const scope = developmentScopeForExecution(context)
   if (scope) {
     const relativePath = normalizeRepoRelativePath(relative(root, resolved).split(sep).join('/'))
-    if (isProtectedDevelopmentPath(relativePath) || !pathWithinAllowed(relativePath, scope.allowedPaths)) throw new Error('Owner代码真实路径不在已确认范围内')
+    if (isProtectedDevelopmentPath(relativePath) || !pathWithinAllowed(relativePath, scope.allowedPaths)
+      || scope.ownerWritePaths && !scope.ownerWritePaths.includes(relativePath)) throw new Error('Owner代码真实路径不在已确认范围内')
   }
 }
 /** 逐请求Owner分支（休眠）：旧guard先行拒绝后本函数对controlled_task用途立即返回；owner用途须全链核验。 */
