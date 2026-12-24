@@ -22,6 +22,7 @@ import type {
 import {
   createAgentSession,
   getAgentSessionMeta,
+  getAgentSessionMessages,
   getAgentSessionSDKMessages,
   listAgentSessions,
   updateAgentSessionMeta,
@@ -394,12 +395,10 @@ function summarizeChildResult(childSessionId: string, messages?: AgentMessage[])
   if (lastAssistant) return truncateText(lastAssistant.content.trim(), RESULT_SUMMARY_CHAR_LIMIT)
 
   const sdkMessages = getAgentSessionSDKMessages(childSessionId)
-  const sdkTexts: string[] = []
-  for (const message of sdkMessages) {
-    sdkTexts.push(...extractTextFromSdkMessage(message))
+  for (let index = sdkMessages.length - 1; index >= 0; index--) {
+    const text = extractTextFromSdkMessage(sdkMessages[index]!).join('\n\n').trim()
+    if (text) return truncateText(text, RESULT_SUMMARY_CHAR_LIMIT)
   }
-  const text = sdkTexts.join('\n\n').trim()
-  if (text) return truncateText(text, RESULT_SUMMARY_CHAR_LIMIT)
 
   return '子会话已结束，但未找到可摘要的 assistant 文本。请打开子会话查看完整记录。'
 }
@@ -414,7 +413,11 @@ function markDelegationFinished(
   record.completedAt = Date.now()
   record.error = fields.error
   record.resultSummary = fields.resultSummary
-  updateAgentSessionMeta(record.childSessionId, { delegationStatus: status })
+  updateAgentSessionMeta(record.childSessionId, {
+    delegationStatus: status,
+    delegationCompletedAt: record.completedAt,
+    delegationResultSummary: fields.resultSummary,
+  })
   record.resolveCompletion()
 }
 
@@ -711,10 +714,31 @@ export function stopDelegation(parentSessionId: string, delegationId: string): R
   }
 }
 
+function createCollaborationRun(objective?: string): { id: string; objective?: string } {
+  return { id: randomUUID(), objective: objective?.trim().slice(0, DELEGATION_GOAL_CHAR_LIMIT) || undefined }
+}
+
+/** 从当前进程的委派状态读取阻塞摘要，不公开请求参数或审批凭据。 */
+export function readCollaborationBranchActivity(delegationId: string, sessionId: string) {
+  const record = delegations.get(delegationId)
+  if (record?.childSessionId !== sessionId || record.status !== 'running') return { running: false, blockers: [] }
+  return {
+    running: true,
+    blockers: getPendingBlockedEvents(delegationId).map((event) => event.type === 'permission'
+      ? `等待工具权限：${event.permissionToolName ?? '待审批'}`
+      : event.askUserQuestions?.[0]?.question || '等待答复'),
+  }
+}
+
+export function readCollaborationBranchOutput(sessionId: string): string {
+  return summarizeChildResult(sessionId, getAgentSessionMessages(sessionId)).slice(0, 2400)
+}
+
 function startDelegation(
   ctx: CollaborationToolContext,
   parent: AgentSessionMeta | undefined,
   args: DelegateAgentArgs,
+  run = createCollaborationRun(args.task),
 ): StartDelegationResult {
   const task = assertNonBlank(args.task, 'task')
   // 单点硬闸：所有委派创建（工具 或 前端 createCollaborationDelegations 直调）都经过这里，
@@ -754,6 +778,9 @@ function startDelegation(
     parentSessionId: ctx.sessionId,
     rootSessionId,
     sourceDelegationId: delegationId,
+    collaborationRunId: run.id,
+    collaborationProjectId: parent?.projectId,
+    collaborationObjective: run.objective,
     sourceAutomationId: parent?.sourceAutomationId,
     delegationRole: role,
     delegationStatus: 'running',
@@ -931,6 +958,7 @@ export async function injectAgentCollaborationMcpServer(
           // 逐个创建并容错：单个失败不影响其余，避免整体抛错导致已创建的子会话成孤儿
           const created: StartDelegationResult[] = []
           const failures: Array<{ index: number; title?: string; error: string }> = []
+          const run = createCollaborationRun(args.sharedContext)
           args.items.forEach((item, index) => {
             try {
               created.push(startDelegation(ctx, parent, {
@@ -939,7 +967,7 @@ export async function injectAgentCollaborationMcpServer(
                   sharedContext: args.sharedContext,
                   task: item.task,
                 }),
-              }))
+              }, run))
             } catch (error) {
               failures.push({
                 index,
@@ -1118,7 +1146,7 @@ export async function injectAgentCollaborationMcpServer(
           record.completion = completionHandle.completion
           record.resolveCompletion = completionHandle.resolveCompletion
 
-          updateAgentSessionMeta(record.childSessionId, { delegationStatus: 'running' })
+          updateAgentSessionMeta(record.childSessionId, { delegationStatus: 'running', delegationCompletedAt: undefined, delegationResultSummary: undefined })
 
           runRegisteredHeadlessAgent(
             {
@@ -1256,6 +1284,7 @@ export function buildPiCollaborationTools(
           const parent = resolveParentForDelegation(ctx)
           const created: PiDelegationToolResult[] = []
           const failures: Array<{ index: number; title?: string; error: string }> = []
+          const run = createCollaborationRun(args.sharedContext)
           args.items.forEach((item, index) => {
             try {
               const started = startDelegation(ctx, parent, {
@@ -1264,7 +1293,7 @@ export function buildPiCollaborationTools(
                   sharedContext: args.sharedContext,
                   task: item.task,
                 }),
-              })
+              }, run)
               created.push({
                 delegationId: started.record.delegationId,
                 effectivePermissionMode: started.effectivePermissionMode,
@@ -1473,7 +1502,7 @@ export function buildPiCollaborationTools(
         record.completion = completionHandle.completion
         record.resolveCompletion = completionHandle.resolveCompletion
 
-        updateAgentSessionMeta(record.childSessionId, { delegationStatus: 'running' })
+        updateAgentSessionMeta(record.childSessionId, { delegationStatus: 'running', delegationCompletedAt: undefined, delegationResultSummary: undefined })
 
         runRegisteredHeadlessAgent(
           {
@@ -1593,6 +1622,7 @@ export function buildRuntimeCollaborationTools(ctx: CollaborationToolContext): A
         const parent = resolveParentForDelegation(ctx)
         const created: StartDelegationResult[] = []
         const failures: Array<{ index: number; title?: string; error: string }> = []
+        const run = createCollaborationRun(args.sharedContext)
         args.items.forEach((item, index) => {
           try {
             created.push(startDelegation(ctx, parent, {
@@ -1601,7 +1631,7 @@ export function buildRuntimeCollaborationTools(ctx: CollaborationToolContext): A
                 sharedContext: args.sharedContext,
                 task: item.task,
               }),
-            }))
+            }, run))
           } catch (error) {
             failures.push({
               index,
@@ -1796,7 +1826,7 @@ export function buildRuntimeCollaborationTools(ctx: CollaborationToolContext): A
         record.completion = completionHandle.completion
         record.resolveCompletion = completionHandle.resolveCompletion
 
-        updateAgentSessionMeta(record.childSessionId, { delegationStatus: 'running' })
+        updateAgentSessionMeta(record.childSessionId, { delegationStatus: 'running', delegationCompletedAt: undefined, delegationResultSummary: undefined })
 
         runRegisteredHeadlessAgent(
           {
@@ -1862,11 +1892,13 @@ export interface CollabDelegationCreateResult {
 export function createCollaborationDelegations(
   ctx: CollaborationToolContext,
   tasks: Array<{ title?: string; task: string; role?: AgentDelegationRole; expectedOutput?: string }>,
+  objective?: string,
 ): { delegations: CollabDelegationCreateResult[]; failures: Array<{ index: number; title?: string; error: string }> } {
   const parent = getAgentSessionMeta(ctx.sessionId)
   const delegationsOut: CollabDelegationCreateResult[] = []
   const failures: Array<{ index: number; title?: string; error: string }> = []
 
+  const run = createCollaborationRun(objective)
   tasks.forEach((item, index) => {
     try {
       const created = startDelegation(ctx, parent, {
@@ -1874,7 +1906,7 @@ export function createCollaborationDelegations(
         task: item.task,
         role: item.role,
         expectedOutput: item.expectedOutput,
-      })
+      }, run)
       delegationsOut.push({
         delegationId: created.record.delegationId,
         childSessionId: created.record.childSessionId,

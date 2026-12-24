@@ -672,6 +672,7 @@ export function getQueuedAgentMessageCount(sessionId: string): number {
 export async function createAgentCollabDelegations(
   parentSessionId: string,
   tasks: Array<{ title?: string; task: string; role?: string; expectedOutput?: string }>,
+  objective?: string,
 ): Promise<{ delegations: Array<{ delegationId: string; childSessionId: string; title: string; status: string }>; failures: Array<{ index: number; title?: string; error: string }> }> {
   const parent = getAgentSessionMeta(parentSessionId)
   if (!parent) return { delegations: [], failures: [{ index: 0, error: '父会话不存在' }] }
@@ -698,7 +699,7 @@ export async function createAgentCollabDelegations(
     triggeredBy: 'user' as const,
   }
 
-  return createCollaborationDelegations(ctx, tasks as Array<{ title?: string; task: string; role?: 'explore' | 'research' | 'implement' | 'review' | 'custom'; expectedOutput?: string }>)
+  return createCollaborationDelegations(ctx, tasks as Array<{ title?: string; task: string; role?: 'explore' | 'research' | 'implement' | 'review' | 'custom'; expectedOutput?: string }>, objective)
 }
 
 // ===== 自动拆分子任务（用模型把主任务拆成多个并行协作子任务） =====
@@ -800,7 +801,7 @@ export async function splitAndCreateCollabDelegations(
   mainTask: string,
 ): Promise<import('@gravitas/shared').CreateCollabDelegationsResult> {
   const tasks = await splitCollabMainTask(parentSessionId, mainTask)
-  return await createAgentCollabDelegations(parentSessionId, tasks)
+  return await createAgentCollabDelegations(parentSessionId, tasks, mainTask)
 }
 // ===== 文件操作 =====
 
