@@ -5020,7 +5020,11 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.CREATE_NOTE, async (_event, input) => knowledgeWriteSvc.createNoteFile(input))
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.UPDATE_NOTE, async (_event, input) => knowledgeWriteSvc.updateNoteFile(input))
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.RENAME_NOTE, async (_event, input) => knowledgeWriteSvc.renameNoteFile(input))
-  ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.DELETE_NOTE_FILE, async (_event, vaultId, relativePath) => { knowledgeWriteSvc.deleteNoteFile(vaultId, relativePath); return true })
+  ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.DELETE_NOTE_FILE, async (_event, vaultId, relativePath) => {
+    const { deleteKnowledgeNoteAndSync } = require('./lib/knowledge-delete-service') as typeof import('./lib/knowledge-delete-service')
+    await deleteKnowledgeNoteAndSync(vaultId, relativePath)
+    return true
+  })
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.READ_NOTE_FILE, async (_event, vaultId, relativePath) => knowledgeWriteSvc.readNoteFile(vaultId, relativePath))
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.STAT_NOTE_FILE, async (_event, vaultId, relativePath) => knowledgeWriteSvc.statNoteFile(vaultId, relativePath))
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.NOTE_FILE_VERSION, async (_event, vaultId, relativePath) => knowledgeWriteSvc.noteFileVersion(vaultId, relativePath))
