@@ -126,3 +126,29 @@ test('Given 不合法的分片 When 启动测试 Then 返回失败而不启动�
     expect(result.markers).toEqual([])
   }
 })
+
+test('Given 普通测试与浏览器测试混排 When 指定浏览器过滤参数 Then 筛选结果互斥且完整覆盖分片', () => {
+  const source = "import { test } from 'bun:test'; test('夹具', () => {})"
+  const dir = createFixtureRepo('plain.test.ts', source)
+  writeFileSync(join(dir, 'scripts', 'demo.browser.test.ts'), source)
+  writeFileSync(join(dir, 'scripts', 'second.browser.test.ts'), source)
+  writeFileSync(join(dir, 'scripts', 'second.test.ts'), source)
+
+  const baseline = runRunner(dir, '--list-files').output.trim().split('\n')
+  const nonBrowser = runRunner(dir, '--list-files', '--exclude-browser').output.trim().split('\n')
+  const browserOnly = runRunner(dir, '--list-files', '--only-browser').output.trim().split('\n')
+  expect(nonBrowser).toEqual(['scripts/plain.test.ts', 'scripts/second.test.ts'])
+  expect(browserOnly).toEqual(['scripts/demo.browser.test.ts', 'scripts/second.browser.test.ts'])
+  expect([...nonBrowser, ...browserOnly].sort()).toEqual(baseline)
+
+  // 非浏览器分片之间互不重叠，合并后恰好等于非浏览器全集。
+  const shard1 = runRunner(dir, '--list-files', '--exclude-browser', '--shard=1/2').output.trim().split('\n')
+  const shard2 = runRunner(dir, '--list-files', '--exclude-browser', '--shard=2/2').output.trim().split('\n')
+  expect([...shard1, ...shard2].sort()).toEqual(nonBrowser)
+  expect(shard1.some(file => shard2.includes(file))).toBe(false)
+
+  // 两个互斥标志同时传入时拒绝执行且不启动测试批次。
+  const conflict = runRunner(dir, '--list-files', '--only-browser', '--exclude-browser')
+  expect(conflict.exitCode).not.toBe(0)
+  expect(conflict.markers).toEqual([])
+}, 60_000)

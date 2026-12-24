@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { useCreateSession } from '@/hooks/useCreateSession'
 import { workspaceFilesVersionAtom } from '../../atoms/agent-atoms'
 import { editOwnerMessageAtom, getOwnerMessageComposer, ownerConversationNavigationAtom, ownerMessageComposersAtom } from '../../atoms/project-owner-management-atoms'
 import type { AgentWorkspace, ProjectWorkspaceBinding, ProjectWorkspaceFileChangesView, ProjectWorkspaceGitDiff, ProjectFileChangePolicy } from '@gravitas/shared'
@@ -31,11 +32,30 @@ interface ProjectWorkspacesPanelProps {
   projectId: string
 }
 
+export async function createProjectDedicatedWorkspace(projectId: string): Promise<AgentWorkspace> {
+  const { paa } = window.electronAPI
+  const response = await paa.project.createOwnerDedicatedWorkspace({ name: 'Owner-' + projectId.slice(0, 8) + '-' + crypto.randomUUID().slice(0, 6) })
+  if (!response.ok) throw new Error(response.error.message)
+  return response.value
+}
+
+export async function bindProjectWorkspace(projectId: string, workspaceId: string): Promise<void> {
+  const result = await window.electronAPI.paa.projectWorkspace.bind(projectId, workspaceId)
+  if (result?.projectId !== projectId || result.workspaceId !== workspaceId) throw new Error('项目或工作空间已不可用，请刷新后重试')
+}
+
 export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProps): React.ReactElement {
   const [bindings, setBindings] = React.useState<ProjectWorkspaceBinding[]>([])
   const [workspaces, setWorkspaces] = React.useState<AgentWorkspace[]>([])
   const [selectedId, setSelectedId] = React.useState('')
   const [busy, setBusy] = React.useState(false)
+  const opening = React.useRef(false)
+  const mounted = React.useRef(false)
+  const { createAgent } = useCreateSession()
+  React.useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [apiMissing, setApiMissing] = React.useState(false)
   const [message, setMessage] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -101,20 +121,46 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
   const boundIds = new Set(bindings.map((binding) => binding.workspaceId))
   const available = workspaces.filter((workspace) => !boundIds.has(workspace.id))
 
-  const bind = async (): Promise<void> => {
-    const api = getBindingApi()
-    if (!api || !selectedId) return
+  const bind = async (mode: 'existing' | 'dedicated' | 'folder'): Promise<void> => {
+    if (!getBindingApi() || opening.current || (mode === 'existing' && !selectedId)) return
+    opening.current = true
     setBusy(true)
     setError(null)
     setMessage(null)
+    let workspaceId = mode === 'existing' ? selectedId : ''
     try {
-      await api.bind(projectId, selectedId)
-      setMessage('已绑定。该工作区的会话获得本项目的记忆检索授权，不会自动共享任何文件。')
+      if (mode === 'dedicated') workspaceId = (await createProjectDedicatedWorkspace(projectId)).id
+      if (mode === 'folder') {
+        const folder = await window.electronAPI.openFolderDialog()
+        if (!folder) return
+        const registered = (await window.electronAPI.listAgentWorkspaces()).find(workspace => workspace.rootPath === folder.path)
+        workspaceId = (registered ?? await window.electronAPI.createAgentWorkspace(folder.name, folder.path)).id
+      }
+      await bindProjectWorkspace(projectId, workspaceId)
       setSelectedId('')
       await load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setMessage('工作空间已绑定，可直接打开对应的 Agent 会话。')
+    } catch (error) {
+      await load()
+      if (workspaceId) setSelectedId(workspaceId)
+      setError(error instanceof Error ? error.message : '工作空间绑定失败')
     } finally {
+      opening.current = false
+      setBusy(false)
+    }
+  }
+
+  const openAgent = async (workspaceId: string): Promise<void> => {
+    if (opening.current || busy) return
+    opening.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      await createAgent({ workspaceId, projectId, shouldOpen: () => mounted.current })
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '无法打开 Agent 会话')
+    } finally {
+      opening.current = false
       setBusy(false)
     }
   }
@@ -208,7 +254,7 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
         </div>
         {bindings.length === 0 ? (
           <div className="rounded border border-dashed p-4 text-xs text-muted-foreground">
-            尚未绑定任何工作空间。本项目暂无授权检索记忆的工作区。
+            尚未绑定工作空间。请选择本地文件夹、创建专用工作区，或绑定已有工作区。
           </div>
         ) : (
           <div className="space-y-2">
@@ -218,10 +264,12 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium">{resolveName(binding)}</div>
                   <div className="text-xs text-muted-foreground">
-                    {workspaces.find((workspace) => workspace.id === binding.workspaceId)?.slug ?? binding.workspaceId}
+                    {workspaces.find(workspace => workspace.id === binding.workspaceId)?.rootPath ?? '托管工作区'}
                     {binding.createdAt ? ` · 绑定于 ${new Date(binding.createdAt).toLocaleString()}` : ''}
                   </div>
                 </div>
+                <button type="button" onClick={() => void openAgent(binding.workspaceId)} disabled={busy || apiMissing}
+                  className="rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-50">打开 Agent</button>
                 {workspaces.find(workspace => workspace.id === binding.workspaceId)?.rootPath && <button
                   type="button" onClick={() => void showChanges(binding.workspaceId)}
                   className="rounded px-2 py-1 text-xs text-primary hover:bg-muted"
@@ -256,6 +304,12 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
         )}
       </div>
 
+      {!apiMissing && <div className="flex flex-wrap gap-2">
+        <button type="button" className="rounded-lg bg-muted px-3 py-2 text-sm disabled:opacity-50" disabled={busy}
+          onClick={() => void bind('folder')}>绑定本地文件夹</button>
+        {bindings.length === 0 && <button type="button" className="rounded-lg bg-muted px-3 py-2 text-sm disabled:opacity-50" disabled={busy}
+          onClick={() => void bind('dedicated')}>创建并绑定 Owner 专用工作区</button>}
+      </div>}
       {available.length > 0 && !apiMissing && (
         <div>
           <div className="mb-2 text-sm font-medium">绑定现有工作空间</div>
@@ -274,13 +328,10 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
               ))}
             </select>
             <button
-              onClick={() => void bind()}
+              onClick={() => void bind('existing')}
               disabled={busy || !selectedId}
               className="rounded bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-50"
             >绑定</button>
-          </div>
-          <div className="mt-1 text-[11px] text-muted-foreground">
-            没有合适的工作区？请到 Agent 工作区设置中创建。
           </div>
         </div>
       )}
