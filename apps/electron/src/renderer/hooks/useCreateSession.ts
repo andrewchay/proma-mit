@@ -26,11 +26,16 @@ interface CreateSessionOptions {
   shouldOpen?: () => boolean
 }
 
+interface CreateAgentOptions extends CreateSessionOptions {
+  workspaceId?: string
+  projectId?: string
+}
+
 interface CreateSessionActions {
   /** 创建新 Chat 对话并打开标签页 */
   createChat: (options?: CreateSessionOptions) => Promise<string | undefined>
   /** 创建新 Agent 会话并打开标签页 */
-  createAgent: (options?: CreateSessionOptions) => Promise<string | undefined>
+  createAgent: (options?: CreateAgentOptions) => Promise<string | undefined>
 }
 
 export function useCreateSession(): CreateSessionActions {
@@ -48,6 +53,7 @@ export function useCreateSession(): CreateSessionActions {
   const setAgentSessions = useSetAtom(agentSessionsAtom)
   const agentChannelId = useAtomValue(agentChannelIdAtom)
   const currentWorkspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
+  const setCurrentWorkspaceId = useSetAtom(currentAgentWorkspaceIdAtom)
 
   const createChat = async (options?: CreateSessionOptions): Promise<string | undefined> => {
     try {
@@ -76,19 +82,31 @@ export function useCreateSession(): CreateSessionActions {
     }
   }
 
-  const createAgent = async (options?: CreateSessionOptions): Promise<string | undefined> => {
+  const createAgent = async (options?: CreateAgentOptions): Promise<string | undefined> => {
     try {
       // modelId 不显式传，由 IPC 处理器 / createAgentSession 内部兜底到全局默认模型
-      const meta = await window.electronAPI.createAgentSession(
+      let meta = await window.electronAPI.createAgentSession(
         undefined,
         agentChannelId || undefined,
-        currentWorkspaceId || undefined,
+        options?.workspaceId ?? (currentWorkspaceId || undefined),
       )
+      try {
+        if (options?.projectId) {
+          meta = await window.electronAPI.updateAgentSessionProject({ sessionId: meta.id, projectId: options.projectId })
+        }
+      } catch (error) {
+        await window.electronAPI.deleteAgentSession(meta.id)
+        throw error
+      }
       if (options?.shouldOpen?.() === false) {
         await window.electronAPI.deleteAgentSession(meta.id)
         return undefined
       }
       setAgentSessions((prev) => [meta, ...prev])
+      if (options?.workspaceId) {
+        setCurrentWorkspaceId(options.workspaceId)
+        void window.electronAPI.updateSettings({ agentWorkspaceId: options.workspaceId }).catch(console.error)
+      }
       openSession('agent', meta.id, meta.title)
       setActiveView('conversations')
       if (options?.draft) {
@@ -96,6 +114,7 @@ export function useCreateSession(): CreateSessionActions {
       }
       return meta.id
     } catch (error) {
+      if (options?.projectId) throw error
       console.error('[创建会话] 创建 Agent 会话失败:', error)
       return undefined
     }
