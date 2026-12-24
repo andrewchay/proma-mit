@@ -41,7 +41,7 @@ import { TaskOwnerGoalEntry } from './TaskOwnerGoalEntry'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { ProjectKnowledgePanel } from './ProjectKnowledgePanel'
-import { ProjectWorkspacesPanel } from './ProjectWorkspacesPanel'
+import { bindProjectWorkspace, createProjectDedicatedWorkspace, ProjectWorkspacesPanel } from './ProjectWorkspacesPanel'
 import { KanbanBoard } from './kanban/KanbanBoard'
 import { GANTT_GROUP_BAR_COLORS, ganttBarColor, sortTasksByUrgency, ganttDependencyPath, GANTT_ROW_STEP } from './project-flow-metrics'
 import { DueDateBadge } from './DueDateBadge'
@@ -704,6 +704,7 @@ export function ProjectList({
   const [newTitle, setNewTitle] = useState('')
   const [newDesc, setNewDesc] = useState('')
   const [isCreating, setIsCreating] = useState(false)
+  const [workspaceRecovery, setWorkspaceRecovery] = useState<{ projectId: string; reason: string } | null>(null)
   const creatingRef = React.useRef(false)
   const reorderingRef = React.useRef(false)
   /** 新项目的工作空间来源：默认创建 Owner 专用工作区，也可绑定已有工作区 */
@@ -749,6 +750,7 @@ export function ProjectList({
     creatingRef.current = true
     setIsCreating(true)
     try {
+      setWorkspaceRecovery(null)
       let project: Project
       try {
         project = await callProjectAPI<Project>('createProject', {
@@ -762,15 +764,10 @@ export function ProjectList({
       }
       // 绑定失败时保留已创建的项目，提示用户到「工作区」页签补绑。
       try {
-        let workspaceId = existingWorkspaceId
-        if (workspaceMode === 'new') {
-          const response = await window.electronAPI.paa.project.createOwnerDedicatedWorkspace({ name: `Owner-${project.id.slice(0, 8)}-${crypto.randomUUID().slice(0, 6)}` })
-          if (!response.ok) throw new Error(response.error.message)
-          workspaceId = response.value.id
-        }
-        await window.electronAPI.paa.projectWorkspace.bind(project.id, workspaceId)
+        const workspaceId = workspaceMode === 'new' ? (await createProjectDedicatedWorkspace(project.id)).id : existingWorkspaceId
+        await bindProjectWorkspace(project.id, workspaceId)
       } catch (err) {
-        alert(`项目已创建，但工作空间绑定未成功：${err instanceof Error ? err.message : String(err)}\n\n请打开项目「工作区」页签手动绑定或创建；绑定前 Owner 无法写入项目文件。`)
+        setWorkspaceRecovery({ projectId: project.id, reason: err instanceof Error ? err.message : String(err) })
       }
       onProjectsChange(current => current.some(item => item.id === project.id) ? current : [...current, project])
       setNewTitle('')
@@ -820,6 +817,11 @@ export function ProjectList({
         + 新建项目
       </button>}
 
+      {workspaceRecovery && <details className="rounded-lg bg-muted/50 p-3 text-sm" open>
+        <summary className="cursor-pointer font-medium">项目已创建，请补绑工作空间</summary>
+        <p role="status" className="my-2 text-xs text-muted-foreground">{workspaceRecovery.reason}</p>
+        <ProjectWorkspacesPanel key={workspaceRecovery.projectId} projectId={workspaceRecovery.projectId} />
+      </details>}
       {showCreate && (
         <fieldset disabled={isCreating} className="min-w-0 p-4 bg-card rounded-lg border space-y-3">
           <h3 className="text-sm font-medium">新建项目</h3>

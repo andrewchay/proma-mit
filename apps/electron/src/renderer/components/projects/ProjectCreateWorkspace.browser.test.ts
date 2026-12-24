@@ -57,33 +57,72 @@ browserTest('Given 新建项目面板 When 选择使用现有工作区 Then 不�
   } finally { await page.close() }
 }, 30000)
 
+browserTest('Given 项目尚无工作空间 When 本地目录绑定失败后重试 Then 打开准确关联项目和目录的 Agent 会话', async () => {
+  await renderFixture()
+  const page = await openPage('?workspace=1')
+  try {
+    await page.getByRole('button', { name: '绑定本地文件夹' }).click()
+    await page.getByText('项目或工作空间已不可用，请刷新后重试').waitFor()
+    expect(await page.getByRole('combobox').inputValue()).toBe('w-folder')
+    await page.getByRole('button', { name: '绑定', exact: true }).click()
+    await page.getByText('/fixture/测试目录', { exact: false }).waitFor()
+    await page.getByRole('button', { name: '打开 Agent' }).click()
+    await page.waitForFunction("window.fixture.facts().openWorkspace === 'w-folder'")
+    expect(await page.evaluate<unknown>('window.fixture.facts()')).toMatchObject({
+      folderCreates: 1, bindCalls: [{ projectId: 'p1', workspaceId: 'w-folder' }, { projectId: 'p1', workspaceId: 'w-folder' }],
+      openWorkspace: 'w-folder', openSession: 'session-1',
+      projectUpdates: [{ sessionId: 'session-1', projectId: 'p1' }],
+    })
+  } finally { await page.close() }
+}, 30000)
+
 async function renderFixture(): Promise<void> {
   writeFileSync(join(directory, 'entry.tsx'), `
 import React from 'react'; import {createRoot} from 'react-dom/client'; import {Provider,createStore} from 'jotai';
 import {ProjectList} from ${JSON.stringify(join(renderer, 'components/projects/ProjectView.tsx'))};
+import {ProjectWorkspacesPanel} from ${JSON.stringify(join(renderer, 'components/projects/ProjectWorkspacesPanel.tsx'))};
+import {currentAgentSessionIdAtom,currentAgentWorkspaceIdAtom} from ${JSON.stringify(join(renderer, 'atoms/agent-atoms.ts'))};
 const store=createStore();
-let created=0, workspaceName=null, bindCalls=[];
+const testWorkspace=new URLSearchParams(location.search).has('workspace');
+let created=0, workspaceName=null, bindCalls=[], bindings=[], folderCreates=0, projectUpdates=[];
+const workspaces=[{id:'w1',name:'研发',slug:'dev',rootPath:'/project'},{id:'w2',name:'托管空间',slug:'m',rootPath:null}];
 window.electronAPI={
-  listAgentWorkspaces:async()=>[{id:'w1',name:'研发',slug:'dev',rootPath:'/project'},{id:'w2',name:'托管空间',slug:'m',rootPath:null}],
+  listAgentWorkspaces:async()=>[...workspaces],
+  openFolderDialog:async()=>({name:'测试目录',path:'/fixture/测试目录'}),
+  createAgentWorkspace:async(name,rootPath)=>{folderCreates++;const row={id:'w-folder',name,rootPath};workspaces.push(row);return row},
+  createAgentSession:async(_,channelId,workspaceId)=>({id:'session-1',title:'会话',workspaceId}),
+  updateAgentSessionProject:async value=>{projectUpdates.push(value);return {id:'session-1',title:'会话',workspaceId:'w-folder',projectId:value.projectId}},
+  updateSettings:async()=>{},
   paa:{
     project:{
       createProject:async(input)=>{created++;return {id:'p1',title:input.title,description:input.description}},
       createOwnerDedicatedWorkspace:async({name})=>{workspaceName=name;return {ok:true,value:{id:'w-new',name,slug:name}}},
     },
-    projectWorkspace:{bind:async(projectId,workspaceId)=>{bindCalls.push({projectId,workspaceId});return {projectId,workspaceId,createdAt:1}}},
+    projectWorkspace:{
+      listByProject:async()=>bindings,
+      bind:async(projectId,workspaceId)=>{
+        bindCalls.push({projectId,workspaceId});
+        if(testWorkspace && bindCalls.length===1)return null;
+        const row={projectId,workspaceId,createdAt:1};
+        bindings=[row];return row;
+      },
+    },
   },
 };
-window.fixture={facts:()=>({created,workspaceName,bindCalls})};
-createRoot(document.getElementById('root')).render(<Provider store={store}><ProjectList projects={[]} isLoading={false} onSelectProject={()=>{}} onProjectsChange={()=>{}}/></Provider>);
+window.fixture={facts:()=>({created,workspaceName,bindCalls,folderCreates,projectUpdates,
+  openWorkspace:store.get(currentAgentWorkspaceIdAtom),openSession:store.get(currentAgentSessionIdAtom)})};
+createRoot(document.getElementById('root')).render(<Provider store={store}>{testWorkspace
+  ? <ProjectWorkspacesPanel projectId="p1"/>
+  : <ProjectList projects={[]} isLoading={false} onSelectProject={()=>{}} onProjectsChange={()=>{}}/>}</Provider>);
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.mp3': 'empty', '.css': 'empty', '.png': 'empty', '.svg': 'empty', '.woff2': 'empty' }, logLevel: 'silent' })
 }
 
-async function openPage() {
+async function openPage(query = '') {
   const page = await newPage()
   await page.route('https://owner-test.invalid/**', route => route.request().url().endsWith('/entry.js')
     ? route.fulfill({ path: join(directory, 'entry.js'), contentType: 'application/javascript' })
     : route.fulfill({ body: '<div id="root"></div><script src="/entry.js"></script>', contentType: 'text/html' }))
-  await page.goto('https://owner-test.invalid/')
+  await page.goto('https://owner-test.invalid/' + query)
   return page
 }

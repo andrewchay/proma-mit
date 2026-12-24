@@ -24,11 +24,13 @@ window.fixture={invalidate:()=>{policy=null;store.set(workspaceFilesVersionAtom,
 createRoot(document.getElementById('root')).render(<Provider store={store}><ProjectWorkspacesPanel projectId="p"/></Provider>);
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'entry.js'))) } })
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
   const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.route('http://localhost/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><div id="root"></div>' }))
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
+    await page.goto('http://localhost/')
+    await page.addScriptTag({ path: join(directory, 'entry.js') })
     const toggle = page.getByRole('checkbox', { name: /允许 Owner 自动分析/ })
     await toggle.check()
     await page.evaluate('window.fixture.invalidate()')
@@ -48,5 +50,5 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Proj
     expect(facts.composer.text).toContain('已有草稿')
     expect(facts.composer.text).toContain('src/file.ts')
     expect(facts.navigation.projectId).toBe('p')
-  } finally { await browser.close(); server.stop(true) }
+  } finally { await browser.close() }
 }, 30000)
