@@ -109,6 +109,7 @@ export function DetachedPreviewApp(): React.ReactElement {
           previewOnly={data.previewOnly}
           readOnly={data.readOnly}
           exactPath={data.exactPath}
+          projectWorkspace={data.projectWorkspace}
           basePaths={data.basePaths}
           hideHeader
         />

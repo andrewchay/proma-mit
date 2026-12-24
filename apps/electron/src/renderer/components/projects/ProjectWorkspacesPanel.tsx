@@ -1,9 +1,10 @@
 import * as React from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useCreateSession } from '@/hooks/useCreateSession'
-import { workspaceFilesVersionAtom } from '../../atoms/agent-atoms'
+import { useOpenSession } from '@/hooks/useOpenSession'
+import { agentSessionsAtom, workspaceFilesVersionAtom } from '../../atoms/agent-atoms'
 import { editOwnerMessageAtom, getOwnerMessageComposer, ownerConversationNavigationAtom, ownerMessageComposersAtom } from '../../atoms/project-owner-management-atoms'
-import type { AgentWorkspace, ProjectWorkspaceBinding, ProjectWorkspaceFileChangesView, ProjectWorkspaceGitDiff, ProjectFileChangePolicy } from '@gravitas/shared'
+import type { AgentSessionMeta, AgentWorkspace, ProjectWorkspaceBinding, ProjectWorkspaceFileChangesView, ProjectWorkspaceGitDiff, ProjectFileChangePolicy } from '@gravitas/shared'
 import { prepareProjectChangeMessage } from './project-file-change-message'
 
 /**
@@ -44,6 +45,17 @@ export async function bindProjectWorkspace(projectId: string, workspaceId: strin
   if (result?.projectId !== projectId || result.workspaceId !== workspaceId) throw new Error('项目或工作空间已不可用，请刷新后重试')
 }
 
+function latestWorkspaceSession(sessions: readonly AgentSessionMeta[], projectId: string, workspaceId: string) {
+  let latest: AgentSessionMeta | undefined
+  for (const session of sessions) {
+    if (session.projectId !== projectId || session.workspaceId !== workspaceId || session.archived
+      || session.ownerHandoff || session.ownerReadOnly || session.ownerPlanningProjectId || session.sourceAutomationId
+      || session.parentSessionId || session.sourceDelegationId) continue
+    if (!latest || session.updatedAt > latest.updatedAt || (session.updatedAt === latest.updatedAt && session.createdAt > latest.createdAt)) latest = session
+  }
+  return latest
+}
+
 export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProps): React.ReactElement {
   const [bindings, setBindings] = React.useState<ProjectWorkspaceBinding[]>([])
   const [workspaces, setWorkspaces] = React.useState<AgentWorkspace[]>([])
@@ -52,6 +64,8 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
   const opening = React.useRef(false)
   const mounted = React.useRef(false)
   const { createAgent } = useCreateSession()
+  const { openSession } = useOpenSession()
+  const [sessions, setSessions] = useAtom(agentSessionsAtom)
   React.useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
@@ -139,7 +153,7 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
       await bindProjectWorkspace(projectId, workspaceId)
       setSelectedId('')
       await load()
-      setMessage('工作空间已绑定，可直接打开对应的 Agent 会话。')
+      setMessage('工作空间已绑定，可以在这里继续或新建 Agent 会话。')
     } catch (error) {
       await load()
       if (workspaceId) setSelectedId(workspaceId)
@@ -150,13 +164,25 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
     }
   }
 
-  const openAgent = async (workspaceId: string): Promise<void> => {
+  const openAgent = async (workspaceId: string, resume: boolean): Promise<void> => {
     if (opening.current || busy) return
     opening.current = true
     setBusy(true)
     setError(null)
     try {
-      await createAgent({ workspaceId, projectId, shouldOpen: () => mounted.current })
+      if (!resume) {
+        await createAgent({ workspaceId, projectId, shouldOpen: () => mounted.current })
+        return
+      }
+      const fresh = await window.electronAPI.listAgentSessions()
+      const bindingList = await window.electronAPI.paa.projectWorkspace.listByProject(projectId)
+      if (!mounted.current) return
+      setSessions(fresh)
+      setBindings(bindingList)
+      if (!bindingList.some(binding => binding.workspaceId === workspaceId)) throw new Error('工作空间已解绑，请先重新绑定')
+      const latest = latestWorkspaceSession(fresh, projectId, workspaceId)
+      if (!latest) throw new Error('上次会话已归档、移除或转到其他项目，请新建 Agent 会话')
+      openSession('agent', latest.id, latest.title)
     } catch (error) {
       setError(error instanceof Error ? error.message : '无法打开 Agent 会话')
     } finally {
@@ -216,6 +242,15 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
     }
   }
 
+  const openChangedFile = async (workspaceId: string, path: string): Promise<void> => {
+    setError(null)
+    try {
+      await window.electronAPI.paa.projectWorkspace.openFilePreview(projectId, workspaceId, path)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '无法打开当前文件')
+    }
+  }
+
   const prepareOwnerAnalysis = (workspaceId: string): void => {
     const events = changes[workspaceId]?.changes.slice(0, 20) ?? []
     if (!events.length) return
@@ -258,9 +293,11 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
           </div>
         ) : (
           <div className="space-y-2">
-            {bindings.map((binding) => (
+            {bindings.map((binding) => {
+              const latest = latestWorkspaceSession(sessions, projectId, binding.workspaceId)
+              return (
               <div key={binding.workspaceId} className="rounded border p-3">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium">{resolveName(binding)}</div>
                   <div className="text-xs text-muted-foreground">
@@ -268,8 +305,10 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
                     {binding.createdAt ? ` · 绑定于 ${new Date(binding.createdAt).toLocaleString()}` : ''}
                   </div>
                 </div>
-                <button type="button" onClick={() => void openAgent(binding.workspaceId)} disabled={busy || apiMissing}
-                  className="rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-50">打开 Agent</button>
+                {latest && <button type="button" onClick={() => void openAgent(binding.workspaceId, true)} disabled={busy || apiMissing}
+                  title={latest.title} className="rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-50">继续上次会话</button>}
+                <button type="button" onClick={() => void openAgent(binding.workspaceId, false)} disabled={busy || apiMissing}
+                  className={latest ? 'rounded-lg bg-muted px-3 py-1.5 text-xs disabled:opacity-50' : 'rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-50'}>新建 Agent 会话</button>
                 {workspaces.find(workspace => workspace.id === binding.workspaceId)?.rootPath && <button
                   type="button" onClick={() => void showChanges(binding.workspaceId)}
                   className="rounded px-2 py-1 text-xs text-primary hover:bg-muted"
@@ -291,7 +330,15 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
                   {changes[binding.workspaceId]!.scanError && <p role="alert" className="mt-2 text-destructive">最近扫描失败，记录可能过期：{changes[binding.workspaceId]!.scanError}</p>}
                   <p className="mt-2 text-muted-foreground">{changes[binding.workspaceId]!.lastScannedAt ? `上次成功扫描：${new Date(changes[binding.workspaceId]!.lastScannedAt!).toLocaleString()}` : '尚无可确认的成功扫描时间。'}</p>
                   {changes[binding.workspaceId]!.baselineReset && <p className="mt-2 text-muted-foreground">{changes[binding.workspaceId]!.baselineReset!.reason === 'ignore_changed' ? '忽略规则变化后已重新建立基线，该次扫描不会记录规则变更期间的文件变化' : '首次扫描已建立基线，此前的变化未被记录'}：{new Date(changes[binding.workspaceId]!.baselineReset!.at).toLocaleString()}</p>}
-                  {changes[binding.workspaceId]!.changes.length === 0 ? <p className="mt-2">暂无已记录变化。</p> : <ul className="mt-2 max-h-64 space-y-1 overflow-auto">{changes[binding.workspaceId]!.changes.map((change, index) => <li key={`${change.observedAt}-${index}`} className="break-all">{new Date(change.observedAt).toLocaleString()} · {change.kind === 'added' ? '新增' : change.kind === 'deleted' ? '删除' : change.kind === 'renamed' ? '疑似重命名' : '修改'} · {change.previousPath ? `${change.previousPath} → ` : ''}{change.path} · {change.evidence === 'content' ? '内容摘要' : change.evidence === 'matching_digest' ? '摘要匹配推测' : '元数据'} <button type="button" className="text-primary underline" onClick={() => void showGitDiff(binding.workspaceId, change.path)}>查看当前 Git 差异</button></li>)}</ul>}
+                  {changes[binding.workspaceId]!.changes.length === 0 ? <p className="mt-2">暂无已记录变化。</p> : <ul className="mt-2 max-h-64 space-y-2 overflow-auto">
+                    {changes[binding.workspaceId]!.changes.map((change, index) => <li key={`${change.observedAt}-${index}`} className="break-all">
+                      <span>{new Date(change.observedAt).toLocaleString()} · {change.kind === 'added' ? '新增' : change.kind === 'deleted' ? '删除' : change.kind === 'renamed' ? '疑似重命名' : '修改'} · {change.previousPath ? `${change.previousPath} → ` : ''}{change.path} · {change.evidence === 'content' ? '内容摘要' : change.evidence === 'matching_digest' ? '摘要匹配推测' : '元数据'}</span>
+                      <div className="mt-1 flex flex-wrap gap-3">
+                        {change.kind !== 'deleted' && <button type="button" className="text-primary underline" onClick={() => void openChangedFile(binding.workspaceId, change.path)}>打开当前文件</button>}
+                        <button type="button" className="text-primary underline" onClick={() => void showGitDiff(binding.workspaceId, change.path)}>查看当前 Git 差异</button>
+                      </div>
+                    </li>)}
+                  </ul>}
                   {diff?.workspaceId === binding.workspaceId && <section className="mt-3 rounded bg-background p-3" aria-label="当前 Git 差异">
                     <p className="font-medium">{diff.path} · 当前工作区相对 HEAD</p>
                     <p className="mt-1 text-muted-foreground">这不是上述历史事件的精确差异，也不会自动发送给 Owner。</p>
@@ -299,7 +346,8 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
                   </section>}
                 </div>}
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>

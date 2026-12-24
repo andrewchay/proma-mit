@@ -9,6 +9,7 @@ import * as React from 'react'
 import { Code2, Copy, Check, Eye, Pencil, RefreshCw, Save, X } from 'lucide-react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import DOMPurify from 'dompurify'
+import type { FileAccessOptions } from '@gravitas/shared'
 import { File as PierreFile } from '@pierre/diffs/react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
@@ -185,13 +186,14 @@ interface DiffTabContentProps {
   /** 候选基础目录（previewOnly 模式下用于路径解析） */
   basePaths?: string[]
   exactPath?: boolean
+  projectWorkspace?: FileAccessOptions['projectWorkspace']
   /** diff 模式下检测到内容为空（无差异）时回调，用于自动关闭预览面板 */
   onEmptyDiff?: () => void
   /** 隐藏顶部路径/工具栏；独立预览窗口自身已提供标题栏时使用 */
   hideHeader?: boolean
 }
 
-export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewOnly, readOnly, basePaths, exactPath, onEmptyDiff, hideHeader }: DiffTabContentProps): React.ReactElement {
+export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewOnly, readOnly, basePaths, exactPath, projectWorkspace, onEmptyDiff, hideHeader }: DiffTabContentProps): React.ReactElement {
   const [viewMode, setViewMode] = useAtom(agentDiffViewModeAtom)
   const [oldContent, setOldContent] = React.useState('')
   const [newContent, setNewContent] = React.useState('')
@@ -393,7 +395,8 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
     sessionId,
     candidateBasePaths: basePaths,
     exactPath,
-  }), [sessionId, basePaths, exactPath])
+    ...(projectWorkspace ? { projectWorkspace } : {}),
+  }), [sessionId, basePaths, exactPath, projectWorkspace])
 
   const contentCacheScope = React.useMemo(() => JSON.stringify({
     dirPath,
@@ -490,7 +493,9 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
     const cacheKey = previewOnly
       ? getContentCacheKey('preview', previewContentVersion)
       : getContentCacheKey('diff', refreshVersion)
-    const cached = cacheGet(cacheKey)
+    // 项目预览再次读取时必须重新核对绑定，避免沿用旧预览内容。
+    const cached = projectWorkspace ? undefined : cacheGet(cacheKey)
+    const remember = (entry: CacheEntry) => { if (!projectWorkspace) cacheSet(cacheKey, entry) }
 
     if (cached) {
       // 命中：直接同步渲染，不闪
@@ -539,7 +544,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
               if (cancelled) return
               const src = result?.tmpHtmlUrl ?? ''
               setPdfSrc(src)
-              cacheSet(cacheKey, { oldContent: '', newContent: '', pdfSrc: src })
+              remember({ oldContent: '', newContent: '', pdfSrc: src })
               return
             }
             if (isImage) {
@@ -547,10 +552,10 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
               if (cancelled) return
               if (resolved) {
                 setImageDataUrl(resolved.url)
-                cacheSet(cacheKey, { oldContent: '', newContent: '', imageDataUrl: resolved.url })
+                remember({ oldContent: '', newContent: '', imageDataUrl: resolved.url })
               } else {
                 setImageDataUrl('')
-                cacheSet(cacheKey, { oldContent: '', newContent: '', imageDataUrl: '' })
+                remember({ oldContent: '', newContent: '', imageDataUrl: '' })
               }
               return
             }
@@ -559,7 +564,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
               if (cancelled) return
               const html = DOMPurify.sanitize(result?.html ?? '')
               setDocxHtml(html)
-              cacheSet(cacheKey, { oldContent: '', newContent: '', docxHtml: html })
+              remember({ oldContent: '', newContent: '', docxHtml: html })
               return
             }
             if (isOfficePreview) {
@@ -569,7 +574,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
               const text = result?.text ?? ''
               setOfficeHtml(html)
               setOfficeText(text)
-              cacheSet(cacheKey, { oldContent: '', newContent: '', officeHtml: html, officeText: text })
+              remember({ oldContent: '', newContent: '', officeHtml: html, officeText: text })
               return
             }
             if (isLegacyOffice) {
@@ -590,7 +595,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
               setOldContent('')
               setNewContent(content)
               if (cacheKey) {
-                cacheSet(cacheKey, {
+                remember({
                   oldContent: '',
                   newContent: content,
                   htmlPreviewUrl: previewUrl || undefined,
@@ -613,7 +618,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
           setOldContent(old)
           setNewContent(content)
 
-          if (cacheKey) cacheSet(cacheKey, { oldContent: old, newContent: content })
+          if (cacheKey) remember({ oldContent: old, newContent: content })
         }
 
         if (previewOnly && !MD_EXTS.has(ext) && content) {
@@ -629,7 +634,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
     load()
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filePath, dirPath, gitRoot, previewOnly, previewContentVersion, fileAccess, isPdf, isDocx, isOfficePreview, isLegacyOffice, isImage, isHtml, sessionId, ext, getContentCacheKey, refreshVersion])
+  }, [filePath, dirPath, gitRoot, previewOnly, previewContentVersion, fileAccess, projectWorkspace, isPdf, isDocx, isOfficePreview, isLegacyOffice, isImage, isHtml, sessionId, ext, getContentCacheKey, refreshVersion])
 
   // refreshVersion 触发的静默刷新：仅 diff 模式、内容有变化时才更新 state
   const prevRefreshRef = React.useRef(-1)

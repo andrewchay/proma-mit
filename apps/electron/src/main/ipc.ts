@@ -204,6 +204,7 @@ import type {
 import { CONFIG_VERSION_IPC_CHANNELS } from '@gravitas/shared'
 import { PROJECT_IPC_CHANNELS } from '@gravitas/shared'
 import {
+  getBoundLocalWorkspaceRoot,
   bindWorkspaceToProject,
   listProjectWorkspaceBindings,
   listWorkspaceProjectBindings,
@@ -432,6 +433,11 @@ function realpathOrResolve(path: string): string {
 }
 
 function getAuthorizedRoots(options?: FileAccessOptions): string[] {
+  if (options?.projectWorkspace) {
+    const { projectId, workspaceId } = options.projectWorkspace
+    const root = getBoundLocalWorkspaceRoot(projectId, workspaceId)
+    return root ? [root] : []
+  }
   const roots: string[] = [
     getAgentWorkspacesDir(),
     getPreviewTempDir(),
@@ -500,6 +506,16 @@ function isPathAllowed(filePath: string, options?: FileAccessOptions): boolean {
 
 function normalizeFileAccessOptions(value?: FileAccessOptions | string[]): FileAccessOptions | undefined {
   if (!value || Array.isArray(value) || typeof value !== 'object') return undefined
+  if (Object.hasOwn(value, 'projectWorkspace') && value.projectWorkspace !== undefined) {
+    const scope = value.projectWorkspace
+    return {
+      projectWorkspace: {
+        projectId: typeof scope?.projectId === 'string' ? scope.projectId : '',
+        workspaceId: typeof scope?.workspaceId === 'string' ? scope.workspaceId : '',
+      },
+      exactPath: true,
+    }
+  }
   return {
     sessionId: typeof value.sessionId === 'string' ? value.sessionId : undefined,
     workspaceSlug: typeof value.workspaceSlug === 'string' ? value.workspaceSlug : undefined,
@@ -3364,6 +3380,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       const { writeFileSync } = await import('node:fs')
       const { resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
+      if (options?.projectWorkspace) return false
       const allowedBasePaths = getAllowedCandidateBasePaths(options)
       const resolved = resolveFilePath(filePath, allowedBasePaths, options?.exactPath)
       if (!resolved || !isPathAllowed(resolved, options)) {
@@ -4925,6 +4942,17 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   ipcMain.handle(PROJECT_IPC_CHANNELS.LIST_WORKSPACE_FILE_CHANGES, async (_, projectId: string, workspaceId: string) => {
     const { getProjectWorkspaceFileChanges } = await import('./lib/project-file-changes-access')
     return getProjectWorkspaceFileChanges(projectId, workspaceId)
+  })
+
+  ipcMain.handle(PROJECT_IPC_CHANNELS.OPEN_WORKSPACE_FILE_PREVIEW, async (event, projectId: string, workspaceId: string, path: string) => {
+    const { openDetachedPreviewWindow } = await import('./lib/detached-preview-window')
+    const { resolveProjectWorkspaceFilePreview } = await import('./lib/project-file-changes-access')
+    const target = resolveProjectWorkspaceFilePreview(projectId, workspaceId, path)
+    openDetachedPreviewWindow({
+      ...target,
+      sessionId: JSON.stringify(['project-workspace-preview', projectId, workspaceId]), projectWorkspace: { projectId, workspaceId },
+      previewOnly: true, readOnly: true, exactPath: true,
+    }, BrowserWindow.fromWebContents(event.sender))
   })
 
   ipcMain.handle(PROJECT_IPC_CHANNELS.GET_WORKSPACE_GIT_DIFF, async (_, projectId: string, workspaceId: string, path: string) => {

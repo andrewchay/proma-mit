@@ -58,6 +58,11 @@ export function hasProjectWorkspaceBinding(projectId: string, workspaceId: strin
   return Boolean(row)
 }
 
+export function getBoundLocalWorkspaceRoot(projectId: string, workspaceId: string): string | undefined {
+  if (!projectId || !workspaceId || !hasProjectWorkspaceBinding(projectId, workspaceId)) return
+  return getAgentWorkspace(workspaceId)?.rootPath || undefined
+}
+
 /** 解绑；返回是否有实际删除（未绑定时返回 false） */
 export function unbindWorkspaceFromProject(projectId: string, workspaceId: string): boolean {
   const database = getProjectDb()
