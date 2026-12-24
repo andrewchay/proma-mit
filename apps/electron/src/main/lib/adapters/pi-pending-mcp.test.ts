@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent'
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import type { McpClientManager } from '../agent-runtime/mcp-client'
 import { createPendingMcp } from './pi-pending-mcp'
 import { createPiMcpTools } from './pi-tool-bridge'
@@ -66,5 +67,34 @@ test('慢 MCP 不阻塞会话或快速服务，等待后注册到真实 Pi 会�
     slow.resolve()
     late.resolve()
     rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('旧版 Pi 没有待连接命名空间 API 时仍能等待并注册 MCP 工具', async () => {
+  const controller = new AbortController()
+  const registered: Parameters<ExtensionAPI['registerTool']>[0][] = []
+  const manager = { listAllTools: async () => [{
+    name: 'mcp__blender__get_objects_summary',
+    description: '读取场景',
+    parameters: { type: 'object', properties: {} },
+  }] } as unknown as McpClientManager
+  const factory = createPendingMcp({
+    async acquireClientManager() { return { manager, release: () => {} } },
+  }, {
+    cwd: process.cwd(), workspaceSlug: '3d-game',
+    mcpServers: { blender: { type: 'stdio', enabled: true, command: 'blender-mcp' } },
+  }, controller.signal, tools => createPiMcpTools({
+    toolContext: { cwd: process.cwd(), sessionId: 'legacy-pi' },
+    mcpTools: tools, assertToolSession: () => {},
+  }))
+  try {
+    await factory({ registerTool: tool => { registered.push(tool as unknown as typeof registered[number]) } } as ExtensionAPI)
+    const wait = registered.find(tool => tool.name === 'WaitForMcp')
+    expect(wait).toBeDefined()
+    const result = await wait!.execute('wait', { namespace: 'mcp__blender' }, undefined, undefined, {} as never)
+    expect(result.content).toContainEqual({ type: 'text', text: 'mcp__blender__get_objects_summary' })
+    expect(registered.some(tool => tool.name === 'mcp__blender__get_objects_summary')).toBe(true)
+  } finally {
+    controller.abort()
   }
 })

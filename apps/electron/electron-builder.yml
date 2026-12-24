@@ -19,6 +19,9 @@ directories:
 # 打包前钩子：确认并暂存 node-pty 的 macOS spawn-helper，缺失时让打包失败。
 # CI 与发布流水线直接调用 electron-builder，不经过 rebuild:natives，必须在这里兜底。
 beforePack: scripts/before-pack.cjs
+# 对本地打包和 CI 发布统一验证最终 app.asar，失败时停止出包。
+
+afterPack: scripts/after-pack-runtime.cjs
 
 # 压缩配置
 compression: normal

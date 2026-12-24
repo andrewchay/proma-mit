@@ -41,7 +41,10 @@ export function createPendingMcp(service: RuntimeMcpService, input: RuntimeMcpAc
       }
       const ready = connect()
       pending.set(namespace, ready)
-      pi.registerPendingNamespace({ name: namespace }, ready)
+      // 旧版 Pi 仍可通过 WaitForMcp 等待工具注册。
+      // 始终观察后台失败，避免没有会话等待时产生未处理拒绝。
+      void ready.catch(() => undefined)
+      pi.registerPendingNamespace?.({ name: namespace }, ready)
     }
     if (!pending.size) return
     pi.registerTool({
