@@ -68,6 +68,7 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
   const sanitized = input.samples.filter((sample) => (
     sample.agentId === input.agentId
     && sample.privacyStatus === 'sanitized'
+    && sample.outcome !== 'manual_excluded'
     && typeof sample.projectId === 'string' && Boolean(sample.projectId.trim())
     && (input.scope !== 'workspace' || sample.workspaceId === input.workspaceId)
   ))
@@ -77,7 +78,7 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
   if (projectIds.length < 2) throw new Error('至少需要两个项目的已脱敏样本，才能隔离训练集与 held-out')
 
   // 项目是最小划分单位，禁止同一项目的纠正同时进入训练与留出两侧。
-  let heldOutProjects = new Set(projectIds.filter(projectId => stableBucket(`project:${projectId}`) === 0))
+  let heldOutProjects = new Set(projectIds.filter(projectId => stableBucket(projectId) === 0))
   if (heldOutProjects.size === 0) heldOutProjects = new Set([projectIds[projectIds.length - 1]!])
   if (heldOutProjects.size === projectIds.length) heldOutProjects.delete(projectIds[0]!)
   const heldOutIds = new Set(ordered.filter(sample => heldOutProjects.has(sample.projectId)).map(sample => sample.id))

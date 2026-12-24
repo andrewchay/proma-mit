@@ -54,7 +54,7 @@ function deduplicateSources(inputs: readonly SourceMetricSet[]): SourceMetricSet
   const result: SourceMetricSet[] = []
   for (const input of inputs) {
     // 同源同内容副本只保留第一份；同源不同版本仍是可比较的历史证据。
-    const key = `${input.source.sourceId}:${input.snapshot.contentDigest}`
+    const key = `${input.source.sourceId}:${input.snapshot.version}:${input.snapshot.contentDigest}`
     if (seen.has(key)) continue
     seen.add(key)
     parseSourceContractChain({ source: input.source, snapshot: input.snapshot })

@@ -119,6 +119,13 @@ test('Given 样本只属于一个项目或缺少项目身份 When 构建评测 T
   ] })).toThrow('项目身份')
 })
 
+test('Given 审计中的十个合成项目 When 统一划分算法 Then 留出项目与完整审批线一致', () => {
+  const samples = Array.from({ length: 10 }, (_, index) => sample(`sample-${index}`, 'sanitized', '内容', undefined, `p${index}`))
+  const material = buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples })
+  const heldOutProjects = new Set(material.heldOut.map(item => item.id.replace('employee-sample-sample-', 'p')))
+  expect([...heldOutProjects].sort()).toEqual(['p5', 'p8', 'p9'])
+})
+
 test('员工能力 StateGuard 只改内存，restore 后生产 active 版本不变', async () => {
   const employee = createAgentEmployee({ name: '评测员工', role: '开发', description: '', channelId: 'channel' })
   const production = createAgentEmployeeCapabilityVersion({ agentId: employee.id, versionNumber: 1, scope: 'role', content: '生产能力', contentHash: 'hash', status: 'active', source: 'manual', activatedAt: Date.now() })

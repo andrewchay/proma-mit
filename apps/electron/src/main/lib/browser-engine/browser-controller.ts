@@ -281,7 +281,7 @@ export class BrowserController {
   createNewTab(sessionId: string, url?: string, signal?: AbortSignal): BrowserTabState {
     const session = this.getOrCreateSession(sessionId)
     this.reclaimExcessAgentTabs(session)
-    const tab = this.createTab(session, true)
+    const tab = this.createTab(session, !session.embedded)
     session.activeTabId = tab.tabId
     this.hideAllTabsExcept(session, tab.tabId)
     if (url) void this.loadUrl(session, tab, url, signal)
@@ -483,7 +483,7 @@ export class BrowserController {
   /** 站外链接转为新 Agent 标签打开。 */
   private async openExternalLinkInTab(session: BrowserSession, sourceTab: BrowserTab, url: string): Promise<void> {
     try { assertSafeBrowserUrl(url) } catch { return }
-    const tab = this.createTab(session, true)
+    const tab = this.createTab(session, !session.embedded)
     tab.generation = sourceTab.generation + 1
     session.activeTabId = tab.tabId
     this.hideAllTabsExcept(session, tab.tabId)
@@ -527,18 +527,20 @@ export class BrowserController {
     })
   }
 
-  private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal): Promise<{ url: string; title: string; text: string; truncated: boolean }> {
-    // 固定表达式只读取页面展示信息，不接受调用方注入脚本。
-    const expression = `(() => { const full = document.body?.innerText || ''; return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), truncated: full.length > 16000 }) })()`
+  private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal): Promise<{ url: string; title: string; text: string; truncated: boolean; fullLength: number; fullHash: string }> {
+    // 固定表达式只读取页面展示信息；全文指纹用于发现前段之外的异步变化，不用于安全校验。
+    const expression = `(() => { const full = document.body?.innerText || ''; let hash = 2166136261; for (let index = 0; index < full.length; index += 1) hash = Math.imul(hash ^ full.charCodeAt(index), 16777619) >>> 0; return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), truncated: full.length > 16000, fullLength: full.length, fullHash: hash.toString(16) }) })()`
     const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true }, undefined, signal)
     const result = response.result as Record<string, unknown> | undefined
     if (typeof result?.value !== 'string') throw new Error('当前页面无法读取快照。')
-    const value = JSON.parse(result.value) as { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown }
+    const value = JSON.parse(result.value) as { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown; fullLength?: unknown; fullHash?: unknown }
     return {
       url: typeof value.url === 'string' ? value.url : getWebUrl(tab),
       title: typeof value.title === 'string' ? value.title : tab.state.title,
       text: typeof value.text === 'string' ? value.text : '',
       truncated: value.truncated === true,
+      fullLength: typeof value.fullLength === 'number' ? value.fullLength : 0,
+      fullHash: typeof value.fullHash === 'string' ? value.fullHash : '',
     }
   }
 
@@ -556,11 +558,11 @@ export class BrowserController {
         const second = await this.readSnapshotDom(tab, signal)
         const consistent = generation === tab.generation
           && first.url === second.url && first.title === second.title && first.text === second.text
-          && first.truncated === second.truncated
+          && first.truncated === second.truncated && first.fullLength === second.fullLength && first.fullHash === second.fullHash
         if (!consistent) continue
 
         const contentDigest = createHash('sha256').update(second.text).digest('hex')
-        const version = createHash('sha256').update(JSON.stringify([second.url, second.title, contentDigest])).digest('hex')
+        const version = createHash('sha256').update(JSON.stringify([second.url, second.title, contentDigest, second.fullHash])).digest('hex')
         return {
           tabId: tab.tabId,
           text: second.text,
@@ -612,7 +614,7 @@ export class BrowserController {
           if (offset >= 0) matches.push({ node, offset });
         }
         if (matches.length !== 1) return false;
-        const match = matches[0]!;
+        const match = matches[0];
         const range = document.createRange();
         range.setStart(match.node, match.offset); range.setEnd(match.node, match.offset + needle.length);
         const selection = window.getSelection(); if (!selection) return false;

@@ -4,11 +4,14 @@ import type { BrowserWindow } from 'electron'
 interface FakeViewOptions { webPreferences?: { partition?: string } }
 
 class FakeWebContents {
-  snapshotValues: Array<{ url: string; title: string; text: string; truncated: boolean }> = []
+  snapshotValues: Array<{ url: string; title: string; text: string; truncated: boolean; fullLength?: number; fullHash?: string }> = []
+  lastExpression = ''
   readonly debugger = {
     attach: () => undefined,
     isAttached: () => true,
-    sendCommand: () => {
+    sendCommand: (_method: string, params?: { expression?: string }) => {
+      if (params?.expression) this.lastExpression = params.expression
+      if (params?.expression?.includes('createTreeWalker')) return Promise.resolve({ result: { value: true } })
       const value = this.snapshotValues.length > 1 ? this.snapshotValues.shift()! : this.snapshotValues[0]
       return Promise.resolve({ result: { value: value ? JSON.stringify(value) : undefined } })
     },
@@ -117,4 +120,38 @@ test('Given 页面连续异步变化 When 两次双读仍不一致 Then 拒绝�
     { url: 'https://example.com/', title: '看板', text: 'D', truncated: false },
   ]
   await expect(controller.captureSnapshot('changing')).rejects.toThrow('页面仍在变化')
+})
+
+test('Given G47 实际回跳表达式 When 交给 JavaScript 解析器 Then 不包含 TypeScript 语法', async () => {
+  const controller = new BrowserController()
+  const host = new FakeBrowserWindow()
+  controller.attachHost('syntax', host as unknown as BrowserWindow, { partition: 'partition-syntax' })
+  const tab = controller.createNewTab('syntax')
+  await controller.locateQuote('syntax', tab.tabId, '证据')
+  const expression = FakeWebContentsView.instances[0]!.webContents.lastExpression
+  expect(expression).toContain('createTreeWalker')
+  expect(() => new Function(expression)).not.toThrow()
+  expect(expression).not.toContain('matches[0]!')
+})
+
+test('Given 内嵌用户标签超过旧回收阈值 When 创建标签 Then 不按 Agent 标签自动回收', () => {
+  const controller = new BrowserController()
+  const host = new FakeBrowserWindow()
+  controller.attachHost('user-tabs', host as unknown as BrowserWindow, { partition: 'partition-user' })
+  for (let index = 0; index < 21; index += 1) controller.createNewTab('user-tabs')
+  expect(controller.listTabs('user-tabs')).toHaveLength(21)
+})
+
+test('Given 截断前正文相同但全文指纹变化 When 双读 Then 仍识别为不稳定页面', async () => {
+  const controller = new BrowserController()
+  const host = new FakeBrowserWindow()
+  controller.attachHost('full-hash', host as unknown as BrowserWindow, { partition: 'partition-full-hash' })
+  controller.createNewTab('full-hash')
+  FakeWebContentsView.instances[0]!.webContents.snapshotValues = [
+    { url: 'https://example.com/', title: '看板', text: '相同前段', truncated: true, fullLength: 20000, fullHash: 'hash-a' },
+    { url: 'https://example.com/', title: '看板', text: '相同前段', truncated: true, fullLength: 20000, fullHash: 'hash-b' },
+    { url: 'https://example.com/', title: '看板', text: '相同前段', truncated: true, fullLength: 20000, fullHash: 'hash-c' },
+    { url: 'https://example.com/', title: '看板', text: '相同前段', truncated: true, fullLength: 20000, fullHash: 'hash-d' },
+  ]
+  await expect(controller.captureSnapshot('full-hash')).rejects.toThrow('页面仍在变化')
 })

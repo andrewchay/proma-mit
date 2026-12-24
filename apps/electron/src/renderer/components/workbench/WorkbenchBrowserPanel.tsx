@@ -152,6 +152,7 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
       if (!agentSessionId) throw new Error('无法创建 Agent 会话')
       await window.electronAPI.sendAgentMessage({
         sessionId: agentSessionId, userMessage: text, channelId, modelId, workspaceId, sourceSnapshot,
+        clientQueueId: crypto.randomUUID(),
       })
       setQuestion('')
     } catch (cause) {

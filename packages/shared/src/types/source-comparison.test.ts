@@ -31,7 +31,7 @@ test('Given 两个显式版本 When 比较百分比 Then 复算分子分母并�
 test('Given 同源同摘要副本 When 比较 Then 去重且同来源不同版本仍可比较', () => {
   const first = source('A', 'a', [percentage(64.2, 43, 67)], 'v1')
   const duplicate = { ...first, snapshot: { ...first.snapshot, snapshotId: 'duplicate' } }
-  const newer = source('A', 'b', [percentage(68, 51, 75)], 'v2')
+  const newer = source('A', 'a', [percentage(68, 51, 75)], 'v2')
   const result = compareSourceMetrics([first, duplicate, newer])
   expect(result.sources.map(item => item.snapshot.version)).toEqual(['v1', 'v2'])
 })
