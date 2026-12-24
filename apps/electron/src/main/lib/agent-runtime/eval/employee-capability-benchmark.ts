@@ -52,7 +52,7 @@ export function hashEmployeeCapabilityBenchmarkSplit(input: {
   heldOutCaseIds: readonly string[]
 }): string {
   return createHash('sha256').update(JSON.stringify({
-    version: 1,
+    version: 2,
     trainCaseIds: [...input.trainCaseIds].sort(),
     heldOutCaseIds: [...input.heldOutCaseIds].sort(),
   })).digest('hex')
@@ -68,13 +68,19 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
   const sanitized = input.samples.filter((sample) => (
     sample.agentId === input.agentId
     && sample.privacyStatus === 'sanitized'
+    && typeof sample.projectId === 'string' && Boolean(sample.projectId.trim())
     && (input.scope !== 'workspace' || sample.workspaceId === input.workspaceId)
   ))
-  if (sanitized.length < 3) throw new Error('至少需要 3 条已脱敏学习样本才能构建员工能力评测')
+  if (sanitized.length < 3) throw new Error('至少需要 3 条具有项目身份的已脱敏学习样本才能构建员工能力评测')
   const ordered = [...sanitized].sort((left, right) => left.id.localeCompare(right.id))
-  let heldOutIds = new Set(ordered.filter((sample) => stableBucket(sample.id) === 0).map((sample) => sample.id))
-  if (heldOutIds.size === 0) heldOutIds = new Set([ordered[ordered.length - 1]!.id])
-  if (heldOutIds.size === ordered.length) heldOutIds.delete(ordered[0]!.id)
+  const projectIds = [...new Set(ordered.map(sample => sample.projectId))].sort()
+  if (projectIds.length < 2) throw new Error('至少需要两个项目的已脱敏样本，才能隔离训练集与 held-out')
+
+  // 项目是最小划分单位，禁止同一项目的纠正同时进入训练与留出两侧。
+  let heldOutProjects = new Set(projectIds.filter(projectId => stableBucket(`project:${projectId}`) === 0))
+  if (heldOutProjects.size === 0) heldOutProjects = new Set([projectIds[projectIds.length - 1]!])
+  if (heldOutProjects.size === projectIds.length) heldOutProjects.delete(projectIds[0]!)
+  const heldOutIds = new Set(ordered.filter(sample => heldOutProjects.has(sample.projectId)).map(sample => sample.id))
   const cases = ordered.map((sample): EmployeeCapabilityBenchmarkCase => ({
     id: `employee-sample-${sample.id}`,
     statement: `根据已审核的历史结论提出本类任务的执行策略：${sample.evidenceSummary.slice(0, 2000)}`,

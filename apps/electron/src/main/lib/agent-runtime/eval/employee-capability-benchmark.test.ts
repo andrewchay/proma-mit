@@ -22,17 +22,17 @@ afterAll(() => {
   delete process.env.PROMA_TEST_CONFIG_DIR
 })
 
-function sample(id: string, privacyStatus: AgentEmployeeLearningSample['privacyStatus'], summary: string, workspaceId?: string): AgentEmployeeLearningSample {
-  return { id, agentId: 'employee', executionId: `run-${id}`, projectId: 'project', taskId: 'task', workspaceId, capabilityVersionIds: [], outcome: 'accepted', evidenceSummary: summary, privacyStatus, createdAt: 1 }
+function sample(id: string, privacyStatus: AgentEmployeeLearningSample['privacyStatus'], summary: string, workspaceId?: string, projectId = 'project-a'): AgentEmployeeLearningSample {
+  return { id, agentId: 'employee', executionId: `run-${id}`, projectId, taskId: 'task', workspaceId, capabilityVersionIds: [], outcome: 'accepted', evidenceSummary: summary, privacyStatus, createdAt: 1 }
 }
 
 test('Builder 的真实用户输入只含 train marker，held-out marker 保持隔离', () => {
   const samples = [
-    sample('a', 'sanitized', 'TRAIN_OR_HELD_MARKER_A'),
-    sample('b', 'sanitized', 'TRAIN_OR_HELD_MARKER_B'),
-    sample('c', 'sanitized', 'TRAIN_OR_HELD_MARKER_C'),
-    sample('d', 'sanitized', 'TRAIN_OR_HELD_MARKER_D'),
-    sample('secret', 'pending', '/Users/private 原始会话'),
+    sample('a', 'sanitized', 'TRAIN_OR_HELD_MARKER_A', undefined, 'project-a'),
+    sample('b', 'sanitized', 'TRAIN_OR_HELD_MARKER_B', undefined, 'project-a'),
+    sample('c', 'sanitized', 'TRAIN_OR_HELD_MARKER_C', undefined, 'project-b'),
+    sample('d', 'sanitized', 'TRAIN_OR_HELD_MARKER_D', undefined, 'project-b'),
+    sample('secret', 'pending', '/Users/private 原始会话', undefined, 'project-c'),
   ]
   const material = buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples })
   const trainMarker = material.train[0]!.statement.match(/TRAIN_OR_HELD_MARKER_[A-D]/)?.[0]
@@ -62,11 +62,11 @@ test('workspace 能力评测只使用产生时冻结在目标工作区的样本'
     scope: 'workspace',
     workspaceId: 'workspace-a',
     samples: [
-      sample('a1', 'sanitized', 'A1', 'workspace-a'),
-      sample('a2', 'sanitized', 'A2', 'workspace-a'),
-      sample('a3', 'sanitized', 'A3', 'workspace-a'),
-      sample('b1', 'sanitized', 'B_ONLY_MARKER', 'workspace-b'),
-      sample('legacy', 'sanitized', 'UNKNOWN_SCOPE_MARKER'),
+      sample('a1', 'sanitized', 'A1', 'workspace-a', 'project-a'),
+      sample('a2', 'sanitized', 'A2', 'workspace-a', 'project-a'),
+      sample('a3', 'sanitized', 'A3', 'workspace-a', 'project-b'),
+      sample('b1', 'sanitized', 'B_ONLY_MARKER', 'workspace-b', 'project-c'),
+      sample('legacy', 'sanitized', 'UNKNOWN_SCOPE_MARKER', undefined, 'project-d'),
     ],
   })
 
@@ -78,7 +78,11 @@ test('workspace 能力评测只使用产生时冻结在目标工作区的样本'
 })
 
 test('train/held-out 划分被冻结并可通过 hash 核验', () => {
-  const material = buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples: [sample('a', 'sanitized', 'A'), sample('b', 'sanitized', 'B'), sample('c', 'sanitized', 'C')] })
+  const material = buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples: [
+    sample('a', 'sanitized', 'A', undefined, 'project-a'),
+    sample('b', 'sanitized', 'B', undefined, 'project-a'),
+    sample('c', 'sanitized', 'C', undefined, 'project-b'),
+  ] })
 
   expect(Object.isFrozen(material.split)).toBe(true)
   expect(Object.isFrozen(material.split.trainCaseIds)).toBe(true)
@@ -86,6 +90,33 @@ test('train/held-out 划分被冻结并可通过 hash 核验', () => {
   expect(material.split.trainCaseIds).toEqual(material.train.map((item) => item.id))
   expect(material.split.heldOutCaseIds).toEqual(material.heldOut.map((item) => item.id))
   expect(material.split.hash).toBe(hashEmployeeCapabilityBenchmarkSplit(material.split))
+})
+
+test('Given 多个项目的样本 When 划分训练与留出集 Then 同一项目绝不横跨两侧', () => {
+  const samples = ['a1', 'a2'].map(id => sample(id, 'sanitized', id, undefined, 'project-a'))
+    .concat(['b1', 'b2'].map(id => sample(id, 'sanitized', id, undefined, 'project-b')))
+    .concat(['c1', 'c2'].map(id => sample(id, 'sanitized', id, undefined, 'project-c')))
+  const material = buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples })
+  const projectBySample = new Map(samples.map(item => [`employee-sample-${item.id}`, item.projectId]))
+  const trainProjects = new Set(material.train.map(item => projectBySample.get(item.id)))
+  const heldOutProjects = new Set(material.heldOut.map(item => projectBySample.get(item.id)))
+
+  expect(trainProjects.size).toBeGreaterThan(0)
+  expect(heldOutProjects.size).toBeGreaterThan(0)
+  for (const projectId of trainProjects) expect(heldOutProjects.has(projectId)).toBe(false)
+  expect(material.evidenceSampleIds).toHaveLength(6)
+})
+
+test('Given 样本只属于一个项目或缺少项目身份 When 构建评测 Then 拒绝退回样本级拆分', () => {
+  expect(() => buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples: [
+    sample('a', 'sanitized', 'A'), sample('b', 'sanitized', 'B'), sample('c', 'sanitized', 'C'),
+  ] })).toThrow('至少需要两个项目')
+
+  expect(() => buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples: [
+    sample('a', 'sanitized', 'A', undefined, ''),
+    sample('b', 'sanitized', 'B', undefined, ''),
+    sample('c', 'sanitized', 'C', undefined, ''),
+  ] })).toThrow('项目身份')
 })
 
 test('员工能力 StateGuard 只改内存，restore 后生产 active 版本不变', async () => {
