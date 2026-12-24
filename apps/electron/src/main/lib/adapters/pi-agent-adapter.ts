@@ -57,6 +57,8 @@ export interface PiAgentQueryOptions extends AgentQueryInput {
   currentUserMessage?: SDKMessage
   /** 当前会话权限模式 */
   permissionMode?: PromaPermissionMode
+  /** 纯文本只读任务不注册任何工具，也不进行额外上下文召回。 */
+  disableTools?: boolean
   /** 编排层实际工具权限；不能沿用初始化前快照。 */
   getPermissionMode?: () => PromaPermissionMode
   /** Proma 统一权限检查回调 */
@@ -290,7 +292,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
 
   private async *querySession(input: PiAgentQueryOptions, startController: AbortController, resources: PiQueryResources): AsyncIterable<SDKMessage> {
     assertNoOwnerBusinessSession(input.sessionId)
-    const { sessionId, prompt, provider, apiKey = '', baseUrl, model, cwd, systemPrompt, historyMessages, currentUserMessage, attachments, permissionMode, canUseTool, toolContextOverrides, mcpServers, workspaceSlug, workspaceId, workspaceSkillsDir, onMcpAuthRequired, onAgentEvent, triggeredBy, isDelegationSession, thinkingLevel, requestedOperation, abortSignal, runtimeBudgetLimitUsd } = input
+    const { sessionId, prompt, provider, apiKey = '', baseUrl, model, cwd, systemPrompt, historyMessages, currentUserMessage, attachments, permissionMode, disableTools, canUseTool, toolContextOverrides, mcpServers, workspaceSlug, workspaceId, workspaceSkillsDir, onMcpAuthRequired, onAgentEvent, triggeredBy, isDelegationSession, thinkingLevel, requestedOperation, abortSignal, runtimeBudgetLimitUsd } = input
     // P01/P03：策略 required 保证不满足时在调用 Provider 前拒绝（fail-closed）。
     assertRuntimePolicy('pi')
     if (runtimeBudgetLimitUsd !== undefined && (!Number.isFinite(runtimeBudgetLimitUsd) || runtimeBudgetLimitUsd <= 0)) {
@@ -360,7 +362,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     const { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } = await loadPiCodingAgent()
     const ownerToolNames = getOwnerExecutionToolNames(sessionId)
     let mcpTools: import('../agent-runtime/types').RuntimeToolDefinition[] = []
-    const mcpInput = ownerToolNames === null && mcpServers && workspaceSlug && Object.values(mcpServers).some(server => server.enabled)
+    const mcpInput = !disableTools && ownerToolNames === null && mcpServers && workspaceSlug && Object.values(mcpServers).some(server => server.enabled)
       ? { workspaceSlug, mcpServers, cwd, onMcpAuthRequired } : undefined
     // 受控和限额会话必须在执行前核验完整工具集合。外部连接池不假定支持分服务租用。
     const deferredMcp = !controlled && !requestGated && this.mcpService instanceof ElectronRuntimeMcpService ? mcpInput : undefined
@@ -391,6 +393,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       canUseTool: controlled || canUseTool ? async (name, args, signal) => {
         // 每次异步等待前后都复核身份：等待期间会话可能已被撤销或改写。
         assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
+        if (disableTools) return { allowed: false, message: '当前只读任务禁用工具' }
         if (ownerCommand) await awaitOwnerExecutionRequestsSettled(sessionId)
         assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)
         // purpose感知：无Owner证据=原行为；有证据时仅知识工具可经fence（休眠能力）。
@@ -415,12 +418,12 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       } : undefined,
       mcpTools,
     }
-    let customTools = createPiToolBridge(bridgeOptions)
+    let customTools = disableTools ? [] : createPiToolBridge(bridgeOptions)
     const pendingMcp = deferredMcp && createPendingMcp(this.mcpService, deferredMcp, toolAbortSignal,
       tools => createPiMcpTools({ ...bridgeOptions, mcpTools: tools }))
     // 内置 collaboration 协作子会话工具：workspaceId 为空时 fallback 默认/最近工作区；子会话自身不再注入
     const collaborationWorkspaceId = resolveCollaborationWorkspaceId(workspaceId)
-    const collaborationAvailable = !controlled && !!collaborationWorkspaceId && !!input.channelId && !isDelegationSession
+    const collaborationAvailable = !disableTools && !controlled && !!collaborationWorkspaceId && !!input.channelId && !isDelegationSession
     console.log('[Pi Runtime] collaboration 注入判定:', {
       sessionId, workspaceId, collabWs: collaborationWorkspaceId, channelId: input.channelId, isDelegationSession, collaborationAvailable,
     })
@@ -443,7 +446,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       }
     }
     const textOnlyDeepSeek = resolveDeepSeekImageSupport(baseUrl ?? '', model) === false
-    const visionRelayAvailable = !controlled && !requestGated && ownerToolNames === null
+    const visionRelayAvailable = !disableTools && !controlled && !requestGated && ownerToolNames === null
       && !isDelegationSession && triggeredBy !== 'automation' && triggeredBy !== 'delegation'
       && isVisionRelayEligibleForModel(baseUrl ?? '', model) && isVisionRelayConfigured()
     const imageAttachments = attachments?.filter((attachment) => isImageAttachment(attachment.mediaType)) ?? []
@@ -474,7 +477,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         },
       } as unknown as ToolDefinition)
     }
-    if (!controlled && !requestGated && ownerToolNames === null && !isDelegationSession && canUseTool) {
+    if (!disableTools && !controlled && !requestGated && ownerToolNames === null && !isDelegationSession && canUseTool) {
       customTools.push(createPiCodemode(toolAbortSignal, () => {
         assertNoOwnerBusinessSession(sessionId)
         assertRuntimeSessionIdentity(guardedToolContext, piSessionIdentity)

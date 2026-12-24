@@ -529,7 +529,7 @@ export class BrowserController {
 
   private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal): Promise<{ url: string; title: string; text: string; truncated: boolean; fullLength: number; fullHash: string }> {
     // 固定表达式只读取页面展示信息；全文指纹用于发现前段之外的异步变化，不用于安全校验。
-    const expression = `(() => { const full = document.body?.innerText || ''; let hash = 2166136261; for (let index = 0; index < full.length; index += 1) hash = Math.imul(hash ^ full.charCodeAt(index), 16777619) >>> 0; return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), truncated: full.length > 16000, fullLength: full.length, fullHash: hash.toString(16) }) })()`
+    const expression = buildSnapshotDomExpression()
     const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true }, undefined, signal)
     const result = response.result as Record<string, unknown> | undefined
     if (typeof result?.value !== 'string') throw new Error('当前页面无法读取快照。')
@@ -605,23 +605,7 @@ export class BrowserController {
     const tab = session.tabs.get(tabId)
     if (!tab || session.activeTabId !== tabId) throw new Error('请先切换到证据所属标签。')
     await this.enqueueTab(tab, async () => {
-      const expression = `(() => {
-        const needle = ${JSON.stringify(quote)};
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        const matches = [];
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const offset = (node.textContent ?? '').indexOf(needle);
-          if (offset >= 0) matches.push({ node, offset });
-        }
-        if (matches.length !== 1) return false;
-        const match = matches[0];
-        const range = document.createRange();
-        range.setStart(match.node, match.offset); range.setEnd(match.node, match.offset + needle.length);
-        const selection = window.getSelection(); if (!selection) return false;
-        selection.removeAllRanges(); selection.addRange(range);
-        range.startContainer.parentElement?.scrollIntoView({ block: 'center' });
-        return true;
-      })()`
+      const expression = buildLocateQuoteExpression(quote)
       const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true })
       const result = response.result as Record<string, unknown> | undefined
       if (result?.value !== true) throw new Error('当前页面无法唯一定位该证据，请保留历史摘录并人工核对。')
@@ -683,6 +667,58 @@ export class BrowserController {
 }
 
 // ---- 辅助函数 ----
+
+/** 固定快照表达式：全文与选择控件共同形成变化指纹，不读取自由文本表单值。 */
+export function buildSnapshotDomExpression(): string {
+  return `(() => {
+    const full = document.body?.innerText || '';
+    const controls = [...document.querySelectorAll('select,input[type="checkbox"],input[type="radio"]')].map(element => {
+      if (element.closest('[hidden],[aria-hidden="true"]')) return null;
+      if (element instanceof HTMLSelectElement) return { kind: 'select', value: element.value, label: element.selectedOptions[0]?.textContent ?? '' };
+      return { kind: 'choice', value: element.value, checked: element.checked };
+    }).filter(Boolean);
+    const state = full + '\\n' + JSON.stringify(controls);
+    let hash = 2166136261;
+    for (let index = 0; index < state.length; index += 1) hash = Math.imul(hash ^ state.charCodeAt(index), 16777619) >>> 0;
+    return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), truncated: full.length > 16000, fullLength: full.length, fullHash: hash.toString(16) });
+  })()`
+}
+
+/** 生成纯 JavaScript 回跳脚本；跨可见文本节点匹配，并排除隐藏副本。 */
+export function buildLocateQuoteExpression(quote: string): string {
+  return `(() => {
+    const needle = ${JSON.stringify(quote)};
+    if (!needle) return false;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const element = node.parentElement;
+      if (!element || element.closest('script,style,[hidden],[aria-hidden="true"]')) continue;
+      const style = window.getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      nodes.push(node);
+    }
+    const full = nodes.map(node => node.textContent || '').join('');
+    const start = full.indexOf(needle);
+    if (start < 0 || full.indexOf(needle, start + 1) >= 0) return false;
+    let cursor = 0, startNode, startOffset = 0, endNode, endOffset = 0;
+    const end = start + needle.length;
+    for (const node of nodes) {
+      const length = node.textContent.length;
+      const next = cursor + length;
+      if (!startNode && start >= cursor && start < next) { startNode = node; startOffset = start - cursor; }
+      if (startNode && end > cursor && end <= next) { endNode = node; endOffset = end - cursor; break; }
+      cursor = next;
+    }
+    if (!startNode || !endNode) return false;
+    const range = document.createRange();
+    range.setStart(startNode, startOffset); range.setEnd(endNode, endOffset);
+    const selection = window.getSelection(); if (!selection) return false;
+    selection.removeAllRanges(); selection.addRange(range);
+    startNode.parentElement?.scrollIntoView({ block: 'center' });
+    return true;
+  })()`
+}
 
 function textValue(value: unknown): string {
   if (typeof value === 'string') return value.trim()

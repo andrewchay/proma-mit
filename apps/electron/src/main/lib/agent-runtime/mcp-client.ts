@@ -6,6 +6,7 @@
  * 命名空间化，避免不同服务器之间重名。
  */
 
+import { randomUUID } from 'node:crypto'
 import type { McpConnectionResult, McpServerEntry } from '@gravitas/shared'
 import type { ToolResult } from '@gravitas/core'
 import type { RuntimeToolDefinition, ToolContext } from './types'
@@ -27,6 +28,8 @@ interface ConnectedServer {
   client: import('@modelcontextprotocol/sdk/client/index.js').Client
   transport: import('@modelcontextprotocol/sdk/shared/transport.js').Transport
 }
+
+const connectionIdentities = new WeakMap<object, string>()
 
 /** MCP 工具执行结果 */
 export interface McpToolResult extends ToolResult {}
@@ -328,6 +331,18 @@ export class McpClientManager {
       }
     }
     return result
+  }
+
+  /** 连接代次绑定具体 transport；重连后旧来源必须重新注册。 */
+  getConnectionIdentity(serverName: string): string | undefined {
+    const server = this.servers.find(item => item.name === serverName)
+    if (!server) return undefined
+    let identity = connectionIdentities.get(server.transport)
+    if (!identity) {
+      identity = randomUUID()
+      connectionIdentities.set(server.transport, identity)
+    }
+    return identity
   }
 
   /** 只从指定服务器读取，供工作台连接器避免同 URI 跨账户串用。 */

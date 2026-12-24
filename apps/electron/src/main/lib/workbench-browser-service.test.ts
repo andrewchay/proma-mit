@@ -5,6 +5,7 @@ import type { AgentSendInput } from '@gravitas/shared'
 const hostWindow = { isDestroyed: () => false, once: () => undefined }
 let currentText = '分子 43，分母 67'
 let selection = ''
+let captureSequence = 0
 const locateCalls: string[] = []
 const controller = {
   attachHost: () => undefined,
@@ -16,7 +17,7 @@ const controller = {
     tabId: 'tab-1',
     text: currentText,
     snapshot: {
-      snapshotId: 'snapshot-1', sourceId: 'source-1', capturedAt: Date.now(), version: currentText === '分子 43，分母 67' ? 'v1' : 'v2', contentDigest: 'a'.repeat(64),
+      snapshotId: `snapshot-${++captureSequence}`, sourceId: 'source-1', capturedAt: Date.now(), version: currentText === '分子 43，分母 67' ? 'v1' : 'v2', contentDigest: 'a'.repeat(64),
       coverage: 'complete' as const, missingReasons: [],
     },
   }),
@@ -30,6 +31,7 @@ const service = await import('./workbench-browser-service')
 beforeEach(() => {
   currentText = '分子 43，分母 67'
   selection = ''
+  captureSequence = 0
   locateCalls.length = 0
 })
 
@@ -75,6 +77,7 @@ test('Given 冻结快照与合法会话 When 构造 Agent 输入 Then 只读指�
   expect(resolved.runtimeInstruction).toContain('分子 43，分母 67')
   expect(resolved.runtimeInstruction).toContain('不得导航、点击、执行脚本')
   expect(resolved.permissionModeOverride).toBe('safe')
+  expect(resolved.disableTools).toBe(true)
   expect(resolved.workflowCapabilityPolicy?.allowedTools).toEqual([])
   expect(() => service.resolveWorkbenchSnapshotForAgent({ sender: { id: 10 } } as unknown as IpcMainInvokeEvent, input)).toThrow('无权使用')
 })
@@ -84,7 +87,8 @@ test('Given 唯一选区证据 When 同版回跳 Then 定位原标签并保留�
   const opened = await service.openWorkbenchBrowser(event, { workspaceId: 'workspace-a', bounds: { x: 0, y: 0, width: 800, height: 600 } })
   await service.captureWorkbenchBrowserSnapshot(event, opened.sessionId)
   selection = '分母 67'
-  const evidence = await service.createWorkbenchBrowserEvidence(event, opened.sessionId)
+  const created = await service.createWorkbenchBrowserEvidence(event, opened.sessionId)
+  const evidence = created.evidence
   const result = await service.locateWorkbenchBrowserEvidence(event, opened.sessionId, evidence.evidenceId)
   expect(result.status).toBe('located')
   expect(locateCalls).toEqual(['分母 67'])
@@ -96,7 +100,8 @@ test('Given 来源已经换版 When 回跳历史证据 Then 只返回 changed �
   const opened = await service.openWorkbenchBrowser(event, { workspaceId: 'workspace-a', bounds: { x: 0, y: 0, width: 800, height: 600 } })
   await service.captureWorkbenchBrowserSnapshot(event, opened.sessionId)
   selection = '分母 67'
-  const evidence = await service.createWorkbenchBrowserEvidence(event, opened.sessionId)
+  const created = await service.createWorkbenchBrowserEvidence(event, opened.sessionId)
+  const evidence = created.evidence
   currentText = '新页面内容'
   const result = await service.locateWorkbenchBrowserEvidence(event, opened.sessionId, evidence.evidenceId)
   expect(result.status).toBe('changed')
@@ -135,6 +140,8 @@ test('Given 同一轮重试与另一轮新提问 When 消费快照 Then 仅允�
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).not.toThrow()
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).not.toThrow()
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, clientQueueId: 'queue-new' })).toThrow('另一轮提问')
+  expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, sessionId: 'agent-2' })).toThrow('另一轮提问')
+  expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, channelId: 'channel-b' })).toThrow('另一轮提问')
 })
 
 test('Given 页面在选区前已经换版 When 保存证据 Then 绑定新采集版本而非旧快照', async () => {
@@ -143,7 +150,25 @@ test('Given 页面在选区前已经换版 When 保存证据 Then 绑定新采�
   await service.captureWorkbenchBrowserSnapshot(event, opened.sessionId)
   currentText = '新页面仍包含分母 67'
   selection = '分母 67'
-  const evidence = await service.createWorkbenchBrowserEvidence(event, opened.sessionId)
+  const created = await service.createWorkbenchBrowserEvidence(event, opened.sessionId)
+  const evidence = created.evidence
   expect(evidence.version).toBe('v2')
+  expect(created.snapshot.version).toBe('v2')
   expect(evidence.version).not.toBe('v1')
+})
+
+test('Given 保存证据路径连续产生快照 When 超过 50 条 Then 同样淘汰最旧敏感摘录', async () => {
+  const event = { sender: { id: 51 } } as unknown as IpcMainInvokeEvent
+  const opened = await service.openWorkbenchBrowser(event, { workspaceId: 'workspace-a', bounds: { x: 0, y: 0, width: 800, height: 600 } })
+  selection = '分母 67'
+  let oldestSnapshotId = ''
+  for (let index = 0; index < 51; index += 1) {
+    const created = await service.createWorkbenchBrowserEvidence(event, opened.sessionId)
+    if (index === 0) oldestSnapshotId = created.snapshot.snapshotId
+  }
+  const input: AgentSendInput = {
+    sessionId: 'agent-1', channelId: 'channel-a', userMessage: '读取', workspaceId: 'workspace-a', clientQueueId: 'queue-old',
+    sourceSnapshot: { sessionId: opened.sessionId, snapshotId: oldestSnapshotId },
+  }
+  expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).toThrow('快照无效')
 })

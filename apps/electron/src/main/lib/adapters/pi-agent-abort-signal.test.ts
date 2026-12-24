@@ -42,6 +42,7 @@ let promptCalls = 0
 let sessionAbortCalls = 0
 let pendingReject: ((error: Error) => void) | undefined
 let streaming = false
+let registeredCustomTools: unknown[] | undefined
 
 function makeAbortError(): Error {
   const error = new Error('操作已中止')
@@ -56,7 +57,9 @@ mock.module('./pi-sdk-loader', () => ({
     },
     SessionManager: { inMemory: () => ({}) },
     SettingsManager: { inMemory: () => ({}) },
-    createAgentSession: async () => ({
+    createAgentSession: async (options: { customTools?: unknown[] }) => {
+      registeredCustomTools = options.customTools
+      return {
       session: {
         state: { messages: [] },
         agent: { toolExecution: 'sequential' },
@@ -82,7 +85,8 @@ mock.module('./pi-sdk-loader', () => ({
         },
         dispose() {},
       },
-    }),
+      }
+    },
   }),
 }))
 
@@ -134,6 +138,19 @@ describe('Pi 适配器调用方 abortSignal（HR09）', () => {
     const err = typeof outcome === 'object' && outcome !== null && 'error' in outcome ? outcome.error : undefined
     expect(err).toBeDefined()
     expect((err as Error).name).toBe('AbortError')
+  })
+
+  test('只读任务禁用工具时，Pi 会话收到空的 customTools', async () => {
+    const adapter = new PiAgentAdapter()
+    const controller = new AbortController()
+    const before = promptCalls
+    const iterator = adapter.query({ ...queryOptions('readonly-tools', controller), disableTools: true })[Symbol.asyncIterator]()
+    const pending = iterator.next()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(promptCalls).toBe(before + 1)
+    expect(registeredCustomTools).toEqual([])
+    controller.abort()
+    await pending.catch(() => undefined)
   })
 
   test('已中止的信号在查询开始前即 fail-fast，不发起 Provider 请求', async () => {

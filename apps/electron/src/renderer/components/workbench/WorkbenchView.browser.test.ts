@@ -98,6 +98,8 @@ beforeAll(async () => {
         selectTab: async (sessionId,tabId) => { browserCalls.select.push({sessionId,tabId}); browserSession.tabs.forEach(tab => {tab.visible=tab.tabId===tabId}); return browserSession },
         closeTab: async (sessionId,tabId) => { browserCalls.closeTab.push({sessionId,tabId}); browserSession.tabs=browserSession.tabs.filter(tab => tab.tabId!==tabId); return browserSession },
         captureSnapshot: async sessionId => { browserCalls.capture.push(sessionId); return {tabId:'tab-1',snapshot:{snapshotId:'snapshot-1',sourceId:'source-1',capturedAt:100,version:'v1',contentDigest:'a'.repeat(64),coverage:'complete',missingReasons:[]}} },
+        createEvidence: async () => ({evidence:{evidenceId:'evidence-1',snapshotId:'snapshot-2',locator:{kind:'html',value:'{"quote":"合计 200"}'},quoteDigest:'b'.repeat(64),sourceRoot:'source-1',version:'v2'},snapshot:{snapshotId:'snapshot-2',sourceId:'source-1',capturedAt:200,version:'v2',contentDigest:'b'.repeat(64),coverage:'complete',missingReasons:[]}}),
+        locateEvidence: async () => ({status:'located',evidence:{evidenceId:'evidence-1'}}),
         setBounds: async (sessionId,bounds) => { browserCalls.bounds.push({sessionId,bounds}) },
         close: async sessionId => { browserCalls.close.push(sessionId) },
       },
@@ -269,13 +271,15 @@ browserTest('G46 当前页提问只向 Agent 发送问题与快照引用', async
   await page.getByRole('button', { name: '浏览网页' }).click()
   await page.getByRole('button', { name: '启用浏览' }).click()
   await page.getByRole('button', { name: '读取当前页' }).click()
+  await page.getByRole('button', { name: '保存选区证据' }).click()
+  await page.getByText('已保存选区证据，可在同版页面回跳。').waitFor()
   await page.getByRole('textbox', { name: '关于当前页的问题' }).fill('这里怎么算的？')
   await page.getByRole('button', { name: '提问当前页' }).click()
   await page.waitForFunction('window.fixture.facts().agentQuestions.length === 1')
   const questions = await page.evaluate<AgentSendInput[]>('window.fixture.facts().agentQuestions')
   expect(questions[0]).toMatchObject({
     sessionId: 'agent-new', channelId: 'channel-a', modelId: 'model-a', workspaceId: 'ws', userMessage: '这里怎么算的？',
-    sourceSnapshot: { sessionId: 'browser-1', snapshotId: 'snapshot-1' },
+    sourceSnapshot: { sessionId: 'browser-1', snapshotId: 'snapshot-2' },
   })
   expect(questions[0]!.runtimeInstruction).toBeUndefined()
   expect(questions[0]!.userMessage).not.toContain('分子')

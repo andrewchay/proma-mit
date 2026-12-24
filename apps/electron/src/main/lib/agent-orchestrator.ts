@@ -685,8 +685,9 @@ export class AgentOrchestrator {
     onGoalCheckpoint?: (checkpoint: AgentGoalCheckpoint) => Promise<void>
     prepareGoalRun?: (request: AgentGoalPreparedRequest) => Promise<void>
     assertRunOwner?: () => void
+    disableTools?: boolean
   }): Promise<void> {
-    const { sessionId, agentRuntime = 'proma', channelId, workspaceId, userMessage, prompt = userMessage, modelId, provider, adapterProvider, apiKey, baseUrl, callbacks, startedAt, permissionMode, worktreeScopedWrite, attachments, triggeredBy, isDelegationSession, skillMentions, requestedOperation, onGoalCheckpoint, prepareGoalRun, assertRunOwner } = options
+    const { sessionId, agentRuntime = 'proma', channelId, workspaceId, userMessage, prompt = userMessage, modelId, provider, adapterProvider, apiKey, baseUrl, callbacks, startedAt, permissionMode, worktreeScopedWrite, attachments, triggeredBy, isDelegationSession, skillMentions, requestedOperation, onGoalCheckpoint, prepareGoalRun, assertRunOwner, disableTools } = options
     let userMessageUuid = ''
 
     logInfo(sessionId, `[${agentRuntime} runtime] 会话开始 模型=${modelId ?? '-'} 渠道=${channelId} 触发=${triggeredBy ?? 'user'} 委派=${isDelegationSession ?? false}`)
@@ -793,6 +794,7 @@ export class AgentOrchestrator {
         historyMessages,
         attachments,
         permissionMode: permissionMode ?? PROMA_DEFAULT_PERMISSION_MODE,
+        disableTools,
         ...(ownerExecution ? { ownerActionApproval: true } : {}),
         worktreeScopedWrite: worktreeScopedWrite === true,
         mcpServers: mcpServerConfigs,
@@ -997,8 +999,9 @@ export class AgentOrchestrator {
     prepareGoalRun?: (request: AgentGoalPreparedRequest) => Promise<void>
     assertRunOwner?: () => void
     runtimeBudgetLimitUsd?: number
+    disableTools?: boolean
   }): Promise<void> {
-    const { sessionId, channelId, workspaceId, userMessage, prompt = userMessage, modelId, provider, apiKey, baseUrl, callbacks, startedAt, permissionMode, attachments, triggeredBy, isDelegationSession, skillMentions, requestedOperation, runtimeBudgetLimitUsd, onGoalCheckpoint, prepareGoalRun, assertRunOwner } = options
+    const { sessionId, channelId, workspaceId, userMessage, prompt = userMessage, modelId, provider, apiKey, baseUrl, callbacks, startedAt, permissionMode, attachments, triggeredBy, isDelegationSession, skillMentions, requestedOperation, runtimeBudgetLimitUsd, onGoalCheckpoint, prepareGoalRun, assertRunOwner, disableTools } = options
     let userMessageUuid = ''
     let currentUserMessage: SDKMessage | undefined
 
@@ -1095,6 +1098,7 @@ export class AgentOrchestrator {
         ...(currentUserMessage ? { currentUserMessage } : {}),
         attachments,
         permissionMode: currentPiPermissionMode,
+        disableTools,
         // 会话级思考级别：来自全局设置 agentThinkingLevel（Pi 专用；仅 reasoning 模型生效）
         thinkingLevel: getSettings().agentThinkingLevel,
         canUseTool: async (toolName, toolInput, signal) => {
@@ -1175,8 +1179,8 @@ export class AgentOrchestrator {
           agentCwd,
           sessionId,
           permissionMode: permissionMode ?? PROMA_DEFAULT_PERMISSION_MODE,
-          memoryEnabled: (() => { const mc = getMemoryConfig(); return mc.enabled && !!mc.apiKey })(),
-          localContextStoreEnabled: getSettings().localContextStore?.enabled !== false && !!workspaceSlug,
+          memoryEnabled: !disableTools && (() => { const mc = getMemoryConfig(); return mc.enabled && !!mc.apiKey })(),
+          localContextStoreEnabled: !disableTools && getSettings().localContextStore?.enabled !== false && !!workspaceSlug,
           claudeAvailable: false,
           collaborationAvailable: !!workspaceId && !isDelegationSession,
           pluginToolPrompts: collectPluginPrompts(),
@@ -2123,7 +2127,7 @@ export class AgentOrchestrator {
         return
       }
     }
-    const { userMessage, runtimeInstruction, channelId, modelId, agentRuntime, runtimeBudgetLimitUsd, workspaceId, additionalDirectories, customMcpServers, permissionModeOverride, worktreeScopedWrite, mentionedSkills, mentionedMcpServers, mentionedSessionIds, mentionedAgentEmployees, attachments, workflowCapabilityPolicy } = input
+    const { userMessage, runtimeInstruction, channelId, modelId, agentRuntime, runtimeBudgetLimitUsd, workspaceId, additionalDirectories, customMcpServers, permissionModeOverride, worktreeScopedWrite, mentionedSkills, mentionedMcpServers, mentionedSessionIds, mentionedAgentEmployees, attachments, workflowCapabilityPolicy, disableTools } = input
 
     // 0.5 清除上一轮中断标记
     try { updateAgentSessionMeta(sessionId, { stoppedByUser: false }) } catch { /* 会话可能已删除 */ }
@@ -2441,7 +2445,7 @@ export class AgentOrchestrator {
       // 本地上下文召回（context-store）
       let recalledContext: string | undefined
       const localCtxEnabled = getSettings().localContextStore?.enabled !== false
-      if (localCtxEnabled && runtimeWorkspaceSlug) {
+      if (localCtxEnabled && runtimeWorkspaceSlug && !disableTools) {
         try {
           const ctxService = getContextStoreService()
           const recallResult = await ctxService.recall(runtimeWorkspaceSlug, userMessage, 5)
@@ -2535,6 +2539,7 @@ export class AgentOrchestrator {
           callbacks,
           startedAt: input.startedAt,
           permissionMode: initialPermissionMode,
+          disableTools,
           attachments,
           triggeredBy,
           isDelegationSession,
@@ -2565,6 +2570,7 @@ export class AgentOrchestrator {
         callbacks,
         startedAt: input.startedAt,
         permissionMode: initialPermissionMode,
+        disableTools,
         worktreeScopedWrite: worktreeScopedWrite === true,
         attachments,
         triggeredBy,

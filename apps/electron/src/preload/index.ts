@@ -339,7 +339,7 @@ export interface ElectronAPI {
     selectTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     closeTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     captureSnapshot: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSnapshotResult>
-    createEvidence: (sessionId: string) => Promise<import('@gravitas/shared').EvidenceRef>
+    createEvidence: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchEvidenceCreateResult>
     locateEvidence: (sessionId: string, evidenceId: string) => Promise<import('@gravitas/shared').WorkbenchEvidenceLocateResult>
     setBounds: (sessionId: string, bounds: import('@gravitas/shared').WorkbenchBrowserBounds) => Promise<void>
     close: (sessionId: string) => Promise<void>

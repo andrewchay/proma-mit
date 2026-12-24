@@ -15,6 +15,8 @@ export interface McpResourceDescriptor {
 export interface McpResourceManager {
   listAllResources(signal?: AbortSignal): Promise<Array<{ server: string; resources: unknown[] }>>
   readResourceFromServer?(server: string, uri: string, signal?: AbortSignal): Promise<{ content: string; mimeType?: string } | undefined>
+  /** 可选但实际客户端应实现：同一服务器重连后必须得到新的连接代次。 */
+  getConnectionIdentity?(server: string): string | undefined
 }
 
 export interface RegisterMcpResourceSourceInput {
@@ -33,6 +35,8 @@ interface RegisteredSource {
   uri: string
   scope: SourceContractScope
   active: boolean
+  manager: McpResourceManager
+  connectionIdentity?: string
 }
 
 export interface McpResourceReadResult {
@@ -77,6 +81,12 @@ function assertRegistered(sourceId: string): RegisteredSource {
   return registration
 }
 
+function assertConnection(registration: RegisteredSource, manager: McpResourceManager): void {
+  if (registration.manager !== manager) throw new Error('MCP 连接实例与注册来源不一致')
+  const currentIdentity = manager.getConnectionIdentity?.(registration.server)
+  if (currentIdentity !== registration.connectionIdentity) throw new Error('MCP 连接已更换，请重新注册来源')
+}
+
 export async function registerMcpResourceSource(
   manager: McpResourceManager,
   input: RegisterMcpResourceSourceInput,
@@ -91,7 +101,10 @@ export async function registerMcpResourceSource(
   resolveSourceContract({ source }, scope, { state: 'active', currentPolicyRevision: input.policyRevision })
   const resources = await listMcpResourcesForServer(manager, input.server)
   if (!resources.some(resource => resource.uri === input.uri)) throw new Error('指定服务器没有声明该资源 URI')
-  registrations.set(input.sourceId, { source, server: input.server, uri: input.uri, scope, active: true })
+  registrations.set(input.sourceId, {
+    source, server: input.server, uri: input.uri, scope, active: true,
+    manager, connectionIdentity: manager.getConnectionIdentity?.(input.server),
+  })
   return source
 }
 
@@ -100,8 +113,12 @@ export async function readMcpResourceSource(
   sourceId: string,
 ): Promise<McpResourceReadResult> {
   const registration = assertRegistered(sourceId)
+  assertConnection(registration, manager)
   if (!manager.readResourceFromServer) throw new Error('当前 MCP 客户端不支持按服务器隔离读取')
   const result = await manager.readResourceFromServer(registration.server, registration.uri)
+  // 在途请求可能跨越撤权、解绑或重连；返回正文前必须再次验权。
+  assertRegistered(sourceId)
+  assertConnection(registration, manager)
   if (!result) throw new Error('MCP 资源当前不可读取')
   const capturedAt = Date.now()
   const contentDigest = createHash('sha256').update(result.content).digest('hex')

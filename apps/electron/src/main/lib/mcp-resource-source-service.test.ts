@@ -87,3 +87,34 @@ test('Given 未声明 URI、未注册来源或未授权项目 When 注册读取 
   await expect(readMcpResourceSource(value, 'not-registered')).rejects.toThrow('未注册')
   await expect(registerMcpResourceSource(value, { ...input('source-other'), projectId: otherProjectId })).rejects.toThrow('读取授权')
 })
+
+test('Given 账户 A 的注册来源 When 换用账户 B 的客户端 Then 拒绝返回 B 的正文', async () => {
+  const accountA = manager('A 的内容')
+  const accountB = manager('B 的私有正文')
+  await registerMcpResourceSource(accountA.value, input('source-account-a'))
+  await expect(readMcpResourceSource(accountB.value, 'source-account-a')).rejects.toThrow('连接实例')
+  expect(accountB.calls.read).toBe(0)
+})
+
+test('Given 读取请求仍在途 When 立即撤权 Then 返回后也不泄露正文', async () => {
+  let finish!: (value: { content: string }) => void
+  const value: McpResourceManager = {
+    listAllResources: async () => [{ server: 'server-a', resources: [{ uri: 'memo:current' }] }],
+    readResourceFromServer: () => new Promise(resolve => { finish = resolve }),
+  }
+  await registerMcpResourceSource(value, input('source-inflight'))
+  const pending = readMcpResourceSource(value, 'source-inflight')
+  revokeMcpResourceSource('source-inflight')
+  finish({ content: '在途私有正文' })
+  await expect(pending).rejects.toThrow('授权已撤销')
+})
+
+test('Given 同一客户端发生重连 When 连接代次变化 Then 旧注册不能继续读取', async () => {
+  let identity = 'connection-1'
+  const current = manager()
+  current.value.getConnectionIdentity = () => identity
+  await registerMcpResourceSource(current.value, input('source-reconnected'))
+  identity = 'connection-2'
+  await expect(readMcpResourceSource(current.value, 'source-reconnected')).rejects.toThrow('连接已更换')
+  expect(current.calls.read).toBe(0)
+})

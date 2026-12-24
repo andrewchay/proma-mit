@@ -120,7 +120,9 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     setBusy(true)
     setError(null)
     try {
-      setEvidence(await api.createEvidence(session.sessionId))
+      const result = await api.createEvidence(session.sessionId)
+      setEvidence(result.evidence)
+      setSnapshot(result.snapshot)
       setEvidenceStatus('已保存选区证据，可在同版页面回跳。')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))

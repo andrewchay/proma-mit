@@ -4,7 +4,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
-import type { AgentSendInput, EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserOpenInput, WorkbenchBrowserSessionState, WorkbenchEvidenceLocateResult } from '@gravitas/shared'
+import type { AgentSendInput, EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserOpenInput, WorkbenchBrowserSessionState, WorkbenchEvidenceCreateResult, WorkbenchEvidenceLocateResult } from '@gravitas/shared'
 import { getAgentWorkspace } from './agent-workspace-manager'
 import { getAgentSessionMeta } from './agent-session-manager'
 import { browserController } from './browser-engine/browser-controller'
@@ -21,6 +21,8 @@ interface FrozenBrowserSnapshot {
   snapshot: Snapshot
   text: string
   consumedClientQueueId?: string
+  consumedSessionId?: string
+  consumedChannelId?: string
 }
 
 interface BrowserEvidenceRecord {
@@ -34,6 +36,14 @@ interface BrowserEvidenceRecord {
 const frozenSnapshots = new Map<string, FrozenBrowserSnapshot>()
 const evidenceRecords = new Map<string, BrowserEvidenceRecord>()
 const sessionWorkspaces = new Map<string, string>()
+
+function pruneFrozenSnapshots(): void {
+  while (frozenSnapshots.size > 50) {
+    const oldest = frozenSnapshots.keys().next().value as string | undefined
+    if (!oldest) break
+    frozenSnapshots.delete(oldest)
+  }
+}
 
 export function workbenchBrowserPartition(workspaceId: string, accountRef?: string): string {
   if (!workspaceId.trim()) throw new Error('工作区不能为空')
@@ -128,11 +138,7 @@ export async function captureWorkbenchBrowserSnapshot(event: IpcMainInvokeEvent,
     workspaceId: sessionWorkspaces.get(sessionId) ?? '', snapshot: captured.snapshot, text: captured.text,
   })
   // 防止长期浏览无限积累敏感摘录；已发送的会话内容仍由原会话策略管理。
-  while (frozenSnapshots.size > 50) {
-    const oldest = frozenSnapshots.keys().next().value as string | undefined
-    if (!oldest) break
-    frozenSnapshots.delete(oldest)
-  }
+  pruneFrozenSnapshots()
   return { tabId: captured.tabId, snapshot: captured.snapshot }
 }
 
@@ -150,10 +156,13 @@ export function resolveWorkbenchSnapshotForAgent(event: IpcMainInvokeEvent, inpu
   }
   if (Date.now() - frozen.snapshot.capturedAt > 10 * 60_000) throw new Error('页面快照已超过本轮有效期，请重新读取')
   if (!input.clientQueueId) throw new Error('当前页提问缺少轮次标识')
-  if (frozen.consumedClientQueueId && frozen.consumedClientQueueId !== input.clientQueueId) {
+  if (frozen.consumedClientQueueId && (frozen.consumedClientQueueId !== input.clientQueueId
+    || frozen.consumedSessionId !== input.sessionId || frozen.consumedChannelId !== input.channelId)) {
     throw new Error('页面快照已被另一轮提问使用，请重新读取')
   }
   frozen.consumedClientQueueId = input.clientQueueId
+  frozen.consumedSessionId = input.sessionId
+  frozen.consumedChannelId = input.channelId
   const context = JSON.stringify({
     snapshotId: frozen.snapshot.snapshotId,
     version: frozen.snapshot.version,
@@ -168,6 +177,7 @@ export function resolveWorkbenchSnapshotForAgent(event: IpcMainInvokeEvent, inpu
     runtimeInstruction: [input.runtimeInstruction, instruction].filter(Boolean).join('\n\n'),
     // 执行层硬门禁：即使模型忽略提示，也不能调用任何工具或扩展现有上下文。
     permissionModeOverride: 'safe',
+    disableTools: true,
     workflowCapabilityPolicy: { allowedTools: [], permissionProfileId: 'workflow-readonly' },
     customMcpServers: undefined,
     additionalDirectories: undefined,
@@ -176,7 +186,7 @@ export function resolveWorkbenchSnapshotForAgent(event: IpcMainInvokeEvent, inpu
   }
 }
 
-export async function createWorkbenchBrowserEvidence(event: IpcMainInvokeEvent, sessionId: string): Promise<EvidenceRef> {
+export async function createWorkbenchBrowserEvidence(event: IpcMainInvokeEvent, sessionId: string): Promise<WorkbenchEvidenceCreateResult> {
   assertOwner(event, sessionId)
   const quote = (await browserController.readSelection(sessionId)).trim()
   if (!quote) throw new Error('请先在当前页选择作为证据的文字')
@@ -190,6 +200,7 @@ export async function createWorkbenchBrowserEvidence(event: IpcMainInvokeEvent, 
     workspaceId: sessionWorkspaces.get(sessionId) ?? '', snapshot: captured.snapshot, text: captured.text,
   }
   frozenSnapshots.set(captured.snapshot.snapshotId, frozen)
+  pruneFrozenSnapshots()
   const occurrences = frozen.text.split(quote).length - 1
   if (occurrences !== 1) throw new Error('选区在当前快照中不是唯一位置，请扩大选择范围')
 
@@ -205,7 +216,7 @@ export async function createWorkbenchBrowserEvidence(event: IpcMainInvokeEvent, 
     if (!oldest) break
     evidenceRecords.delete(oldest)
   }
-  return evidence
+  return { evidence, snapshot: captured.snapshot }
 }
 
 export async function locateWorkbenchBrowserEvidence(

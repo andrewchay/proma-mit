@@ -1607,6 +1607,8 @@ export interface AgentSendInput {
   startedAt?: number
   /** G46 当前页提问：仅传主进程签发的快照引用，不携带网页正文。 */
   sourceSnapshot?: { sessionId: string; snapshotId: string }
+  /** 只读纯文本任务禁用全部工具；只能收窄权限，不能替代业务授权。 */
+  disableTools?: boolean
   /** 多模态附件（图片 / 文档） */
   attachments?: FileAttachment[]
   /** 本次发送的触发来源：用户 / 定时任务 / 协作子会话 */

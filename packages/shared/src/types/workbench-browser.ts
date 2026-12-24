@@ -34,6 +34,12 @@ export interface WorkbenchBrowserSnapshotResult {
   snapshot: Snapshot
 }
 
+export interface WorkbenchEvidenceCreateResult {
+  evidence: EvidenceRef
+  /** 保存证据时重新采集的当前版本，后续提问必须切换到此引用。 */
+  snapshot: Snapshot
+}
+
 export interface WorkbenchEvidenceLocateResult {
   status: 'located' | 'changed'
   evidence: EvidenceRef
