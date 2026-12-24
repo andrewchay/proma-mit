@@ -338,6 +338,7 @@ export interface ElectronAPI {
     createTab: (sessionId: string, url?: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     selectTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     closeTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
+    captureSnapshot: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSnapshotResult>
     setBounds: (sessionId: string, bounds: import('@gravitas/shared').WorkbenchBrowserBounds) => Promise<void>
     close: (sessionId: string) => Promise<void>
   }
@@ -2580,6 +2581,7 @@ const electronAPI: ElectronAPI = {
     createTab: (sessionId, url) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CREATE_TAB, sessionId, url),
     selectTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SELECT_TAB, sessionId, tabId),
     closeTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CLOSE_TAB, sessionId, tabId),
+    captureSnapshot: sessionId => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CAPTURE_SNAPSHOT, sessionId),
     setBounds: (sessionId, bounds) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SET_BOUNDS, sessionId, bounds),
     close: sessionId => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CLOSE, sessionId),
   },

@@ -96,6 +96,11 @@ export async function closeWorkbenchBrowserTab(event: IpcMainInvokeEvent, sessio
   return state(sessionId)
 }
 
+export async function captureWorkbenchBrowserSnapshot(event: IpcMainInvokeEvent, sessionId: string) {
+  assertOwner(event, sessionId)
+  return browserController.captureSnapshot(sessionId)
+}
+
 export function setWorkbenchBrowserBounds(event: IpcMainInvokeEvent, sessionId: string, bounds: WorkbenchBrowserBounds): void {
   assertOwner(event, sessionId)
   browserController.setBounds(sessionId, normalizeBounds(bounds))

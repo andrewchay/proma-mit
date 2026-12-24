@@ -1,11 +1,12 @@
 import * as React from 'react'
 import { atom, useAtom, useAtomValue } from 'jotai'
 import { Globe, Loader2, Plus, X } from 'lucide-react'
-import type { WorkbenchBrowserBounds, WorkbenchBrowserSessionState } from '@gravitas/shared'
+import type { Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserSessionState } from '@gravitas/shared'
 import { currentAgentWorkspaceIdAtom } from '../../atoms/agent-atoms'
 
 export const workbenchBrowserOpenAtom = atom(false)
 const sessionAtom = atom<WorkbenchBrowserSessionState | null>(null)
+const snapshotAtom = atom<Snapshot | null>(null)
 const addressAtom = atom('')
 const busyAtom = atom(false)
 const errorAtom = atom<string | null>(null)
@@ -27,6 +28,7 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
   const api = window.electronAPI?.workbenchBrowser
   const workspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
   const [session, setSession] = useAtom(sessionAtom)
+  const [snapshot, setSnapshot] = useAtom(snapshotAtom)
   const [address, setAddress] = useAtom(addressAtom)
   const [busy, setBusy] = useAtom(busyAtom)
   const [error, setError] = useAtom(errorAtom)
@@ -59,7 +61,8 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     sessionRef.current = null
     if (current && api) void api.close(current.sessionId).catch(() => undefined)
     setSession(null)
-  }, [api, setSession])
+    setSnapshot(null)
+  }, [api, setSession, setSnapshot])
 
   async function run(action: () => Promise<WorkbenchBrowserSessionState>): Promise<void> {
     if (busy) return
@@ -67,6 +70,7 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     setError(null)
     try {
       setSession(await action())
+      setSnapshot(null)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -82,6 +86,20 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     await run(() => api.open({ workspaceId, url: address.trim() || undefined, bounds: clippedBounds(target) }))
   }
 
+  async function capture(): Promise<void> {
+    if (!session || !api || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await api.captureSnapshot(session.sessionId)
+      setSnapshot(result.snapshot)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function close(): Promise<void> {
     const current = session
     if (current && api) {
@@ -92,6 +110,7 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     }
     sessionRef.current = null
     setSession(null)
+    setSnapshot(null)
     onClose()
   }
 
@@ -115,6 +134,8 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
         {busy ? <Loader2 size={14} className="animate-spin" aria-label="正在打开" /> : session ? '转到' : '启用浏览'}
       </button>
       {session && <>
+        <button type="button" onClick={() => void capture()} disabled={busy || !activeTab}
+          className="rounded-md px-2 py-1.5 text-xs text-primary hover:bg-muted disabled:opacity-50">读取当前页</button>
         <button type="button" aria-label="新建标签" onClick={() => void run(() => api!.createTab(session.sessionId, address.trim() || undefined))}
           className="rounded-md p-1.5 text-primary hover:bg-muted"><Plus size={15} /></button>
         <button type="button" aria-label="关闭浏览" onClick={() => void close()}
@@ -130,6 +151,9 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
       </div>)}
     </div>}
     {error && <p role="alert" className="bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>}
+    {snapshot && <p role="status" className="bg-primary/5 px-3 py-2 text-xs text-primary">
+      已读取当前页 · {snapshot.coverage === 'complete' ? '完整范围' : '存在缺失'} · {snapshot.snapshotId.slice(0, 8)}
+    </p>}
     <div ref={contentRef} aria-label="浏览器内容区域" className="grid h-[560px] min-h-80 place-items-center bg-muted/20 text-sm text-muted-foreground">
       {!session && <p>浏览在独立内存分区中进行，关闭后释放标签视图。</p>}
       {session && !activeTab && <p>当前没有打开的标签。</p>}

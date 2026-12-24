@@ -19,6 +19,7 @@ interface BrowserCalls {
   create: Array<{ sessionId: string; url: string }>
   select: Array<{ sessionId: string; tabId: string }>
   closeTab: Array<{ sessionId: string; tabId: string }>
+  capture: string[]
   close: string[]
 }
 
@@ -49,7 +50,7 @@ beforeAll(async () => {
     const ok = value => ({ok:true, value})
     const empty = async () => []
     const savedFollowUps = []
-    const browserCalls = {open:[],navigate:[],create:[],select:[],closeTab:[],bounds:[],close:[]}
+    const browserCalls = {open:[],navigate:[],create:[],select:[],closeTab:[],capture:[],bounds:[],close:[]}
     let browserSession = null
     if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', { value: () => '12345678-1234-4234-8234-123456789012' })
     const conflictAt = Math.floor(Date.now() / 60000) * 60000 + 3600000
@@ -92,6 +93,7 @@ beforeAll(async () => {
         createTab: async (sessionId,url) => { browserCalls.create.push({sessionId,url}); browserSession.tabs=[{tabId:'tab-1',title:'示例页面',url:'',loading:false,visible:false},{tabId:'tab-2',title:'新标签',url:url || '',loading:false,visible:true}]; return browserSession },
         selectTab: async (sessionId,tabId) => { browserCalls.select.push({sessionId,tabId}); browserSession.tabs.forEach(tab => {tab.visible=tab.tabId===tabId}); return browserSession },
         closeTab: async (sessionId,tabId) => { browserCalls.closeTab.push({sessionId,tabId}); browserSession.tabs=browserSession.tabs.filter(tab => tab.tabId!==tabId); return browserSession },
+        captureSnapshot: async sessionId => { browserCalls.capture.push(sessionId); return {tabId:'tab-1',snapshot:{snapshotId:'snapshot-1',sourceId:'source-1',capturedAt:100,version:'v1',contentDigest:'a'.repeat(64),coverage:'complete',missingReasons:[]}} },
         setBounds: async (sessionId,bounds) => { browserCalls.bounds.push({sessionId,bounds}) },
         close: async sessionId => { browserCalls.close.push(sessionId) },
       },
@@ -242,6 +244,8 @@ browserTest('G44 工作台可打开浏览、管理标签并在关闭时释放会
   await page.getByRole('button', { name: '关闭标签 新标签' }).click()
   await page.getByRole('textbox', { name: '网页地址' }).fill('https://example.com/next')
   await page.getByRole('button', { name: '转到', exact: true }).click()
+  await page.getByRole('button', { name: '读取当前页' }).click()
+  await page.getByRole('status').filter({ hasText: '已读取当前页' }).waitFor()
   await page.getByRole('button', { name: '关闭浏览' }).click()
 
   calls = await page.evaluate<BrowserCalls>('window.fixture.facts().browserCalls')
@@ -249,5 +253,6 @@ browserTest('G44 工作台可打开浏览、管理标签并在关闭时释放会
   expect(calls.select).toEqual([{ sessionId: 'browser-1', tabId: 'tab-1' }])
   expect(calls.closeTab).toEqual([{ sessionId: 'browser-1', tabId: 'tab-2' }])
   expect(calls.navigate).toEqual([{ sessionId: 'browser-1', url: 'https://example.com/next' }])
+  expect(calls.capture).toEqual(['browser-1'])
   expect(calls.close).toEqual(['browser-1'])
 }, 20000)

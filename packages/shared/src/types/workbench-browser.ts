@@ -1,3 +1,5 @@
+import type { Snapshot } from './source-contract'
+
 /** G44 工作台浏览器的最小跨进程契约；不包含页面脚本或任意 CDP 能力。 */
 export interface WorkbenchBrowserBounds {
   x: number
@@ -27,12 +29,18 @@ export interface WorkbenchBrowserSessionState {
   tabs: WorkbenchBrowserTab[]
 }
 
+export interface WorkbenchBrowserSnapshotResult {
+  tabId: string
+  snapshot: Snapshot
+}
+
 export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   OPEN: 'workbench-browser:open',
   NAVIGATE: 'workbench-browser:navigate',
   CREATE_TAB: 'workbench-browser:create-tab',
   SELECT_TAB: 'workbench-browser:select-tab',
   CLOSE_TAB: 'workbench-browser:close-tab',
+  CAPTURE_SNAPSHOT: 'workbench-browser:capture-snapshot',
   SET_BOUNDS: 'workbench-browser:set-bounds',
   CLOSE: 'workbench-browser:close',
 } as const

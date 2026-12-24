@@ -4,7 +4,15 @@ import type { BrowserWindow } from 'electron'
 interface FakeViewOptions { webPreferences?: { partition?: string } }
 
 class FakeWebContents {
-  readonly debugger = { attach: () => undefined }
+  snapshotValues: Array<{ url: string; title: string; text: string; truncated: boolean }> = []
+  readonly debugger = {
+    attach: () => undefined,
+    isAttached: () => true,
+    sendCommand: () => {
+      const value = this.snapshotValues.length > 1 ? this.snapshotValues.shift()! : this.snapshotValues[0]
+      return Promise.resolve({ result: { value: value ? JSON.stringify(value) : undefined } })
+    },
+  }
   closed = false
   private handlers = new Map<string, () => void>()
   setWindowOpenHandler(): void {}
@@ -79,4 +87,34 @@ test('Given 已附着会话 When 更换宿主或分区 Then 拒绝混用', () =>
   const host = new FakeBrowserWindow()
   controller.attachHost('stable', host as unknown as BrowserWindow, { partition: 'partition-a' })
   expect(() => controller.attachHost('stable', host as unknown as BrowserWindow, { partition: 'partition-b' })).toThrow('分区不一致')
+})
+
+test('Given 当前用户标签内容稳定 When 读取快照 Then 双读一致并生成同内容同版本', async () => {
+  const controller = new BrowserController()
+  const host = new FakeBrowserWindow()
+  controller.attachHost('capture', host as unknown as BrowserWindow, { partition: 'partition-capture' })
+  controller.createNewTab('capture')
+  FakeWebContentsView.instances[0]!.webContents.snapshotValues = [
+    { url: 'https://example.com/?filter=a', title: '看板', text: '64.2%', truncated: false },
+  ]
+  const first = await controller.captureSnapshot('capture')
+  const second = await controller.captureSnapshot('capture')
+  expect(first.snapshot.coverage).toBe('complete')
+  expect(first.snapshot.sourceId).toContain('capture')
+  expect(first.snapshot.version).toBe(second.snapshot.version)
+  expect(first.snapshot.contentDigest).toMatch(/^[a-f0-9]{64}$/)
+})
+
+test('Given 页面连续异步变化 When 两次双读仍不一致 Then 拒绝返回快照', async () => {
+  const controller = new BrowserController()
+  const host = new FakeBrowserWindow()
+  controller.attachHost('changing', host as unknown as BrowserWindow, { partition: 'partition-changing' })
+  controller.createNewTab('changing')
+  FakeWebContentsView.instances[0]!.webContents.snapshotValues = [
+    { url: 'https://example.com/', title: '看板', text: 'A', truncated: false },
+    { url: 'https://example.com/', title: '看板', text: 'B', truncated: false },
+    { url: 'https://example.com/', title: '看板', text: 'C', truncated: false },
+    { url: 'https://example.com/', title: '看板', text: 'D', truncated: false },
+  ]
+  await expect(controller.captureSnapshot('changing')).rejects.toThrow('页面仍在变化')
 })

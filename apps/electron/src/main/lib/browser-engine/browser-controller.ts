@@ -9,7 +9,8 @@
  */
 
 import type { BrowserWindow, WebContentsView, NativeImage } from 'electron'
-import type { WorkbenchBrowserBounds } from '@gravitas/shared'
+import type { Snapshot, WorkbenchBrowserBounds } from '@gravitas/shared'
+import { createHash, randomUUID } from 'node:crypto'
 import { withBrowserCdpTimeout, throwIfBrowserOperationAborted, BrowserOperationAbortedError, BROWSER_OBSERVE_TIMEOUT_MS, type CdpCommandFn } from './browser-cdp'
 import { assertSafeBrowserUrl } from './browser-policy'
 import { parseBrowserPressAction } from './browser-key-policy'
@@ -523,6 +524,58 @@ export class BrowserController {
       let parsed: { title?: string; text?: string } = {}
       if (typeof value === 'string') { try { parsed = JSON.parse(value) as { title?: string; text?: string } } catch { parsed = {} } }
       return { url: getWebUrl(tab), title: parsed.title ?? tab.state.title, text: parsed.text ?? '' }
+    })
+  }
+
+  private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal): Promise<{ url: string; title: string; text: string; truncated: boolean }> {
+    // 固定表达式只读取页面展示信息，不接受调用方注入脚本。
+    const expression = `(() => { const full = document.body?.innerText || ''; return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), truncated: full.length > 16000 }) })()`
+    const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true }, undefined, signal)
+    const result = response.result as Record<string, unknown> | undefined
+    if (typeof result?.value !== 'string') throw new Error('当前页面无法读取快照。')
+    const value = JSON.parse(result.value) as { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown }
+    return {
+      url: typeof value.url === 'string' ? value.url : getWebUrl(tab),
+      title: typeof value.title === 'string' ? value.title : tab.state.title,
+      text: typeof value.text === 'string' ? value.text : '',
+      truncated: value.truncated === true,
+    }
+  }
+
+  /** G45：对当前用户标签做双读一致性检查；同页变化最多重采一次。 */
+  async captureSnapshot(sessionId: string, signal?: AbortSignal): Promise<{ tabId: string; snapshot: Snapshot }> {
+    const session = this.sessions.get(sessionId)
+    if (!session) throw new Error('浏览器会话已关闭，请重新打开。')
+    const tab = this.getAgentTab(session)
+    return this.enqueueTab(tab, async () => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const generation = tab.generation
+        const first = await this.readSnapshotDom(tab, signal)
+        const capturedAt = Date.now()
+        await new Promise(resolve => setTimeout(resolve, 40))
+        const second = await this.readSnapshotDom(tab, signal)
+        const consistent = generation === tab.generation
+          && first.url === second.url && first.title === second.title && first.text === second.text
+          && first.truncated === second.truncated
+        if (!consistent) continue
+
+        const contentDigest = createHash('sha256').update(second.text).digest('hex')
+        const version = createHash('sha256').update(JSON.stringify([second.url, second.title, contentDigest])).digest('hex')
+        return {
+          tabId: tab.tabId,
+          snapshot: {
+            snapshotId: randomUUID(),
+            sourceId: `workbench:${sessionId}:${tab.tabId}`,
+            capturedAt,
+            version,
+            filterDigest: createHash('sha256').update(second.url).digest('hex'),
+            contentDigest,
+            coverage: second.truncated ? 'partial' : 'complete',
+            missingReasons: second.truncated ? ['正文超过 16000 字符，本次仅保留前段'] : [],
+          },
+        }
+      }
+      throw new Error('页面仍在变化，请在稳定后重新取样。')
     })
   }
 
