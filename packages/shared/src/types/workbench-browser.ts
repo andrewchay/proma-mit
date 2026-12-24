@@ -1,4 +1,4 @@
-import type { Snapshot } from './source-contract'
+import type { EvidenceRef, Snapshot } from './source-contract'
 
 /** G44 工作台浏览器的最小跨进程契约；不包含页面脚本或任意 CDP 能力。 */
 export interface WorkbenchBrowserBounds {
@@ -34,6 +34,11 @@ export interface WorkbenchBrowserSnapshotResult {
   snapshot: Snapshot
 }
 
+export interface WorkbenchEvidenceLocateResult {
+  status: 'located' | 'changed'
+  evidence: EvidenceRef
+}
+
 export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   OPEN: 'workbench-browser:open',
   NAVIGATE: 'workbench-browser:navigate',
@@ -41,6 +46,8 @@ export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   SELECT_TAB: 'workbench-browser:select-tab',
   CLOSE_TAB: 'workbench-browser:close-tab',
   CAPTURE_SNAPSHOT: 'workbench-browser:capture-snapshot',
+  CREATE_EVIDENCE: 'workbench-browser:create-evidence',
+  LOCATE_EVIDENCE: 'workbench-browser:locate-evidence',
   SET_BOUNDS: 'workbench-browser:set-bounds',
   CLOSE: 'workbench-browser:close',
 } as const

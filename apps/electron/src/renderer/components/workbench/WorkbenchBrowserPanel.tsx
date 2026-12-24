@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { atom, useAtom, useAtomValue } from 'jotai'
 import { Globe, Loader2, Plus, X } from 'lucide-react'
-import type { Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserSessionState } from '@gravitas/shared'
+import type { EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserSessionState } from '@gravitas/shared'
 import { agentChannelIdAtom, agentModelIdAtom, currentAgentWorkspaceIdAtom } from '../../atoms/agent-atoms'
 import { useCreateSession } from '../../hooks/useCreateSession'
 import { toast } from 'sonner'
@@ -9,6 +9,8 @@ import { toast } from 'sonner'
 export const workbenchBrowserOpenAtom = atom(false)
 const sessionAtom = atom<WorkbenchBrowserSessionState | null>(null)
 const snapshotAtom = atom<Snapshot | null>(null)
+const evidenceAtom = atom<EvidenceRef | null>(null)
+const evidenceStatusAtom = atom('')
 const questionAtom = atom('')
 const addressAtom = atom('')
 const busyAtom = atom(false)
@@ -35,6 +37,8 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
   const { createAgent } = useCreateSession()
   const [session, setSession] = useAtom(sessionAtom)
   const [snapshot, setSnapshot] = useAtom(snapshotAtom)
+  const [evidence, setEvidence] = useAtom(evidenceAtom)
+  const [evidenceStatus, setEvidenceStatus] = useAtom(evidenceStatusAtom)
   const [question, setQuestion] = useAtom(questionAtom)
   const [address, setAddress] = useAtom(addressAtom)
   const [busy, setBusy] = useAtom(busyAtom)
@@ -69,7 +73,9 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     if (current && api) void api.close(current.sessionId).catch(() => undefined)
     setSession(null)
     setSnapshot(null)
-  }, [api, setSession, setSnapshot])
+    setEvidence(null)
+    setEvidenceStatus('')
+  }, [api, setSession, setSnapshot, setEvidence, setEvidenceStatus])
 
   async function run(action: () => Promise<WorkbenchBrowserSessionState>): Promise<void> {
     if (busy) return
@@ -78,6 +84,8 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     try {
       setSession(await action())
       setSnapshot(null)
+      setEvidence(null)
+      setEvidenceStatus('')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -105,6 +113,30 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     } finally {
       setBusy(false)
     }
+  }
+
+  async function saveEvidence(): Promise<void> {
+    if (!session || !api || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      setEvidence(await api.createEvidence(session.sessionId))
+      setEvidenceStatus('已保存选区证据，可在同版页面回跳。')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally { setBusy(false) }
+  }
+
+  async function locateEvidence(): Promise<void> {
+    if (!session || !evidence || !api || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await api.locateEvidence(session.sessionId, evidence.evidenceId)
+      setEvidenceStatus(result.status === 'located' ? '已定位到同版证据。' : '页面已换版，已保留历史证据，未自动命中新内容。')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally { setBusy(false) }
   }
 
   async function ask(): Promise<void> {
@@ -142,6 +174,8 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     sessionRef.current = null
     setSession(null)
     setSnapshot(null)
+    setEvidence(null)
+    setEvidenceStatus('')
     onClose()
   }
 
@@ -186,6 +220,11 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
       <p role="status" className="bg-primary/5 px-3 py-2 text-xs text-primary">
         已读取当前页 · {snapshot.coverage === 'complete' ? '完整范围' : '存在缺失'} · {snapshot.snapshotId.slice(0, 8)}
       </p>
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
+        <button type="button" onClick={() => void saveEvidence()} disabled={busy} className="text-primary hover:underline">保存选区证据</button>
+        {evidence && <button type="button" onClick={() => void locateEvidence()} disabled={busy} className="text-primary hover:underline">回跳证据</button>}
+        {evidenceStatus && <span className="text-muted-foreground">{evidenceStatus}</span>}
+      </div>
       <form className="flex flex-wrap items-center gap-2 border-t border-border/40 px-3 py-2" onSubmit={event => { event.preventDefault(); void ask() }}>
         <span className="basis-full text-[11px] text-muted-foreground">本轮只读快照 · {modelId ?? '未选模型'} · {channelId ?? '未选渠道'}</span>
         <input aria-label="关于当前页的问题" value={question} onChange={event => setQuestion(event.target.value)}
