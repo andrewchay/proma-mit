@@ -330,30 +330,35 @@ export class McpClientManager {
     return result
   }
 
-  /**
-   * 读取指定 URI 的资源，按服务器顺序尝试直到成功
-   */
+  /** 只从指定服务器读取，供工作台连接器避免同 URI 跨账户串用。 */
+  async readResourceFromServer(serverName: string, uri: string, abortSignal?: AbortSignal): Promise<{ server: string; content: string; mimeType?: string } | undefined> {
+    const server = this.servers.find(item => item.name === serverName)
+    if (!server || (abortSignal ?? this.abortSignal)?.aborted) return undefined
+    try {
+      const response = await server.client.readResource({ uri })
+      for (const item of (response.contents ?? []) as Array<unknown>) {
+        if (!item || typeof item !== 'object') continue
+        const obj = item as Record<string, unknown>
+        if (typeof obj.text === 'string') {
+          return { server: server.name, content: obj.text, mimeType: typeof obj.mimeType === 'string' ? obj.mimeType : undefined }
+        }
+        if (typeof obj.blob === 'string') {
+          return { server: server.name, content: obj.blob, mimeType: typeof obj.mimeType === 'string' ? obj.mimeType : 'application/octet-stream' }
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      console.warn(`[MCP 客户端] 从服务器 ${server.name} 读取资源 ${uri} 失败:`, message)
+    }
+    return undefined
+  }
+
+  /** 旧 Agent 工具保留按服务器顺序尝试；新工作台来源使用 readResourceFromServer。 */
   async readResource(uri: string, abortSignal?: AbortSignal): Promise<{ server: string; content: string; mimeType?: string } | undefined> {
     for (const server of this.servers) {
+      const result = await this.readResourceFromServer(server.name, uri, abortSignal)
+      if (result) return result
       if ((abortSignal ?? this.abortSignal)?.aborted) break
-      try {
-        const response = await server.client.readResource({ uri })
-        const contents = (response.contents ?? []) as Array<unknown>
-        for (const item of contents) {
-          if (item && typeof item === 'object') {
-            const obj = item as Record<string, unknown>
-            if (typeof obj.text === 'string') {
-              return { server: server.name, content: obj.text, mimeType: typeof obj.mimeType === 'string' ? obj.mimeType : undefined }
-            }
-            if (typeof obj.blob === 'string') {
-              return { server: server.name, content: obj.blob, mimeType: typeof obj.mimeType === 'string' ? obj.mimeType : 'application/octet-stream' }
-            }
-          }
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        console.warn(`[MCP 客户端] 从服务器 ${server.name} 读取资源 ${uri} 失败:`, message)
-      }
     }
     return undefined
   }

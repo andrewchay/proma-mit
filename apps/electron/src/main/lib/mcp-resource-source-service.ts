@@ -1,0 +1,126 @@
+/**
+ * G50 MCP 只读资源来源。
+ * 服务器、账号、工作区和授权记录共同约束 list/read；旧客户端的跨服务器 URI 猜测不进入此路径。
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import type { Snapshot, SourceRef } from '@gravitas/shared'
+import { resolveSourceContract, type SourceContractScope } from './source-contract-service'
+
+export interface McpResourceDescriptor {
+  uri: string
+  name?: string
+  mimeType?: string
+}
+
+export interface McpResourceManager {
+  listAllResources(signal?: AbortSignal): Promise<Array<{ server: string; resources: unknown[] }>>
+  readResourceFromServer?(server: string, uri: string, signal?: AbortSignal): Promise<{ content: string; mimeType?: string } | undefined>
+}
+
+export interface RegisterMcpResourceSourceInput {
+  sourceId: string
+  server: string
+  uri: string
+  workspaceId: string
+  projectId?: string
+  accountRef?: string
+  policyRevision: string
+}
+
+interface RegisteredSource {
+  source: SourceRef
+  server: string
+  uri: string
+  scope: SourceContractScope
+  active: boolean
+}
+
+export interface McpResourceReadResult {
+  source: SourceRef
+  snapshot: Snapshot
+  content: string
+  mimeType?: string
+}
+
+const registrations = new Map<string, RegisteredSource>()
+
+function descriptor(value: unknown): McpResourceDescriptor | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const item = value as Record<string, unknown>
+  if (typeof item.uri !== 'string' || !item.uri) return null
+  return {
+    uri: item.uri,
+    name: typeof item.name === 'string' ? item.name : undefined,
+    mimeType: typeof item.mimeType === 'string' ? item.mimeType : undefined,
+  }
+}
+
+export async function listMcpResourcesForServer(
+  manager: McpResourceManager,
+  server: string,
+): Promise<McpResourceDescriptor[]> {
+  const groups = await manager.listAllResources()
+  return (groups.find(group => group.server === server)?.resources ?? [])
+    .map(descriptor)
+    .filter((item): item is McpResourceDescriptor => item !== null)
+}
+
+function assertRegistered(sourceId: string): RegisteredSource {
+  const registration = registrations.get(sourceId)
+  if (!registration) throw new Error('MCP 资源来源未注册')
+  if (!registration.active) throw new Error('MCP 来源授权已撤销')
+  // 每次新读取都重查项目与工作区绑定，旧授权记录不覆盖实时撤权。
+  resolveSourceContract(
+    { source: registration.source }, registration.scope,
+    { state: 'active', currentPolicyRevision: registration.source.policyRevision },
+  )
+  return registration
+}
+
+export async function registerMcpResourceSource(
+  manager: McpResourceManager,
+  input: RegisterMcpResourceSourceInput,
+): Promise<SourceRef> {
+  if (!input.sourceId.trim() || !input.server.trim() || !input.uri.trim()) throw new Error('MCP 来源、服务器和 URI 不能为空')
+  const source: SourceRef = {
+    sourceId: input.sourceId, kind: 'connector', workspaceId: input.workspaceId,
+    projectId: input.projectId, accountRef: input.accountRef,
+    capabilities: ['describe', 'read'], policyRevision: input.policyRevision,
+  }
+  const scope = { workspaceId: input.workspaceId, projectId: input.projectId }
+  resolveSourceContract({ source }, scope, { state: 'active', currentPolicyRevision: input.policyRevision })
+  const resources = await listMcpResourcesForServer(manager, input.server)
+  if (!resources.some(resource => resource.uri === input.uri)) throw new Error('指定服务器没有声明该资源 URI')
+  registrations.set(input.sourceId, { source, server: input.server, uri: input.uri, scope, active: true })
+  return source
+}
+
+export async function readMcpResourceSource(
+  manager: McpResourceManager,
+  sourceId: string,
+): Promise<McpResourceReadResult> {
+  const registration = assertRegistered(sourceId)
+  if (!manager.readResourceFromServer) throw new Error('当前 MCP 客户端不支持按服务器隔离读取')
+  const result = await manager.readResourceFromServer(registration.server, registration.uri)
+  if (!result) throw new Error('MCP 资源当前不可读取')
+  const capturedAt = Date.now()
+  const contentDigest = createHash('sha256').update(result.content).digest('hex')
+  const version = createHash('sha256').update(JSON.stringify([registration.server, registration.uri, contentDigest, result.mimeType])).digest('hex')
+  return {
+    source: registration.source,
+    snapshot: {
+      snapshotId: randomUUID(), sourceId, capturedAt, version,
+      filterDigest: createHash('sha256').update(`${registration.server}:${registration.uri}`).digest('hex'),
+      contentDigest, coverage: 'complete', missingReasons: [],
+    },
+    content: result.content,
+    mimeType: result.mimeType,
+  }
+}
+
+export function revokeMcpResourceSource(sourceId: string): boolean {
+  const registration = registrations.get(sourceId)
+  if (!registration) return false
+  registration.active = false
+  return true
+}
