@@ -76,15 +76,33 @@ browserTest('Given 项目尚无工作空间 When 本地目录绑定失败后重�
   } finally { await page.close() }
 }, 30000)
 
+browserTest('Given 工作空间有协作记录 When 展开并进入等待中的分支 Then 显示产物和阻塞并定位原子会话', async () => {
+  await renderFixture()
+  const page = await openPage('?workspace=1&runs=1')
+  try {
+    await page.getByRole('button', { name: '协作运行', exact: true }).click()
+    await page.getByRole('button', { name: /并行研究/ }).click()
+    await page.getByText('证据.md', { exact: true }).waitFor()
+    await page.getByText('请确认资料来源', { exact: true }).waitFor()
+    await page.getByText('已完成材料汇总', { exact: true }).waitFor()
+    const blocked = page.getByRole('listitem').filter({ hasText: '请确认资料来源' })
+    await blocked.getByRole('button', { name: '进入子会话' }).click()
+    await page.waitForFunction("window.fixture.facts().openSession === 'child-blocked'")
+    expect(await page.evaluate<unknown>('window.fixture.facts()')).toMatchObject({ openWorkspace: 'w1' })
+  } finally { await page.close() }
+}, 30000)
+
 async function renderFixture(): Promise<void> {
   writeFileSync(join(directory, 'entry.tsx'), `
 import React from 'react'; import {createRoot} from 'react-dom/client'; import {Provider,createStore} from 'jotai';
 import {ProjectList} from ${JSON.stringify(join(renderer, 'components/projects/ProjectView.tsx'))};
 import {ProjectWorkspacesPanel} from ${JSON.stringify(join(renderer, 'components/projects/ProjectWorkspacesPanel.tsx'))};
-import {currentAgentSessionIdAtom,currentAgentWorkspaceIdAtom} from ${JSON.stringify(join(renderer, 'atoms/agent-atoms.ts'))};
+import {agentSessionsAtom,currentAgentSessionIdAtom,currentAgentWorkspaceIdAtom} from ${JSON.stringify(join(renderer, 'atoms/agent-atoms.ts'))};
 const store=createStore();
 const testWorkspace=new URLSearchParams(location.search).has('workspace');
-let created=0, workspaceName=null, bindCalls=[], bindings=[], folderCreates=0, projectUpdates=[];
+const testRuns=new URLSearchParams(location.search).has('runs');
+if (testRuns) store.set(agentSessionsAtom,[{id:'child-blocked',title:'核对来源',workspaceId:'w1'}]);
+let created=0, workspaceName=null, bindCalls=[], bindings=testRuns?[{projectId:'p1',workspaceId:'w1',createdAt:1}]:[], folderCreates=0, projectUpdates=[];
 const workspaces=[{id:'w1',name:'研发',slug:'dev',rootPath:'/project'},{id:'w2',name:'托管空间',slug:'m',rootPath:null}];
 window.electronAPI={
   listAgentWorkspaces:async()=>[...workspaces],
@@ -100,6 +118,14 @@ window.electronAPI={
     },
     projectWorkspace:{
       listByProject:async()=>bindings,
+      listCollaborationRuns:async(projectId,workspaceId,runId)=>testRuns && projectId==='p1' && workspaceId==='w1' ? [{
+        id:'run-1', parentSessionId:'parent', title:'并行研究', startedAt:1, updatedAt:2, legacy:false,
+        branches:[
+          {sessionId:'child-done',title:'材料汇总',status:'completed',blockers:[],
+            ...(runId==='run-1' ? {output:'已完成材料汇总',artifacts:['证据.md']} : {})},
+          {sessionId:'child-blocked',title:'核对来源',status:'blocked',blockers:['请确认资料来源']},
+        ],
+      }] : [],
       bind:async(projectId,workspaceId)=>{
         bindCalls.push({projectId,workspaceId});
         if(testWorkspace && bindCalls.length===1)return null;

@@ -1033,6 +1033,13 @@ export interface AgentSessionMeta {
   rootSessionId?: string
   /** 来源协作委派 ID */
   sourceDelegationId?: string
+  /** 同一次批量委派共享的运行标识。 */
+  collaborationRunId?: string
+  /** 委派发起时的项目身份，只用于回看范围。 */
+  collaborationProjectId?: string
+  collaborationObjective?: string
+  delegationCompletedAt?: number
+  delegationResultSummary?: string
   /** 协作子会话角色 */
   delegationRole?: AgentDelegationRole
   /** 协作子会话状态 */

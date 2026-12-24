@@ -5,6 +5,7 @@ import { workspaceFilesVersionAtom } from '../../atoms/agent-atoms'
 import { editOwnerMessageAtom, getOwnerMessageComposer, ownerConversationNavigationAtom, ownerMessageComposersAtom } from '../../atoms/project-owner-management-atoms'
 import type { AgentWorkspace, ProjectWorkspaceBinding, ProjectWorkspaceFileChangesView, ProjectWorkspaceGitDiff, ProjectFileChangePolicy } from '@gravitas/shared'
 import { prepareProjectChangeMessage } from './project-file-change-message'
+import { WorkspaceCollaborationRuns } from './WorkspaceCollaborationRuns'
 
 /**
  * ProjectWorkspacesPanel - 项目「工作空间」面板
@@ -284,6 +285,7 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
                   <input type="checkbox" checked={Boolean(policies[binding.workspaceId])} disabled={busy} onChange={event => void changePolicy(binding.workspaceId, event.target.checked)} />
                   <span>允许 Owner 自动分析之后的文件变化。路径及变化摘要会用于模型分析；需已有有效管理授权和预算，不会自动修改任务或派工。关闭、解绑、忽略规则或目录身份变化、无法核对范围时不再启动旧观察；升级或范围变化后可能需要重新开启；无法识别目录身份时不能开启。</span>
                 </label>}
+                <WorkspaceCollaborationRuns key={projectId + ':' + binding.workspaceId} projectId={projectId} workspaceId={binding.workspaceId} />
                 {Object.hasOwn(changes, binding.workspaceId) && <div className="mt-3 rounded-lg bg-muted/40 p-3 text-xs">
                   <p className="text-muted-foreground">最近最多 100 条记录，仅供查看；首次扫描建立基线，未包含文件正文，也未发送给 Owner。</p>
                   {(changes[binding.workspaceId]?.changes.length ?? 0) > 0 && <button type="button" className="mt-2 text-primary underline" onClick={() => prepareOwnerAnalysis(binding.workspaceId)}>将最近 20 条加入 Owner 消息草稿</button>}

@@ -408,6 +408,7 @@ export const PROJECT_IPC_CHANNELS = {
   LIST_WORKSPACE_PROJECTS: 'project:list-workspace-projects',
   LIST_WORKSPACE_FILE_CHANGES: 'project:list-workspace-file-changes',
   GET_WORKSPACE_GIT_DIFF: 'project:get-workspace-git-diff',
+  LIST_WORKSPACE_COLLABORATION_RUNS: 'project:list-workspace-collaboration-runs',
   GET_FILE_CHANGE_POLICY: 'project:get-file-change-policy',
   SET_FILE_CHANGE_POLICY: 'project:set-file-change-policy',
 } as const
@@ -423,6 +424,28 @@ export interface ProjectWorkspaceFileChange {
 export interface ProjectFileChangePolicy { revision: string; enabledAt: number }
 
 export type ProjectWorkspaceGitDiff = { status: 'available'; text: string } | { status: 'unavailable'; reason: string }
+
+export interface WorkspaceCollaborationBranch {
+  sessionId: string
+  title: string
+  goal?: string
+  status: import('./agent').AgentDelegationStatus | 'blocked'
+  blockers: string[]
+  completedAt?: number
+  output?: string
+  artifacts?: string[]
+}
+
+export interface WorkspaceCollaborationRun {
+  id: string
+  parentSessionId: string
+  title: string
+  startedAt: number
+  updatedAt: number
+  legacy: boolean
+  branches: WorkspaceCollaborationBranch[]
+  artifactReadFailed?: boolean
+}
 
 export interface ProjectWorkspaceFileChangesView {
   changes: ProjectWorkspaceFileChange[]
