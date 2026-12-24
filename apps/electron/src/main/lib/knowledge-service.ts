@@ -24,6 +24,7 @@ import {
 import { join, extname, basename, relative, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { trackNoteReferenced } from './telemetry-tracking'
+import { checkKnowledgeFiles } from './knowledge-file-state'
 import { stableNoteId } from '@gravitas/core/services/knowledge'
 import {
   getKnowledgeVaultsPath,
@@ -356,18 +357,18 @@ export async function indexAllVaults(): Promise<
 
 // ===== 图谱构建 =====
 
+function graphForNotes(notes: KnowledgeNote[]): KnowledgeGraph {
+  return buildGraph(notes.map((note) => ({
+    id: note.id,
+    title: note.title,
+    filePath: note.filePath,
+    tags: note.tags,
+    links: note.links,
+  })))
+}
+
 function rebuildGraph(): void {
-  const notes = ensureNotes()
-  const graph = buildGraph(
-    notes.map((n) => ({
-      id: n.id,
-      title: n.title,
-      filePath: n.filePath,
-      tags: n.tags,
-      links: n.links,
-    })),
-  )
-  saveGraph(graph)
+  saveGraph(graphForNotes(ensureNotes()))
 }
 
 /**
@@ -390,36 +391,13 @@ export function getKnowledgeLinkSuggestions(
 }
 
 export function getKnowledgeGraph(vaultId?: string): KnowledgeGraph {
-  const path = getGraphPath()
-  if (!existsSync(path)) {
-    return { nodes: [], edges: [] }
-  }
-
-  try {
-    const graph = JSON.parse(readFileSync(path, 'utf-8')) as KnowledgeGraph
-
-    if (!vaultId) return graph
-
-    // 筛选指定 vault 的笔记节点
-    const notes = ensureNotes()
-    const vaultNoteIds = new Set(notes.filter((n) => n.vaultId === vaultId).map((n) => n.id))
-
-    const filteredNodes = graph.nodes.filter((n) => n.type === 'tag' || vaultNoteIds.has(n.id))
-    const filteredEdges = graph.edges.filter(
-      (e) => vaultNoteIds.has(e.source) || vaultNoteIds.has(e.target),
-    )
-
-    return { nodes: filteredNodes, edges: filteredEdges }
-  } catch {
-    return { nodes: [], edges: [] }
-  }
+  return graphForNotes(listKnowledgeNotes(vaultId))
 }
 
 // ===== 搜索 =====
 
 export function searchKnowledge(query: string, vaultId?: string): KnowledgeSearchResult[] {
-  const notes = ensureNotes()
-  let filtered = vaultId ? notes.filter((n) => n.vaultId === vaultId) : [...notes]
+  const filtered = listKnowledgeNotes(vaultId)
 
   if (!query || !query.trim()) {
     return filtered
@@ -455,16 +433,12 @@ export function searchKnowledge(query: string, vaultId?: string): KnowledgeSearc
 
 // 按标签搜索
 export function searchByTag(tag: string, vaultId?: string): KnowledgeNote[] {
-  const notes = ensureNotes()
-  const filtered = vaultId ? notes.filter((n) => n.vaultId === vaultId) : notes
-  return filtered.filter((n) => n.tags.some((t) => t.toLowerCase() === tag.toLowerCase()))
+  return listKnowledgeNotes(vaultId).filter((n) => n.tags.some((t) => t.toLowerCase() === tag.toLowerCase()))
 }
 
 // 获取所有标签
 export function getAllTags(vaultId?: string): Array<{ tag: string; count: number }> {
-  const notes = ensureNotes()
-  const filtered = vaultId ? notes.filter((n) => n.vaultId === vaultId) : notes
-
+  const filtered = listKnowledgeNotes(vaultId)
   const counts: Record<string, number> = {}
   for (const note of filtered) {
     for (const tag of note.tags) {
@@ -521,7 +495,12 @@ export async function getKnowledgeContextForAgent(
 // ===== 笔记 CRUD =====
 
 export function getKnowledgeNote(id: string): KnowledgeNote | null {
-  return ensureNotes().find((n) => n.id === id) ?? null
+  const note = ensureNotes().find((entry) => entry.id === id)
+  const vault = note && getKnowledgeVault(note.vaultId)
+  if (!note || !vault) return null
+  const state = checkKnowledgeFiles(vault.path)?.(note.filePath)
+  if (state === 'missing') deleteKnowledgeNote(note.id)
+  return state === 'available' ? note : null
 }
 
 /**
@@ -546,8 +525,19 @@ export function resolveNoteLocation(
 
 export function listKnowledgeNotes(vaultId?: string): KnowledgeNote[] {
   const notes = ensureNotes()
-  const filtered = vaultId ? notes.filter((n) => n.vaultId === vaultId) : notes
-  return filtered.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+  const checks = new Map(ensureVaults().filter((vault) => !vaultId || vault.id === vaultId)
+    .map((vault) => [vault.id, checkKnowledgeFiles(vault.path)]))
+  const missing = new Set<string>()
+  const visible = notes.filter((note) => {
+    const state = checks.get(note.vaultId)?.(note.filePath)
+    if (state === 'missing') missing.add(note.id)
+    return state === 'available'
+  })
+  if (missing.size > 0) {
+    saveNotes(notes.filter((note) => !missing.has(note.id)))
+    rebuildGraph()
+  }
+  return visible.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
 }
 
 /**

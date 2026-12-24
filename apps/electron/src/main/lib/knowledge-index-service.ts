@@ -23,7 +23,7 @@ export const KNOWLEDGE_INDEX_DB_PATH = 'knowledge-index/knowledge-index.db'
 
 let storeHandle: ContextStoreHandle | null = null
 let storeHandlePath: string | null = null
-let opening: Promise<ContextStoreHandle> | null = null
+let opening: { path: string; promise: Promise<ContextStoreHandle> } | null = null
 
 /** 当前配置根下的索引库路径 */
 function knowledgeIndexDbPath(): string {
@@ -34,19 +34,23 @@ function knowledgeIndexDbPath(): string {
 export async function openKnowledgeIndexStore(): Promise<ContextStoreHandle> {
   const path = knowledgeIndexDbPath()
   if (storeHandle && storeHandlePath === path) return storeHandle
+  if (opening?.path === path) return opening.promise
   // 配置根变了：旧句柄属于上一个临时目录，不能复用也不需要持久化它
   if (storeHandle) {
     try { storeHandle.close() } catch { /* 旧目录可能已删除 */ }
     storeHandle = null
   }
-  if (!opening || storeHandlePath !== path) {
-    opening = openContextStore({ path })
-    opening.then((handle) => {
+  const promise = openContextStore({ path }).then((handle) => {
+    if (opening?.promise === promise) {
       storeHandle = handle
       storeHandlePath = path
-    }).catch(() => { opening = null })
-  }
-  return opening
+    }
+    return handle
+  }).finally(() => {
+    if (opening?.promise === promise) opening = null
+  })
+  opening = { path, promise }
+  return promise
 }
 
 /** 获取当前已打开的索引库句柄（未打开时返回 null；供图谱构建等服务复用） */
@@ -56,6 +60,7 @@ export function getStoreHandle(): ContextStoreHandle | null {
 
 /** 关闭并持久化索引数据库（应用退出时调用） */
 export async function closeKnowledgeIndexStore(): Promise<void> {
+  if (opening) await opening.promise.catch(() => undefined)
   if (storeHandle) {
     try { storeHandle.close() } finally {
       storeHandle = null

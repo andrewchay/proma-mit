@@ -60,6 +60,8 @@ export interface KnowledgeSearchOptions {
   allowedKnowledgeBaseIds: readonly string[]
   /** 允许检索的来源 ID；显式空数组表示无来源，直接返回空结果 */
   sourceIds?: readonly string[]
+  /** 本次检索确认无法读取的文档，跳过后再补足结果。 */
+  excludedDocumentIds?: readonly string[]
   limit?: number
 }
 
@@ -128,6 +130,13 @@ export class KnowledgeRepository {
     return docs.length
   }
 
+  /** 同一原件可以在多个知识库拥有各自的索引副本。 */
+  deleteBySourcePath(sourceId: string, relativePath: string): number {
+    const rows = safeAll(this.db, 'SELECT id FROM knowledge_documents WHERE source_id = ? AND relative_path = ?', [sourceId, relativePath])
+    for (const row of rows) this.deleteDocument(String(row.id))
+    return rows.length
+  }
+
   listDocumentsBySource(sourceId: string): KnowledgeDocumentRow[] {
     return safeAll(
       this.db,
@@ -190,11 +199,15 @@ export class KnowledgeRepository {
       ? ` AND d.source_id IN (${sourceIds.map(() => '?').join(', ')})`
       : ''
 
+    const excluded = options.excludedDocumentIds
+    const exclusionClause = excluded?.length ? ` AND d.id NOT IN (${excluded.map(() => '?').join(', ')})` : ''
+
     for (let tierIndex = 0; tierIndex < tiers.length; tierIndex += 1) {
       const tokens = tiers[tierIndex]!
       const clauses = tokens.map(() => `c.token_text LIKE ? ESCAPE '\\'`)
       const params: (string | number)[] = [...allowed]
       if (sourceIds) params.push(...sourceIds)
+      if (excluded?.length) params.push(...excluded)
       for (const token of tokens) params.push(`%${token}%`)
 
       const hits = safeAll(
@@ -203,7 +216,7 @@ export class KnowledgeRepository {
                 d.id AS document_id, d.knowledge_base_id, d.source_id, d.relative_path, d.title, d.content_hash
          FROM knowledge_chunks c
          JOIN knowledge_documents d ON d.id = c.document_id
-         WHERE d.knowledge_base_id IN (${kbPlaceholders})${sourceClause}
+         WHERE d.knowledge_base_id IN (${kbPlaceholders})${sourceClause}${exclusionClause}
            AND ${clauses.join(' AND ')}
          ORDER BY d.modified_at DESC
          LIMIT ?`,

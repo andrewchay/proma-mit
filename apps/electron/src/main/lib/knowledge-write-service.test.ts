@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateKeyPairSync, createSign } from 'node:crypto'
@@ -70,7 +70,7 @@ afterEach(() => {
 
 /** 载入一个已注册好 Vault 的服务实例 */
 async function loadWithVault() {
-  const svc = await import(`./knowledge-service?t=${Math.random()}`)
+  const svc = await import(`./knowledge-service?t=${Math.random()}`) as typeof import('./knowledge-service')
   const vault = svc.createKnowledgeVault({
     name: 'test',
     path: vaultDir,
@@ -423,6 +423,37 @@ describe('笔记文件操作', () => {
 
     write.deleteNoteFile(vaultId, '待删.md')
     expect(existsSync(join(vaultDir, '待删.md'))).toBe(false)
+  })
+
+  test('原件从桌面移除后，搜索、列表与图谱同步移除旧记录', async () => {
+    const { svc, vaultId } = await loadWithVault()
+    writeFileSync(join(vaultDir, 'gone.md'), '# 待删资料\n\n删除探针 #旧标签')
+    writeFileSync(join(vaultDir, 'keep.md'), '# 保留资料\n\n保留探针')
+    await svc.indexKnowledgeVault(vaultId)
+    const notes = svc.searchKnowledge('删除探针', vaultId)
+    expect(notes).toHaveLength(1)
+    const id = notes[0]!.note.id
+
+    rmSync(join(vaultDir, 'gone.md'))
+    expect(svc.searchKnowledge('删除探针', vaultId)).toEqual([])
+    expect(svc.listKnowledgeNotes(vaultId).map((note) => note.filePath)).toEqual(['keep.md'])
+    expect(svc.getKnowledgeNote(id)).toBeNull()
+    expect(svc.getAllTags(vaultId)).toEqual([])
+    expect(svc.getKnowledgeGraph(vaultId).nodes.some((node) => node.id === id)).toBe(false)
+  })
+
+  test('来源目录暂时离线时隐藏命中，恢复后无需重扫即可读取', async () => {
+    const { svc, vaultId } = await loadWithVault()
+    writeFileSync(join(vaultDir, 'keep.md'), '# 保留资料\n\n离线探针')
+    await svc.indexKnowledgeVault(vaultId)
+    expect(svc.searchKnowledge('离线探针', vaultId)).toHaveLength(1)
+
+    const offline = join(tempDir, 'offline')
+    renameSync(vaultDir, offline)
+    expect(svc.searchKnowledge('离线探针', vaultId)).toEqual([])
+    expect(svc.getKnowledgeGraph().nodes).toEqual([])
+    renameSync(offline, vaultDir)
+    expect(svc.searchKnowledge('离线探针', vaultId)).toHaveLength(1)
   })
 
   test('删除不存在的文件报错', async () => {
