@@ -4,8 +4,8 @@
 
 | 项目 | 当前值 |
 |---|---:|
-| @gravitas/electron | 0.14.142 |
-| @gravitas/shared | 0.2.220 |
+| @gravitas/electron | 0.14.143 |
+| @gravitas/shared | 0.2.221 |
 | @gravitas/core | 0.2.41 |
 | @gravitas/ui | 0.1.4 |
 | Bun 测试 / Playwright 测试文件 | 940 |
