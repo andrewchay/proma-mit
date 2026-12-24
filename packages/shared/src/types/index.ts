@@ -109,6 +109,8 @@ export * from './execution-contract'
 export * from './source-contract'
 // G44 工作台浏览器宿主与标签契约
 export * from './workbench-browser'
+// G48 跨格式文件证据定位与覆盖校验
+export * from './file-evidence'
 
 // 配置版本化类型
 export * from './config-version'

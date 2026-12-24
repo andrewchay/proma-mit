@@ -270,7 +270,7 @@
     },
     "packages/shared": {
       "name": "@gravitas/shared",
-      "version": "0.2.223",
+      "version": "0.2.224",
       "devDependencies": {
         "typescript": "^5.0.0",
       },
