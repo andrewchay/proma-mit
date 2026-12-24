@@ -580,6 +580,52 @@ export class BrowserController {
     })
   }
 
+  /** G47：读取用户当前选区，只返回文字，不读取其他页面数据。 */
+  async readSelection(sessionId: string): Promise<string> {
+    const session = this.sessions.get(sessionId)
+    if (!session) throw new Error('浏览器会话已关闭。')
+    const tab = this.getAgentTab(session)
+    return this.enqueueTab(tab, async () => {
+      const response = await this.cdp(tab, 'Runtime.evaluate', {
+        expression: `JSON.stringify({ text: window.getSelection()?.toString() || '' })`, returnByValue: true,
+      })
+      const result = response.result as Record<string, unknown> | undefined
+      if (typeof result?.value !== 'string') return ''
+      const parsed = JSON.parse(result.value) as { text?: unknown }
+      return typeof parsed.text === 'string' ? parsed.text.trim() : ''
+    })
+  }
+
+  /** 仅在调用方确认当前版本一致后定位并高亮唯一文本；不触发导航。 */
+  async locateQuote(sessionId: string, tabId: string, quote: string): Promise<void> {
+    const session = this.sessions.get(sessionId)
+    if (!session) throw new Error('浏览器会话已关闭。')
+    const tab = session.tabs.get(tabId)
+    if (!tab || session.activeTabId !== tabId) throw new Error('请先切换到证据所属标签。')
+    await this.enqueueTab(tab, async () => {
+      const expression = `(() => {
+        const needle = ${JSON.stringify(quote)};
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        const matches = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const offset = (node.textContent ?? '').indexOf(needle);
+          if (offset >= 0) matches.push({ node, offset });
+        }
+        if (matches.length !== 1) return false;
+        const match = matches[0]!;
+        const range = document.createRange();
+        range.setStart(match.node, match.offset); range.setEnd(match.node, match.offset + needle.length);
+        const selection = window.getSelection(); if (!selection) return false;
+        selection.removeAllRanges(); selection.addRange(range);
+        range.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+        return true;
+      })()`
+      const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true })
+      const result = response.result as Record<string, unknown> | undefined
+      if (result?.value !== true) throw new Error('当前页面无法唯一定位该证据，请保留历史摘录并人工核对。')
+    })
+  }
+
   /**
    * 向当前工作 tab 注入上传脚本（文件内容已由系统选择器取得，不落盘、不暴露路径）。
    */

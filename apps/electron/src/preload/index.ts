@@ -339,6 +339,8 @@ export interface ElectronAPI {
     selectTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     closeTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     captureSnapshot: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSnapshotResult>
+    createEvidence: (sessionId: string) => Promise<import('@gravitas/shared').EvidenceRef>
+    locateEvidence: (sessionId: string, evidenceId: string) => Promise<import('@gravitas/shared').WorkbenchEvidenceLocateResult>
     setBounds: (sessionId: string, bounds: import('@gravitas/shared').WorkbenchBrowserBounds) => Promise<void>
     close: (sessionId: string) => Promise<void>
   }
@@ -2582,6 +2584,8 @@ const electronAPI: ElectronAPI = {
     selectTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SELECT_TAB, sessionId, tabId),
     closeTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CLOSE_TAB, sessionId, tabId),
     captureSnapshot: sessionId => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CAPTURE_SNAPSHOT, sessionId),
+    createEvidence: sessionId => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CREATE_EVIDENCE, sessionId),
+    locateEvidence: (sessionId, evidenceId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.LOCATE_EVIDENCE, sessionId, evidenceId),
     setBounds: (sessionId, bounds) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SET_BOUNDS, sessionId, bounds),
     close: sessionId => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CLOSE, sessionId),
   },
