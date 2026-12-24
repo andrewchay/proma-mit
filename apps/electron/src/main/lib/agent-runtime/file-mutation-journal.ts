@@ -142,6 +142,20 @@ async function readEvents(): Promise<FileMutationEvent[]> {
   })
 }
 
+export async function listConfirmedSessionWrites(sessionEndTimes: ReadonlyMap<string, number | undefined>): Promise<Map<string, string[]>> {
+  const pathsBySession = new Map<string, Set<string>>()
+  for (const event of (await readEvents()).reverse()) {
+    if (event.type !== 'settled' || event.status !== 'ok' || !sessionEndTimes.has(event.sessionId)
+      || !event.postHash || !/^[\da-f]{64}$/.test(event.postHash)) continue
+    const end = sessionEndTimes.get(event.sessionId)
+    if (end !== undefined && Date.parse(event.createdAt) > end) continue
+    const paths = pathsBySession.get(event.sessionId) ?? new Set<string>()
+    paths.add(event.path)
+    pathsBySession.set(event.sessionId, paths)
+  }
+  return new Map([...pathsBySession].map(([sessionId, paths]) => [sessionId, [...paths]]))
+}
+
 /**
  * 记录写入意图（在真正改文件之前调用）。
  *

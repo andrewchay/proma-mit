@@ -13,6 +13,7 @@ import { safeParseJSON } from './safe-json'
 import { createHash, randomUUID } from 'node:crypto'
 import { join, resolve, relative, isAbsolute, dirname, basename } from 'node:path'
 import {
+  getConfigDir,
   getAgentWorkspacesIndexPath,
   getAgentWorkspacePath,
   getAgentSessionWorkspacePath,
@@ -237,14 +238,17 @@ export function createAgentWorkspace(name: string, rootPath?: string, slugOverri
 }
 
 /** 返回 Agent 实际运行目录；已有项目工作区直接在项目根目录运行。 */
-export function getAgentWorkspaceCwd(workspace: AgentWorkspace, sessionId: string): string {
+export function getAgentWorkspaceCwd(workspace: AgentWorkspace, sessionId: string, { create = true } = {}): string {
+  const sessionPath = () => create
+    ? getAgentSessionWorkspacePath(workspace.slug, sessionId)
+    : join(getConfigDir(), 'agent-workspaces', workspace.slug, sessionId)
   if (workspace.rootPath) {
     if (!existsSync(workspace.rootPath) || !statSync(workspace.rootPath).isDirectory()) {
       throw new Error(`本地项目文件夹不可用: ${workspace.rootPath}`)
     }
-    return resolveDevelopmentWorktree(workspace.rootPath, getAgentSessionWorkspacePath(workspace.slug, sessionId)) ?? workspace.rootPath
+    return resolveDevelopmentWorktree(workspace.rootPath, sessionPath()) ?? workspace.rootPath
   }
-  return getAgentSessionWorkspacePath(workspace.slug, sessionId)
+  return sessionPath()
 }
 
 /** 更新工作区名称（slug 和目录不变） */

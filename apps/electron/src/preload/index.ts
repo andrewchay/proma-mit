@@ -2240,6 +2240,7 @@ export interface ElectronAPI {
       unbind: (projectId: string, workspaceId: string) => Promise<boolean>
       listByProject: (projectId: string) => Promise<import('@gravitas/shared').ProjectWorkspaceBinding[]>
       listByWorkspace: (workspaceId: string) => Promise<import('@gravitas/shared').ProjectWorkspaceBinding[]>
+      listCollaborationRuns: (projectId: string, workspaceId: string, runId?: string) => Promise<import('@gravitas/shared').WorkspaceCollaborationRun[]>
       listFileChanges: (projectId: string, workspaceId: string) => Promise<import('@gravitas/shared').ProjectWorkspaceFileChangesView>
       openFilePreview: (projectId: string, workspaceId: string, path: string) => Promise<void>
       getGitDiff: (projectId: string, workspaceId: string, path: string) => Promise<import('@gravitas/shared').ProjectWorkspaceGitDiff>
@@ -5263,6 +5264,7 @@ const electronAPI: ElectronAPI = {
       listByWorkspace: (workspaceId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_WORKSPACE_PROJECTS, workspaceId),
       listFileChanges: (projectId, workspaceId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_WORKSPACE_FILE_CHANGES, projectId, workspaceId),
       openFilePreview: (projectId, workspaceId, path) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.OPEN_WORKSPACE_FILE_PREVIEW, projectId, workspaceId, path),
+      listCollaborationRuns: (projectId, workspaceId, runId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_WORKSPACE_COLLABORATION_RUNS, projectId, workspaceId, runId),
       getGitDiff: (projectId, workspaceId, path) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_WORKSPACE_GIT_DIFF, projectId, workspaceId, path),
       getFileChangePolicy: (projectId, workspaceId) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_FILE_CHANGE_POLICY, projectId, workspaceId),
       setFileChangePolicy: (projectId, workspaceId, enabled) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SET_FILE_CHANGE_POLICY, projectId, workspaceId, enabled),
