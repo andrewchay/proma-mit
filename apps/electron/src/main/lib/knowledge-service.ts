@@ -397,8 +397,16 @@ export function getKnowledgeGraph(vaultId?: string): KnowledgeGraph {
 // ===== 搜索 =====
 
 export function searchKnowledge(query: string, vaultId?: string): KnowledgeSearchResult[] {
-  const filtered = listKnowledgeNotes(vaultId)
+  return searchIndexedNotes(listKnowledgeNotes(vaultId), query)
+}
 
+/** 同一份索引快照同时提供搜索结果与当前范围仍可读的笔记标识。 */
+export function searchKnowledgeWithAvailability(query: string, vaultId?: string) {
+  const notes = listKnowledgeNotes(vaultId)
+  return { results: query.trim() ? searchIndexedNotes(notes, query) : [], noteIds: notes.map((note) => note.id) }
+}
+
+function searchIndexedNotes(filtered: KnowledgeNote[], query: string): KnowledgeSearchResult[] {
   if (!query || !query.trim()) {
     return filtered
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())

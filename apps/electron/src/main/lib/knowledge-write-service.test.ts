@@ -435,7 +435,8 @@ describe('笔记文件操作', () => {
     const id = notes[0]!.note.id
 
     rmSync(join(vaultDir, 'gone.md'))
-    expect(svc.searchKnowledge('删除探针', vaultId)).toEqual([])
+    const after = svc.searchKnowledgeWithAvailability('删除探针', vaultId)
+    expect(after).toEqual({ results: [], noteIds: [stableNoteId(vaultId, 'keep.md')] })
     expect(svc.listKnowledgeNotes(vaultId).map((note) => note.filePath)).toEqual(['keep.md'])
     expect(svc.getKnowledgeNote(id)).toBeNull()
     expect(svc.getAllTags(vaultId)).toEqual([])
