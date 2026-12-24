@@ -75,7 +75,16 @@ function expireDelegation(delegationId: string) {
   db.prepare('UPDATE project_owner_management_delegations SET payload = ?, integrity_hash = ? WHERE id = ?')
     .run(text, createHash('sha256').update(text).digest('hex'), delegationId)
 }
-async function until(predicate: () => boolean) { for (let i = 0; i < 100; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)) } throw new Error('等待后台行为超时') }
+// 按墙钟截止时间等待：CPU 繁忙时固定次数的短 sleep 会因单次 sleep 拉长而提前耗尽次数。
+async function until(predicate: () => boolean, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  if (predicate()) return
+  throw new Error('等待后台行为超时')
+}
 function clarify(taskId: string, knownUsage = true) {
   const execution = store.listAgentExecutionsByEntity('task', taskId)[0]!
   const source = resolveOwnerPlanningSession(execution.sessionId!)!
@@ -551,7 +560,7 @@ test('Given待审方案的团队安排失败且管理资料随后变化 When Own
     expect(service.getOwnerManagementDelegation(f.project.id)).toMatchObject({ state: 'stale', delegation: { id: grant.id } })
     expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(0)
   } finally { stop(); service.revokeOwnerManagementDelegation(f.project.id, grant.id) }
-})
+}, 20_000)
 
 test('Given资料变化后Owner对话重新读取管理许可 When许可已stale Then立即唤醒对账并在原对话解释暂停', async () => {
   const f = fixture(), grant = issue(f), stop = startOwnerManagementLoop(), handlers = new Map<string, (event: unknown, request: unknown) => unknown>()
