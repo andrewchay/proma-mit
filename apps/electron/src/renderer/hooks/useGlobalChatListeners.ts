@@ -26,19 +26,8 @@ import type {
   StreamErrorEvent,
   StreamToolActivityEvent,
   StreamQueueStateEvent,
-  GenerateTitleInput,
   TypeSafeChatRecommendation,
 } from '@gravitas/shared'
-
-/** 待生成标题的队列（按 conversationId 跟踪） */
-const pendingTitles = new Map<string, GenerateTitleInput>()
-
-/**
- * 注册待生成标题信息（由 ChatView.handleSend 在首条消息时调用）
- */
-export function registerPendingTitle(conversationId: string, input: GenerateTitleInput): void {
-  pendingTitles.set(conversationId, input)
-}
 
 export function useGlobalChatListeners(): void {
   const store = useStore()
@@ -122,26 +111,23 @@ export function useGlobalChatListeners(): void {
           .then((convs) => store.set(conversationsAtom, convs))
           .catch(console.error)
 
-        // 第一条消息回复完成后，生成对话标题
-        const titleInput = pendingTitles.get(event.conversationId)
-        if (titleInput) {
-          pendingTitles.delete(event.conversationId)
-          console.log('[GlobalChatListeners] 开始生成标题:', titleInput)
-          window.electronAPI.generateTitle(titleInput).then((title) => {
-            console.log('[GlobalChatListeners] 标题生成结果:', title)
+        // 标题待定时，使用本轮已保存的完整回复尝试命名。
+        const { conversationId, messageId, userMessageId, channelId, model } = event
+        if (messageId && userMessageId && channelId) {
+          void (async () => {
+            const current = store.get(conversationsAtom).find(({ id }) => id === conversationId)
+            if (current?.title !== '新对话') return
+            const messages = await window.electronAPI.getConversationMessages(conversationId)
+            const user = messages.find((message) => message.id === userMessageId && message.role === 'user')
+            const reply = messages.find((message) => message.id === messageId && message.role === 'assistant')
+            if (!user || !reply || reply.stopped) return
+            const title = await window.electronAPI.generateTitle({
+              userMessage: user.content, assistantReply: reply.content, channelId, modelId: model,
+            })
             if (!title) return
-            window.electronAPI
-              .updateConversationTitle(event.conversationId, title)
-              .then((updated) => {
-                console.log('[GlobalChatListeners] 标题更新成功:', updated.title)
-                store.set(conversationsAtom, (prev) =>
-                  prev.map((c) => (c.id === updated.id ? updated : c))
-                )
-              })
-              .catch(console.error)
-          }).catch((error) => {
-            console.error('[GlobalChatListeners] 标题生成失败:', error)
-          })
+            const updated = await window.electronAPI.updateConversationTitle(conversationId, title, '新对话')
+            store.set(conversationsAtom, (prev) => prev.map((c) => c.id === updated.id ? updated : c))
+          })().catch((error) => console.error('[会话标题] 生成失败:', error))
         }
       }
     )

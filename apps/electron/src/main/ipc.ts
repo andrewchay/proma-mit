@@ -1012,7 +1012,11 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // 更新对话标题
   ipcMain.handle(
     CHAT_IPC_CHANNELS.UPDATE_TITLE,
-    async (_, id: string, title: string): Promise<ConversationMeta> => {
+    async (_, id: string, title: string, expectedTitle?: string): Promise<ConversationMeta> => {
+      if (expectedTitle !== undefined) {
+        const current = listConversations().find((conversation) => conversation.id === id)
+        if (current && current.title !== expectedTitle) return current
+      }
       return updateConversationMeta(id, { title })
     }
   )

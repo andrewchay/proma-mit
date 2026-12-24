@@ -228,6 +228,7 @@ export interface ChatSendInput {
 export interface GenerateTitleInput {
   /** 用户消息内容（用于生成标题） */
   userMessage: string
+  assistantReply?: string
   /** 渠道 ID */
   channelId: string
   /** 模型 ID */
@@ -266,6 +267,8 @@ export interface StreamCompleteEvent {
   model: string
   /** 助手消息 ID */
   messageId: string
+  userMessageId?: string
+  channelId?: string
 }
 
 /**

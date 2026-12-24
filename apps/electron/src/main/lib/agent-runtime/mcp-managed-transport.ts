@@ -3,7 +3,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import { startManagedMcpProcess, type ManagedMcpProcess, type ManagedMcpProcessOptions, type ManagedMcpStopResult } from './mcp-managed-process'
 
-/** 受管进程的 stdio 协议适配；尚未作为默认 MCP transport 启用。 */
+/** 受管进程的 stdio 协议适配。 */
 export class ManagedMcpStdioTransport implements Transport {
   onclose?: Transport['onclose']
   onerror?: Transport['onerror']
@@ -50,7 +50,7 @@ export class ManagedMcpStdioTransport implements Transport {
     })
     managed.stdout.on('error', (error: Error) => this.onerror?.(error))
     managed.stdin.on('error', (error: Error) => this.onerror?.(error))
-    managed.stdout.once('end', () => { void this.close().catch((error: unknown) => this.onerror?.(error instanceof Error ? error : new Error(String(error)))) })
+    managed.stdout.once('end', () => { void this.close() })
   }
 
   async send(message: JSONRPCMessage): Promise<void> {
@@ -66,9 +66,15 @@ export class ManagedMcpStdioTransport implements Transport {
     this.closed = true
     this.closing = (async () => {
       const managed = this.managed ?? await this.starting?.catch(() => undefined)
-      if (managed) this.stopResult = await managed.close()
-      this.buffer.clear()
-      this.onclose?.()
+      try {
+        if (managed) this.stopResult = await managed.close()
+      } catch (error) {
+        // SDK 初始化失败时也会异步关闭，清理错误经 transport 回调报告。
+        this.onerror?.(error instanceof Error ? error : new Error(String(error)))
+      } finally {
+        this.buffer.clear()
+        this.onclose?.()
+      }
     })()
     return this.closing
   }

@@ -45,7 +45,6 @@ import {
   useConversationThinkingLevel,
   useConversationPromptId,
 } from '@/hooks/useConversationSettings'
-import { registerPendingTitle } from '@/hooks/useGlobalChatListeners'
 import { draftSessionIdsAtom } from '@/atoms/draft-session-atoms'
 import { cn } from '@/lib/utils'
 import type {
@@ -233,12 +232,6 @@ function ChatViewInner({ conversationId }: ChatViewProps): React.ReactElement {
     const isFirstMessage = messageCountBeforeSend === 0
     console.log('[ChatView] 发送消息 - isFirstMessage:', isFirstMessage, 'messageCountBeforeSend:', messageCountBeforeSend, 'conversationId:', conversationId)
     if (isFirstMessage && content) {
-      console.log('[ChatView] 设置待生成标题:', { conversationId, userMessage: content.slice(0, 50) })
-      registerPendingTitle(conversationId, {
-        userMessage: content,
-        channelId: selectedModel.channelId,
-        modelId: selectedModel.modelId,
-      })
       // 取消 draft 标记，让会话出现在侧边栏
       setDraftSessionIds((prev: Set<string>) => {
         if (!prev.has(conversationId)) return prev
