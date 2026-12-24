@@ -99,11 +99,17 @@ export async function registerMcpResourceSource(
   }
   const scope = { workspaceId: input.workspaceId, projectId: input.projectId }
   resolveSourceContract({ source }, scope, { state: 'active', currentPolicyRevision: input.policyRevision })
+  const connectionIdentity = manager.getConnectionIdentity?.(input.server)
+  const previous = registrations.get(input.sourceId)
+  const wasActive = previous?.active
   const resources = await listMcpResourcesForServer(manager, input.server)
+  if (manager.getConnectionIdentity?.(input.server) !== connectionIdentity) throw new Error('MCP 连接已更换，请重新注册来源')
+  if (registrations.get(input.sourceId) !== previous || previous?.active !== wasActive) throw new Error('MCP 来源注册已变化，请重新确认')
+  resolveSourceContract({ source }, scope, { state: 'active', currentPolicyRevision: source.policyRevision })
   if (!resources.some(resource => resource.uri === input.uri)) throw new Error('指定服务器没有声明该资源 URI')
   registrations.set(input.sourceId, {
     source, server: input.server, uri: input.uri, scope, active: true,
-    manager, connectionIdentity: manager.getConnectionIdentity?.(input.server),
+    manager, connectionIdentity,
   })
   return source
 }
@@ -117,7 +123,7 @@ export async function readMcpResourceSource(
   if (!manager.readResourceFromServer) throw new Error('当前 MCP 客户端不支持按服务器隔离读取')
   const result = await manager.readResourceFromServer(registration.server, registration.uri)
   // 在途请求可能跨越撤权、解绑或重连；返回正文前必须再次验权。
-  assertRegistered(sourceId)
+  if (assertRegistered(sourceId) !== registration) throw new Error('MCP 来源已更换，请重新读取')
   assertConnection(registration, manager)
   if (!result) throw new Error('MCP 资源当前不可读取')
   const capturedAt = Date.now()

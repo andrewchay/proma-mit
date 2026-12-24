@@ -404,6 +404,22 @@ describe('AISDKAgentAdapter', () => {
     })
   })
 
+  test('当前页只读提问不会注册核心工具、协作工具或连接 MCP', async () => {
+    const acquireClientManager = mock(async () => { throw new Error('不应连接 MCP') })
+    const adapter = new AISDKAgentAdapter({ acquireClientManager })
+    for await (const _message of adapter.query({
+      sessionId: 'snapshot-turn', prompt: '核对当前页', agentRuntime: 'ai-sdk',
+      provider: 'openai', apiKey: 'key', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test',
+      cwd: '/tmp', workspaceSlug: 'workspace-a', disableTools: true, permissionMode: 'safe',
+      extraTools: [{ name: 'collaboration', description: '协作', parameters: {}, execute: async () => 'unused' }],
+      mcpServers: { fs: { type: 'stdio', enabled: true, command: 'node', args: [] } },
+    })) { /* 消费本轮模拟响应 */ }
+    expect(capturedInputs).toHaveLength(1)
+    expect(Object.keys(capturedInputs[0]?.tools ?? {})).toEqual([])
+    expect(acquireClientManager).not.toHaveBeenCalled()
+    adapter.dispose()
+  })
+
   test('配置 MCP 时通过 runtime MCP service 加载工具并在结束后释放', async () => {
     const release = mock(() => {})
     const listAllTools = mock(async () => [{

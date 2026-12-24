@@ -44,6 +44,8 @@ import { getFetchFn } from '../proxy-fetch'
 import { traceModelFetch } from '../agent-trace-fetch'
 
 export interface AISDKAgentQueryOptions extends AgentQueryInput {
+  /** 网页快照等纯文本任务不加载工具和工作区技能。 */
+  disableTools?: boolean
   /** 最大工具调用 step 数 */
   maxTurns?: number
   /** 系统提示词 */
@@ -220,7 +222,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
       }
 
       const ownerToolNames = getOwnerExecutionToolNames(sessionId)
-      const tools: import('../agent-runtime/types').RuntimeToolDefinition[] = [
+      const tools: import('../agent-runtime/types').RuntimeToolDefinition[] = input.disableTools ? [] : [
         ...createCoreTools({ workspaceSlug }).filter((tool) => tool.name !== GOAL_CHECKPOINT_TOOL_NAME || Boolean(input.onGoalCheckpoint)),
         ...(extraTools ?? []).map((tool) => ({
           name: tool.name,
@@ -232,9 +234,9 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
           },
         })),
       ].filter(tool => ownerToolNames === null || ownerToolNames.has(tool.name))
-      if (ownerToolNames?.has(ownerSnapshotTool.name)) tools.push(ownerSnapshotTool)
+      if (!input.disableTools && ownerToolNames?.has(ownerSnapshotTool.name)) tools.push(ownerSnapshotTool)
       let mcpManager: import('../agent-runtime/mcp-client').McpClientManager | undefined
-      if (ownerToolNames === null && mcpServers && Object.keys(mcpServers).length > 0 && workspaceSlug) {
+      if (!input.disableTools && ownerToolNames === null && mcpServers && Object.keys(mcpServers).length > 0 && workspaceSlug) {
         try {
           const acquired = await this.mcpService.acquireClientManager({
             workspaceSlug,
@@ -262,7 +264,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
         }
       }
       assertNoOwnerBusinessSession(sessionId)
-      let currentPrompt = buildAISDKSkillRequestedPrompt(prompt, skillMentions)
+      let currentPrompt = input.disableTools ? prompt : buildAISDKSkillRequestedPrompt(prompt, skillMentions)
       if (ownerToolNames !== null) {
         const fileActionGuidance = ownerToolNames.has('Write') || ownerToolNames.has('Edit') ? '及逐次审批的Write/Edit' : ''
         currentPrompt = `当前Owner用途只提供知识读取${fileActionGuidance}；没有Shell、普通Read、Grep、Glob、MCP或子代理。缺少必要资料或验证能力时直接说明未验证项并停止，不尝试替代工具，不把未运行的检查写成通过。\n\n${currentPrompt}`
@@ -318,7 +320,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
             activeSession: activeSession.state,
             maxTurns,
             maxRetries: input.maxRetries ?? 2,
-            ...(input.toolLoading ? { toolLoading: input.toolLoading } : {}),
+            ...(!input.disableTools && input.toolLoading ? { toolLoading: input.toolLoading } : {}),
             ...(pilotRuntime ? { pilotBudget } : {}),
             ...(controlledFetch ? { fetchFn: controlledFetch } : {}),
             historyMessages,
@@ -361,7 +363,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
             },
             onGoalCheckpoint: input.onGoalCheckpoint,
             mcpManager,
-            workspaceSlug,
+            workspaceSlug: input.disableTools ? undefined : workspaceSlug,
           })
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : String(error)

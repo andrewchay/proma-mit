@@ -118,3 +118,28 @@ test('Given 同一客户端发生重连 When 连接代次变化 Then 旧注册�
   await expect(readMcpResourceSource(current.value, 'source-reconnected')).rejects.toThrow('连接已更换')
   expect(current.calls.read).toBe(0)
 })
+
+test('在途撤权后立即用同一 ID 重新注册，旧结果仍须丢弃', async () => {
+  const old = manager('旧账号')
+  const id = 'replaced'
+  await registerMcpResourceSource(old.value, input(id))
+  let finish!: (value: { content: string }) => void
+  old.value.readResourceFromServer = () => new Promise(resolve => { finish = resolve })
+  const pending = readMcpResourceSource(old.value, id)
+  revokeMcpResourceSource(id)
+  const next = manager('新账号')
+  await registerMcpResourceSource(next.value, { ...input(id), accountRef: 'account-b' })
+  finish({ content: '旧账号' })
+  await expect(pending).rejects.toThrow('已更换')
+  expect((await readMcpResourceSource(next.value, id)).content).toBe('新账号')
+})
+
+test('枚举资源期间连接发生切换，不能用旧列表给新连接授权', async () => {
+  const { value } = manager()
+  let generation = 'first'
+  value.getConnectionIdentity = () => generation
+  const pending = registerMcpResourceSource(value, input('connect-race'))
+  generation = 'second'
+  await expect(pending).rejects.toThrow('连接已更换')
+  await expect(readMcpResourceSource(value, 'connect-race')).rejects.toThrow('未注册')
+})

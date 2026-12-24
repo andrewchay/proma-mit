@@ -4,7 +4,7 @@ import type { BrowserWindow } from 'electron'
 interface FakeViewOptions { webPreferences?: { partition?: string } }
 
 class FakeWebContents {
-  snapshotValues: Array<{ url: string; title: string; text: string; truncated: boolean; fullLength?: number; fullHash?: string }> = []
+  snapshotValues: Array<{ url: string; title: string; text: string; truncated: boolean; fullLength?: number; fullHash?: string; selection?: string }> = []
   lastExpression = ''
   readonly debugger = {
     attach: () => undefined,
@@ -154,4 +154,15 @@ test('Given 截断前正文相同但全文指纹变化 When 双读 Then 仍识�
     { url: 'https://example.com/', title: '看板', text: '相同前段', truncated: true, fullLength: 20000, fullHash: 'hash-d' },
   ]
   await expect(controller.captureSnapshot('full-hash')).rejects.toThrow('页面仍在变化')
+})
+
+test('同一页面双读之间选区改变时拒绝保存', async () => {
+  const controller = new BrowserController()
+  controller.attachHost('selection', new FakeBrowserWindow() as unknown as BrowserWindow, { partition: 'selection' })
+  controller.createNewTab('selection')
+  const page = { url: 'https://example.com/', title: '月份', text: '一月 二月', truncated: false }
+  FakeWebContentsView.instances[0]!.webContents.snapshotValues = [
+    { ...page, selection: '一月' }, { ...page, selection: '二月' },
+  ]
+  await expect(controller.captureSnapshot('selection', undefined, true)).rejects.toThrow('选区已变化')
 })

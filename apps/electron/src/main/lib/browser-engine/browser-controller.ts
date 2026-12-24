@@ -527,38 +527,41 @@ export class BrowserController {
     })
   }
 
-  private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal): Promise<{ url: string; title: string; text: string; truncated: boolean; fullLength: number; fullHash: string }> {
+  private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal, includeSelection = false): Promise<{ url: string; title: string; text: string; truncated: boolean; fullLength: number; fullHash: string; selection: string }> {
     // 固定表达式只读取页面展示信息；全文指纹用于发现前段之外的异步变化，不用于安全校验。
-    const expression = buildSnapshotDomExpression()
+    const expression = buildSnapshotDomExpression(includeSelection)
     const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true }, undefined, signal)
     const result = response.result as Record<string, unknown> | undefined
     if (typeof result?.value !== 'string') throw new Error('当前页面无法读取快照。')
-    const value = JSON.parse(result.value) as { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown; fullLength?: unknown; fullHash?: unknown }
+    const value = JSON.parse(result.value) as { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown; fullLength?: unknown; fullHash?: unknown; selection?: unknown }
     return {
       url: typeof value.url === 'string' ? value.url : getWebUrl(tab),
       title: typeof value.title === 'string' ? value.title : tab.state.title,
       text: typeof value.text === 'string' ? value.text : '',
       truncated: value.truncated === true,
+      selection: typeof value.selection === 'string' ? value.selection : '',
       fullLength: typeof value.fullLength === 'number' ? value.fullLength : 0,
       fullHash: typeof value.fullHash === 'string' ? value.fullHash : '',
     }
   }
 
   /** G45：对当前用户标签做双读一致性检查；同页变化最多重采一次。 */
-  async captureSnapshot(sessionId: string, signal?: AbortSignal): Promise<{ tabId: string; snapshot: Snapshot; text: string }> {
+  async captureSnapshot(sessionId: string, signal?: AbortSignal, includeSelection = false): Promise<{ tabId: string; snapshot: Snapshot; text: string; selection: string }> {
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error('浏览器会话已关闭，请重新打开。')
     const tab = this.getAgentTab(session)
     return this.enqueueTab(tab, async () => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const generation = tab.generation
-        const first = await this.readSnapshotDom(tab, signal)
+        const first = await this.readSnapshotDom(tab, signal, includeSelection)
         const capturedAt = Date.now()
         await new Promise(resolve => setTimeout(resolve, 40))
-        const second = await this.readSnapshotDom(tab, signal)
+        const second = await this.readSnapshotDom(tab, signal, includeSelection)
+        if (session.activeTabId !== tab.tabId || !session.tabs.has(tab.tabId)) throw new Error('活动标签已变化，请重新读取当前页')
         const consistent = generation === tab.generation
           && first.url === second.url && first.title === second.title && first.text === second.text
           && first.truncated === second.truncated && first.fullLength === second.fullLength && first.fullHash === second.fullHash
+        if (includeSelection && (!consistent || first.selection !== second.selection)) throw new Error('页面或选区已变化，请重新选择证据')
         if (!consistent) continue
 
         const contentDigest = createHash('sha256').update(second.text).digest('hex')
@@ -566,6 +569,7 @@ export class BrowserController {
         return {
           tabId: tab.tabId,
           text: second.text,
+          selection: second.selection,
           snapshot: {
             snapshotId: randomUUID(),
             sourceId: `workbench:${sessionId}:${tab.tabId}`,
@@ -579,22 +583,6 @@ export class BrowserController {
         }
       }
       throw new Error('页面仍在变化，请在稳定后重新取样。')
-    })
-  }
-
-  /** G47：读取用户当前选区，只返回文字，不读取其他页面数据。 */
-  async readSelection(sessionId: string): Promise<string> {
-    const session = this.sessions.get(sessionId)
-    if (!session) throw new Error('浏览器会话已关闭。')
-    const tab = this.getAgentTab(session)
-    return this.enqueueTab(tab, async () => {
-      const response = await this.cdp(tab, 'Runtime.evaluate', {
-        expression: `JSON.stringify({ text: window.getSelection()?.toString() || '' })`, returnByValue: true,
-      })
-      const result = response.result as Record<string, unknown> | undefined
-      if (typeof result?.value !== 'string') return ''
-      const parsed = JSON.parse(result.value) as { text?: unknown }
-      return typeof parsed.text === 'string' ? parsed.text.trim() : ''
     })
   }
 
@@ -669,18 +657,19 @@ export class BrowserController {
 // ---- 辅助函数 ----
 
 /** 固定快照表达式：全文与选择控件共同形成变化指纹，不读取自由文本表单值。 */
-export function buildSnapshotDomExpression(): string {
+export function buildSnapshotDomExpression(includeSelection = false): string {
   return `(() => {
     const full = document.body?.innerText || '';
+    const selection = ${includeSelection} ? (window.getSelection()?.toString() || '').trim().slice(0, 1001) : '';
     const controls = [...document.querySelectorAll('select,input[type="checkbox"],input[type="radio"]')].map(element => {
       if (element.closest('[hidden],[aria-hidden="true"]')) return null;
-      if (element instanceof HTMLSelectElement) return { kind: 'select', value: element.value, label: element.selectedOptions[0]?.textContent ?? '' };
+      if (element instanceof HTMLSelectElement) return { kind: 'select', selected: [...element.selectedOptions].map(option => [option.index, option.value, option.label]) };
       return { kind: 'choice', value: element.value, checked: element.checked };
     }).filter(Boolean);
     const state = full + '\\n' + JSON.stringify(controls);
     let hash = 2166136261;
     for (let index = 0; index < state.length; index += 1) hash = Math.imul(hash ^ state.charCodeAt(index), 16777619) >>> 0;
-    return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), truncated: full.length > 16000, fullLength: full.length, fullHash: hash.toString(16) });
+    return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), selection, truncated: full.length > 16000, fullLength: full.length, fullHash: hash.toString(16) });
   })()`
 }
 
@@ -695,7 +684,10 @@ export function buildLocateQuoteExpression(quote: string): string {
       const element = node.parentElement;
       if (!element || element.closest('script,style,[hidden],[aria-hidden="true"]')) continue;
       const style = window.getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      if (style.visibility !== 'visible') continue;
+      const visibleRange = document.createRange();
+      visibleRange.selectNodeContents(node);
+      if (!visibleRange.getClientRects().length) continue;
       nodes.push(node);
     }
     const full = nodes.map(node => node.textContent || '').join('');

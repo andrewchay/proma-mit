@@ -11,11 +11,10 @@ const controller = {
   attachHost: () => undefined,
   createNewTab: () => undefined,
   listTabs: () => [{ tabId: 'tab-1', visible: true }],
-  readSelection: async () => selection,
   locateQuote: async (_sessionId: string, _tabId: string, quote: string) => { locateCalls.push(quote) },
   captureSnapshot: async () => ({
     tabId: 'tab-1',
-    text: currentText,
+    text: currentText, selection,
     snapshot: {
       snapshotId: `snapshot-${++captureSequence}`, sourceId: 'source-1', capturedAt: Date.now(), version: currentText === '分子 43，分母 67' ? 'v1' : 'v2', contentDigest: 'a'.repeat(64),
       coverage: 'complete' as const, missingReasons: [],
@@ -142,6 +141,8 @@ test('Given 同一轮重试与另一轮新提问 When 消费快照 Then 仅允�
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, clientQueueId: 'queue-new' })).toThrow('另一轮提问')
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, sessionId: 'agent-2' })).toThrow('另一轮提问')
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, channelId: 'channel-b' })).toThrow('另一轮提问')
+  expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, modelId: 'other-model' })).toThrow('另一轮提问')
+  expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, userMessage: '不同的问题' })).toThrow('另一轮提问')
 })
 
 test('Given 页面在选区前已经换版 When 保存证据 Then 绑定新采集版本而非旧快照', async () => {

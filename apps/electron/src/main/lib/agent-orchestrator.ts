@@ -701,13 +701,13 @@ export class AgentOrchestrator {
       const ownerActionIdentity = callbacks.ownerExecution
         ? { ...callbacks.ownerExecution, sessionId }
         : undefined
-      const mcpServerConfigs = ownerExecution ? {} : runtimeWorkspace.mcpServers
+      const mcpServerConfigs = ownerExecution || disableTools ? {} : runtimeWorkspace.mcpServers
 
       console.log(`[Agent Runtime] 启动 ${agentRuntime} runtime — provider: ${provider}, adapter=${adapterProvider ?? provider}, model: ${modelId}, cwd: ${agentCwd}`)
 
       // 加载历史消息（阶段 2），排除最后一条当前用户消息
       const allHistory = runtimeServices.sessions.getHistoryMessages(sessionId)
-      const historyMessages = allHistory.length > 0 ? allHistory.slice(0, -1) : []
+      const historyMessages = !disableTools && allHistory.length > 0 ? allHistory.slice(0, -1) : []
       console.log(`[Agent Runtime] 加载历史消息：${historyMessages.length} 条`)
 
       // 仅持久化真实用户输入。Goal 自动续跑等内部 prompt 只供模型消费，不能生成空白或
@@ -765,7 +765,7 @@ export class AgentOrchestrator {
           console.warn('[Agent Runtime] 回写会话 modelId 失败:', err)
         }
       }
-      const collabExtraTools = !ownerExecution && collabWorkspaceId && !isDelegationSession
+      const collabExtraTools = !disableTools && !ownerExecution && collabWorkspaceId && !isDelegationSession
         ? await import('./agent-collaboration-tools').then((m) => {
             console.log('[AgentOrchestrator] collaboration 工具已注入:', { sessionId, workspaceId, collabWs: collabWorkspaceId, isDelegationSession })
             return m.buildRuntimeCollaborationTools({
@@ -1048,7 +1048,7 @@ export class AgentOrchestrator {
         }
       }
 
-      const historyMessages = getAgentSessionSDKMessages(sessionId)
+      const historyMessages = disableTools ? [] : getAgentSessionSDKMessages(sessionId)
 
       // 自动 Goal 续跑只有内部提示词，不应被渲染为一条空白用户消息。
       if (userMessage) {
@@ -1160,7 +1160,7 @@ export class AgentOrchestrator {
         mcpServers,
         workspaceSlug,
         workspaceId,
-        workspaceSkillsDir: workspaceSlug ? getWorkspaceSkillsDir(workspaceSlug) : undefined,
+        workspaceSkillsDir: !disableTools && workspaceSlug ? getWorkspaceSkillsDir(workspaceSlug) : undefined,
         skillMentions,
         requestedOperation,
         onMcpAuthRequired: (request) => {

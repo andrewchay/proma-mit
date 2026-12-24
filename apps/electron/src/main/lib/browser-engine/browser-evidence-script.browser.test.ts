@@ -20,6 +20,8 @@ browserTest('Given 文字跨加粗节点且有隐藏副本 When 执行真实回�
   const located = await page.evaluate<boolean>(buildLocateQuoteExpression('合计 100'))
   expect(located).toBe(true)
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('合计 100')
+  expect(JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression(true))).selection).toBe('合计 100')
+  expect(JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression())).selection).toBe('')
 })
 
 browserTest('Given 下拉框切换筛选但正文不变 When 计算快照指纹 Then 版本输入必须变化', async () => {
@@ -30,4 +32,18 @@ browserTest('Given 下拉框切换筛选但正文不变 When 计算快照指纹 
   const february = await page.evaluate<string>(expression)
   expect(JSON.parse(january).text).toBe(JSON.parse(february).text)
   expect(JSON.parse(january).fullHash).not.toBe(JSON.parse(february).fullHash)
+})
+
+browserTest('CSS 隐藏的父容器内有相同文字时只选择可见证据', async () => {
+  await page.setContent('<p>合计 <b>200</b></p><div style="display:none"><p>合计 <b>200</b></p></div>')
+  expect(await page.evaluate<boolean>(buildLocateQuoteExpression('合计 200'))).toBe(true)
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('合计 200')
+})
+
+browserTest('多选框的首项不变，增选下一项也须更新快照', async () => {
+  await page.setContent('<select multiple><option selected>A</option><option>B</option></select>')
+  const expression = buildSnapshotDomExpression()
+  const before = JSON.parse(await page.evaluate<string>(expression))
+  await page.selectOption('select', ['A', 'B'])
+  expect(JSON.parse(await page.evaluate<string>(expression)).fullHash).not.toBe(before.fullHash)
 })
