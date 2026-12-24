@@ -12,7 +12,7 @@ import { AGENT_RETRY_REVIEW_IPC, type AgentRetryReview } from '../types/agent-re
 import { AGENT_TRACE_IPC, type AgentTraceList, type TraceReviewEvidence, type TraceReviewInput, type TraceReviewReceipt } from '../types/agent-trace'
 import { PERFORMANCE_LATEST_REVIEW_CHANNEL, PERFORMANCE_REVIEW_CHANNEL, PERFORMANCE_REVIEW_UPDATED_CHANNEL } from '../types/performance-monitor'
 import type { AutomaticPerformanceReviewStatus, PerformanceReviewReport } from '../types/performance-monitor'
-import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, MEMORY_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, DYNAMIC_ISLAND_IPC_CHANNELS, SYSTEM_NOTIFICATION_IPC_CHANNELS, PLUGIN_IPC_CHANNELS, RUN_RECORD_IPC_CHANNELS, TOKEN_USAGE_IPC_CHANNELS, GOAL_IPC_CHANNELS, SCHEDULE_IPC_CHANNELS, CALENDAR_SYNC_IPC_CHANNELS, PROJECT_IPC_CHANNELS, AGENT_EMPLOYEE_IPC_CHANNELS, INFLUENCER_IPC_CHANNELS, PAID_MEDIA_IPC_CHANNELS, CREATIVE_IPC_CHANNELS, NEW_MEDIA_IPC_CHANNELS, CONFIG_VERSION_IPC_CHANNELS, VIDEO_ASSET_IPC_CHANNELS, CAMPAIGN_IPC_CHANNELS, CONTENT_AUDIT_IPC_CHANNELS, CONTENT_TRACKING_IPC_CHANNELS, PHASE_REPORT_IPC_CHANNELS, AB_TEST_IPC_CHANNELS, KOL_DATA_IPC_CHANNELS, OUTREACH_IPC_CHANNELS } from '@gravitas/shared'
+import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, MEMORY_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, DYNAMIC_ISLAND_IPC_CHANNELS, SYSTEM_NOTIFICATION_IPC_CHANNELS, PLUGIN_IPC_CHANNELS, RUN_RECORD_IPC_CHANNELS, TOKEN_USAGE_IPC_CHANNELS, GOAL_IPC_CHANNELS, SCHEDULE_IPC_CHANNELS, CALENDAR_SYNC_IPC_CHANNELS, PROJECT_IPC_CHANNELS, AGENT_EMPLOYEE_IPC_CHANNELS, INFLUENCER_IPC_CHANNELS, PAID_MEDIA_IPC_CHANNELS, CREATIVE_IPC_CHANNELS, NEW_MEDIA_IPC_CHANNELS, CONFIG_VERSION_IPC_CHANNELS, VIDEO_ASSET_IPC_CHANNELS, CAMPAIGN_IPC_CHANNELS, CONTENT_AUDIT_IPC_CHANNELS, CONTENT_TRACKING_IPC_CHANNELS, PHASE_REPORT_IPC_CHANNELS, AB_TEST_IPC_CHANNELS, KOL_DATA_IPC_CHANNELS, OUTREACH_IPC_CHANNELS, WORKBENCH_BROWSER_IPC_CHANNELS } from '@gravitas/shared'
 
 // Workflow IPC 通道常量本地副本：避免将 zod 等运行时依赖带入 sandbox 环境。
 const WORKFLOW_IPC_CHANNELS = {
@@ -332,6 +332,15 @@ export interface PortSkillResult {
  * 暴露给渲染进程的 API 接口定义
  */
 export interface ElectronAPI {
+  workbenchBrowser: {
+    open: (input: import('@gravitas/shared').WorkbenchBrowserOpenInput) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
+    navigate: (sessionId: string, url: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
+    createTab: (sessionId: string, url?: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
+    selectTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
+    closeTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
+    setBounds: (sessionId: string, bounds: import('@gravitas/shared').WorkbenchBrowserBounds) => Promise<void>
+    close: (sessionId: string) => Promise<void>
+  }
   getAgentRetryReview: (sessionId: string) => Promise<AgentRetryReview | null>
   onAgentRetryReview: (callback: (review: AgentRetryReview) => void) => () => void
   openPerformanceDiagnostics: () => Promise<void>
@@ -2565,6 +2574,15 @@ interface MigrationExportResult {
  * 实现 ElectronAPI 接口
  */
 const electronAPI: ElectronAPI = {
+  workbenchBrowser: {
+    open: input => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.OPEN, input),
+    navigate: (sessionId, url) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.NAVIGATE, sessionId, url),
+    createTab: (sessionId, url) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CREATE_TAB, sessionId, url),
+    selectTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SELECT_TAB, sessionId, tabId),
+    closeTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CLOSE_TAB, sessionId, tabId),
+    setBounds: (sessionId, bounds) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SET_BOUNDS, sessionId, bounds),
+    close: sessionId => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CLOSE, sessionId),
+  },
   getAgentRetryReview: sessionId => ipcRenderer.invoke(AGENT_RETRY_REVIEW_IPC.GET, sessionId),
   onAgentRetryReview: callback => {
     const listener = (_event: Electron.IpcRendererEvent, review: AgentRetryReview): void => callback(review)

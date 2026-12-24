@@ -1,10 +1,11 @@
 import { portfolioHints } from './portfolio'
+import { WorkbenchBrowserPanel, workbenchBrowserOpenAtom } from './WorkbenchBrowserPanel'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
 import type { OwnerScheduledFollowUp } from '@gravitas/shared'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
-import { ArrowUpRight, Clock3, FileText, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react'
+import { ArrowUpRight, Clock3, FileText, Globe, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { activeViewAtom } from '../../atoms/active-view'
 import { agentSessionsAtom } from '../../atoms/agent-atoms'
@@ -116,6 +117,7 @@ export function WorkbenchView(): React.ReactElement {
   const previews = useAtomValue(previewFileMapAtom)
   const [pendingFilter, setPendingFilter] = useAtom(pendingFilterAtom)
   const [recentFilter, setRecentFilter] = useAtom(recentFilterAtom)
+  const [browserOpen, setBrowserOpen] = useAtom(workbenchBrowserOpenAtom)
   const setView = useSetAtom(activeViewAtom)
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
   const navigateApproval = useSetAtom(newMediaApprovalNavigationAtom)
@@ -206,12 +208,17 @@ export function WorkbenchView(): React.ReactElement {
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-muted-foreground">{date.format(new Date())}</span>
+          <button type="button" aria-label="浏览网页" onClick={() => setBrowserOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-primary hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+            <Globe size={14} aria-hidden />浏览
+          </button>
           <button type="button" aria-label="刷新工作台" onClick={refresh}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-primary hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
             <RefreshCw size={14} aria-hidden />刷新
           </button>
         </div>
       </header>
+      {browserOpen && <WorkbenchBrowserPanel onClose={() => setBrowserOpen(false)} />}
       {errors.length > 0 && <p role="status" className="rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive">
         部分来源读取失败（{errors.join('、')}），已显示可用记录。
       </p>}

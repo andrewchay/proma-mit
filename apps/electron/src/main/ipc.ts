@@ -5077,6 +5077,17 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   ipcMain.handle(ACADEMIC_IPC_CHANNELS.GET_PEER_REVIEW_REPORT, async (_event, paperId) => academicSvc.getPeerReviewReport(paperId))
   ipcMain.handle(ACADEMIC_IPC_CHANNELS.GET_REVISION_TRACKING, async (_event, paperId) => academicSvc.getRevisionTracking(paperId))
 
+  // ===== G44 工作台浏览器：仅开放宿主、导航和标签操作 =====
+  const workbenchBrowser = require('./lib/workbench-browser-service') as typeof import('./lib/workbench-browser-service')
+  const workbenchBrowserChannels = require('@gravitas/shared').WORKBENCH_BROWSER_IPC_CHANNELS as typeof import('@gravitas/shared').WORKBENCH_BROWSER_IPC_CHANNELS
+  ipcMain.handle(workbenchBrowserChannels.OPEN, async (event, input) => workbenchBrowser.openWorkbenchBrowser(event, input))
+  ipcMain.handle(workbenchBrowserChannels.NAVIGATE, async (event, sessionId, url) => workbenchBrowser.navigateWorkbenchBrowser(event, sessionId, url))
+  ipcMain.handle(workbenchBrowserChannels.CREATE_TAB, async (event, sessionId, url) => workbenchBrowser.createWorkbenchBrowserTab(event, sessionId, url))
+  ipcMain.handle(workbenchBrowserChannels.SELECT_TAB, async (event, sessionId, tabId) => workbenchBrowser.selectWorkbenchBrowserTab(event, sessionId, tabId))
+  ipcMain.handle(workbenchBrowserChannels.CLOSE_TAB, async (event, sessionId, tabId) => workbenchBrowser.closeWorkbenchBrowserTab(event, sessionId, tabId))
+  ipcMain.handle(workbenchBrowserChannels.SET_BOUNDS, async (event, sessionId, bounds) => workbenchBrowser.setWorkbenchBrowserBounds(event, sessionId, bounds))
+  ipcMain.handle(workbenchBrowserChannels.CLOSE, async (event, sessionId) => workbenchBrowser.closeWorkbenchBrowser(event, sessionId))
+
   // ===== 研究工作台（M1：独立于旧论文 pipeline 的新领域模型） =====
   const { registerAcademicResearchIpcHandlers } = require('./lib/academic/academic-ipc-handlers') as typeof import('./lib/academic/academic-ipc-handlers')
   registerAcademicResearchIpcHandlers()

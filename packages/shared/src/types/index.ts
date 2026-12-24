@@ -107,6 +107,8 @@ export * from './execution-contract'
 
 // G43 信息工作台来源、视图、证据与镜头关联契约
 export * from './source-contract'
+// G44 工作台浏览器宿主与标签契约
+export * from './workbench-browser'
 
 // 配置版本化类型
 export * from './config-version'

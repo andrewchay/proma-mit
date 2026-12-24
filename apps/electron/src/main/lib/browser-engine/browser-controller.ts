@@ -9,6 +9,7 @@
  */
 
 import type { BrowserWindow, WebContentsView, NativeImage } from 'electron'
+import type { WorkbenchBrowserBounds } from '@gravitas/shared'
 import { withBrowserCdpTimeout, throwIfBrowserOperationAborted, BrowserOperationAbortedError, BROWSER_OBSERVE_TIMEOUT_MS, type CdpCommandFn } from './browser-cdp'
 import { assertSafeBrowserUrl } from './browser-policy'
 import { parseBrowserPressAction } from './browser-key-policy'
@@ -59,10 +60,38 @@ interface BrowserSession {
   hostWindow: BrowserWindow
   tabs: Map<string, BrowserTab>
   activeTabId: string
+  /** 内嵌宿主必须显式指定独立分区；旧 Agent 窗口保持原默认行为。 */
+  partition?: string
+  embedded: boolean
+  bounds?: WorkbenchBrowserBounds
+}
+
+export interface AttachBrowserHostOptions {
+  partition: string
+  bounds?: WorkbenchBrowserBounds
 }
 
 export class BrowserController {
   private sessions = new Map<string, BrowserSession>()
+
+  /** 把浏览器附着到既有应用窗口；调用方负责校验窗口与来源归属。 */
+  attachHost(sessionId: string, hostWindow: BrowserWindow, options: AttachBrowserHostOptions): void {
+    if (!sessionId.trim() || !options.partition.trim()) throw new Error('浏览器会话与分区不能为空')
+    if (hostWindow.isDestroyed()) throw new Error('宿主窗口已关闭')
+    const existing = this.sessions.get(sessionId)
+    if (existing) {
+      if (existing.hostWindow !== hostWindow || existing.partition !== options.partition) {
+        throw new Error('浏览器会话归属或分区不一致')
+      }
+      return
+    }
+    const session: BrowserSession = {
+      hostWindow, tabs: new Map(), activeTabId: '', partition: options.partition,
+      embedded: true, bounds: options.bounds,
+    }
+    this.sessions.set(sessionId, session)
+    hostWindow.once('closed', () => this.sessions.delete(sessionId))
+  }
 
   /**
    * 创建一个宿主窗口。垂直切片阶段每个会话一个独立窗口，内部承载多 tab。
@@ -70,7 +99,7 @@ export class BrowserController {
   private getOrCreateSession(sessionId: string): BrowserSession {
     const existing = this.sessions.get(sessionId)
     if (existing && !existing.hostWindow.isDestroyed()) {
-      existing.hostWindow.show()
+      if (!existing.embedded) existing.hostWindow.show()
       return existing
     }
 
@@ -91,7 +120,7 @@ export class BrowserController {
     hostWindow.setMenuBarVisibility(false)
     hostWindow.on('closed', () => this.sessions.delete(sessionId))
 
-    const session: BrowserSession = { hostWindow, tabs: new Map(), activeTabId: '' }
+    const session: BrowserSession = { hostWindow, tabs: new Map(), activeTabId: '', embedded: false }
     this.sessions.set(sessionId, session)
     return session
   }
@@ -109,11 +138,12 @@ export class BrowserController {
         nodeIntegration: false,
         sandbox: true,
         webSecurity: true,
+        ...(session.partition ? { partition: session.partition } : {}),
       },
     })
     // 宿主窗口使用 contentView 承载多个标签；垂直切片这里每个 tab 都挂在 hostIndex 上。
     session.hostWindow.contentView.addChildView(view)
-    this.setViewRect(session.hostWindow, view)
+    this.setViewRect(session, view)
 
     const tab: BrowserTab = {
       tabId,
@@ -155,9 +185,9 @@ export class BrowserController {
     return tab
   }
 
-  private setViewRect(hostWindow: BrowserWindow, view: WebContentsView): void {
-    const { width, height } = hostWindow.getContentBounds()
-    view.setBounds({ x: 0, y: 0, width, height })
+  private setViewRect(session: BrowserSession, view: WebContentsView): void {
+    const bounds = session.bounds ?? { ...session.hostWindow.getContentBounds(), x: 0, y: 0 }
+    view.setBounds(bounds)
   }
 
   private updateTabState(session: BrowserSession): void {
@@ -532,11 +562,20 @@ export class BrowserController {
     throw new Error(`未找到标签: ${tabId}`)
   }
 
+  /** 内嵌视图随布局重算边界；不会创建已关闭的会话。 */
+  setBounds(sessionId: string, bounds: WorkbenchBrowserBounds): void {
+    const session = this.sessions.get(sessionId)
+    if (!session) return
+    session.bounds = bounds
+    for (const tab of session.tabs.values()) this.setViewRect(session, tab.view)
+  }
+
   close(sessionId: string): void {
     const session = this.sessions.get(sessionId)
     if (!session) return
     for (const tab of [...session.tabs.values()]) this.disposeTab(session, tab)
-    if (!session.hostWindow.isDestroyed()) session.hostWindow.close()
+    // 内嵌模式只释放标签视图，绝不能误关承载工作台的宿主窗口。
+    if (!session.embedded && !session.hostWindow.isDestroyed()) session.hostWindow.close()
     this.sessions.delete(sessionId)
   }
 }

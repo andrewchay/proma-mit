@@ -13,6 +13,15 @@ const browserTest = browserAvailable ? test : test.skip
 let browser: Browser | undefined
 let page: Page
 
+interface BrowserCalls {
+  open: Array<{ workspaceId: string; url: string; bounds: { width: number } }>
+  navigate: Array<{ sessionId: string; url: string }>
+  create: Array<{ sessionId: string; url: string }>
+  select: Array<{ sessionId: string; tabId: string }>
+  closeTab: Array<{ sessionId: string; tabId: string }>
+  close: string[]
+}
+
 beforeAll(async () => {
   if (!browserAvailable) return
   const entry = join(dir, 'entry.tsx')
@@ -25,7 +34,7 @@ beforeAll(async () => {
     import { NewMediaModuleView } from '${renderer}/components/new-media/NewMediaModuleView'
     import { activeViewAtom } from '${renderer}/atoms/active-view'
     import { appModeAtom } from '${renderer}/atoms/app-mode'
-    import { agentSessionsAtom, currentAgentSessionIdAtom } from '${renderer}/atoms/agent-atoms'
+    import { agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom } from '${renderer}/atoms/agent-atoms'
     import { conversationsAtom, currentConversationIdAtom } from '${renderer}/atoms/chat-atoms'
     import { ownerConversationNavigationAtom } from '${renderer}/atoms/project-owner-management-atoms'
     import { previewFileMapAtom } from '${renderer}/atoms/preview-atoms'
@@ -40,6 +49,8 @@ beforeAll(async () => {
     const ok = value => ({ok:true, value})
     const empty = async () => []
     const savedFollowUps = []
+    const browserCalls = {open:[],navigate:[],create:[],select:[],closeTab:[],bounds:[],close:[]}
+    let browserSession = null
     if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', { value: () => '12345678-1234-4234-8234-123456789012' })
     const conflictAt = Math.floor(Date.now() / 60000) * 60000 + 3600000
     const project = {
@@ -71,6 +82,19 @@ beforeAll(async () => {
         previewRequests.push({path, ...options})
         return path.endsWith('报告.html') ? {resolvedPath:path} : null
       },
+      workbenchBrowser: {
+        open: async input => {
+          browserCalls.open.push(input)
+          browserSession = {sessionId:'browser-1',tabs:[{tabId:'tab-1',url:input.url || '',title:'示例页面',loading:false,visible:true}]}
+          return browserSession
+        },
+        navigate: async (sessionId,url) => { browserCalls.navigate.push({sessionId,url}); browserSession.tabs[0].url=url; return browserSession },
+        createTab: async (sessionId,url) => { browserCalls.create.push({sessionId,url}); browserSession.tabs=[{tabId:'tab-1',title:'示例页面',url:'',loading:false,visible:false},{tabId:'tab-2',title:'新标签',url:url || '',loading:false,visible:true}]; return browserSession },
+        selectTab: async (sessionId,tabId) => { browserCalls.select.push({sessionId,tabId}); browserSession.tabs.forEach(tab => {tab.visible=tab.tabId===tabId}); return browserSession },
+        closeTab: async (sessionId,tabId) => { browserCalls.closeTab.push({sessionId,tabId}); browserSession.tabs=browserSession.tabs.filter(tab => tab.tabId!==tabId); return browserSession },
+        setBounds: async (sessionId,bounds) => { browserCalls.bounds.push({sessionId,bounds}) },
+        close: async sessionId => { browserCalls.close.push(sessionId) },
+      },
       paa:{project, newMedia:{
         content:{listDrafts:empty,listPublicationJobs:empty},
         controlledOutbound:{list:async()=>[{...approval}],listExecutors:empty, approve:async()=>{approval.status='approved';return {...approval}}},
@@ -80,12 +104,13 @@ beforeAll(async () => {
       }},
     }
     store.set(agentSessionsAtom,[{id:'agent-1',title:'报告会话',workspaceId:'ws',updatedAt:300,createdAt:1}])
+    store.set(currentAgentWorkspaceIdAtom,'ws')
     store.set(conversationsAtom,[{id:'chat-1',title:'原聊天',updatedAt:250,createdAt:1}])
     window.fixture = {
       workbench:()=>store.set(activeViewAtom,'workbench'),
       facts:()=>({view:store.get(activeViewAtom),mode:store.get(appModeAtom),
         owner:store.get(ownerConversationNavigationAtom), agentId:store.get(currentAgentSessionIdAtom),
-        chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests, savedFollowUps, conflictAt}),
+        chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests, savedFollowUps, conflictAt, browserCalls}),
     }
     function App() {
       const view=useAtomValue(activeViewAtom)
@@ -198,3 +223,31 @@ browserTest('跨项目跟进冲突只在确认后按原版本保存改期', asyn
   const facts = await page.evaluate<{ conflictAt: number; savedFollowUps: unknown[] }>('window.fixture.facts()')
   expect(facts.savedFollowUps).toMatchObject([{ projectId:'p0', id:'check-p0', expectedRevision:3, check:'例行核对', dueAt:facts.conflictAt + 60_000 }])
 }, 15000)
+
+browserTest('G44 工作台可打开浏览、管理标签并在关闭时释放会话', async () => {
+  await renderWorkbenchFixture(1, 1280)
+  await page.getByRole('button', { name: '打开工作台' }).click()
+  await page.getByRole('button', { name: '浏览网页' }).click()
+  await page.getByRole('textbox', { name: '网页地址' }).fill('example.com')
+  await page.getByRole('button', { name: '启用浏览' }).click()
+  await page.getByRole('tab', { name: '示例页面' }).waitFor()
+
+  let calls = await page.evaluate<BrowserCalls>('window.fixture.facts().browserCalls')
+  expect(calls.open[0]).toMatchObject({ workspaceId: 'ws', url: 'example.com' })
+  expect(calls.open[0]!.bounds.width).toBeGreaterThan(0)
+
+  await page.getByRole('button', { name: '新建标签' }).click()
+  await page.getByRole('tab', { name: '新标签' }).waitFor()
+  await page.getByRole('tab', { name: '示例页面' }).click()
+  await page.getByRole('button', { name: '关闭标签 新标签' }).click()
+  await page.getByRole('textbox', { name: '网页地址' }).fill('https://example.com/next')
+  await page.getByRole('button', { name: '转到', exact: true }).click()
+  await page.getByRole('button', { name: '关闭浏览' }).click()
+
+  calls = await page.evaluate<BrowserCalls>('window.fixture.facts().browserCalls')
+  expect(calls.create).toEqual([{ sessionId: 'browser-1', url: 'example.com' }])
+  expect(calls.select).toEqual([{ sessionId: 'browser-1', tabId: 'tab-1' }])
+  expect(calls.closeTab).toEqual([{ sessionId: 'browser-1', tabId: 'tab-2' }])
+  expect(calls.navigate).toEqual([{ sessionId: 'browser-1', url: 'https://example.com/next' }])
+  expect(calls.close).toEqual(['browser-1'])
+}, 20000)
