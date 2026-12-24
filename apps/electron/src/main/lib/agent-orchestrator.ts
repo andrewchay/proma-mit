@@ -1235,10 +1235,6 @@ export class AgentOrchestrator {
       if (stoppedByUser) {
         try { updateAgentSessionMeta(sessionId, { stoppedByUser: true }) } catch { /* 会话可能已删除 */ }
       }
-      const terminal = accumulatedMessages.findLast((message) => message.type === 'assistant' || message.type === 'result')
-      const failed = terminal?.type === 'assistant'
-        ? Boolean(terminal.error || terminal.message?.stop_reason === 'error')
-        : terminal?.type === 'result' && terminal.subtype !== 'success'
       if (!stoppedByUser && !failed) {
         this.generateTitleAsync(sessionId, userMessage, accumulatedMessages, channelId, modelId, callbacks)
       }
