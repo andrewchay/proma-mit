@@ -126,6 +126,24 @@ test('Given 审计中的十个合成项目 When 统一划分算法 Then 留出�
   expect([...heldOutProjects].sort()).toEqual(['p5', 'p8', 'p9'])
 })
 
+test('同一项目的样本始终处在同一侧，含同项目的历史样本', () => {
+  const samples = [
+    sample('aa', 'sanitized', 'A1', undefined, 'project-a'),
+    sample('ab', 'sanitized', 'A2', undefined, 'project-a'),
+    sample('ba', 'sanitized', 'B1', undefined, 'project-b'),
+    sample('bb', 'sanitized', 'B2', undefined, 'project-b'),
+  ]
+  const build = (input: AgentEmployeeLearningSample[]) => buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples: input })
+  const material = build(samples)
+  expect(material.train).toHaveLength(2)
+  expect(material.heldOut).toHaveLength(2)
+  const projects = new Map(samples.map((row) => [`employee-sample-${row.id}`, row.projectId]))
+  const trainingProjects = new Set(material.train.map((row) => projects.get(row.id)))
+  expect(material.heldOut.every((row) => !trainingProjects.has(projects.get(row.id)))).toBe(true)
+  expect(build([...samples].reverse()).split).toEqual(material.split)
+  expect(() => build(samples.map((row) => ({ ...row, projectId: 'only' })))).toThrow('至少需要两个项目')
+})
+
 test('员工能力 StateGuard 只改内存，restore 后生产 active 版本不变', async () => {
   const employee = createAgentEmployee({ name: '评测员工', role: '开发', description: '', channelId: 'channel' })
   const production = createAgentEmployeeCapabilityVersion({ agentId: employee.id, versionNumber: 1, scope: 'role', content: '生产能力', contentHash: 'hash', status: 'active', source: 'manual', activatedAt: Date.now() })

@@ -69,24 +69,21 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
     sample.agentId === input.agentId
     && sample.privacyStatus === 'sanitized'
     && sample.outcome !== 'manual_excluded'
-    && typeof sample.projectId === 'string' && Boolean(sample.projectId.trim())
+    && Boolean(sample.projectId?.trim())
     && (input.scope !== 'workspace' || sample.workspaceId === input.workspaceId)
   ))
   if (sanitized.length < 3) throw new Error('至少需要 3 条具有项目身份的已脱敏学习样本才能构建员工能力评测')
   const ordered = [...sanitized].sort((left, right) => left.id.localeCompare(right.id))
-  const projectIds = [...new Set(ordered.map(sample => sample.projectId))].sort()
-  if (projectIds.length < 2) throw new Error('至少需要两个项目的已脱敏样本，才能隔离训练集与 held-out')
-
-  // 项目是最小划分单位，禁止同一项目的纠正同时进入训练与留出两侧。
-  let heldOutProjects = new Set(projectIds.filter(projectId => stableBucket(projectId) === 0))
-  if (heldOutProjects.size === 0) heldOutProjects = new Set([projectIds[projectIds.length - 1]!])
+  const projectIds = [...new Set(ordered.map((sample) => sample.projectId))].sort()
+  if (projectIds.length < 2) throw new Error('开发集与留出集必须按项目隔离，至少需要两个项目的已脱敏学习样本')
+  const heldOutProjects = new Set(projectIds.filter((projectId) => stableBucket(projectId) === 0))
+  if (heldOutProjects.size === 0) heldOutProjects.add(projectIds[projectIds.length - 1]!)
   if (heldOutProjects.size === projectIds.length) heldOutProjects.delete(projectIds[0]!)
-  const heldOutIds = new Set(ordered.filter(sample => heldOutProjects.has(sample.projectId)).map(sample => sample.id))
   const cases = ordered.map((sample): EmployeeCapabilityBenchmarkCase => ({
     id: `employee-sample-${sample.id}`,
     statement: `根据已审核的历史结论提出本类任务的执行策略：${sample.evidenceSummary.slice(0, 2000)}`,
     outcome: sample.outcome,
-    split: heldOutIds.has(sample.id) ? 'held_out' : 'train',
+    split: heldOutProjects.has(sample.projectId) ? 'held_out' : 'train',
     rubric: RUBRIC,
   }))
   const train = cases.filter((item) => item.split === 'train')
@@ -105,7 +102,7 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
     train,
     heldOut,
     sanitizedLearningSummary: ordered
-      .filter((sample) => !heldOutIds.has(sample.id))
+      .filter((sample) => !heldOutProjects.has(sample.projectId))
       .map((sample) => `- ${sample.outcome} · versions=${sample.capabilityVersionIds.join(',') || 'baseline'} · ${sample.evidenceSummary.slice(0, 2000)}`)
       .join('\n'),
     evidenceSampleIds: ordered.map((sample) => sample.id),

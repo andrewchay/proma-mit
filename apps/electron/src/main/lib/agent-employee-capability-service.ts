@@ -3,6 +3,20 @@ import { createApproval } from './approval-service'
 import * as store from './project-sqlite-store'
 import type { AgentEmployeeCapabilityScope } from './project-types'
 import { fingerprintCapabilityEvidence } from './employee-capability-evidence'
+import type { CapabilityTransferSource } from './employee-capability-transfer'
+
+interface CapabilityEvaluationEvidence {
+  benchmarkId: string
+  splitHash: string
+  baselineTime: string
+  candidateTime: string
+  baselineVersion: number
+  candidateVersion: number
+  judgeModelId?: string
+  heldOutBaselineScore: number
+  inheritedRoleVersionId?: string
+  transferSource?: CapabilityTransferSource
+}
 
 /**
  * 基于已经人工脱敏的学习样本创建“候选推广”审批；不运行模型、不直接写生产能力。
@@ -21,6 +35,7 @@ export function proposeEmployeeCapabilityAdoption(input: {
   judgeKind?: 'rule' | 'llm' | 'injected'
   /** 当次评测使用的固定不可演化约束，便于审批时核对候选未绕过边界。 */
   nonEvolvableConstraints?: string[]
+  evaluation?: CapabilityEvaluationEvidence
 }): { approvalId: string } {
   if (!Number.isFinite(input.trainingScore) || !Number.isFinite(input.heldOutScore)) throw new Error('候选评测分数无效')
   if (!input.judgeIndependent) throw new Error('评判者不独立，不能创建自动推广建议')
@@ -32,7 +47,7 @@ export function proposeEmployeeCapabilityAdoption(input: {
     input.evidenceSampleIds.includes(sample.id)
     && (input.scope !== 'workspace' || sample.workspaceId === input.workspaceId)
   ))
-  if (selected.length < 3 || selected.some((sample) => sample.privacyStatus !== 'sanitized')) {
+  if (selected.length < 3 || (input.evaluation && selected.length !== input.evidenceSampleIds.length) || selected.some((sample) => sample.privacyStatus !== 'sanitized' || sample.outcome === 'manual_excluded')) {
     throw new Error('至少需要 3 条已脱敏学习样本才能创建能力推广建议')
   }
   const active = store.getActiveAgentEmployeeCapabilityVersions(input.agentId, input.workspaceId)
@@ -56,10 +71,15 @@ export function proposeEmployeeCapabilityAdoption(input: {
   const sensitive = scanSampleForSensitiveContent(content)
   if (sensitive.length > 0) throw new Error(`候选能力内容包含疑似敏感信息，请先清理：${sensitive.map((item) => item.message).join('、')}`)
   const contentHash = createHash('sha256').update(content).digest('hex')
+  const evaluation = input.evaluation
+  const transfer = evaluation?.transferSource
+  const evaluationSummary = evaluation
+    ? `评测 ${evaluation.benchmarkId}，留出划分 ${evaluation.splitHash.slice(0, 12)}，留出基线 ${evaluation.heldOutBaselineScore.toFixed(1)}。${transfer ? `来源方法版本 ${transfer.versionId.slice(0, 12)}。` : ''}`
+    : ''
   const approval = createApproval({
     sourceType: 'employee_capability',
-    title: `推广 AI 员工能力候选：${employee.name}`,
-    summary: `训练集 ${input.trainingScore.toFixed(1)}；held-out ${input.heldOutScore.toFixed(1)}；${selected.length} 条已脱敏样本，其中 Owner 判断 ${selectedOwnerJudgmentCount} 条；${healthSummary}${ownerSampleWarning}评判配置由本次运行或调用方声明，独立性尚未核验。批准后才会激活新版本。`,
+    title: `${transfer ? '迁移' : '推广'} AI 员工能力候选：${employee.name}`,
+    summary: `训练集 ${input.trainingScore.toFixed(1)}；held-out ${input.heldOutScore.toFixed(1)}；${selected.length} 条已脱敏样本，其中 Owner 判断 ${selectedOwnerJudgmentCount} 条；${healthSummary}${ownerSampleWarning}${evaluationSummary}评判配置由本次运行或调用方声明，独立性尚未核验。批准后才会激活新版本。`,
     proposedChange: {
       type: 'employee_capability_adopt',
       agentId: input.agentId,
@@ -74,6 +94,7 @@ export function proposeEmployeeCapabilityAdoption(input: {
       evidenceSampleIds: selected.map((sample) => sample.id),
       evidenceFingerprint: fingerprintCapabilityEvidence(selected),
       // 评判者身份与不可演化约束随候选一起冻结，供审批时核对。
+      ...(evaluation ? { evaluation } : {}),
       judgeKind: input.judgeKind ?? 'injected',
       judgeIndependent: input.judgeIndependent,
       nonEvolvableConstraints: input.nonEvolvableConstraints ?? []

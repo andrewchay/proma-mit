@@ -23,6 +23,7 @@ import {
 } from '../../knowledge-scope-service'
 import { openKnowledgeIndexStore } from '../../knowledge-index-service'
 import { readCatalog } from '../../knowledge-catalog-service'
+import { checkKnowledgeFiles, type KnowledgeFileState } from '../../knowledge-file-state'
 import { getAgentTrace } from '../../agent-trace'
 
 export const SEARCH_KNOWLEDGE_TOOL_NAME = 'SearchKnowledge'
@@ -131,11 +132,36 @@ async function executeSearchKnowledgeUnchecked(input: unknown, ctx: ToolContext)
     }
   }
 
-  const result = store.knowledge.search(query, {
-    allowedKnowledgeBaseIds: scope.knowledgeBaseIds,
-    sourceIds,
-    limit,
-  })
+  const permittedIds = new Set(sourceIds)
+  const checkBySource = new Map(scope.sources
+    .filter((source) => source.type === 'vault' && permittedIds.has(source.id))
+    .map((source) => [source.id, checkKnowledgeFiles(source.locator)]))
+  const availableSourceIds = sourceIds.filter((id) => !checkBySource.has(id) || checkBySource.get(id))
+  const excludedDocumentIds = new Set<string>()
+  const options = { allowedKnowledgeBaseIds: scope.knowledgeBaseIds, sourceIds: availableSourceIds, limit: Math.max(limit, 32) }
+  let result = store.knowledge.search(query, options)
+  let removed = 0
+  for (;;) {
+    const states = new Map<string, KnowledgeFileState>()
+    const before = excludedDocumentIds.size + removed
+    result.hits = result.hits.filter((hit) => {
+      const key = JSON.stringify([hit.sourceId, hit.relativePath])
+      const check = checkBySource.get(hit.sourceId)
+      if (!check) return true
+      let state = states.get(key)
+      if (!state) {
+        state = check(hit.relativePath)
+        states.set(key, state)
+        if (state === 'missing') removed += store.knowledge.deleteBySourcePath(hit.sourceId, hit.relativePath)
+      }
+      if (state === 'unavailable') excludedDocumentIds.add(hit.documentId)
+      return state === 'available'
+    })
+    if (result.hits.length >= limit || before === excludedDocumentIds.size + removed) break
+    result = store.knowledge.search(query, { ...options, excludedDocumentIds: [...excludedDocumentIds] })
+  }
+  if (removed > 0) store.persist()
+  result.hits = result.hits.slice(0, limit)
   if (result.hits.length === 0) {
     return { toolCallId: '', content: `知识库中没有找到与「${query}」相关的内容。` }
   }
@@ -189,6 +215,16 @@ async function executeReadKnowledgeSourceUnchecked(input: unknown, ctx: ToolCont
     || !allowedSourceIds.has(doc.sourceId)
   ) {
     return { toolCallId: '', content: '该文档不在当前会话的知识范围内。', isError: true }
+  }
+
+  const source = currentScope.sources.find((item) => item.id === doc.sourceId)
+  if (source?.type === 'vault') {
+    const state = checkKnowledgeFiles(source.locator)?.(doc.relativePath)
+    if (state === 'missing') {
+      store.knowledge.deleteBySourcePath(doc.sourceId, doc.relativePath)
+      store.persist()
+    }
+    if (state !== 'available') return { toolCallId: '', content: '来源文件已删除或暂时无法读取。', isError: true }
   }
 
   const chunks = store.knowledge.listChunks(documentId)

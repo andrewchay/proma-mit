@@ -1700,6 +1700,7 @@ export interface ElectronAPI {
 
     // 搜索
     searchNotes: (query: string, vaultId?: string) => Promise<import('@gravitas/shared').KnowledgeSearchResult[]>
+    searchNotesWithAvailability: (query: string, vaultId?: string) => Promise<{ results: import('@gravitas/shared').KnowledgeSearchResult[]; noteIds: string[] }>
     searchByTag: (tag: string, vaultId?: string) => Promise<import('@gravitas/shared').KnowledgeNote[]>
     getAllTags: (vaultId?: string) => Promise<Array<{ tag: string; count: number }>>
 
@@ -3257,6 +3258,7 @@ const electronAPI: ElectronAPI = {
 
     // 搜索
     searchNotes: (query: string, vaultId?: string) => ipcRenderer.invoke(KNOWLEDGE_IPC_CHANNELS.SEARCH_NOTES, query, vaultId) as Promise<import('@gravitas/shared').KnowledgeSearchResult[]>,
+    searchNotesWithAvailability: (query, vaultId) => ipcRenderer.invoke(KNOWLEDGE_IPC_CHANNELS.SEARCH_NOTES_WITH_AVAILABILITY, query, vaultId),
     searchByTag: (tag: string, vaultId?: string) => ipcRenderer.invoke(KNOWLEDGE_IPC_CHANNELS.SEARCH_BY_TAG, tag, vaultId) as Promise<import('@gravitas/shared').KnowledgeNote[]>,
     getAllTags: (vaultId?: string) => ipcRenderer.invoke(KNOWLEDGE_IPC_CHANNELS.GET_ALL_TAGS, vaultId) as Promise<Array<{ tag: string; count: number }>>,
 

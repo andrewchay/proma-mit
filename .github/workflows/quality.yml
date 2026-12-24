@@ -41,15 +41,15 @@ jobs:
         working-directory: apps/electron/default-skills/poteto-mode/scripts
         run: bun install --frozen-lockfile --production --ignore-scripts
       - run: bunx playwright install chromium
-      - name: 并行运行两个全量测试分片
+      - name: 并行运行非浏览器分片并串行运行浏览器测试
         shell: bash
         run: |
           logs=$(mktemp -d)
           trap 'rm -rf -- "$logs"' EXIT
-          # 共用一台 macOS runner，各分片仍逐文件运行独立测试进程。
+          # 非浏览器测试并行两个分片；浏览器测试另有短超时预算，不与并行分片争抢 CPU。
           pids=()
           for shard in 1 2; do
-            (time bun run test --shard="$shard/2") > "$logs/$shard.log" 2>&1 &
+            (time bun run test --shard="$shard/2" --exclude-browser) > "$logs/$shard.log" 2>&1 &
             pids+=("$!")
           done
 
@@ -61,10 +61,16 @@ jobs:
               status=$?
               failed=1
             fi
-            printf '分片 %s/2，退出码 %s\n' "$shard" "$status"
+            printf '非浏览器分片 %s/2，退出码 %s\n' "$shard" "$status"
             cat "$logs/$shard.log"
           done
-          exit "$failed"
+
+          browser_status=0
+          (time bun run test --only-browser) || browser_status=$?
+          if [ "$failed" -ne 0 ] || [ "$browser_status" -ne 0 ]; then
+            exit 1
+          fi
+          exit 0
   quality:
     # 保留原检查名称，已有的分支保护继续用同一个检查结果。
     if: ${{ always() }}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ToolContext } from '../types.ts'
@@ -102,6 +102,53 @@ describe('SearchKnowledge 范围与提示', () => {
     expect(result.content).toContain('documentId')
     expect(result.content).toContain('产品.md')
     expect(result.content).toContain('字符')
+  })
+
+  test('删除共享原件后，首次搜索清理各知识库索引并保留其他原件', async () => {
+    writeFileSync(join(vaultDir, '保留.md'), '# 保留\n\n仍可检索的存储资料。')
+    const { catalog, kbId, sourceId } = await setupIndexedKnowledgeBase()
+    const second = catalog.createKnowledgeBase({ name: '另一个知识库', sourceIds: [sourceId] })
+    const index = await loadIndex()
+    await index.indexAllEnabledSources()
+    const firstSession = await setupSession([kbId])
+    const secondSession = await setupSession([second.id])
+    const tools = await loadTools()
+    const search = (sessionId: string, query: string, limit?: number) =>
+      tools.executeSearchKnowledgeTool({ query, limit }, makeCtx(sessionId))
+    const first = await search(firstSession, '本地优先')
+    const secondResult = await search(secondSession, '本地优先')
+    const oldIds = [first, secondResult].map((result) => /documentId: (\S+)/.exec(result.content)![1]!)
+    expect(new Set(oldIds).size).toBe(2)
+
+    rmSync(join(vaultDir, '产品.md'))
+    expect((await search(firstSession, '存储', 1)).content).toContain('保留.md')
+    expect((await search(secondSession, '本地优先')).content).not.toContain('产品.md')
+    for (const [i, id] of oldIds.entries()) {
+      const result = await tools.executeReadKnowledgeSourceTool({ documentId: id }, makeCtx(i === 0 ? firstSession : secondSession))
+      expect(result.isError).toBe(true)
+      expect(result.content).not.toContain('存储设计')
+    }
+  })
+
+  test('离线来源不会占用限量搜索的名额', async () => {
+    const { catalog, kbId, sourceId } = await setupIndexedKnowledgeBase()
+    const otherDir = join(tempDir, 'other')
+    mkdirSync(otherDir)
+    writeFileSync(join(otherDir, '在线.md'), '# 在线\n\n仍可访问的存储设计。')
+    const other = catalog.createSource({ type: 'vault', name: '在线来源', locator: otherDir })
+    catalog.updateKnowledgeBase(kbId, { sourceIds: [sourceId, other.id] })
+    const index = await loadIndex()
+    await index.indexAllEnabledSources()
+    const sessionId = await setupSession([kbId])
+    const tools = await loadTools()
+
+    const offline = join(tempDir, 'offline')
+    renameSync(vaultDir, offline)
+    const result = await tools.executeSearchKnowledgeTool({ query: '存储设计', limit: 1 }, makeCtx(sessionId))
+    expect(result.content).toContain('在线.md')
+    renameSync(offline, vaultDir)
+    const restored = await tools.executeSearchKnowledgeTool({ query: '本地优先', limit: 1 }, makeCtx(sessionId))
+    expect(restored.content).toContain('产品.md')
   })
 
   test('Given 检索期间会话知识授权撤销 When 索引打开后继续 Then 不返回旧范围内容', async () => {
@@ -211,6 +258,23 @@ describe('ReadKnowledgeSource 范围校验', () => {
     expect(result.content).toContain('# 产品')
     expect(result.content).toContain('本地优先的存储设计')
     expect(result.content).toContain('版本 ')
+  })
+
+  test('旧 documentId 遇到离线来源时拒绝，恢复后可读，原件删除后拒绝', async () => {
+    const { kbId } = await setupIndexedKnowledgeBase()
+    const sessionId = await setupSession([kbId])
+    const tools = await loadTools()
+    const search = await tools.executeSearchKnowledgeTool({ query: '本地优先' }, makeCtx(sessionId))
+    const documentId = /documentId: (\S+)/.exec(search.content)![1]!
+    const read = () => tools.executeReadKnowledgeSourceTool({ documentId }, makeCtx(sessionId))
+
+    const offline = join(tempDir, 'offline')
+    renameSync(vaultDir, offline)
+    expect((await read()).isError).toBe(true)
+    renameSync(offline, vaultDir)
+    expect((await read()).content).toContain('存储设计')
+    rmSync(join(vaultDir, '产品.md'))
+    expect((await read()).isError).toBe(true)
   })
 
   test('搜索后、读取前来源被撤权时拒绝旧 documentId', async () => {

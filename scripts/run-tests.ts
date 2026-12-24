@@ -51,14 +51,19 @@ const options = process.argv.slice(2)
 const shardOptions = options.filter(option => option === '--shard' || option.startsWith('--shard='))
 if (shardOptions.length > 1) throw new Error('只能指定一个测试分片')
 const listFiles = options.includes('--list-files')
-const selectors = options.filter(option => option !== '--list-files' && !shardOptions.includes(option))
-const matchingFiles = [...new Set(listing.stdout.toString().split('\0'))]
+const onlyBrowser = options.includes('--only-browser')
+const excludeBrowser = options.includes('--exclude-browser')
+if (onlyBrowser && excludeBrowser) throw new Error('不能同时指定 --only-browser 与 --exclude-browser')
+const modeFlags = ['--list-files', '--only-browser', '--exclude-browser']
+const selectors = options.filter(option => !modeFlags.includes(option) && !shardOptions.includes(option))
+const browserFiltered = [...new Set(listing.stdout.toString().split('\0'))]
   .filter((path) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(path))
   .filter((path) => selectors.length === 0 || selectors.some((selector) => path.includes(selector)))
+  .filter((path) => onlyBrowser ? path.endsWith('.browser.test.ts') : excludeBrowser ? !path.endsWith('.browser.test.ts') : true)
   .sort()
-if (!matchingFiles.length) throw new Error('没有匹配的测试文件')
+if (!browserFiltered.length) throw new Error('筛选后没有匹配的测试文件')
 const shardOption = shardOptions[0]
-const files = shardOption ? selectQualityTestShard(matchingFiles, shardOption.slice('--shard='.length)) : matchingFiles
+const files = shardOption ? selectQualityTestShard(browserFiltered, shardOption.slice('--shard='.length)) : browserFiltered
 if (listFiles) {
   console.log(files.join('\n'))
   process.exit(0)
@@ -97,7 +102,8 @@ for (const path of files) {
   let fileFailed = false
   for (const pattern of patterns) {
     const batchLabel = pattern ? `${path}（筛选：${pattern}）` : path
-    const args = [process.execPath, 'test']
+    // 并行分片负载下 Bun 默认 5 秒超时易误杀未显式声明超时的集成测试；测试内显式 timeout 参数仍优先。
+    const args = [process.execPath, 'test', '--timeout=15000']
     // Electron 测试使用固定系统读数；资源策略、数据库并发及其断言照常运行。
     if (path.startsWith('apps/electron/')) args.push('--preload', './apps/electron/src/main/lib/testing/mock-owner-host-resources.ts')
     args.push('./' + path)
