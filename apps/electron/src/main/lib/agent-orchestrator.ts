@@ -1,3 +1,4 @@
+import { buildConversationTitlePrompt, cleanConversationTitle } from './conversation-title'
 import { assertNoOwnerBusinessSession } from './project-owner-task-evidence'
 import { assertToolAllowedForSessionPurpose, isOwnerWorkspaceFileActionCandidate } from './project-owner-execution-gates'
 import { bindRuntimeSessionIdentity, requireBoundSessionId } from './agent-runtime/runtime-session-identity'
@@ -547,12 +548,6 @@ function buildMentionedAgentsPrompt(mentionedAgentEmployees?: string[]): string 
   return `<mentioned_agent_employees>\n${lines.join('\n')}\n</mentioned_agent_employees>`
 }
 
-/** 标题生成 Prompt */
-const TITLE_PROMPT = '根据用户的第一条消息，生成一个简短的对话标题（10字以内）。只输出标题，不要有任何其他内容、标点符号或引号。\n\n用户消息：'
-
-/** 标题最大长度 */
-const MAX_TITLE_LENGTH = 20
-
 /** 默认会话标题（用于判断是否需要自动生成） */
 const DEFAULT_SESSION_TITLE = '新 Agent 会话'
 
@@ -896,13 +891,7 @@ export class AgentOrchestrator {
         accumulatedMessages.push(msg)
         runtimeServices.events.emit(sessionId, { kind: 'sdk_message', message: msg } as AgentStreamPayload)
 
-        // 自动标题生成（第一条 assistant 文本消息）
-        if (msg.type === 'assistant' && !this.hasTitle(sessionId)) {
-          const text = this.extractTextFromSDKMessage(msg as SDKAssistantMessage)
-          if (text) {
-            this.generateTitleAsync(sessionId, userMessage, channelId, modelId, callbacks)
-          }
-        }
+
       }
 
       // 持久化所有消息
@@ -917,6 +906,9 @@ export class AgentOrchestrator {
       const stoppedByUser = this.stoppedBySessions.delete(sessionId)
       if (stoppedByUser) {
         try { updateAgentSessionMeta(sessionId, { stoppedByUser: true }) } catch { /* 会话可能已删除 */ }
+      }
+      if (!stoppedByUser) {
+        this.generateTitleAsync(sessionId, userMessage, accumulatedMessages, channelId, modelId, callbacks)
       }
       callbacks.onComplete(accumulatedMessages as unknown as AgentMessage[], {
         startedAt,
@@ -1205,12 +1197,7 @@ export class AgentOrchestrator {
         }
         this.eventBus.emit(sessionId, { kind: 'sdk_message', message: msg } as AgentStreamPayload)
 
-        if (msg.type === 'assistant' && !this.hasTitle(sessionId)) {
-          const text = this.extractTextFromSDKMessage(msg as SDKAssistantMessage)
-          if (text) {
-            this.generateTitleAsync(sessionId, userMessage, channelId, modelId, callbacks)
-          }
-        }
+
       }
 
       if (accumulatedMessages.length > 0) {
@@ -1251,6 +1238,9 @@ export class AgentOrchestrator {
       trackSessionFinished(sessionId, durationMs, { runtime: 'pi', failed: failed && !stoppedByUser })
       if (stoppedByUser) {
         try { updateAgentSessionMeta(sessionId, { stoppedByUser: true }) } catch { /* 会话可能已删除 */ }
+      }
+      if (!stoppedByUser && !failed) {
+        this.generateTitleAsync(sessionId, userMessage, accumulatedMessages, channelId, modelId, callbacks)
       }
       callbacks.onComplete(accumulatedMessages as unknown as AgentMessage[], {
         startedAt,
@@ -1450,14 +1440,6 @@ export class AgentOrchestrator {
   }
 
   /**
-   * 判断会话是否已有标题
-   */
-  private hasTitle(sessionId: string): boolean {
-    const meta = getAgentSessionMeta(sessionId)
-    return meta != null && meta.title != null && meta.title !== '' && meta.title !== DEFAULT_SESSION_TITLE
-  }
-
-  /**
    * 从 SDK assistant 消息中提取文本内容
    */
   private extractTextFromSDKMessage(msg: SDKAssistantMessage): string {
@@ -1469,41 +1451,30 @@ export class AgentOrchestrator {
       .join('\n')
   }
 
-  /**
-   * 异步生成会话标题
-   */
   private generateTitleAsync(
     sessionId: string,
     userMessage: string,
+    messages: SDKMessage[],
     channelId: string,
-    modelId?: string,
-    callbacks?: SessionCallbacks,
+    modelId: string | undefined,
+    callbacks: SessionCallbacks,
   ): void {
-    this.generateTitle({ userMessage, channelId, modelId: modelId || 'unknown' }, sessionId)
+    if (getAgentSessionMeta(sessionId)?.title !== DEFAULT_SESSION_TITLE) return
+    const assistantReply = messages
+      .filter((message): message is SDKAssistantMessage => message.type === 'assistant')
+      .map((message) => this.extractTextFromSDKMessage(message))
+      .filter(Boolean)
+      .join('\n')
+    if (!assistantReply || !modelId) return
+
+    void this.generateTitle({ userMessage, assistantReply, channelId, modelId }, sessionId)
       .then((title) => {
-        const resolvedTitle = title || this.createFallbackTitle(userMessage)
-        if (!resolvedTitle) return
-        const meta = getAgentSessionMeta(sessionId)
-        if (meta && meta.title === DEFAULT_SESSION_TITLE) {
-          updateAgentSessionMeta(sessionId, { title: resolvedTitle })
-          callbacks?.onTitleUpdated(resolvedTitle)
+        if (title && getAgentSessionMeta(sessionId)?.title === DEFAULT_SESSION_TITLE) {
+          updateAgentSessionMeta(sessionId, { title })
+          callbacks.onTitleUpdated(title)
         }
       })
-      .catch((err) => console.error('[Agent Runtime] 标题生成失败:', err))
-  }
-
-  /**
-   * 标题模型不可用时，使用首条用户消息提供可辨认的本地兜底标题。
-   */
-  private createFallbackTitle(userMessage: string): string | null {
-    const normalized = userMessage
-      .replace(/```[\s\S]*?```/g, ' ')
-      .replace(/`([^`]+)`/g, '$1')
-      .replace(/[#>*_~\[\]\n\r]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-    if (!normalized) return null
-    return normalized.slice(0, MAX_TITLE_LENGTH)
+      .catch((error) => console.error('[Agent Runtime] 标题生成失败:', error))
   }
 
   /**
@@ -1812,10 +1783,11 @@ export class AgentOrchestrator {
    * 使用 Provider 适配器系统，支持所有渠道。任何错误返回 null。
    */
   async generateTitle(input: AgentGenerateTitleInput, sessionId?: string): Promise<string | null> {
-    const { userMessage, channelId, modelId } = input
+    const { userMessage, assistantReply, channelId, modelId } = input
+    const prompt = buildConversationTitlePrompt(userMessage, assistantReply)
     try {
       if (sessionId) assertNoOwnerBusinessSession(sessionId)
-      console.log('[Agent 标题生成] 开始生成标题:', { channelId, modelId, userMessage: userMessage.slice(0, 50) })
+      if (!prompt) return null
       const channel = await this.runtimeServices.credentials.resolveChannel(channelId)
       if (sessionId) assertNoOwnerBusinessSession(sessionId)
       if (!channel) {
@@ -1827,17 +1799,17 @@ export class AgentOrchestrator {
         const { streamCodexChat } = await import('./adapters/codex-chat')
         if (sessionId) assertNoOwnerBusinessSession(sessionId)
         const { content } = await streamCodexChat({
-          channelId, modelId, history: [], userMessage: TITLE_PROMPT + userMessage,
+          channelId, modelId, history: [], userMessage: prompt,
           signal: new AbortController().signal, onDelta: () => {},
         })
-        return content.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim().slice(0, MAX_TITLE_LENGTH) || null
+        return cleanConversationTitle(content)
       }
       const providerAdapter = getAdapter(channel.provider)
       const request = providerAdapter.buildTitleRequest({
         baseUrl: channel.baseUrl,
         apiKey: channel.apiKey,
         modelId,
-        prompt: TITLE_PROMPT + userMessage,
+        prompt,
       })
 
       const proxyUrl = await getEffectiveProxyUrl()
@@ -1853,42 +1825,10 @@ export class AgentOrchestrator {
         return null
       }
 
-      const cleaned = title.trim().replace(/^["'""''「《]+|["'""''」》]+$/g, '').trim()
-      const result = cleaned.slice(0, MAX_TITLE_LENGTH) || null
-
-      console.log(`[Agent 标题生成] 生成标题成功: "${result}"`)
-      return result
+      return cleanConversationTitle(title)
     } catch (error) {
       console.warn('[Agent 标题生成] 生成失败:', error)
       return null
-    }
-  }
-
-  /**
-   * 流完成后自动生成标题
-   *
-   * 如果会话标题仍为默认值，自动调用标题生成并通过回调通知。
-   */
-  private async autoGenerateTitle(
-    sessionId: string,
-    userMessage: string,
-    channelId: string,
-    modelId: string,
-    callbacks: SessionCallbacks,
-  ): Promise<void> {
-    try {
-      const meta = getAgentSessionMeta(sessionId)
-      if (!meta || meta.title !== DEFAULT_SESSION_TITLE) return
-
-      const generatedTitle = await this.generateTitle({ userMessage, channelId, modelId }, sessionId)
-      const title = generatedTitle || this.createFallbackTitle(userMessage)
-      if (!title) return
-
-      updateAgentSessionMeta(sessionId, { title })
-      callbacks.onTitleUpdated(title)
-      console.log(`[Agent 编排] 自动标题生成完成: "${title}"`)
-    } catch (error) {
-      console.warn('[Agent 编排] 自动标题生成失败:', error)
     }
   }
 
@@ -2631,7 +2571,6 @@ export class AgentOrchestrator {
     // 6. 状态初始化
     const accumulatedMessages: SDKMessage[] = []
     let resolvedModel = modelId || DEFAULT_MODEL_ID
-    let titleGenerationStarted = false
     let agentCwd: string | undefined
     let workspaceSlug: string | undefined
     let workspace: import('@gravitas/shared').AgentWorkspace | undefined
@@ -3243,12 +3182,6 @@ export class AgentOrchestrator {
             }
           }
 
-          // SDK 初始化完成后立即触发标题生成，使多会话并发时用户能快速区分
-          if (!titleGenerationStarted) {
-            titleGenerationStarted = true
-            this.autoGenerateTitle(sessionId, userMessage, channelId, resolvedModel, callbacks)
-              .catch((err) => console.error('[Agent 编排] 标题生成未捕获异常:', err))
-          }
         },
         onModelResolved: (model: string) => {
           resolvedModel = model
@@ -3582,6 +3515,10 @@ export class AgentOrchestrator {
               message: { type: 'prompt_suggestion', suggestion: '请执行该计划' } as unknown as SDKMessage,
             })
             console.log(`[Agent 编排] Plan 模式：已注入计划确认建议`)
+          }
+
+          if (!capturedResultSubtype || capturedResultSubtype === 'success') {
+            this.generateTitleAsync(sessionId, userMessage, accumulatedMessages, channelId, resolvedModel, callbacks)
           }
 
           // 发送完成信号

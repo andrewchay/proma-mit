@@ -1012,7 +1012,11 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // 更新对话标题
   ipcMain.handle(
     CHAT_IPC_CHANNELS.UPDATE_TITLE,
-    async (_, id: string, title: string): Promise<ConversationMeta> => {
+    async (_, id: string, title: string, expectedTitle?: string): Promise<ConversationMeta> => {
+      if (expectedTitle !== undefined) {
+        const current = listConversations().find((conversation) => conversation.id === id)
+        if (current && current.title !== expectedTitle) return current
+      }
       return updateConversationMeta(id, { title })
     }
   )
@@ -4956,6 +4960,11 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       sessionId: JSON.stringify(['project-workspace-preview', projectId, workspaceId]), projectWorkspace: { projectId, workspaceId },
       previewOnly: true, readOnly: true, exactPath: true,
     }, BrowserWindow.fromWebContents(event.sender))
+  })
+
+  ipcMain.handle(PROJECT_IPC_CHANNELS.LIST_WORKSPACE_COLLABORATION_RUNS, async (_, projectId: string, workspaceId: string, runId?: string) => {
+    const { listWorkspaceCollaborationRuns } = await import('./lib/workspace-collaboration-runs')
+    return listWorkspaceCollaborationRuns(projectId, workspaceId, { runId, isActive: isAgentSessionActive })
   })
 
   ipcMain.handle(PROJECT_IPC_CHANNELS.GET_WORKSPACE_GIT_DIFF, async (_, projectId: string, workspaceId: string, path: string) => {

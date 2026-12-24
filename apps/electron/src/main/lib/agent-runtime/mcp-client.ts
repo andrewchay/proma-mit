@@ -25,6 +25,7 @@ import {
 
 interface ConnectedServer {
   name: string
+  closed?: boolean
   client: import('@modelcontextprotocol/sdk/client/index.js').Client
   transport: import('@modelcontextprotocol/sdk/shared/transport.js').Transport
 }
@@ -108,7 +109,9 @@ export class McpClientManager {
   ) {
     this.abortSignal = options?.abortSignal
     if (options?.disconnectOnAbort !== false) {
-      this.abortSignal?.addEventListener('abort', () => this.disconnect(), { once: true })
+      this.abortSignal?.addEventListener('abort', () => {
+        void this.disconnect().catch((error: unknown) => console.warn('[MCP 客户端] 中止后清理失败:', error))
+      }, { once: true })
     }
   }
 
@@ -145,9 +148,12 @@ export class McpClientManager {
           { name: `proma-runtime-${sanitizeMcpToolName(name)}`, version: '0.1.0' },
           { capabilities: {} },
         )
+        const server: ConnectedServer = { name, client, transport }
+        client.onclose = () => { server.closed = true }
+        client.onerror = (error) => console.warn(`[MCP 客户端] 服务器 ${name} 连接错误:`, error.message)
         await client.connect(transport, { signal: this.abortSignal })
         this.abortSignal?.throwIfAborted()
-        this.servers.push({ name, client, transport })
+        this.servers.push(server)
         console.log(`[MCP 客户端] 已连接服务器: ${name}`)
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -177,8 +183,9 @@ export class McpClientManager {
     const tools: RuntimeToolDefinition[] = []
     for (const server of this.servers) {
       if ((abortSignal ?? this.abortSignal)?.aborted) break
+      if (server.closed) continue
       try {
-        const result = await server.client.listTools()
+        const result = await server.client.listTools(undefined, { signal: abortSignal ?? this.abortSignal })
         for (const tool of result.tools) {
           const namespacedName = sanitizeMcpToolName(`mcp__${server.name}__${tool.name}`)
           tools.push({
@@ -219,7 +226,7 @@ export class McpClientManager {
       return { content: '操作已中止', isError: true, toolCallId: '' }
     }
 
-    const server = this.servers.find((s) => s.name === serverName)
+    const server = this.servers.find((s) => s.name === serverName && !s.closed)
     if (!server) {
       return { content: `MCP 服务器未连接: ${serverName}`, isError: true, toolCallId: '' }
     }
@@ -322,6 +329,7 @@ export class McpClientManager {
     const result: Array<{ server: string; resources: unknown[] }> = []
     for (const server of this.servers) {
       if ((abortSignal ?? this.abortSignal)?.aborted) break
+      if (server.closed) continue
       try {
         const response = await server.client.listResources()
         result.push({ server: server.name, resources: response.resources as unknown[] })
@@ -348,7 +356,7 @@ export class McpClientManager {
   /** 只从指定服务器读取，供工作台连接器避免同 URI 跨账户串用。 */
   async readResourceFromServer(serverName: string, uri: string, abortSignal?: AbortSignal): Promise<{ server: string; content: string; mimeType?: string } | undefined> {
     const server = this.servers.find(item => item.name === serverName)
-    if (!server || (abortSignal ?? this.abortSignal)?.aborted) return undefined
+    if (!server || server.closed || (abortSignal ?? this.abortSignal)?.aborted) return undefined
     try {
       const response = await server.client.readResource({ uri })
       for (const item of (response.contents ?? []) as Array<unknown>) {
@@ -378,9 +386,14 @@ export class McpClientManager {
     return undefined
   }
 
+  /** 失效连接不再提供给新会话；已有会话仍可使用其余连接。 */
+  get hasClosedConnection(): boolean {
+    return this.disconnected || this.servers.some(server => server.closed)
+  }
+
   /** 当前是否已连接任意服务器 */
   get isConnected(): boolean {
-    return this.servers.length > 0
+    return this.servers.some(server => !server.closed)
   }
 
   /** 根据配置创建对应传输层 */
