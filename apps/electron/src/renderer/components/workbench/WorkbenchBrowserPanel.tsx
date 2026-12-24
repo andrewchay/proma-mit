@@ -2,11 +2,14 @@ import * as React from 'react'
 import { atom, useAtom, useAtomValue } from 'jotai'
 import { Globe, Loader2, Plus, X } from 'lucide-react'
 import type { Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserSessionState } from '@gravitas/shared'
-import { currentAgentWorkspaceIdAtom } from '../../atoms/agent-atoms'
+import { agentChannelIdAtom, agentModelIdAtom, currentAgentWorkspaceIdAtom } from '../../atoms/agent-atoms'
+import { useCreateSession } from '../../hooks/useCreateSession'
+import { toast } from 'sonner'
 
 export const workbenchBrowserOpenAtom = atom(false)
 const sessionAtom = atom<WorkbenchBrowserSessionState | null>(null)
 const snapshotAtom = atom<Snapshot | null>(null)
+const questionAtom = atom('')
 const addressAtom = atom('')
 const busyAtom = atom(false)
 const errorAtom = atom<string | null>(null)
@@ -27,8 +30,12 @@ function clippedBounds(element: HTMLElement): WorkbenchBrowserBounds {
 export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): React.ReactElement {
   const api = window.electronAPI?.workbenchBrowser
   const workspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
+  const channelId = useAtomValue(agentChannelIdAtom)
+  const modelId = useAtomValue(agentModelIdAtom)
+  const { createAgent } = useCreateSession()
   const [session, setSession] = useAtom(sessionAtom)
   const [snapshot, setSnapshot] = useAtom(snapshotAtom)
+  const [question, setQuestion] = useAtom(questionAtom)
   const [address, setAddress] = useAtom(addressAtom)
   const [busy, setBusy] = useAtom(busyAtom)
   const [error, setError] = useAtom(errorAtom)
@@ -100,6 +107,30 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     }
   }
 
+  async function ask(): Promise<void> {
+    if (!session || !snapshot || !workspaceId || busy) return
+    const text = question.trim()
+    if (!text) return setError('请输入关于当前页的问题')
+    if (!channelId || !modelId) return setError('请先在 Agent 设置中选择渠道和模型')
+    const sourceSnapshot = { sessionId: session.sessionId, snapshotId: snapshot.snapshotId }
+    setBusy(true)
+    setError(null)
+    try {
+      const agentSessionId = await createAgent({ workspaceId })
+      if (!agentSessionId) throw new Error('无法创建 Agent 会话')
+      await window.electronAPI.sendAgentMessage({
+        sessionId: agentSessionId, userMessage: text, channelId, modelId, workspaceId, sourceSnapshot,
+      })
+      setQuestion('')
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause)
+      setError(message)
+      toast.error(message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function close(): Promise<void> {
     const current = session
     if (current && api) {
@@ -151,9 +182,17 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
       </div>)}
     </div>}
     {error && <p role="alert" className="bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>}
-    {snapshot && <p role="status" className="bg-primary/5 px-3 py-2 text-xs text-primary">
-      已读取当前页 · {snapshot.coverage === 'complete' ? '完整范围' : '存在缺失'} · {snapshot.snapshotId.slice(0, 8)}
-    </p>}
+    {snapshot && <>
+      <p role="status" className="bg-primary/5 px-3 py-2 text-xs text-primary">
+        已读取当前页 · {snapshot.coverage === 'complete' ? '完整范围' : '存在缺失'} · {snapshot.snapshotId.slice(0, 8)}
+      </p>
+      <form className="flex flex-wrap items-center gap-2 border-t border-border/40 px-3 py-2" onSubmit={event => { event.preventDefault(); void ask() }}>
+        <span className="basis-full text-[11px] text-muted-foreground">本轮只读快照 · {modelId ?? '未选模型'} · {channelId ?? '未选渠道'}</span>
+        <input aria-label="关于当前页的问题" value={question} onChange={event => setQuestion(event.target.value)}
+          placeholder="例如：这里怎么算的？" className="h-8 min-w-48 flex-1 rounded-md bg-background px-2 text-xs outline-none ring-1 ring-border focus:ring-ring" />
+        <button type="submit" disabled={busy} className="rounded-md bg-primary px-2.5 py-1.5 text-xs text-primary-foreground disabled:opacity-50">提问当前页</button>
+      </form>
+    </>}
     <div ref={contentRef} aria-label="浏览器内容区域" className="grid h-[560px] min-h-80 place-items-center bg-muted/20 text-sm text-muted-foreground">
       {!session && <p>浏览在独立内存分区中进行，关闭后释放标签视图。</p>}
       {session && !activeTab && <p>当前没有打开的标签。</p>}

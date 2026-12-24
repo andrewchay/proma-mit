@@ -2392,7 +2392,10 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
         && current?.agentRuntime !== input.agentRuntime) {
         throw new Error('Claude / Gravitas Runtime 已停止切入；只能继续运行原有会话')
       }
-      await runAgent(input, event.sender)
+      const resolvedInput = input.sourceSnapshot
+        ? require('./lib/workbench-browser-service').resolveWorkbenchSnapshotForAgent(event, input) as AgentSendInput
+        : input
+      await runAgent(resolvedInput, event.sender)
     }
   )
 

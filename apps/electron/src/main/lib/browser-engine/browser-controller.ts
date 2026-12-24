@@ -543,7 +543,7 @@ export class BrowserController {
   }
 
   /** G45：对当前用户标签做双读一致性检查；同页变化最多重采一次。 */
-  async captureSnapshot(sessionId: string, signal?: AbortSignal): Promise<{ tabId: string; snapshot: Snapshot }> {
+  async captureSnapshot(sessionId: string, signal?: AbortSignal): Promise<{ tabId: string; snapshot: Snapshot; text: string }> {
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error('浏览器会话已关闭，请重新打开。')
     const tab = this.getAgentTab(session)
@@ -563,6 +563,7 @@ export class BrowserController {
         const version = createHash('sha256').update(JSON.stringify([second.url, second.title, contentDigest])).digest('hex')
         return {
           tabId: tab.tabId,
+          text: second.text,
           snapshot: {
             snapshotId: randomUUID(),
             sourceId: `workbench:${sessionId}:${tab.tabId}`,

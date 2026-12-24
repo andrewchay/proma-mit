@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { chromium, type Browser, type Page } from '@playwright/test'
+import type { AgentSendInput } from '@gravitas/shared'
 
 const root = resolve(import.meta.dir, '../../../../../..')
 const renderer = join(root, 'apps/electron/src/renderer')
@@ -35,7 +36,7 @@ beforeAll(async () => {
     import { NewMediaModuleView } from '${renderer}/components/new-media/NewMediaModuleView'
     import { activeViewAtom } from '${renderer}/atoms/active-view'
     import { appModeAtom } from '${renderer}/atoms/app-mode'
-    import { agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom } from '${renderer}/atoms/agent-atoms'
+    import { agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom, agentChannelIdAtom, agentModelIdAtom } from '${renderer}/atoms/agent-atoms'
     import { conversationsAtom, currentConversationIdAtom } from '${renderer}/atoms/chat-atoms'
     import { ownerConversationNavigationAtom } from '${renderer}/atoms/project-owner-management-atoms'
     import { previewFileMapAtom } from '${renderer}/atoms/preview-atoms'
@@ -52,6 +53,7 @@ beforeAll(async () => {
     const savedFollowUps = []
     const browserCalls = {open:[],navigate:[],create:[],select:[],closeTab:[],capture:[],bounds:[],close:[]}
     let browserSession = null
+    const agentQuestions = []
     if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', { value: () => '12345678-1234-4234-8234-123456789012' })
     const conflictAt = Math.floor(Date.now() / 60000) * 60000 + 3600000
     const project = {
@@ -75,6 +77,8 @@ beforeAll(async () => {
     }
     window.electronAPI = {
       getSettings: async () => ({}), updateSettings: async () => ({}),
+      createAgentSession: async () => ({id:'agent-new',title:'当前页问答',workspaceId:'ws',updatedAt:400,createdAt:400}),
+      sendAgentMessage: async input => { agentQuestions.push(input) },
       listFileEvents: async () => [
         {id:'file-1', sessionId:'agent-1', action:'write', at:200, filePath:'报告.html', resolvedPath:'/original/报告.html'},
         {id:'file-2', sessionId:'agent-1', action:'write', at:150, filePath:'已移走.md', resolvedPath:'/original/已移走.md'},
@@ -107,12 +111,14 @@ beforeAll(async () => {
     }
     store.set(agentSessionsAtom,[{id:'agent-1',title:'报告会话',workspaceId:'ws',updatedAt:300,createdAt:1}])
     store.set(currentAgentWorkspaceIdAtom,'ws')
+    store.set(agentChannelIdAtom,'channel-a')
+    store.set(agentModelIdAtom,'model-a')
     store.set(conversationsAtom,[{id:'chat-1',title:'原聊天',updatedAt:250,createdAt:1}])
     window.fixture = {
       workbench:()=>store.set(activeViewAtom,'workbench'),
       facts:()=>({view:store.get(activeViewAtom),mode:store.get(appModeAtom),
         owner:store.get(ownerConversationNavigationAtom), agentId:store.get(currentAgentSessionIdAtom),
-        chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests, savedFollowUps, conflictAt, browserCalls}),
+        chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests, savedFollowUps, conflictAt, browserCalls, agentQuestions}),
     }
     function App() {
       const view=useAtomValue(activeViewAtom)
@@ -255,4 +261,22 @@ browserTest('G44 工作台可打开浏览、管理标签并在关闭时释放会
   expect(calls.navigate).toEqual([{ sessionId: 'browser-1', url: 'https://example.com/next' }])
   expect(calls.capture).toEqual(['browser-1'])
   expect(calls.close).toEqual(['browser-1'])
+}, 20000)
+
+browserTest('G46 当前页提问只向 Agent 发送问题与快照引用', async () => {
+  await renderWorkbenchFixture(1, 1280)
+  await page.getByRole('button', { name: '打开工作台' }).click()
+  await page.getByRole('button', { name: '浏览网页' }).click()
+  await page.getByRole('button', { name: '启用浏览' }).click()
+  await page.getByRole('button', { name: '读取当前页' }).click()
+  await page.getByRole('textbox', { name: '关于当前页的问题' }).fill('这里怎么算的？')
+  await page.getByRole('button', { name: '提问当前页' }).click()
+  await page.waitForFunction('window.fixture.facts().agentQuestions.length === 1')
+  const questions = await page.evaluate<AgentSendInput[]>('window.fixture.facts().agentQuestions')
+  expect(questions[0]).toMatchObject({
+    sessionId: 'agent-new', channelId: 'channel-a', modelId: 'model-a', workspaceId: 'ws', userMessage: '这里怎么算的？',
+    sourceSnapshot: { sessionId: 'browser-1', snapshotId: 'snapshot-1' },
+  })
+  expect(questions[0]!.runtimeInstruction).toBeUndefined()
+  expect(questions[0]!.userMessage).not.toContain('分子')
 }, 20000)

@@ -1605,6 +1605,8 @@ export interface AgentSendInput {
   workflowCapabilityPolicy?: import('./workflow').WorkflowCapabilityPolicy
   /** 渲染进程生成的流式开始时间戳，主进程原样回传到 STREAM_COMPLETE，确保竞态保护比较的是同一个值 */
   startedAt?: number
+  /** G46 当前页提问：仅传主进程签发的快照引用，不携带网页正文。 */
+  sourceSnapshot?: { sessionId: string; snapshotId: string }
   /** 多模态附件（图片 / 文档） */
   attachments?: FileAttachment[]
   /** 本次发送的触发来源：用户 / 定时任务 / 协作子会话 */
