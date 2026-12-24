@@ -89,6 +89,9 @@ cd packages/core && bun run typecheck
 # 测试（每文件独立进程，隔离 mock/全局环境）
 bun run test
 
+# 跨 worktree 本地验证（临时副本合并最新基线后验证，不改动当前工作区）
+gravitas-verify --dir <worktree路径> --json
+
 # 打包分发
 cd apps/electron
 bun run dist:mac      # macOS
@@ -115,6 +118,7 @@ bun run generate:icons    # 生成应用图标
 
 - `bun install` 安装依赖，`bun run <script>` 运行脚本
 - `bun test` 是 Bun 内置测试运行器，本仓库只用于跑**单个测试文件**；全量必须用 `bun run test`（逐文件独立进程），裸跑全量会因跨文件 mock 污染出现 `Export named 'xxx' not found` 之类假失败
+- 跨 worktree / 多 agent 本地验证统一工具 `gravitas-verify`（绝对路径 `/Users/chaihao/.local/bin/gravitas-verify`，PATH 中也可直接调用）：在 detached 临时 worktree 中合并基线（默认最新 `origin/main`，断网回退本地 main；`--base local` 纯用本地 main `/Users/chaihao/.codex/worktrees/main-synced/project`）后运行 lint、docs:check、typecheck 与自动挑选的相关测试（`--full-tests` 跑 CI 等价全量），不修改当前工作区与分支，支持本地未 push 提交并自动避开宿主包装 node 对 Electron 子进程的影响。默认纯验证；仅在明确允许本地合入时加 `--promote-local`（文件锁下 `--ff-only` 合入本地 main，main 已前进则拒绝），加 `--push` 才推远端；`--autofix-docs` 可在临时副本重生成文档事实并列出需补提交文件。`--json` 输出结构化结果，退出码 `0` 通过、`1` 检查/测试失败、`2` 冲突、`3` 验证过但合并/推送未完成、`64` 参数错误。
 - Owner 质量动作集成测试按名称中的「恢复」分成两个互补批次；Owner 交付集成测试将两种浏览器场景与其余测试分为三个互补批次。各批次使用独立进程与配置目录，全部必须通过。
 - Bun 自动加载 .env 文件（无需 dotenv）
 - 优先使用 Bun 原生 API：`Bun.file` > `node:fs`，`Bun.$\`command\`` > `execa`

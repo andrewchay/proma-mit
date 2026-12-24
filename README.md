@@ -345,7 +345,12 @@ bun run typecheck
 # 测试（逐文件独立进程；全量不要用裸 bun test）
 # Owner 质量动作与交付集成测试分别分为互补的隔离批次
 bun run test
+
+# 跨 worktree 本地验证（临时副本合并最新基线后验证，不改动当前工作区）
+gravitas-verify --dir <worktree路径> --json
 ```
+
+本机跨 worktree 验证也可统一使用 `gravitas-verify`（绝对路径 `/Users/chaihao/.local/bin/gravitas-verify`）：在临时 detached worktree 中合并最新 `origin/main`（`--base local` 使用本地 main）后跑 lint、docs:check、typecheck 与自动挑选的相关测试（`--full-tests` 为全量），支持未 push 提交，输出 `--json` 结构化结果。默认纯验证；显式加 `--promote-local` 才会在验证通过后以 `--ff-only` 合入本地 main，再加 `--push` 才会推送远端。
 
 Electron 子应用内也提供更细的脚本：
 
