@@ -21,9 +21,14 @@ import type { BenchmarkConfig, JudgeIdentity } from './agent-runtime/eval/types'
 import type { AgentEmployeeCapabilityScope } from './project-types'
 import * as store from './project-sqlite-store'
 import { proposeEmployeeCapabilityAdoption } from './agent-employee-capability-service'
+import { assertCapabilityTransferEvidence, prepareCapabilityTransfer } from './employee-capability-transfer'
+import { fingerprintCapabilityEvidence } from './employee-capability-evidence'
+import { renderEmployeeEvaluationPrompt } from './agent-runtime/eval/eval-target-capability'
+import { getChannelById } from './channel-manager'
 
 export interface RunEmployeeCapabilityEvaluationInput {
   agentId: string
+  sourceAgentId?: string
   scope: AgentEmployeeCapabilityScope
   workspaceId?: string
   /** 被测与 Builder 使用的渠道/模型（必须显式指定，不使用隐式回退）。 */
@@ -71,24 +76,55 @@ const EMPLOYEE_RUBRIC_ITEMS = [
 
 /** 只接受显式启用且模型可用的渠道，避免隐式回退到全局配置。 */
 function resolveExplicitChannel(channelId: string, modelId: string): { provider: BenchmarkConfig['runtime']['provider']; modelId: string; channelId: string } {
+  const configured = getChannelById(channelId)
+  if (!configured?.enabled || !configured.models.some((model) => model.enabled && model.id === modelId)) {
+    throw new Error('评测渠道与模型必须显式指定并启用')
+  }
   const benchmarkStub = { runtime: { provider: '', modelId, channelId } } as unknown as BenchmarkConfig
   const channel = resolveEvalChannel(benchmarkStub)
-  if (channel.modelId !== modelId) throw new Error('评测模型必须显式指定并启用')
   return { provider: channel.provider, modelId: channel.modelId, channelId: channel.channelId }
 }
 
 export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabilityEvaluationInput): Promise<EmployeeCapabilityEvaluationResult> {
   const employee = store.getAgentEmployee(input.agentId)
   if (!employee?.enabled) throw new Error('目标 AI 员工不存在或已停用')
-  const material = buildEmployeeCapabilityBenchmarkMaterial({
-    agentId: input.agentId,
-    scope: input.scope,
-    workspaceId: input.workspaceId,
-    samples: store.listAgentEmployeeLearningSamples(input.agentId),
-  })
-  if (material.heldOut.length === 0) throw new Error('held-out 至少需要 1 条已脱敏样本')
+  if (input.scope !== 'role' && input.scope !== 'workspace') throw new Error('员工能力评测范围无效')
+  if (input.scope === 'workspace' && (!input.workspaceId || ![employee.workspaceId, ...(employee.workspaceIds ?? [])].includes(input.workspaceId))) {
+    throw new Error('目标工作区不在该员工获准服务的范围内')
+  }
+  if (input.scope === 'role' && input.workspaceId) throw new Error('角色级评测不能指定工作区')
+  const maxRounds = input.maxRounds ?? 2
+  if (!Number.isSafeInteger(maxRounds) || maxRounds < 1) throw new Error('评测轮数必须为正整数')
 
+  const transfer = input.sourceAgentId === undefined ? undefined : prepareCapabilityTransfer(input.sourceAgentId, input.agentId)
+  const samples = store.listAgentEmployeeLearningSamples(input.agentId)
+    .filter((sample) => !transfer?.sourceProjectIds.has(sample.projectId))
+  const material = buildEmployeeCapabilityBenchmarkMaterial({ agentId: input.agentId, scope: input.scope, workspaceId: input.workspaceId, samples })
+  if (transfer && material.evidenceSampleIds.length < transfer.minTargetSamples) {
+    throw new Error(`迁移评测至少需要 ${transfer.minTargetSamples} 条来自独立目标项目的已脱敏样本`)
+  }
+  const sampleIds = new Set(material.evidenceSampleIds)
+  const evidenceFingerprint = fingerprintCapabilityEvidence(samples.filter((sample) => sampleIds.has(sample.id)))
+  const readActive = () => store.getActiveAgentEmployeeCapabilityVersions(input.agentId, input.workspaceId)
+    .find((version) => version.scope === input.scope && version.workspaceId === input.workspaceId)
+  const baselineVersionId = readActive()?.id
+  const readInheritedRole = () => input.scope === 'workspace'
+    ? store.getActiveAgentEmployeeCapabilityVersions(input.agentId).find((version) => version.scope === 'role')
+    : undefined
+  const inheritedRole = readInheritedRole()
   const runtime = resolveExplicitChannel(input.channelId, input.modelId)
+  const judgeRuntime = input.judgeChannelId ? resolveExplicitChannel(input.judgeChannelId, input.judgeModelId ?? '') : undefined
+  if (transfer && (!judgeRuntime || judgeRuntime.modelId.trim().toLowerCase() === runtime.modelId.trim().toLowerCase())) {
+    throw new Error('迁移评测需要与被测模型标识不同的已启用评判模型')
+  }
+  const employeeTarget = { type: 'employee_capability' as const, id: input.agentId, scope: input.scope, workspaceId: input.workspaceId }
+  const guard = buildEvalTargetStateGuard(employeeTarget)
+  const baselineContent = guard.currentContent() ?? ''
+  if (transfer && `\n\n${baselineContent.trim()}\n\n`.includes(`\n\n${transfer.content}\n\n`)) {
+    throw new Error('目标已包含该来源方法')
+  }
+  const transferContent = transfer ? [baselineContent.trim(), transfer.content].filter(Boolean).join('\n\n') : undefined
+  if (transferContent && transferContent.length > 12_000) throw new Error('迁移候选超出能力长度限制')
   const benchmarkId = `employee-capability-${input.agentId.slice(0, 8)}-${randomUUID().slice(0, 8)}`
   createBenchmarkForUI({
     id: benchmarkId,
@@ -98,7 +134,7 @@ export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabili
     provider: runtime.provider,
     modelId: runtime.modelId,
     channelId: runtime.channelId,
-    judgeRuntime: input.judgeChannelId ? { provider: runtime.provider, modelId: input.judgeModelId ?? '', channelId: input.judgeChannelId } : undefined,
+    judgeRuntime,
     targetScore: 80,
     targetType: 'employee_capability',
     targetScope: input.scope,
@@ -113,9 +149,12 @@ export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabili
   recordBenchmarkVersionSnapshot({ benchmark: stored })
 
   const channel = resolveEvalChannel(stored)
-  const employeeTarget = { type: 'employee_capability' as const, id: input.agentId, scope: input.scope, workspaceId: input.workspaceId }
-  const delegate = buildEvalDelegate(channel, employeeTarget)
-  const guard = buildEvalTargetStateGuard(employeeTarget)
+  const runCase = buildEvalDelegate(channel, employeeTarget)
+  // 两侧共享已冻结的员工配置，候选只替换能力正文。
+  const delegate: typeof runCase = (request) => runCase({
+    ...request,
+    systemPrompt: renderEmployeeEvaluationPrompt(employee, input.scope, [inheritedRole?.content, request.systemPrompt ?? baselineContent].filter(Boolean).join('\n\n')),
+  })
 
   let judge: JudgeIdentity = { kind: 'rule', independent: false }
   let scoreDelegate: ScoreDelegate | undefined
@@ -129,7 +168,7 @@ export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabili
 
   let generatedRounds = 0
   const propose: ProposeChange = async ({ deficit, round }) => {
-    if (generatedRounds >= (input.maxRounds ?? 2)) return null
+    if (generatedRounds >= maxRounds) return null
     if (!deficit.some((item) => item.score === null || item.score < stored.targetScore)) return null
     generatedRounds += 1
     try {
@@ -157,8 +196,10 @@ export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabili
     includeHeldOut: true,
     onProgress: input.onProgress,
     state: guard,
-    maxRounds: input.maxRounds ?? 2,
-    propose,
+    maxRounds: transfer ? 1 : maxRounds,
+    propose: transferContent
+      ? async () => ({ description: '迁移已激活的来源方法', target: input.agentId, afterState: { prompt: transferContent } })
+      : propose,
     abortSignal: input.abortSignal,
   })
 
@@ -166,7 +207,7 @@ export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabili
   const baselineEvaluation = evaluations[0]
   const lastEvaluation = evaluations[evaluations.length - 1]
   const heldOutBaselineScore = baselineEvaluation?.heldOut?.score ?? null
-  const heldOutFinalScore = lastEvaluation?.heldOut?.score ?? null
+  const heldOutFinalScore = lastEvaluation && lastEvaluation.agentVersion === summary.finalVersion ? lastEvaluation.heldOut?.score ?? null : null
 
   const base = {
     benchmarkId,
@@ -182,13 +223,18 @@ export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabili
     heldOutSampleCount: material.heldOut.length,
   }
 
-  const content = summary.bestAcceptedPrompt?.trim()
+  const content = summary.acceptedRounds > 0 ? guard.currentContent()?.trim() : undefined
   const decision = decideEmployeeEvaluation({ judgeIndependent: judge.independent, heldOutBaseline: heldOutBaselineScore, heldOutFinal: heldOutFinalScore, acceptedRounds: summary.acceptedRounds, content })
   if (decision === 'judge_not_independent') return { ...base, status: decision, message: '评判模型标识未与被测方区分；本次仅产出 baseline，不能创建可批准候选。' }
   if (decision === 'held_out_unavailable') return { ...base, status: decision, message: 'held-out 基线或候选分数缺失，无法比较；不会创建推广建议。' }
   if (decision === 'held_out_regression') return { ...base, status: decision, message: 'held-out 分数下降，候选已被拒绝，不会创建推广建议。' }
-  if (decision === 'no_accepted_candidate' || !content || heldOutFinalScore === null) return { ...base, status: 'no_accepted_candidate', message: '没有评分严格提升的候选，未创建推广建议。' }
+  if (decision === 'no_accepted_candidate' || !content || heldOutFinalScore === null) return { ...base, status: 'no_accepted_candidate', message: '没有候选同时通过训练提升与留出门禁，未创建推广建议。' }
 
+  if (input.abortSignal?.aborted) throw new Error('评测已取消')
+  if (readActive()?.id !== baselineVersionId || readInheritedRole()?.id !== inheritedRole?.id) throw new Error('目标能力基线已变化，请重新评测')
+  const currentSamples = store.listAgentEmployeeLearningSamples(input.agentId).filter((sample) => sampleIds.has(sample.id))
+  if (fingerprintCapabilityEvidence(currentSamples) !== evidenceFingerprint) throw new Error('目标评测样本已变化，请重新评测')
+  if (transfer) assertCapabilityTransferEvidence(transfer.evidence, input.agentId, currentSamples)
   const { approvalId } = proposeEmployeeCapabilityAdoption({
     agentId: input.agentId,
     scope: input.scope,
@@ -200,6 +246,18 @@ export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabili
     evidenceSampleIds: material.evidenceSampleIds,
     judgeKind: judge.kind,
     nonEvolvableConstraints: material.nonEvolvableConstraints,
+    evaluation: {
+      benchmarkId,
+      splitHash: material.split.hash,
+      baselineTime: baselineEvaluation!.time,
+      candidateTime: lastEvaluation!.time,
+      baselineVersion: baselineEvaluation!.agentVersion,
+      candidateVersion: lastEvaluation!.agentVersion,
+      judgeModelId: judge.modelId,
+      heldOutBaselineScore: heldOutBaselineScore!,
+      inheritedRoleVersionId: inheritedRole?.id,
+      transferSource: transfer?.evidence,
+    },
   })
   return { ...base, approvalId, status: 'candidate_created', message: '候选已生成并进入待审批；批准前不会影响生产版本。' }
 }

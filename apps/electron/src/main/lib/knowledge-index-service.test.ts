@@ -48,6 +48,13 @@ async function setupKnowledgeBase() {
 }
 
 describe('Vault 索引主链路', () => {
+  test('首次并行访问共享同一索引句柄', async () => {
+    const index = await loadIndex()
+    const [first, second] = await Promise.all([index.openKnowledgeIndexStore(), index.openKnowledgeIndexStore()])
+    expect(first).toBe(second)
+    await index.closeKnowledgeIndexStore()
+  })
+
   test('目录文件被索引进库并可检索', async () => {
     writeFileSync(join(vaultDir, '架构.md'), '# 架构\n\n本地优先的存储设计。\n', 'utf-8')
     const { knowledgeBaseId } = await setupKnowledgeBase()

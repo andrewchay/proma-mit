@@ -8,7 +8,7 @@
  * 插件，当前版本未提供，UI 中不给出会造成误导的编辑入口。
  */
 import * as React from 'react'
-import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
   ArrowLeft,
   BookOpen,
@@ -77,6 +77,7 @@ function relativeTime(iso: string): string {
 }
 
 export function KnowledgeModuleView(): React.ReactElement {
+  const store = useStore()
   const [vaults, setVaults] = useAtom(knowledgeVaultsAtom)
   const [selectedVaultId, setSelectedVaultId] = useAtom(selectedVaultIdAtom)
   const selectedVault = useAtomValue(selectedVaultAtom)
@@ -195,22 +196,43 @@ export function KnowledgeModuleView(): React.ReactElement {
   React.useEffect(() => {
     if (!api) return
     const query = searchQuery.trim()
-    if (!query) {
-      setSearchResults([])
-      return
-    }
+    if (!query) setSearchResults([])
     let cancelled = false
     const timer = setTimeout(() => {
       void run(async () => {
-        const results = await api.searchNotes(query, selectedVaultId ?? undefined)
-        if (!cancelled) setSearchResults(results)
+        const vaultId = selectedVaultId ?? undefined
+        const { results, noteIds } = await api.searchNotesWithAvailability(query, vaultId)
+        if (cancelled) return
+        setSearchResults(results)
+        const current = store.get(knowledgeNotesAtom)
+        const available = new Set(noteIds)
+        const graphNotes = store.get(knowledgeGraphAtom).nodes.filter((node) => node.type === 'note')
+        const remaining = current.filter((note) => available.has(note.id))
+        if (!editing) setActiveNote((note) => note && available.has(note.id) ? note : null)
+        if (remaining.length !== current.length) {
+          setNotes(remaining)
+          setNoteHistory((history) => history.filter((item) => available.has(item.noteId)))
+        }
+        if (remaining.length === available.size
+          && graphNotes.length === available.size
+          && graphNotes.every((node) => available.has(node.id))) return
+        const [notes, tagList, graphData] = await Promise.all([
+          api.listNotes(vaultId),
+          api.getAllTags(vaultId),
+          api.getGraph(vaultId),
+        ])
+        if (cancelled) return
+        setNotes(notes)
+        setTags(tagList)
+        setGraph(graphData)
+        setSelectedTag((tag) => tag && tagList.some((item) => item.tag === tag) ? tag : null)
       })
     }, 250)
     return () => {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [searchQuery, selectedVaultId, api, run, setSearchResults])
+  }, [searchQuery, selectedVaultId, api, editing, run, store, setSearchResults, setNotes, setTags, setGraph, setSelectedTag, setNoteHistory, setActiveNote])
 
   /** 选择 Vault 目录 */
   const pickFolder = async (): Promise<void> => {

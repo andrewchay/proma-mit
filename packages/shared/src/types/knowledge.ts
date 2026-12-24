@@ -78,6 +78,7 @@ export const KNOWLEDGE_IPC_CHANNELS = {
   // 搜索
   /** 搜索笔记 */
   SEARCH_NOTES: 'knowledge:search-notes',
+  SEARCH_NOTES_WITH_AVAILABILITY: 'knowledge:search-notes-with-availability',
   /** 按标签搜索 */
   SEARCH_BY_TAG: 'knowledge:search-by-tag',
   /** 获取所有标签 */

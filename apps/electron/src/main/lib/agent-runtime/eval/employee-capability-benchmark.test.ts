@@ -22,8 +22,8 @@ afterAll(() => {
   delete process.env.PROMA_TEST_CONFIG_DIR
 })
 
-function sample(id: string, privacyStatus: AgentEmployeeLearningSample['privacyStatus'], summary: string, workspaceId?: string): AgentEmployeeLearningSample {
-  return { id, agentId: 'employee', executionId: `run-${id}`, projectId: 'project', taskId: 'task', workspaceId, capabilityVersionIds: [], outcome: 'accepted', evidenceSummary: summary, privacyStatus, createdAt: 1 }
+function sample(id: string, privacyStatus: AgentEmployeeLearningSample['privacyStatus'], summary: string, workspaceId?: string, projectId = id): AgentEmployeeLearningSample {
+  return { id, agentId: 'employee', executionId: `run-${id}`, projectId, taskId: 'task', workspaceId, capabilityVersionIds: [], outcome: 'accepted', evidenceSummary: summary, privacyStatus, createdAt: 1 }
 }
 
 test('Builder 的真实用户输入只含 train marker，held-out marker 保持隔离', () => {
@@ -86,6 +86,24 @@ test('train/held-out 划分被冻结并可通过 hash 核验', () => {
   expect(material.split.trainCaseIds).toEqual(material.train.map((item) => item.id))
   expect(material.split.heldOutCaseIds).toEqual(material.heldOut.map((item) => item.id))
   expect(material.split.hash).toBe(hashEmployeeCapabilityBenchmarkSplit(material.split))
+})
+
+test('同一项目的样本始终处在同一侧，含同项目的历史样本', () => {
+  const samples = [
+    sample('aa', 'sanitized', 'A1', undefined, 'project-a'),
+    sample('ab', 'sanitized', 'A2', undefined, 'project-a'),
+    sample('ba', 'sanitized', 'B1', undefined, 'project-b'),
+    sample('bb', 'sanitized', 'B2', undefined, 'project-b'),
+  ]
+  const build = (input: AgentEmployeeLearningSample[]) => buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples: input })
+  const material = build(samples)
+  expect(material.train).toHaveLength(2)
+  expect(material.heldOut).toHaveLength(2)
+  const projects = new Map(samples.map((row) => [`employee-sample-${row.id}`, row.projectId]))
+  const trainingProjects = new Set(material.train.map((row) => projects.get(row.id)))
+  expect(material.heldOut.every((row) => !trainingProjects.has(projects.get(row.id)))).toBe(true)
+  expect(build([...samples].reverse()).split).toEqual(material.split)
+  expect(() => build(samples.map((row) => ({ ...row, projectId: 'only' })))).toThrow('至少需要两个项目')
 })
 
 test('员工能力 StateGuard 只改内存，restore 后生产 active 版本不变', async () => {

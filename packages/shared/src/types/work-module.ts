@@ -937,6 +937,8 @@ export interface EmployeeCapabilityScanScheduleResult {
 
 export interface RunAgentEmployeeCapabilityEvaluationInput {
   agentId: string
+  /** 用户显式选定的迁移来源。留空时运行普通能力评测。 */
+  sourceAgentId?: string
   scope: 'role' | 'workspace'
   workspaceId?: string
   channelId: string
@@ -948,6 +950,7 @@ export interface RunAgentEmployeeCapabilityEvaluationInput {
 
 export interface AgentEmployeeCapabilityEvaluationResult {
   benchmarkId: string
+  benchmarkSplitHash: string
   baselineScore: number
   finalScore: number
   heldOutBaselineScore: number | null

@@ -4997,6 +4997,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.INDEX_VAULT, async (_event, vaultId) => knowledgeSvc.indexKnowledgeVault(vaultId))
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.INDEX_ALL_VAULTS, async () => knowledgeSvc.indexAllVaults())
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.SEARCH_NOTES, async (_event, query, vaultId) => knowledgeSvc.searchKnowledge(query, vaultId))
+  ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.SEARCH_NOTES_WITH_AVAILABILITY, async (_event, query, vaultId) => knowledgeSvc.searchKnowledgeWithAvailability(query, vaultId))
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.SEARCH_BY_TAG, async (_event, tag, vaultId) => knowledgeSvc.searchByTag(tag, vaultId))
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.GET_ALL_TAGS, async (_event, vaultId) => knowledgeSvc.getAllTags(vaultId))
   ipcMain.handle(KNOWLEDGE_IPC_CHANNELS.GET_NOTE, async (_event, id) => {
