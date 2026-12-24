@@ -107,18 +107,19 @@ export function createApproval(input: CreateApprovalInput): ProactiveApproval {
   return approval
 }
 
+function isCapabilityAdoption(change: unknown): boolean {
+  return typeof change === 'object' && change !== null && 'type' in change && change.type === 'employee_capability_adopt'
+}
+
 export async function approveApproval(id: string, decisionReason?: string): Promise<ProactiveApproval | null> {
   const approvals = loadApprovals()
   const idx = approvals.findIndex((a) => a.id === id)
   if (idx === -1) return null
   const current = approvals[idx]!
   if (current.status !== 'pending' && current.status !== 'edited') return current
-  const proposedChange = current.proposedChange
-  const isCapabilityAdoption = current.sourceType === 'employee_capability'
-    && typeof proposedChange === 'object' && proposedChange !== null
-    && 'type' in proposedChange && proposedChange.type === 'employee_capability_adopt'
+  const capabilityAdoption = current.sourceType === 'employee_capability' && isCapabilityAdoption(current.proposedChange)
   const normalizedReason = typeof decisionReason === 'string' ? decisionReason.trim() : ''
-  if (isCapabilityAdoption && (!normalizedReason || normalizedReason.length > 1000)) {
+  if (capabilityAdoption && (!normalizedReason || normalizedReason.length > 1000)) {
     throw new Error('员工能力推广必须填写审批理由，且不能超过 1000 字')
   }
 
@@ -126,7 +127,7 @@ export async function approveApproval(id: string, decisionReason?: string): Prom
     ...current,
     status: 'approved',
     resolvedAt: Date.now(),
-    ...(isCapabilityAdoption ? { decisionReason: normalizedReason } : {}),
+    ...(capabilityAdoption ? { decisionReason: normalizedReason } : {}),
     executionStatus: 'pending',
     executionError: undefined,
     executedAt: undefined,
@@ -158,6 +159,9 @@ export function editApproval(id: string, editedChange: unknown): ProactiveApprov
   const approvals = loadApprovals()
   const idx = approvals.findIndex((a) => a.id === id)
   if (idx === -1) return null
+  if (approvals[idx]!.sourceType === 'employee_capability' || isCapabilityAdoption(approvals[idx]!.proposedChange) || isCapabilityAdoption(editedChange)) {
+    throw new Error('员工能力审批的候选和评测证据必须保持冻结，请重新运行评测')
+  }
   const updated = {
     ...approvals[idx],
     proposedChange: editedChange,
@@ -344,7 +348,12 @@ export function registerApprovalIPCHandlers(): void {
   ipcMain.handle('proactive:listApprovals', () => listApprovals())
   ipcMain.handle('proactive:getPendingApprovals', () => getPendingApprovals())
   ipcMain.handle('proactive:getApproval', (_event: unknown, id: string) => getApproval(id))
-  ipcMain.handle('proactive:createApproval', (_event: unknown, input: CreateApprovalInput) => createApproval(input))
+  ipcMain.handle('proactive:createApproval', (_event: unknown, input: CreateApprovalInput) => {
+    if (input.sourceType === 'employee_capability' || isCapabilityAdoption(input.proposedChange)) {
+      throw new Error('员工能力审批必须由评测服务创建')
+    }
+    return createApproval(input)
+  })
   ipcMain.handle('proactive:createTestMemoryApproval', () => createTestMemoryApproval())
   ipcMain.handle('proactive:approveApproval', (_event: unknown, id: string, decisionReason?: string) => approveApproval(id, decisionReason))
   ipcMain.handle('proactive:rejectApproval', (_event: unknown, id: string) => rejectApproval(id))

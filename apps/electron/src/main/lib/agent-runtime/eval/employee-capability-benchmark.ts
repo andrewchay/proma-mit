@@ -68,18 +68,22 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
   const sanitized = input.samples.filter((sample) => (
     sample.agentId === input.agentId
     && sample.privacyStatus === 'sanitized'
+    && sample.outcome !== 'manual_excluded'
+    && Boolean(sample.projectId?.trim())
     && (input.scope !== 'workspace' || sample.workspaceId === input.workspaceId)
   ))
   if (sanitized.length < 3) throw new Error('至少需要 3 条已脱敏学习样本才能构建员工能力评测')
   const ordered = [...sanitized].sort((left, right) => left.id.localeCompare(right.id))
-  let heldOutIds = new Set(ordered.filter((sample) => stableBucket(sample.id) === 0).map((sample) => sample.id))
-  if (heldOutIds.size === 0) heldOutIds = new Set([ordered[ordered.length - 1]!.id])
-  if (heldOutIds.size === ordered.length) heldOutIds.delete(ordered[0]!.id)
+  const projectIds = [...new Set(ordered.map((sample) => sample.projectId))].sort()
+  if (projectIds.length < 2) throw new Error('开发集与留出集必须按项目隔离，至少需要两个项目的已脱敏学习样本')
+  const heldOutProjects = new Set(projectIds.filter((projectId) => stableBucket(projectId) === 0))
+  if (heldOutProjects.size === 0) heldOutProjects.add(projectIds[projectIds.length - 1]!)
+  if (heldOutProjects.size === projectIds.length) heldOutProjects.delete(projectIds[0]!)
   const cases = ordered.map((sample): EmployeeCapabilityBenchmarkCase => ({
     id: `employee-sample-${sample.id}`,
     statement: `根据已审核的历史结论提出本类任务的执行策略：${sample.evidenceSummary.slice(0, 2000)}`,
     outcome: sample.outcome,
-    split: heldOutIds.has(sample.id) ? 'held_out' : 'train',
+    split: heldOutProjects.has(sample.projectId) ? 'held_out' : 'train',
     rubric: RUBRIC,
   }))
   const train = cases.filter((item) => item.split === 'train')
@@ -98,7 +102,7 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
     train,
     heldOut,
     sanitizedLearningSummary: ordered
-      .filter((sample) => !heldOutIds.has(sample.id))
+      .filter((sample) => !heldOutProjects.has(sample.projectId))
       .map((sample) => `- ${sample.outcome} · versions=${sample.capabilityVersionIds.join(',') || 'baseline'} · ${sample.evidenceSummary.slice(0, 2000)}`)
       .join('\n'),
     evidenceSampleIds: ordered.map((sample) => sample.id),

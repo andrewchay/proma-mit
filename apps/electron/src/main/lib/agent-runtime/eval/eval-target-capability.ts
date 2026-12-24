@@ -11,6 +11,7 @@ import { readAgentDirState } from '../../agent-definition-store'
 import { collectDirectoryToolsForPlugin, readPluginToolsDirState } from '../../tool-definition-store'
 import type { RuntimeToolDefinition } from '../../agent-runtime/types'
 import type { EvalTarget } from './types'
+import type { AgentEmployee, AgentEmployeeCapabilityScope } from '../../project-types'
 import { getActiveAgentEmployeeCapabilityVersions, getAgentEmployee } from '../../project-sqlite-store'
 
 export interface ResolvedEvalTargetCapability {
@@ -84,20 +85,27 @@ function resolveEmployeeCapability(target: EvalTarget): ResolvedEvalTargetCapabi
   const active = getActiveAgentEmployeeCapabilityVersions(target.id, target.workspaceId)
     .find((version) => version.scope === target.scope && version.workspaceId === target.workspaceId)
   const capabilityContent = active?.content ?? ''
-  const systemPrompt = [
-    `你正在评测 AI 员工“${employee.name}”的${target.scope === 'role' ? '角色级' : '工作区级'}能力。`,
-    employee.systemPrompt ?? employee.description,
-    '## 已冻结员工能力版本',
-    capabilityContent || '当前为基线版本，没有附加能力文本。',
-  ].filter(Boolean).join('\n\n')
   return {
     target,
     source: 'directory',
     version: active?.versionNumber ?? 0,
     contentHash: active?.contentHash ?? hashCapability({ target, capabilityContent }),
-    systemPrompt,
+    systemPrompt: renderEmployeeEvaluationPrompt(employee, target.scope, capabilityContent),
     runtimeTools: [],
   }
+}
+
+export function renderEmployeeEvaluationPrompt(
+  employee: Pick<AgentEmployee, 'name' | 'systemPrompt' | 'description'>,
+  scope: AgentEmployeeCapabilityScope,
+  content: string,
+): string {
+  return [
+    `你正在评测 AI 员工“${employee.name}”的${scope === 'role' ? '角色级' : '工作区级'}能力。`,
+    employee.systemPrompt ?? employee.description,
+    '## 已冻结员工能力版本',
+    content || '当前为基线版本，没有附加能力文本。',
+  ].filter(Boolean).join('\n\n')
 }
 
 function hashCapability(value: unknown): string {

@@ -1,70 +1,148 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdirSync, rmSync } from 'node:fs'
+import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
-import { createTransferCandidate, prepareCapabilityTransfer } from './employee-capability-transfer'
-import { closeProjectDb, createAgentEmployee, createAgentEmployeeLearningSample, createProject, createTask, initProjectDb, listAgentEmployeeLearningSamples } from './project-sqlite-store'
-import { resetGovernancePolicyForTests } from './employee-capability-governance-policy'
+import { approveApproval, editApproval, getApproval, listApprovals, setApprovedChangeExecutor } from './approval-service'
+import { runEmployeeCapabilityEvaluation } from './agent-employee-evaluation-service'
+import { readBenchmark, readScoreboard } from './agent-runtime/eval/benchmark-store'
+import * as evalRunner from './agent-runtime/eval/eval-runner'
+import * as judge from './agent-runtime/eval/judge'
+import { createChannel } from './channel-manager'
+import { executeApprovedChange } from './proactive-approved-change-executor'
+import * as store from './project-sqlite-store'
 
-let configDir = ''
+let configDir: string
+const sourceMethod = '按顺序复核数量与日期'
+const targetMethod = '保留已有验收记录'
+const workspaceId = 'qa-target-workspace'
+const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+const patches: Array<{ mockRestore(): void }> = []
+
 beforeAll(async () => {
-  configDir = join(tmpdir(), `gravitas-employee-transfer-${randomUUID()}`)
-  mkdirSync(configDir, { recursive: true })
+  configDir = mkdtempSync(join(tmpdir(), 'gravitas-employee-transfer-'))
   process.env.PROMA_TEST_CONFIG_DIR = configDir
-  await initProjectDb()
+  await store.initProjectDb()
+  setApprovedChangeExecutor((approval) => executeApprovedChange(approval, { createSchedule: () => { throw new Error('意外创建日程') } }))
 })
+afterEach(() => patches.splice(0).forEach((patch) => patch.mockRestore()))
 afterAll(() => {
-  closeProjectDb()
+  store.closeProjectDb()
   rmSync(configDir, { recursive: true, force: true })
   delete process.env.PROMA_TEST_CONFIG_DIR
 })
 
-function seed(agentId: string, count: number): string[] {
-  const project = createProject({ title: `迁移-${agentId}`, description: '' })
-  const task = createTask(project.id, { title: '任务', description: '', priority: 'medium' })
-  const ids: string[] = []
-  for (let i = 0; i < count; i++) {
-    const sample = createAgentEmployeeLearningSample({ agentId, executionId: `${agentId}-t-${i}`, projectId: project.id, taskId: task.id, capabilityVersionIds: [], outcome: 'accepted', evidenceSummary: '脱敏结论', privacyStatus: 'sanitized' })
-    ids.push(sample.id)
+function fixture() {
+  const tested = createChannel({ name: '评测', provider: 'openai', baseUrl: 'https://example.invalid/v1', apiKey: 'fixture', enabled: true, models: [{ id: 'tested', name: 'tested', enabled: true }] })
+  const scoring = createChannel({ name: '评判', provider: 'openai', baseUrl: 'https://example.invalid/v1', apiKey: 'fixture', enabled: true, models: [{ id: 'judge', name: 'judge', enabled: true }, { id: 'tested', name: 'tested', enabled: true }] })
+  const source = store.createAgentEmployee({ name: '来源员工', role: '核对', description: '来源配置', channelId: tested.id })
+  const target = store.createAgentEmployee({ name: '目标员工', role: '审核', description: '目标配置', channelId: tested.id, workspaceIds: [workspaceId] })
+  const sourceVersion = store.createAgentEmployeeCapabilityVersion({ agentId: source.id, versionNumber: 1, scope: 'role', content: sourceMethod, contentHash: hash(sourceMethod), status: 'active', source: 'manual' })
+  const roleVersion = store.createAgentEmployeeCapabilityVersion({ agentId: target.id, versionNumber: 1, scope: 'role', content: '按角色规定记录版本号', contentHash: hash('按角色规定记录版本号'), status: 'active', source: 'manual' })
+  const targetVersion = store.createAgentEmployeeCapabilityVersion({ agentId: target.id, versionNumber: 2, scope: 'workspace', workspaceId, content: targetMethod, contentHash: hash(targetMethod), status: 'active', source: 'manual' })
+  const sourceProject = store.createProject({ title: '来源项目', description: '' })
+  const targetProjects = ['目标项目甲', '目标项目乙'].map((title) => store.createProject({ title, description: '' }))
+  function seed(agentId: string, projectId: string, note: string, workspace?: string) {
+    const task = store.createTask(projectId, { title: '核对任务', description: '' })
+    return store.createAgentEmployeeLearningSample({
+      agentId, projectId, taskId: task.id, executionId: `qa-${task.id}`,
+      workspaceId: workspace, capabilityVersionIds: [], outcome: 'accepted', privacyStatus: 'sanitized', evidenceSummary: note,
+    })
   }
-  return ids
+  seed(source.id, sourceProject.id, '来源样本不得进入目标评测')
+  const overlapping = seed(target.id, sourceProject.id, '来源项目中的目标样本也不得进入评测', workspaceId)
+  const targetSamples = targetProjects.flatMap((project, i) => [1, 2].map((sample) => seed(target.id, project.id, `目标项目 ${i} 样本 ${sample}`, workspaceId)))
+  return {
+    source, target, sourceVersion, targetVersion, roleVersion, targetSamples, overlapping,
+    input: { agentId: target.id, sourceAgentId: source.id, scope: 'workspace' as const, workspaceId, channelId: tested.id, modelId: 'tested', judgeChannelId: scoring.id, judgeModelId: 'judge' },
+  }
 }
 
-test('跨员工迁移默认关闭，且不复制来源分数', () => {
-  const source = createAgentEmployee({ name: '来源', role: '开发', description: '', channelId: 'channel' })
-  const target = createAgentEmployee({ name: '目标', role: '开发', description: '', channelId: 'channel' })
-  seed(source.id, 3)
-  expect(prepareCapabilityTransfer({ sourceAgentId: source.id, targetAgentId: target.id, scope: 'role', allowTransfer: false })).toEqual(expect.objectContaining({ status: 'disabled' }))
+function stubModels(candidateScore: number) {
+  const prompts: string[] = []
+  const statements: string[] = []
+  const delegate = spyOn(evalRunner, 'buildEvalDelegate').mockReturnValue(async (request) => {
+    expect(request.target).toMatchObject({ type: 'employee_capability', scope: 'workspace', workspaceId })
+    prompts.push(request.systemPrompt ?? '')
+    statements.push(request.task)
+    return { text: request.systemPrompt?.includes(sourceMethod) ? 'candidate' : 'baseline' }
+  })
+  const scorer = spyOn(judge, 'buildLlmJudgeScoreDelegate').mockReturnValue(async ({ agentOutput }) => agentOutput === 'candidate' ? candidateScore : 60)
+  patches.push(delegate, scorer)
+  return { prompts, statements }
+}
 
-  const targetInsufficient = prepareCapabilityTransfer({ sourceAgentId: source.id, targetAgentId: target.id, scope: 'role', allowTransfer: true })
-  expect(targetInsufficient.status).toBe('target_insufficient')
-  expect(targetInsufficient.requiredSteps?.length).toBeGreaterThan(0)
-
-  const targetIds = seed(target.id, 3)
-  const prepared = prepareCapabilityTransfer({ sourceAgentId: source.id, targetAgentId: target.id, scope: 'role', allowTransfer: true })
-  expect(prepared.status).toBe('prepared')
-  expect(prepared.message).toContain('暂不能创建迁移候选')
-  expect(prepared.patternSummary).toContain('来源员工')
-  expect(prepared.patternSummary).not.toContain('脱敏结论')
-
-  resetGovernancePolicyForTests()
-  expect(() => createTransferCandidate({ targetAgentId: target.id, scope: 'role', content: '迁移能力', trainingScore: 90, heldOutScore: 90, judgeIndependent: false, evidenceSampleIds: targetIds })).toThrow('评判者不独立')
+test('目标项目独立评测通过后冻结候选，批准才激活且可以撤回', async () => {
+  const f = fixture()
+  const { prompts, statements } = stubModels(90)
+  const result = await runEmployeeCapabilityEvaluation(f.input)
+  expect(result).toMatchObject({ status: 'candidate_created', baselineScore: 60, finalScore: 90, heldOutBaselineScore: 60, heldOutFinalScore: 90, trainingSampleCount: 2, heldOutSampleCount: 2 })
+  expect(prompts.length).toBeGreaterThan(0)
+  expect(prompts.every((prompt) => prompt.includes('目标配置') && prompt.includes(f.roleVersion.content) && prompt.includes(targetMethod) && !prompt.includes('来源配置'))).toBe(true)
+  expect(prompts.some((prompt) => prompt.includes(sourceMethod))).toBe(true)
+  expect(statements.every((statement) => !statement.includes('不得进入'))).toBe(true)
+  const benchmark = readBenchmark(result.benchmarkId)!
+  const evaluations = readScoreboard(result.benchmarkId).evaluations
+  const byCase = new Map(f.targetSamples.map((sample) => [`employee-sample-${sample.id}`, sample.projectId]))
+  const trainProjects = new Set(benchmark.cases.map((id) => byCase.get(id)))
+  expect(benchmark.heldOutCases!.every((id) => !trainProjects.has(byCase.get(id)))).toBe(true)
+  const pending = getApproval(result.approvalId!)!
+  expect(pending).toMatchObject({
+    status: 'pending',
+    proposedChange: {
+      agentId: f.target.id, workspaceId, content: `${targetMethod}\n\n${sourceMethod}`,
+      evaluation: {
+        benchmarkId: result.benchmarkId, splitHash: result.benchmarkSplitHash, judgeModelId: 'judge', inheritedRoleVersionId: f.roleVersion.id,
+        baselineTime: evaluations[0]!.time, candidateTime: evaluations.at(-1)!.time,
+        transferSource: { agentId: f.source.id, versionId: f.sourceVersion.id, contentHash: hash(sourceMethod) },
+      },
+    },
+  })
+  const { evidenceSampleIds } = pending.proposedChange as { evidenceSampleIds: string[] }
+  expect([...evidenceSampleIds].sort()).toEqual(f.targetSamples.map((sample) => sample.id).sort())
+  expect(store.getActiveAgentEmployeeCapabilityVersions(f.target.id, workspaceId).find((item) => item.scope === 'workspace')?.id).toBe(f.targetVersion.id)
+  expect(() => editApproval(result.approvalId!, { type: 'employee_capability_adopt' })).toThrow('必须保持冻结')
+  const approved = await approveApproval(result.approvalId!, '核对迁移证据')
+  expect(approved).toMatchObject({ executionStatus: 'succeeded', executionError: undefined })
+  const adopted = store.getActiveAgentEmployeeCapabilityVersions(f.target.id, workspaceId).find((item) => item.scope === 'workspace')!
+  expect(adopted.parentVersionId).toBe(f.targetVersion.id)
+  await expect(runEmployeeCapabilityEvaluation(f.input)).rejects.toThrow('目标已包含该来源方法')
+  expect(store.rollbackAgentEmployeeCapabilityVersion(f.target.id, adopted.id, '撤回迁移').toVersionId).toBe(f.targetVersion.id)
+  expect(store.getActiveAgentEmployeeCapabilityVersions(f.source.id)[0]?.id).toBe(f.sourceVersion.id)
 })
 
-test('迁移候选必须引用目标员工自己的已脱敏样本', () => {
-  const source = createAgentEmployee({ name: '来源2', role: '开发', description: '', channelId: 'channel' })
-  const target = createAgentEmployee({ name: '目标2', role: '开发', description: '', channelId: 'channel' })
-  const sourceIds = seed(source.id, 3)
-  seed(target.id, 3)
-  expect(() => createTransferCandidate({ targetAgentId: target.id, scope: 'role', content: '迁移能力', trainingScore: 90, heldOutScore: 90, judgeIndependent: true, evidenceSampleIds: sourceIds })).toThrow('目标员工自己')
-  expect(listAgentEmployeeLearningSamples(target.id).every((sample) => sample.privacyStatus === 'sanitized')).toBe(true)
+test('没有区分的评判模型时，启动即拒绝且不建审批', async () => {
+  const f = fixture()
+  const { prompts } = stubModels(90)
+  await expect(runEmployeeCapabilityEvaluation({ ...f.input, judgeModelId: 'tested' })).rejects.toThrow('评判模型')
+  expect(prompts).toHaveLength(0)
 })
 
+test('目标迁移评测不通过时不创建审批', async () => {
+  const f = fixture()
+  stubModels(40)
+  const before = listApprovals().length
+  const result = await runEmployeeCapabilityEvaluation(f.input)
+  expect(result.approvalId).toBeUndefined()
+  expect(listApprovals()).toHaveLength(before)
+})
 
-test('Given 目标员工有足够样本但只有调用方声称的分数 When 创建迁移候选 Then 拒绝', () => {
-  const target = createAgentEmployee({ name: '目标3', role: '开发', description: '', channelId: 'channel' })
-  const targetIds = seed(target.id, 3)
-  resetGovernancePolicyForTests()
-  expect(() => createTransferCandidate({ targetAgentId: target.id, scope: 'role', content: '迁移能力', trainingScore: 90, heldOutScore: 90, judgeIndependent: true, evidenceSampleIds: targetIds })).toThrow('可追溯的目标员工评测记录')
+test('目标评测样本失效后不能批准旧候选', async () => {
+  const f = fixture()
+  stubModels(90)
+  const result = await runEmployeeCapabilityEvaluation(f.input)
+  expect(result.status).toBe('candidate_created')
+  store.excludeAgentEmployeeLearningSample(f.targetSamples[0]!.id)
+  expect(await approveApproval(result.approvalId!, '复核前重新检查')).toMatchObject({ executionStatus: 'failed', executionError: '能力推广证据已删除、排除或不属于目标工作区，请重新生成候选' })
+  expect(store.getActiveAgentEmployeeCapabilityVersions(f.target.id, workspaceId).find((item) => item.scope === 'workspace')?.id).toBe(f.targetVersion.id)
+})
+
+test('来源方法在审批前撤回时，旧候选不能激活', async () => {
+  const f = fixture()
+  stubModels(90)
+  const result = await runEmployeeCapabilityEvaluation(f.input)
+  expect(result.status).toBe('candidate_created')
+  store.rollbackAgentEmployeeCapabilityVersion(f.source.id, f.sourceVersion.id, '撤回原方法')
+  expect(await approveApproval(result.approvalId!, '检查来源方法')).toMatchObject({ executionStatus: 'failed', executionError: '来源员工没有已激活的角色级方法' })
+  expect(store.getActiveAgentEmployeeCapabilityVersions(f.target.id, workspaceId).find((item) => item.scope === 'workspace')?.id).toBe(f.targetVersion.id)
 })
