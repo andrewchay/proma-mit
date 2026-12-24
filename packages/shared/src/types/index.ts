@@ -111,6 +111,8 @@ export * from './source-contract'
 export * from './workbench-browser'
 // G48 跨格式文件证据定位与覆盖校验
 export * from './file-evidence'
+// G49 显式版本的跨源比较与同源去重
+export * from './source-comparison'
 
 // 配置版本化类型
 export * from './config-version'
