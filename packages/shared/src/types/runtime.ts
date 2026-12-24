@@ -165,6 +165,7 @@ export interface DetachedPreviewWindowInput {
   /** 候选基础目录（previewOnly 模式下用于路径解析） */
   basePaths?: string[]
   exactPath?: boolean
+  projectWorkspace?: FileAccessOptions['projectWorkspace']
   /** 窗口标题 */
   title?: string
 }
@@ -194,6 +195,8 @@ export interface FileAccessOptions {
   candidateBasePaths?: string[]
   /** 按链接指定路径打开，禁止搜索其他位置的同名文件。 */
   exactPath?: boolean
+  /** 项目文件只读预览，主进程每次读取时校验当前绑定。 */
+  projectWorkspace?: { projectId: string; workspaceId: string }
 }
 
 /** 已授权本地文件的 proma-file URL */

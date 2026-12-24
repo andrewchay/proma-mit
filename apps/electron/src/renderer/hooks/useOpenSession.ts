@@ -11,7 +11,7 @@
  */
 
 import * as React from 'react'
-import { useAtomValue, useSetAtom } from 'jotai'
+import { useSetAtom, useStore } from 'jotai'
 import { appModeAtom } from '@/atoms/app-mode'
 import { activeViewAtom } from '@/atoms/active-view'
 import { currentConversationIdAtom } from '@/atoms/chat-atoms'
@@ -42,7 +42,7 @@ export function useOpenSession(): OpenSessionActions {
   const setActiveView = useSetAtom(activeViewAtom)
   const setCurrentConversationId = useSetAtom(currentConversationIdAtom)
   const setCurrentAgentSessionId = useSetAtom(currentAgentSessionIdAtom)
-  const agentSessions = useAtomValue(agentSessionsAtom)
+  const store = useStore()
   const setCurrentAgentWorkspaceId = useSetAtom(currentAgentWorkspaceIdAtom)
   const setUnviewedCompleted = useSetAtom(unviewedCompletedSessionIdsAtom)
   const setScratchPadOpen = useSetAtom(scratchPadOpenAtom)
@@ -72,7 +72,7 @@ export function useOpenSession(): OpenSessionActions {
       })
 
       // 同步 workspaceId，保证侧边栏列表与主区一致
-      const session = agentSessions.find((s) => s.id === sessionId)
+      const session = store.get(agentSessionsAtom).find((s) => s.id === sessionId)
       if (session?.workspaceId) {
         setCurrentAgentWorkspaceId(session.workspaceId)
         window.electronAPI.updateSettings({
@@ -86,7 +86,7 @@ export function useOpenSession(): OpenSessionActions {
       setScratchPadOpen,
       setCurrentConversationId,
       setCurrentAgentSessionId,
-      agentSessions,
+      store,
       setCurrentAgentWorkspaceId,
       setUnviewedCompleted,
     ],

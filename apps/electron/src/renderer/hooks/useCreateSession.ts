@@ -53,7 +53,6 @@ export function useCreateSession(): CreateSessionActions {
   const setAgentSessions = useSetAtom(agentSessionsAtom)
   const agentChannelId = useAtomValue(agentChannelIdAtom)
   const currentWorkspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
-  const setCurrentWorkspaceId = useSetAtom(currentAgentWorkspaceIdAtom)
 
   const createChat = async (options?: CreateSessionOptions): Promise<string | undefined> => {
     try {
@@ -103,10 +102,6 @@ export function useCreateSession(): CreateSessionActions {
         return undefined
       }
       setAgentSessions((prev) => [meta, ...prev])
-      if (options?.workspaceId) {
-        setCurrentWorkspaceId(options.workspaceId)
-        void window.electronAPI.updateSettings({ agentWorkspaceId: options.workspaceId }).catch(console.error)
-      }
       openSession('agent', meta.id, meta.title)
       setActiveView('conversations')
       if (options?.draft) {

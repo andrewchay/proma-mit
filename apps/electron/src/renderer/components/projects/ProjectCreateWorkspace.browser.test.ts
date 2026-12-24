@@ -66,7 +66,7 @@ browserTest('Given 项目尚无工作空间 When 本地目录绑定失败后重�
     expect(await page.getByRole('combobox').inputValue()).toBe('w-folder')
     await page.getByRole('button', { name: '绑定', exact: true }).click()
     await page.getByText('/fixture/测试目录', { exact: false }).waitFor()
-    await page.getByRole('button', { name: '打开 Agent' }).click()
+    await page.getByRole('button', { name: '新建 Agent 会话' }).click()
     await page.waitForFunction("window.fixture.facts().openWorkspace === 'w-folder'")
     expect(await page.evaluate<unknown>('window.fixture.facts()')).toMatchObject({
       folderCreates: 1, bindCalls: [{ projectId: 'p1', workspaceId: 'w-folder' }, { projectId: 'p1', workspaceId: 'w-folder' }],
@@ -76,23 +76,43 @@ browserTest('Given 项目尚无工作空间 When 本地目录绑定失败后重�
   } finally { await page.close() }
 }, 30000)
 
+browserTest('Given 两个项目共享同一工作区 When 分别继续上次会话 Then 恢复各自的会话与目录', async () => {
+  await renderFixture()
+  for (const [projectId, sessionId, title] of [['p1', 'a-recent', '项目甲最近会话'], ['p2', 'b-recent', '项目乙最近会话']] as const) {
+    const page = await openPage('?resume=' + projectId)
+    try {
+      const resume = page.getByRole('button', { name: '继续上次会话' })
+      expect(await resume.getAttribute('title')).toBe(title)
+      await resume.click()
+      await page.waitForFunction(id => (window as unknown as { fixture: { facts: () => { openSession: string } } }).fixture.facts().openSession === id, sessionId)
+      expect(await page.evaluate<unknown>('window.fixture.facts()')).toMatchObject({ openSession: sessionId, openWorkspace: 'w1', projectUpdates: [], settings: ['w1'] })
+    } finally { await page.close() }
+  }
+}, 30000)
+
 async function renderFixture(): Promise<void> {
   writeFileSync(join(directory, 'entry.tsx'), `
 import React from 'react'; import {createRoot} from 'react-dom/client'; import {Provider,createStore} from 'jotai';
 import {ProjectList} from ${JSON.stringify(join(renderer, 'components/projects/ProjectView.tsx'))};
 import {ProjectWorkspacesPanel} from ${JSON.stringify(join(renderer, 'components/projects/ProjectWorkspacesPanel.tsx'))};
-import {currentAgentSessionIdAtom,currentAgentWorkspaceIdAtom} from ${JSON.stringify(join(renderer, 'atoms/agent-atoms.ts'))};
+import {agentSessionsAtom,currentAgentSessionIdAtom,currentAgentWorkspaceIdAtom} from ${JSON.stringify(join(renderer, 'atoms/agent-atoms.ts'))};
 const store=createStore();
-const testWorkspace=new URLSearchParams(location.search).has('workspace');
-let created=0, workspaceName=null, bindCalls=[], bindings=[], folderCreates=0, projectUpdates=[];
+const query=new URLSearchParams(location.search), testWorkspace=query.has('workspace'), resumeProject=query.get('resume');
+let created=0, workspaceName=null, bindCalls=[], bindings=resumeProject?[{projectId:resumeProject,workspaceId:'w1'}]:[], folderCreates=0, projectUpdates=[], settings=[];
 const workspaces=[{id:'w1',name:'研发',slug:'dev',rootPath:'/project'},{id:'w2',name:'托管空间',slug:'m',rootPath:null}];
+const session=(id,title,projectId,updatedAt,extra)=>({id,title,projectId,updatedAt,createdAt:updatedAt,workspaceId:'w1',...extra});
+const persisted=[session('a-recent','项目甲最近会话','p1',30),session('b-recent','项目乙最近会话','p2',40),session('a-old','项目甲较早会话','p1',20),
+  session('a-automation','自动化','p1',50,{sourceAutomationId:'a'}),session('a-other-workspace','其他工作区','p1',60,{workspaceId:'w2'}),
+  session('a-archived','以往归档','p1',70,{archived:true}),session('a-owner','Owner 审阅','p1',80,{ownerReadOnly:true})];
+if(resumeProject)store.set(agentSessionsAtom,persisted);
 window.electronAPI={
   listAgentWorkspaces:async()=>[...workspaces],
+  listAgentSessions:async()=>persisted,
   openFolderDialog:async()=>({name:'测试目录',path:'/fixture/测试目录'}),
   createAgentWorkspace:async(name,rootPath)=>{folderCreates++;const row={id:'w-folder',name,rootPath};workspaces.push(row);return row},
   createAgentSession:async(_,channelId,workspaceId)=>({id:'session-1',title:'会话',workspaceId}),
   updateAgentSessionProject:async value=>{projectUpdates.push(value);return {id:'session-1',title:'会话',workspaceId:'w-folder',projectId:value.projectId}},
-  updateSettings:async()=>{},
+  updateSettings:async({agentWorkspaceId})=>{settings.push(agentWorkspaceId)},
   paa:{
     project:{
       createProject:async(input)=>{created++;return {id:'p1',title:input.title,description:input.description}},
@@ -109,10 +129,10 @@ window.electronAPI={
     },
   },
 };
-window.fixture={facts:()=>({created,workspaceName,bindCalls,folderCreates,projectUpdates,
+window.fixture={facts:()=>({created,workspaceName,bindCalls,folderCreates,projectUpdates,settings,
   openWorkspace:store.get(currentAgentWorkspaceIdAtom),openSession:store.get(currentAgentSessionIdAtom)})};
-createRoot(document.getElementById('root')).render(<Provider store={store}>{testWorkspace
-  ? <ProjectWorkspacesPanel projectId="p1"/>
+createRoot(document.getElementById('root')).render(<Provider store={store}>{testWorkspace || resumeProject
+  ? <ProjectWorkspacesPanel projectId={resumeProject ?? 'p1'}/>
   : <ProjectList projects={[]} isLoading={false} onSelectProject={()=>{}} onProjectsChange={()=>{}}/>}</Provider>);
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.mp3': 'empty', '.css': 'empty', '.png': 'empty', '.svg': 'empty', '.woff2': 'empty' }, logLevel: 'silent' })
