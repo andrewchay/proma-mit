@@ -12,6 +12,7 @@
  * 纯逻辑（消息转换、SSE 解析、请求构建）已抽象到 @gravitas/core/providers。
  */
 
+import { buildConversationTitlePrompt, cleanConversationTitle } from './conversation-title'
 import { randomUUID } from 'node:crypto'
 import type { WebContents } from 'electron'
 import { allowsKeylessChannel, CHAT_IPC_CHANNELS } from '@gravitas/shared'
@@ -584,6 +585,8 @@ export async function sendMessage(
     webContents.send(CHAT_IPC_CHANNELS.STREAM_COMPLETE, {
       conversationId,
       model: modelId,
+      userMessageId: userMsg.id,
+      channelId,
       messageId: (accumulatedContent.trim() || accumulatedGeneratedAttachments.length > 0) ? assistantMsgId : undefined,
     })
   } catch (error) {
@@ -763,35 +766,19 @@ export function stopAllGenerations(): void {
 
 // ===== 标题生成 =====
 
-/** 标题生成 Prompt */
-const TITLE_PROMPT = '根据用户的第一条消息，生成一个简短的对话标题（10字以内）。只输出标题，不要有任何其他内容、标点符号或引号。如果消息内容过短或无明确主题，直接使用原始消息作为标题。\n\n用户消息：'
-
-/** 短消息阈值：低于此长度直接使用原文作为标题 */
-const SHORT_MESSAGE_THRESHOLD = 4
-
-/** 最大标题长度 */
-const MAX_TITLE_LENGTH = 20
-
 /**
  * 调用 AI 生成对话标题
  *
  * 使用与聊天相同的渠道和模型，发送非流式请求，
- * 让模型根据用户第一条消息生成简短标题。
+ * 根据用户消息和助手回复生成标题。
  *
  * @param input 生成标题参数
  * @returns 生成的标题，失败时返回 null
  */
 export async function generateTitle(input: GenerateTitleInput): Promise<string | null> {
-  const { userMessage, channelId, modelId } = input
-  console.log('[标题生成] 开始生成标题:', { channelId, modelId, userMessage: userMessage.slice(0, 50) })
-
-  // 短消息直接使用原文作为标题，避免 AI 幻觉
-  const trimmedMessage = userMessage.trim()
-  if (trimmedMessage.length <= SHORT_MESSAGE_THRESHOLD) {
-    const shortTitle = trimmedMessage.slice(0, MAX_TITLE_LENGTH)
-    console.log('[标题生成] 消息过短，直接使用原文作为标题:', shortTitle)
-    return shortTitle
-  }
+  const { userMessage, assistantReply, channelId, modelId } = input
+  const prompt = buildConversationTitlePrompt(userMessage, assistantReply)
+  if (!prompt) return null
 
   // 查找渠道
   const channels = listChannels()
@@ -813,17 +800,17 @@ export async function generateTitle(input: GenerateTitleInput): Promise<string |
   try {
     if (channel.provider === 'openai-codex') {
       const { content } = await streamCodexChat({
-        channelId, modelId, history: [], userMessage: TITLE_PROMPT + userMessage,
+        channelId, modelId, history: [], userMessage: prompt,
         signal: new AbortController().signal, onDelta: () => {},
       })
-      return content.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim().slice(0, MAX_TITLE_LENGTH) || null
+      return cleanConversationTitle(content)
     }
     const adapter = getAdapter(channel.provider)
     const request = adapter.buildTitleRequest({
       baseUrl: channel.baseUrl,
       apiKey,
       modelId,
-      prompt: TITLE_PROMPT + userMessage,
+      prompt,
     })
 
     const proxyUrl = allowsKeylessChannel(channel.provider, channel.baseUrl) ? undefined : await getEffectiveProxyUrl()
@@ -834,11 +821,7 @@ export async function generateTitle(input: GenerateTitleInput): Promise<string |
       return null
     }
 
-    // 截断到最大长度并清理引号
-    const cleaned = title.trim().replace(/^["'""'']+|["'""'']+$/g, '').trim()
-    const result = cleaned.slice(0, MAX_TITLE_LENGTH) || null
-    console.log('[标题生成] 成功生成标题:', result)
-    return result
+    return cleanConversationTitle(title)
   } catch (error) {
     console.warn('[标题生成] 请求失败:', error)
     return null

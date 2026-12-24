@@ -1205,6 +1205,7 @@ export interface AgentSessionReferenceSearchResult {
 export interface AgentGenerateTitleInput {
   /** 用户第一条消息内容 */
   userMessage: string
+  assistantReply?: string
   /** 渠道 ID（用于获取 API Key） */
   channelId: string
   /** 模型 ID */

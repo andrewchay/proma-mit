@@ -635,7 +635,7 @@ export interface ElectronAPI {
   getRecentMessages: (id: string, limit: number) => Promise<RecentMessagesResult>
 
   /** 更新对话标题 */
-  updateConversationTitle: (id: string, title: string) => Promise<ConversationMeta>
+  updateConversationTitle: (id: string, title: string, expectedTitle?: string) => Promise<ConversationMeta>
 
   /** 更新对话使用的模型/渠道 */
   updateConversationModel: (id: string, modelId: string, channelId: string) => Promise<ConversationMeta>
@@ -3067,8 +3067,8 @@ const electronAPI: ElectronAPI = {
     return ipcRenderer.invoke(CHAT_IPC_CHANNELS.GET_RECENT_MESSAGES, id, limit)
   },
 
-  updateConversationTitle: (id: string, title: string) => {
-    return ipcRenderer.invoke(CHAT_IPC_CHANNELS.UPDATE_TITLE, id, title)
+  updateConversationTitle: (id: string, title: string, expectedTitle?: string) => {
+    return ipcRenderer.invoke(CHAT_IPC_CHANNELS.UPDATE_TITLE, id, title, expectedTitle)
   },
 
   updateConversationModel: (id: string, modelId: string, channelId: string) => {
