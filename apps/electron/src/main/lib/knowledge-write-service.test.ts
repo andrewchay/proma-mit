@@ -425,6 +425,36 @@ describe('笔记文件操作', () => {
     expect(existsSync(join(vaultDir, '待删.md'))).toBe(false)
   })
 
+  test('Given 同一原件进入两个项目知识库 When 桌面删除笔记 Then 旧索引与共享索引都自动移除', async () => {
+    const { svc, vaultId } = await loadWithVault()
+    const write = await loadWriteService()
+    write.createNoteFile({ vaultId, title: '待同步', content: '删除同步线索' })
+    await svc.indexKnowledgeVault(vaultId)
+    expect(svc.listKnowledgeNotes(vaultId)).toHaveLength(1)
+
+    const catalog = await import(`./knowledge-catalog-service?t=${Math.random()}`)
+    const source = catalog.createSource({ type: 'vault', name: '共享来源', locator: vaultDir })
+    const first = catalog.createKnowledgeBase({ name: '项目甲', sourceIds: [source.id] })
+    const second = catalog.createKnowledgeBase({ name: '项目乙', sourceIds: [source.id] })
+    // 与删除服务共享同一个索引模块实例，避免查询参数创建另一份内存句柄。
+    const index = await import('./knowledge-index-service')
+    await index.indexAllEnabledSources()
+    const store = await index.openKnowledgeIndexStore()
+    for (const kb of [first, second]) {
+      expect(store.knowledge.search('删除同步线索', { allowedKnowledgeBaseIds: [kb.id] }).hits).toHaveLength(1)
+    }
+
+    const deletion = await import(`./knowledge-delete-service?t=${Math.random()}`)
+    await deletion.deleteKnowledgeNoteAndSync(vaultId, '待同步.md')
+
+    expect(existsSync(join(vaultDir, '待同步.md'))).toBe(false)
+    expect(svc.listKnowledgeNotes(vaultId)).toHaveLength(0)
+    for (const kb of [first, second]) {
+      expect(store.knowledge.search('删除同步线索', { allowedKnowledgeBaseIds: [kb.id] }).hits).toHaveLength(0)
+    }
+    store.close()
+  })
+
   test('删除不存在的文件报错', async () => {
     const { vaultId } = await loadWithVault()
     const write = await loadWriteService()
