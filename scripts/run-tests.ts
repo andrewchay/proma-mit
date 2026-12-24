@@ -102,7 +102,8 @@ for (const path of files) {
   let fileFailed = false
   for (const pattern of patterns) {
     const batchLabel = pattern ? `${path}（筛选：${pattern}）` : path
-    const args = [process.execPath, 'test']
+    // 并行分片负载下 Bun 默认 5 秒超时易误杀未显式声明超时的集成测试；测试内显式 timeout 参数仍优先。
+    const args = [process.execPath, 'test', '--timeout=15000']
     // Electron 测试使用固定系统读数；资源策略、数据库并发及其断言照常运行。
     if (path.startsWith('apps/electron/')) args.push('--preload', './apps/electron/src/main/lib/testing/mock-owner-host-resources.ts')
     args.push('./' + path)
