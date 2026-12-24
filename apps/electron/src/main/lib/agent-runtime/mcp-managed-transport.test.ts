@@ -3,6 +3,21 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { ManagedMcpStdioTransport } from './mcp-managed-transport'
 
 describe('受管 MCP stdio 传输', () => {
+  test('Given MCP 进程清理失败 When 关闭连接 Then 报告错误并完成协议关闭', async () => {
+    const transport = new ManagedMcpStdioTransport({ command: 'unused', cwd: process.cwd(), env: {} })
+    const failure = new Error('清理失败')
+    const events: Array<Error | string> = []
+    const state = transport as unknown as { managed: { close: () => Promise<never> } }
+    state.managed = { close: async () => { throw failure } }
+    transport.onerror = error => { events.push(error) }
+    transport.onclose = () => { events.push('closed') }
+
+    await Promise.all([transport.close(), transport.close()])
+
+    expect(events).toEqual([failure, 'closed'])
+    expect(transport.stopResult).toBeUndefined()
+  })
+
   test.skipIf(process.platform === 'win32')('Given 受管本地服务 When 完成握手与工具查询 Then 协议可用且关闭后保留未确认边界', async () => {
     const server = `
       const readline = require('node:readline')
