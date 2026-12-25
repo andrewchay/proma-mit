@@ -354,11 +354,17 @@ export class McpClientManager {
   }
 
   /** 只从指定服务器读取，供工作台连接器避免同 URI 跨账户串用。 */
-  async readResourceFromServer(serverName: string, uri: string, abortSignal?: AbortSignal): Promise<{ server: string; content: string; mimeType?: string } | undefined> {
+  async readResourceFromServer(serverName: string, uri: string, abortSignal?: AbortSignal, strictText = false): Promise<{ server: string; content: string; mimeType?: string } | undefined> {
     const server = this.servers.find(item => item.name === serverName)
     if (!server || server.closed || (abortSignal ?? this.abortSignal)?.aborted) return undefined
     try {
       const response = await server.client.readResource({ uri })
+      if (strictText) {
+        const contents = response.contents
+        const item = contents?.[0]
+        if (!Array.isArray(contents) || contents.length !== 1 || !item || item.uri !== uri
+          || 'blob' in item || typeof item.text !== 'string') return undefined
+      }
       for (const item of (response.contents ?? []) as Array<unknown>) {
         if (!item || typeof item !== 'object') continue
         const obj = item as Record<string, unknown>
@@ -370,6 +376,7 @@ export class McpClientManager {
         }
       }
     } catch (err) {
+      if (strictText) return undefined // 资源地址或错误中可能包含凭证
       const message = err instanceof Error ? err.message : String(err)
       console.warn(`[MCP 客户端] 从服务器 ${server.name} 读取资源 ${uri} 失败:`, message)
     }

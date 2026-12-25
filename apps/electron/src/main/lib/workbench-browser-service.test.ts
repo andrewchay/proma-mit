@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test'
@@ -36,8 +36,11 @@ const controller = {
     },
   }),
 }
-mock.module('electron', () => ({ BrowserWindow: { fromWebContents: () => hostWindow } }))
-mock.module('./agent-workspace-manager', () => ({ getAgentWorkspace: () => ({ id: 'workspace-a' }) }))
+const picked = join(root, '对照.csv')
+mock.module('electron', () => ({ BrowserWindow: { fromWebContents: () => hostWindow },
+  dialog: { showOpenDialog: async () => ({ filePaths: [picked] }) },
+}))
+mock.module('./agent-workspace-manager', () => ({ getAgentWorkspace: () => ({ id: 'workspace-a', slug: 'workspace-a' }), getWorkspaceMcpConfig: () => ({ servers: {} }) }))
 mock.module('./agent-session-manager', () => ({ getAgentSessionMeta: (sessionId: string) => ({ workspaceId: sessionId === 'agent-b' ? 'workspace-b' : 'workspace-a' }) }))
 mock.module('./browser-engine/browser-controller', () => ({ browserController: controller }))
 const service = await import('./workbench-browser-service')
@@ -288,4 +291,66 @@ test('G47 版本检查和高亮之间改变筛选时将 changed 返回给用户'
   expect(await service.locateWorkbenchBrowserEvidence(event, sessionId, evidence.evidenceId)).toMatchObject({ status: 'changed' })
   expect(service.workbenchLibrary(scope).excerpts[0]?.quote).toBe('分子 43')
   service.closeWorkbenchBrowser(event, sessionId)
+})
+
+test('Given 选定网页与 CSV 原文 When 对照并预览 Then 不夹带未选行，移除后拒绝复用', async () => {
+  const event = { sender: { id: 68 } } as unknown as IpcMainInvokeEvent
+  const { sessionId } = await service.openWorkbenchBrowser(event, { workspaceId: 'workspace-a', bounds: { x: 1, y: 1, width: 500, height: 400 } })
+  currentText = '页面其他内容\n本月 43/67'
+  writeFileSync(picked, '行号,值\r\n\r\n本月,68%\r\n不应发送的资料,98%')
+  const page = await service.captureWorkbenchBrowserSnapshot(event, sessionId)
+  const web = await service.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId: page.snapshot.snapshotId })
+  const file = await service.readWorkbenchSource(event, sessionId, { kind: 'file' })
+  const verify = { kind: 'file' as const, verifySnapshotId: file!.snapshot.snapshotId }
+  expect(await service.readWorkbenchSource(event, sessionId, verify)).toEqual(file)
+  writeFileSync(picked, '换版后,95%')
+  await expect(service.readWorkbenchSource(event, sessionId, verify)).rejects.toThrow('文件已换版')
+  expect(file?.rows[1]?.location).toBe('第 3 行')
+  expect(file?.rows[1]?.locator?.value).toContain('"line":3')
+  expect(web?.rows[1]?.text).toBe('本月 43/67')
+  const picks = [web!, file!].map(doc => ({ snapshotId: doc.snapshot.snapshotId, row: 1, numberIndex: 0 }))
+  expect(() => service.compareWorkbenchSources(event, sessionId, [{ ...picks[0]!, row: 99 }])).toThrow('位置无效')
+  expect(() => service.compareWorkbenchSources(event, sessionId, [picks[0]!, picks[0]!])).toThrow('只能引用一次')
+  expect(() => service.compareWorkbenchSources({ sender: { id: 70 } } as unknown as IpcMainInvokeEvent, sessionId, picks)).toThrow('无权')
+  const result = service.compareWorkbenchSources(event, sessionId, picks)
+  expect(result.difference).toContain('3.820896 个百分点')
+  expect(result.text).toContain('本月 43/67')
+  expect(result.text).not.toContain('页面其他内容')
+  expect(result.text).not.toContain('不应发送')
+  expect(result.text).not.toContain(root)
+  const request = { sessionId, snapshotId: result.snapshot.snapshotId, channelId: 'channel-a', modelId: 'model-a', userMessage: '检查变化' }
+  const preview = service.previewWorkbenchSnapshot(event, request)
+  const input = { ...request, sessionId: 'agent-1', workspaceId: 'workspace-a', clientQueueId: preview.clientQueueId, sourceSnapshot: { sessionId, snapshotId: result.snapshot.snapshotId } }
+  const resolved = service.resolveWorkbenchSnapshotForAgent(event, input)
+  expect(resolved.runtimeInstruction).toContain('本月,68%')
+  expect(resolved.runtimeInstruction).not.toContain('不应发送')
+  expect(resolved.disableTools).toBe(true)
+  service.removeWorkbenchSource(event, sessionId, file!.snapshot.snapshotId)
+  expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).toThrow('快照无效')
+  expect(() => service.compareWorkbenchSources(event, sessionId, picks)).toThrow('资料已移除')
+  service.closeWorkbenchBrowser(event, sessionId)
+})
+
+test('Given 不同来源的同一数值 When 比较两份资料 Then 保留各自出处并拒绝错币种相减', async () => {
+  const { buildWorkbenchComparison } = await import('./workbench-comparison')
+  const { workbenchNumbers } = await import('@gravitas/shared')
+  expect(workbenchNumbers('-$1,200')[0]?.metric.value).toBe(-1200)
+  expect(workbenchNumbers('涨幅,-5%', true)[0]?.metric.value).toBe(-5)
+  expect(workbenchNumbers('收入,1,234', true).map(item => item.metric.value)).toEqual([1, 234])
+  expect(workbenchNumbers('收入,"1,234元"', true)[0]?.metric.value).toBe(1234)
+  const readings = new Map(['a','b'].map(id => [id, { reading: {
+    label: id, rows: [{ location: '行 1', text: '本月 68%' }], kind: 'file' as const, snapshot: {
+      sourceId: id, snapshotId: id, contentDigest: 'a'.repeat(64), version: 'v1',
+      capturedAt: Date.now(), coverage: 'complete' as const, missingReasons: [],
+    },
+  } }]))
+  const picks = ['a', 'b'].map(snapshotId => ({ snapshotId, row: 0, numberIndex: 0 }))
+  const compare = () => buildWorkbenchComparison({ workspaceId: 'workspace-a' }, readings, picks)
+  expect(compare().difference).toBe('[2] − [1] = 0 个百分点')
+  readings.get('a')!.reading.rows[0]!.text = '$1万'
+  readings.get('b')!.reading.rows[0]!.text = '¥2万'
+  expect(compare().difference).toBeUndefined()
+  expect(compare().warnings).toContain('指标单位或口径不一致')
+  readings.get('b')!.reading.snapshot.capturedAt = Date.now() - 601000
+  expect(compare).toThrow('过期')
 })

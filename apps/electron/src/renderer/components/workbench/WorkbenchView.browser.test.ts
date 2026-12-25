@@ -93,6 +93,12 @@ beforeAll(async () => {
         return path.endsWith('报告.html') ? {resolvedPath:path} : null
       },
       workbenchBrowser: {
+        read: async (_, request) => {
+          const file = request.kind === 'file'
+          return { label:file?'报告.csv':'网页',kind:request.kind,snapshot:{snapshotId:file?'doc':'web',version:'1234',capturedAt:100,missingReasons:[]},rows:[{location:'第 1 行',text:file?'收入 15 元':'收入 10 元'}] }
+        },
+        compare: async (_, picks) => ({ snapshot:{snapshotId:'combined',sourceId:'comparison-1',missingReasons:['仅选定摘录']},text:'核对结果 '+JSON.stringify(picks) }),
+        remove: async () => undefined,
         open: async input => {
           browserCalls.open.push(input)
           browserSession = {sessionId:'browser-1',tabs:[{tabId:'tab-1',url:input.url || '',title:'示例页面',loading:false,visible:true}]}
@@ -372,4 +378,31 @@ browserTest('G47 单独保存证据不打开整页提问，换版后必须重新
   await click('读取当前页')
   await submit.waitFor()
   expect(await page.getByText(/页面已换版/).count()).toBe(0)
+}, 20000)
+
+browserTest('G49 分栏勾选网页与文件，预览后移除一份立即撤掉原提问', async () => {
+  await renderWorkbenchFixture(1, 1280)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('打开工作台')
+  await click('浏览网页')
+  await click('启用浏览')
+  await click('读取当前页')
+  await click('资料对照')
+  await click('加入页面摘录')
+  await page.getByLabel('比较数值 网页').selectOption('0')
+  await click('选择文件')
+  await page.getByLabel('比较数值 报告.csv').selectOption('0')
+  await click('本机核对已选资料（2）')
+  const panel = page.getByRole('complementary', { name: '资料对照' })
+  await panel.getByText(/核对结果/).waitFor()
+  expect(await panel.locator('pre').textContent()).toContain('"numberIndex":0')
+  await click('[2] 查看原文')
+  expect(await page.evaluate<boolean>("document.activeElement?.tagName === 'ARTICLE' && document.activeElement.textContent.includes('报告.csv')")).toBe(true)
+  await click('引用到提问')
+  await page.getByLabel('关于资料的问题').fill('比较这两项')
+  await click('预览资料提问')
+  await page.getByRole('button', { name: '确认发送' }).waitFor()
+  await click('移除 报告.csv')
+  await page.getByRole('button', { name: '确认发送' }).waitFor({ state: 'detached' })
+  expect(await page.evaluate<number>('window.fixture.facts().agentQuestions.length')).toBe(0)
 }, 20000)

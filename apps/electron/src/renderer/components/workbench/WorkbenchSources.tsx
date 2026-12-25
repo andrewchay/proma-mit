@@ -1,0 +1,153 @@
+import * as React from 'react'
+import { atom, useAtom } from 'jotai'
+import { workbenchNumbers, type Snapshot, type WorkbenchComparison, type WorkbenchPick, type WorkbenchReading, type WorkbenchResource } from '@gravitas/shared'
+
+interface Selection extends WorkbenchPick { document: WorkbenchReading; included: boolean }
+const selectStyle = 'w-full min-w-0 rounded-md bg-background px-2 py-1.5 ring-1 ring-border/60'
+
+function useLocal<T>(initial: T) {
+  const saved = React.useRef(initial)
+  return useAtom(React.useMemo(() => atom<T>(saved.current), []))
+}
+
+function SourceCard({ item, onChange, remove, verify }: {
+  item: Selection; onChange: (item: Selection) => void; remove: () => void; verify: () => void
+}) {
+  const { document: doc, row, numberIndex } = item
+  const [search, setSearch] = useLocal('')
+  const current = doc.rows[row]!
+  const numbers = workbenchNumbers(current.text, current.locator?.kind === 'csv')
+  const matches = doc.rows.map((r, i) => ({ ...r, i })).filter(r => (r.location + ' ' + r.text).toLowerCase().includes(search.toLowerCase()))
+  const shown = matches.slice(0, 100)
+  const currentShown = shown.some(r => r.i === row)
+  return <article id={'source-' + item.snapshotId} tabIndex={-1} className="space-y-2 rounded-xl bg-card p-3 shadow-sm focus:ring-2 focus:ring-primary">
+    <div className="flex items-center gap-2">
+      <label className="flex min-w-0 flex-1 items-center gap-2 font-medium">
+        <input type="checkbox" checked={item.included} onChange={e => onChange({ ...item, included: e.target.checked })} />
+        <span className="truncate" title={doc.label}>{doc.label}</span>
+      </label>
+      <button className="text-muted-foreground hover:text-destructive" aria-label={'移除 ' + doc.label} onClick={remove}>移除</button>
+    </div>
+    <p className="text-[11px] text-muted-foreground">{new Date(doc.snapshot.capturedAt).toLocaleTimeString()} · {doc.snapshot.version.slice(0, 8)} · {doc.rows.length} 条</p>
+    <div className="flex justify-between gap-2">
+      <span>有效至 {new Date(doc.snapshot.capturedAt + 600_000).toLocaleTimeString()}</span>
+      {doc.kind === 'file' && <button className="text-primary" onClick={verify}>重选并核对版本</button>}
+    </div>
+    {doc.snapshot.missingReasons.length > 0 && <p className="text-amber-700 dark:text-amber-400">{doc.snapshot.missingReasons.join('，')}</p>}
+    {doc.rows.length > 1 && <>
+      <input className={selectStyle} type="search" aria-label={'查找 ' + doc.label} placeholder="查找原文、页码或单元格" value={search} onChange={e => setSearch(e.target.value)} />
+      <select className={selectStyle} aria-label={'原文位置 ' + doc.label} value={row} onChange={e => onChange({ ...item, row: Number(e.target.value), numberIndex: undefined })}>
+        {!currentShown && <option value={row}>当前 · {current.location}</option>}
+        {shown.map(r => <option key={r.i} value={r.i}>{r.location} · {r.text.slice(0, 48)}</option>)}
+      </select>
+      {matches.length === 0 && <p>没有匹配项，仍引用原位置</p>}
+      {matches.length > 100 && <p>显示前 100 条，可继续缩小搜索范围</p>}
+    </>}
+    <p className="text-muted-foreground">{current.location}</p>
+    <blockquote className="max-h-32 overflow-auto whitespace-pre-wrap break-words border-l-2 border-primary/40 pl-2 leading-5">{current.text}</blockquote>
+    {numbers.length > 0 && <select aria-label={'比较数值 ' + doc.label} className={selectStyle} value={numberIndex ?? ''} onChange={e => onChange({ ...item, numberIndex: e.target.value === '' ? undefined : Number(e.target.value) })}>
+      <option value="">只引用原文</option>
+      {numbers.map(({ raw, metric }, i) => <option key={i} value={i}>比较 {raw}{metric.denominator ? ' ≈ ' + Number(metric.value.toFixed(3)) + '%' : ''}</option>)}
+    </select>}
+  </article>
+}
+
+export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate }: {
+  sessionId: string; snapshot: Snapshot | null; busy: boolean
+  onUse: (result: WorkbenchComparison) => void; invalidate: (removed?: string) => void
+}) {
+  const api = window.electronAPI.workbenchBrowser
+  const [items, setItems] = useLocal<Selection[]>([])
+  const [result, setResult] = useLocal<WorkbenchComparison | null>(null)
+  const [error, setError] = useLocal('')
+  const [notice, setNotice] = useLocal('')
+  const [pending, setPending] = useLocal(false)
+  const [servers, setServers] = useLocal<WorkbenchResource[] | null>(null)
+  const [resources, setResources] = useLocal<WorkbenchResource[] | null>(null)
+  const [server, setServer] = useLocal('')
+  const [resource, setResource] = useLocal('')
+  const selected = items.filter(item => item.included)
+  const run = async (task: () => Promise<void>) => {
+    setError('')
+    setNotice('')
+    setPending(true)
+    try { await task() }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setPending(false) }
+  }
+  const replace = (next: Selection[]) => {
+    setItems(next)
+    setResult(null)
+    invalidate()
+  }
+  const add = (doc: WorkbenchReading | null) => {
+    if (!doc) return
+    replace([...items, { document: doc, snapshotId: doc.snapshot.snapshotId, row: 0, included: true }])
+  }
+  return <aside className="h-[560px] overflow-auto bg-muted/40 p-3 text-xs" aria-label="资料对照">
+    <fieldset disabled={busy || pending} className="min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <strong className="mr-auto">资料对照 · {items.length}/6</strong>
+        <button className="text-primary" onClick={() => void run(async () => add(await api.read(sessionId, { kind: 'file' })))}>选择文件</button>
+        <button className="text-primary disabled:opacity-40" disabled={!snapshot} onClick={() => snapshot && void run(async () => add(await api.read(sessionId, { kind: 'webpage', snapshotId: snapshot.snapshotId })))}>加入页面摘录</button>
+        <button className="text-primary" onClick={() => void run(async () => {
+          setServer(''); setResource(''); setResources(null)
+          setServers(servers ? null : await api.resources(sessionId))
+        })}>MCP 资源</button>
+      </div>
+      {servers && <div className="space-y-2 rounded-lg bg-card p-2">
+        {servers.length === 0 ? <p>当前工作区没有启用的 MCP 服务。</p> : <>
+          <p>使用工作区已配置的服务账号，独立于浏览器登录。仅读取你选择的文字资源。</p>
+          <select aria-label="MCP 服务" className={selectStyle} value={server} onChange={e => { setServer(e.target.value); setResources(null); setResource('') }}>
+            <option value="">选择当前工作区的服务</option>
+            {servers.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+          <button disabled={!server} className="text-primary disabled:opacity-40" onClick={() => void run(async () => {
+            setResources(null); setResource('')
+            setResources(await api.resources(sessionId, server))
+          })}>连接并列出资源</button>
+          {resources && (resources.length ? <>
+            <select aria-label="MCP 资源名称" className={selectStyle} value={resource} onChange={e => setResource(e.target.value)}>
+              <option value="">选择只读资源</option>
+              {resources.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+            <button className="text-primary disabled:opacity-40" disabled={!resource} onClick={() => void run(async () => add(await api.read(sessionId, { kind: 'connector', resourceId: resource })))}>读取所选资源</button>
+          </> : <p>未找到可读资源，请检查授权和服务状态。</p>)}
+        </>}
+      </div>}
+      {!items.length && <p className="leading-5 text-muted-foreground">先读取网页或选区，再加入摘录。也可选择 PDF、Word、Excel、PPT、CSV 或文本。每份资料选择一处原文，勾选后在本机核对。</p>}
+      {items.map(item => <SourceCard key={item.snapshotId} item={item} verify={() => void run(async () => {
+        const verified = await api.read(sessionId, { kind: 'file', verifySnapshotId: item.snapshotId })
+        if (verified) setNotice(verified.label + ' 与原版一致')
+      })} onChange={next => replace(items.map(other => other === item ? next : other))} remove={() => void run(async () => {
+        invalidate(item.snapshotId)
+        setResult(null)
+        await api.remove(sessionId, item.snapshotId)
+        replace(items.filter(other => other !== item))
+      })} />)}
+      {items.length > 0 && <button className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-40" disabled={!selected.length} onClick={() => void run(async () => {
+        setResult(null)
+        invalidate()
+        setResult(await api.compare(sessionId, selected.map(({ snapshotId, row, numberIndex }) => ({ snapshotId, row, numberIndex }))))
+      })}>本机核对已选资料（{selected.length}）</button>}
+      {result && <div className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
+        <strong>引用预览</strong>
+        <div className="flex flex-wrap gap-3 text-primary">
+          {selected.map((item, index) => <button key={item.snapshotId} onClick={() => {
+            const card = document.getElementById('source-' + item.snapshotId)
+            card?.focus({ preventScroll: true })
+            card?.scrollIntoView({ block: 'nearest' })
+          }}>[{index + 1}] 查看原文</button>)}
+        </div>
+        <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words font-sans leading-5">{result.text}</pre>
+        <div className="flex gap-4 text-primary">
+          <button onClick={() => onUse(result)}>引用到提问</button>
+          <button onClick={() => void run(() => navigator.clipboard.writeText(result.text))}>复制带出处原文</button>
+        </div>
+      </div>}
+    </fieldset>
+    {notice && <p role="status">{notice}</p>}
+    {pending && <p role="status">正在读取资料…</p>}
+    {error && <p className="py-2 text-destructive" role="alert">{error}</p>}
+  </aside>
+}

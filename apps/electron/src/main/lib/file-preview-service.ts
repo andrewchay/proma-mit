@@ -717,3 +717,52 @@ export async function convertOfficeToHtml(filePath: string, basePaths?: string[]
     }
   }
 }
+
+/** 复用预览解析器的表名、原始坐标和幻灯片顺序，不按预览表格的裁切结果定位。 */
+export function* readOfficeEvidence(bytes: Buffer, ext: string): Generator<{
+  location: string; text: string; coordinate: import('@gravitas/shared').FileEvidenceLocator
+}> {
+  const zip = new AdmZip(bytes)
+  const entries = zip.getEntries()
+  if (entries.length > 3000 || entries.reduce((n, entry) => n + entry.header.size, 0) > 32 * 1024 * 1024) {
+    throw new Error('Office 解压范围过大，请选择较小的副本')
+  }
+  if (ext === '.pptx') {
+    for (const [i, path] of getPptxSlidePaths(zip).entries()) {
+      yield { location: `第 ${i + 1} 张`, coordinate: { kind: 'ppt', slide: i + 1 }, text: getPptxSlideText(zip, path).join('\n') }
+    }
+    return
+  }
+  if (ext === '.docx') {
+    const doc = parseXml(readZipText(zip, 'word/document.xml') ?? '')
+    for (const [i, paragraph] of getElementsByLocalName(doc, 'p').entries()) {
+      const text = getElementsByLocalName(paragraph, 't').map(node => node.textContent).join('')
+      yield { location: `段落 ${i + 1}`, coordinate: { kind: 'document', paragraph: i + 1 }, text }
+    }
+    return
+  }
+  const workbook = parseXml(readZipText(zip, 'xl/workbook.xml') ?? '')
+  const paths = parseRelationships(zip, 'xl/_rels/workbook.xml.rels', 'xl')
+  const strings = parseSharedStrings(zip)
+  const dates = parseXlsxDateStyleIndexes(zip)
+  for (const sheet of getElementsByLocalName(workbook, 'sheet')) {
+    const name = sheet.getAttribute('name')
+    const path = paths.get(sheet.getAttribute('r:id') || '')
+    if (!path || !name || ['hidden', 'veryHidden'].includes(sheet.getAttribute('state') || '')) continue
+    const doc = parseXml(readZipText(zip, path) ?? '')
+    const hiddenColumns = new Uint8Array(16384)
+    for (const column of getElementsByLocalName(doc, 'col')) {
+      if (!['1', 'true'].includes(column.getAttribute('hidden') || '')) continue
+      hiddenColumns.fill(1, Math.max(0, Number(column.getAttribute('min')) - 1), Number(column.getAttribute('max')))
+    }
+    for (const row of getElementsByLocalName(doc, 'row')) {
+      if (['1', 'true'].includes(row.getAttribute('hidden') || '')) continue
+      for (const cell of getDirectChildElementsByLocalName(row, 'c')) {
+        const ref = cell.getAttribute('r')
+        if (!ref || hiddenColumns[columnIndexFromCellRef(ref)]) continue
+        const text = getXlsxCellText(cell, strings, dates)
+        yield { location: name + '!' + ref, coordinate: { kind: 'xlsx', sheet: name, startCell: ref }, text }
+      }
+    }
+  }
+}

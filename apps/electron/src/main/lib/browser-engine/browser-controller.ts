@@ -76,6 +76,17 @@ export interface AttachBrowserHostOptions {
 
 export class BrowserController {
   private sessions = new Map<string, BrowserSession>()
+  private protectedPartitions = new WeakSet<Electron.Session>()
+  private pendingPopups = new WeakSet<BrowserSession>()
+
+  private protectPartition(partition: Electron.Session): void {
+    if (this.protectedPartitions.has(partition)) return
+    partition.setPermissionCheckHandler(() => false)
+    partition.setPermissionRequestHandler((_contents, _permission, reply) => reply(false))
+    partition.setDevicePermissionHandler(() => false)
+    partition.on('will-download', event => event.preventDefault())
+    this.protectedPartitions.add(partition)
+  }
 
   /** 把浏览器附着到既有应用窗口；调用方负责校验窗口与来源归属。 */
   attachHost(sessionId: string, hostWindow: BrowserWindow, options: AttachBrowserHostOptions): void {
@@ -163,10 +174,20 @@ export class BrowserController {
 
     // 站外链接/新窗口：转成当前会话的新标签，不让新建不受管的 BrowserWindow。
     view.webContents.setWindowOpenHandler(({ url }) => {
-      void this.openExternalLinkInTab(session, tab, url)
+      void this.openExternalLinkInTab(session, tab, url).catch(() => {
+        console.warn('[工作台浏览] 新标签未能打开')
+      })
       return { action: 'deny' }
     })
 
+    if (session.embedded) {
+      this.protectPartition(view.webContents.session)
+      const guard = (event: Electron.Event, url: string) => {
+        if (!isWorkbenchUrl(url)) event.preventDefault()
+      }
+      view.webContents.on('will-redirect', guard)
+      view.webContents.on('will-navigate', guard)
+    }
     // 导航前失效 document/ref，避免在新页面用旧坐标操作。
     view.webContents.on('will-navigate', (event, url) => {
       this.invalidateTabDocument(tab)
@@ -508,6 +529,20 @@ export class BrowserController {
   /** 站外链接转为新 Agent 标签打开。 */
   private async openExternalLinkInTab(session: BrowserSession, sourceTab: BrowserTab, url: string): Promise<void> {
     try { assertSafeBrowserUrl(url) } catch { return }
+    if (session.embedded) {
+      if (!isWorkbenchUrl(url) || session.activeTabId !== sourceTab.tabId || this.pendingPopups.has(session)) return
+      const generation = sourceTab.generation
+      this.pendingPopups.add(session)
+      try {
+        const { dialog } = require('electron') as typeof import('electron')
+        const result = await dialog.showMessageBox(session.hostWindow, {
+          type: 'question', buttons: ['取消', '打开新标签'], defaultId: 0, cancelId: 0,
+          message: '当前页面请求打开新标签', detail: new URL(url).origin,
+        })
+        if (result.response !== 1 || session.hostWindow.isDestroyed() || session.activeTabId !== sourceTab.tabId
+          || session.tabs.get(sourceTab.tabId) !== sourceTab || generation !== sourceTab.generation) return
+      } finally { this.pendingPopups.delete(session) }
+    }
     const tab = this.createTab(session, !session.embedded)
     tab.generation = sourceTab.generation + 1
     session.activeTabId = tab.tabId
@@ -818,3 +853,9 @@ function buildUploadScript(selector: string, payloadJson: string): string {
 }
 
 export const browserController = new BrowserController()
+
+function isWorkbenchUrl(raw: string): boolean {
+  if (!URL.canParse(raw)) return false
+  const url = new URL(raw)
+  return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
+}

@@ -1,3 +1,4 @@
+import { WorkbenchSources } from './WorkbenchSources'
 import * as React from 'react'
 import { atom, useAtom, useAtomValue } from 'jotai'
 import { Globe, Loader2, Plus, X } from 'lucide-react'
@@ -79,6 +80,8 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
   const { createAgent } = useCreateSession()
   const [session, setSession] = useField<WorkbenchBrowserSessionState | null>(null)
   const [snapshot, setSnapshot] = useField<Snapshot | null>(null)
+  const [showSources, setShowSources] = useField(false)
+  const comparing = snapshot?.sourceId.startsWith('comparison-') ?? false
   const [excerpt, setExcerpt] = useField('')
   const [picking, setPicking] = useField(false)
   const channelName = useAtomValue(channelsAtom).find(item => item.id === channelId)?.name
@@ -400,6 +403,7 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
       </div>)}
     </div>}
     {session && <div className="flex flex-wrap items-center gap-3 px-3 py-1.5 text-xs text-primary">
+      <button aria-pressed={showSources} className="rounded-md bg-primary/10 px-2 py-1" onClick={() => setShowSources(!showSources)}>{showSources ? '收起对照' : '资料对照'}</button>
       <button disabled={busy || !activeTab} onClick={() => void capture('selection')}>只问选中文字</button>
       <button disabled={busy || !activeTab} onClick={() => void capture('region')}>框选文字</button>
       {picking && <span>在页面上拖框选取文字，Esc 取消</span>}
@@ -409,26 +413,33 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
     {error && <p role="alert" className="bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>}
     {snapshot && <>
       <p role="status" className="bg-primary/5 px-3 py-2 text-xs text-primary">
-        {excerpt ? '本轮只发送选中文字' : '已读取当前页'} · {snapshot.coverage === 'complete' ? '完整范围' : snapshot.missingReasons.join('，')} · {snapshot.snapshotId.slice(0, 8)}
+        {comparing ? '已引用对照摘录' : excerpt ? '本轮只发送选中文字' : '已读取当前页'} · {snapshot.coverage === 'complete' ? '完整范围' : snapshot.missingReasons.join('，')} · {snapshot.snapshotId.slice(0, 8)}
         <button className="ml-3 underline" onClick={() => { setSnapshot(null); setExcerpt('') }}>移除引用</button>
       </p>
       {excerpt && !preview && <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap break-words px-3 py-1 text-sm">{excerpt}</blockquote>}
       {preview && <div className="space-y-1 border-t border-border/40 bg-muted/30 px-3 py-2 text-xs">
         <p className="break-words">来源 · {preview.source}　接收方 · {preview.destination}</p>
-        <p>确认后将发送你的问题、以下网页文字和本轮快照标识、版本、时间及范围。</p>
+        <p>确认后将发送你的问题、以下文字和本轮快照标识、版本、时间及范围。</p>
         <pre aria-label="待发送的网页文字" className="max-h-36 overflow-auto whitespace-pre-wrap break-words font-sans">{preview.text}</pre>
         <button type="button" disabled={busy} className="text-primary" onClick={() => setReview(null)}>取消发送</button>
       </div>}
       <form className="flex flex-wrap items-center gap-2 border-t border-border/40 px-3 py-2" onSubmit={event => { event.preventDefault(); void ask() }}>
         <span className="basis-full text-[11px] text-muted-foreground">本轮只读快照 · {modelId ?? '未选模型'} · {channelName ?? channelId ?? '未选渠道'}</span>
-        <input aria-label="关于当前页的问题" disabled={busy} value={question} onChange={event => setQuestion(event.target.value)}
+        <input aria-label={comparing ? '关于资料的问题' : '关于当前页的问题'} disabled={busy} value={question} onChange={event => setQuestion(event.target.value)}
           placeholder="例如：这里怎么算的？" className="h-8 min-w-48 flex-1 rounded-md bg-background px-2 text-xs outline-none ring-1 ring-border focus:ring-ring" />
-        <button type="submit" disabled={busy} className="rounded-md bg-primary px-2.5 py-1.5 text-xs text-primary-foreground disabled:opacity-50">{preview ? '确认发送' : '提问当前页'}</button>
+        <button type="submit" disabled={busy} className="rounded-md bg-primary px-2.5 py-1.5 text-xs text-primary-foreground disabled:opacity-50">{preview ? '确认发送' : comparing ? '预览资料提问' : '提问当前页'}</button>
       </form>
     </>}
+    <div className={session && showSources ? 'grid min-w-0 grid-cols-1 gap-1 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,40%)]' : ''}>
     <div ref={contentRef} aria-label="浏览器内容区域" className="grid h-[560px] min-h-80 place-items-center bg-muted/20 text-sm text-muted-foreground">
       {!session && <p>浏览在独立内存分区中进行，关闭后释放标签视图。</p>}
       {session && !activeTab && <p>当前没有打开的标签。</p>}
+    </div>
+    {session && <div className={showSources ? 'min-w-0' : 'hidden'}>
+      <WorkbenchSources key={session.sessionId} sessionId={session.sessionId} snapshot={comparing ? null : snapshot} busy={busy}
+        onUse={result => { setSnapshot(result.snapshot); setExcerpt(result.text); setReview(null); setError(null) }}
+        invalidate={removed => { if (comparing || (removed && removed === snapshot?.snapshotId)) { setSnapshot(null); setExcerpt(''); setReview(null) } }} />
+    </div>}
     </div>
   </section>
 }

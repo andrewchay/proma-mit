@@ -97,6 +97,10 @@ export type WorkbenchLibraryAction =
   | { kind: 'remove-evidence'; evidenceId: string }
 
 export const WORKBENCH_BROWSER_IPC_CHANNELS = {
+  READ: 'workbench-browser:read',
+  COMPARE: 'workbench-browser:compare',
+  REMOVE: 'workbench-browser:remove',
+  RESOURCES: 'workbench-browser:resources',
   OPEN: 'workbench-browser:open',
   LIBRARY: 'workbench-browser:library',
   SYNC: 'workbench-browser:sync',
@@ -113,3 +117,31 @@ export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   SET_BOUNDS: 'workbench-browser:set-bounds',
   CLOSE: 'workbench-browser:close',
 } as const
+
+/** 资料只在本机选取，页面不传文件路径或连接器 URI。 */
+export interface WorkbenchReading {
+  snapshot: Snapshot
+  label: string
+  kind: 'file' | 'webpage' | 'connector'
+  rows: Array<{ location: string; text: string; locator?: import('./source-contract').SourceEvidenceLocator }>
+}
+export interface WorkbenchPick {
+  snapshotId: string
+  row: number
+  /** 选中的数字在原文中的序号，主进程重新解析，不采信渲染层传值。 */
+  numberIndex?: number
+}
+export interface WorkbenchComparison {
+  snapshot: Snapshot
+  text: string
+  warnings: string[]
+  difference?: string
+}
+export interface WorkbenchResource {
+  id: string
+  label: string
+}
+export type WorkbenchReadRequest =
+  | { kind: 'file'; verifySnapshotId?: string }
+  | { kind: 'webpage'; snapshotId: string }
+  | { kind: 'connector'; resourceId: string }

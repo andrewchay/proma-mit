@@ -58,6 +58,9 @@ describe('文档解析服务', () => {
     const filePath = join(tempDir, 'small.pdf')
     writeFileSync(filePath, pdf, 'ascii')
     expect((await extractTextFromFile(filePath)).trim()).toBe('PDF facts')
+    const { readPickedFile } = await import('./workbench-file-source')
+    const reading = await readPickedFile(filePath)
+    expect(reading.rows[0]).toMatchObject({ text: 'PDF facts', location: '第 1 页', locator: { kind: 'pdf' } })
   })
 
   test('extractTextFromAttachment 支持相对路径', async () => {

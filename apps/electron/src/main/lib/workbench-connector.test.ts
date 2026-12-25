@@ -1,0 +1,61 @@
+import { afterAll, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const root = mkdtempSync(join(tmpdir(), 'workbench-mcp-'))
+const old = process.env.PROMA_TEST_CONFIG_DIR
+process.env.PROMA_TEST_CONFIG_DIR = root
+const { createAgentWorkspace } = await import('./agent-workspace-manager')
+const { getWorkspaceMcpPath } = await import('./config-paths')
+const { clearMcpClientCache } = await import('./agent-runtime/mcp-client-cache')
+const { connectResourceList, enabledResourceServers } = await import('./workbench-connector')
+
+afterAll(async () => {
+  await clearMcpClientCache()
+  if (old === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
+  else process.env.PROMA_TEST_CONFIG_DIR = old
+  rmSync(root, { recursive: true, force: true })
+})
+
+const script = `
+  const input = require('node:readline').createInterface({input: process.stdin})
+  const uri = 'notes://local/fixture?token=PRIVATE'
+  input.on('line', line => {
+    const request = JSON.parse(line)
+    if (request.id === undefined) return
+    let result
+    if (request.method === 'initialize') result = {protocolVersion: request.params.protocolVersion, capabilities:{resources:{}}, serverInfo:{name:'qa',version:'1'}}
+    else if (request.method === 'resources/list') result = {resources:[{name:'留存记录', uri},{name:'错误来源',uri:'notes://other'},{name:'多份',uri:'notes://multi'}]}
+    else if (request.method === 'resources/read' && request.params.uri === uri) result = {contents:[{uri, mimeType:'text/plain', text:'本月 43/67'}]}
+    else if (request.params.uri === 'notes://other') result = {contents:[{uri, text:'错误来源'}]}
+    else if (request.params.uri === 'notes://multi') result = {contents:[{uri:request.params.uri, text:'第一条'}, {uri,text:'未授权'}]}
+    else process.exit(1)
+    process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\\n')
+  })
+  input.on('close',()=>process.exit(0))
+`
+
+test('Given 本机 MCP stdio 资源 When 用户点选并撤权 Then 不暴露 URI、拒绝未选账户和旧摘录', async () => {
+  const workspace = createAgentWorkspace('资料读取隔离')
+  const scope = { workspaceId: workspace.id }
+  const path = getWorkspaceMcpPath(workspace.slug)
+  const entry = { enabled: true, type: 'stdio', command: process.execPath, args: ['-e', script] }
+  writeFileSync(path, JSON.stringify({ servers: { local: entry, other: { ...entry, enabled: false } } }))
+  expect(enabledResourceServers(workspace.id)).toEqual([{ id: 'local', label: 'local' }])
+  await expect(connectResourceList(scope, 'other')).rejects.toThrow('未启用')
+  const connection = await connectResourceList(scope, 'local')
+  try {
+    expect(connection.choices[0]?.label).toBe('留存记录')
+    expect(JSON.stringify(connection.choices)).not.toContain('PRIVATE')
+    await expect(connection.read('forged')).rejects.toThrow('请选择')
+    for (const choice of connection.choices.slice(1)) await expect(connection.read(choice.id)).rejects.toThrow('不可读取')
+    expect(connection.choices.length).toBe(3)
+    const data = await connection.read(connection.choices[0]!.id)
+    expect(data.rows[0]?.text).toBe('本月 43/67')
+    expect(JSON.stringify(data)).not.toContain('PRIVATE')
+    writeFileSync(path, '{"servers":{}}')
+    expect(connection.check).toThrow('授权已变化')
+    await expect(connection.read(connection.choices[0]!.id)).rejects.toThrow('授权已变化')
+  } finally { connection.release() }
+}, 15000)

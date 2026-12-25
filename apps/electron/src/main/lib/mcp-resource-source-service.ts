@@ -14,7 +14,7 @@ export interface McpResourceDescriptor {
 
 export interface McpResourceManager {
   listAllResources(signal?: AbortSignal): Promise<Array<{ server: string; resources: unknown[] }>>
-  readResourceFromServer?(server: string, uri: string, signal?: AbortSignal): Promise<{ content: string; mimeType?: string } | undefined>
+  readResourceFromServer?(server: string, uri: string, signal?: AbortSignal, strictText?: boolean): Promise<{ content: string; mimeType?: string } | undefined>
   /** 可选但实际客户端应实现：同一服务器重连后必须得到新的连接代次。 */
   getConnectionIdentity?(server: string): string | undefined
 }
@@ -121,7 +121,7 @@ export async function readMcpResourceSource(
   const registration = assertRegistered(sourceId)
   assertConnection(registration, manager)
   if (!manager.readResourceFromServer) throw new Error('当前 MCP 客户端不支持按服务器隔离读取')
-  const result = await manager.readResourceFromServer(registration.server, registration.uri)
+  const result = await manager.readResourceFromServer(registration.server, registration.uri, undefined, true)
   // 在途请求可能跨越撤权、解绑或重连；返回正文前必须再次验权。
   if (assertRegistered(sourceId) !== registration) throw new Error('MCP 来源已更换，请重新读取')
   assertConnection(registration, manager)
@@ -146,4 +146,9 @@ export function revokeMcpResourceSource(sourceId: string): boolean {
   if (!registration) return false
   registration.active = false
   return true
+}
+
+/** 一次性工作台读取结束时释放 URI 与客户端引用。 */
+export function forgetMcpResourceSource(sourceId: string): void {
+  registrations.delete(sourceId)
 }

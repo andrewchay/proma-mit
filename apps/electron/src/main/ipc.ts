@@ -5121,6 +5121,10 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // ===== G44 工作台浏览器：仅开放宿主、导航和标签操作 =====
   const workbenchBrowser = require('./lib/workbench-browser-service') as typeof import('./lib/workbench-browser-service')
   const workbenchBrowserChannels = require('@gravitas/shared').WORKBENCH_BROWSER_IPC_CHANNELS as typeof import('@gravitas/shared').WORKBENCH_BROWSER_IPC_CHANNELS
+  ipcMain.handle(workbenchBrowserChannels.READ, (event, id, input) => workbenchBrowser.readWorkbenchSource(event, id, input))
+  ipcMain.handle(workbenchBrowserChannels.COMPARE, (event, id, picks) => workbenchBrowser.compareWorkbenchSources(event, id, picks))
+  ipcMain.handle(workbenchBrowserChannels.REMOVE, (event, id, key) => workbenchBrowser.removeWorkbenchSource(event, id, key))
+  ipcMain.handle(workbenchBrowserChannels.RESOURCES, (event, id, server) => workbenchBrowser.listWorkbenchResources(event, id, server))
   ipcMain.handle(workbenchBrowserChannels.LIBRARY, (_event, scope, action) => workbenchBrowser.workbenchLibrary(scope, action))
   ipcMain.handle(workbenchBrowserChannels.SYNC, (event, id) => workbenchBrowser.syncWorkbench(event, id))
   ipcMain.handle(workbenchBrowserChannels.BOOKMARK, (event, id) => workbenchBrowser.bookmarkWorkbench(event, id))

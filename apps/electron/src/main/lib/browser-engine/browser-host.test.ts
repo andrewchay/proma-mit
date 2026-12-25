@@ -18,7 +18,14 @@ class FakeWebContents {
   }
   closed = false
   private handlers = new Map<string, () => void>()
-  setWindowOpenHandler(): void {}
+  openWindow?: (input: { url: string }) => unknown
+  session = {
+    setPermissionCheckHandler: mock((_handler: () => boolean) => undefined),
+    setPermissionRequestHandler: mock(() => undefined),
+    setDevicePermissionHandler: mock(() => undefined),
+    on: mock((_event: string, _handler: (event: { preventDefault(): void }) => void) => undefined),
+  }
+  setWindowOpenHandler(handler: (input: { url: string }) => unknown): void { this.openWindow = handler }
   on(event: string, handler: () => void): void { this.handlers.set(event, handler) }
   close(): void { this.closed = true; this.handlers.get('destroyed')?.() }
   getURL(): string { return '' }
@@ -50,7 +57,8 @@ class FakeBrowserWindow {
   getContentBounds(): { x: number; y: number; width: number; height: number } { return { x: 0, y: 0, width: 1200, height: 800 } }
 }
 
-mock.module('electron', () => ({ BrowserWindow: FakeBrowserWindow, WebContentsView: FakeWebContentsView }))
+const question = mock(async () => ({ response: 0 }))
+mock.module('electron', () => ({ dialog: { showMessageBox: question }, BrowserWindow: FakeBrowserWindow, WebContentsView: FakeWebContentsView }))
 const { BrowserController } = await import('./browser-controller')
 
 beforeEach(() => {
@@ -165,4 +173,24 @@ test('同一页面双读之间选区改变时拒绝保存', async () => {
     { ...page, selection: '一月' }, { ...page, selection: '二月' },
   ]
   await expect(controller.captureSnapshot('selection', undefined, true)).rejects.toThrow('选区已变化')
+})
+
+test('Given 内嵌浏览 When 页面申请设备、下载或弹出外部页面 Then 默认拒绝且不影响普通 Agent', async () => {
+  const controller = new BrowserController()
+  controller.attachHost('g44', new FakeBrowserWindow() as unknown as BrowserWindow, { partition: 'isolated' })
+  controller.createNewTab('g44')
+  const contents = FakeWebContentsView.instances[0]!.webContents
+  expect(contents.session.setPermissionCheckHandler.mock.calls[0]![0]()).toBe(false)
+  expect(contents.session.setDevicePermissionHandler).toHaveBeenCalledTimes(1)
+  const preventDefault = mock(() => undefined)
+  contents.session.on.mock.calls[0]![1]({ preventDefault })
+  expect(preventDefault).toHaveBeenCalledTimes(1)
+  expect(contents.openWindow?.({ url: 'file:///tmp/fixture' })).toEqual({ action: 'deny' })
+  expect(question).not.toHaveBeenCalled()
+  contents.openWindow?.({ url: 'https://example.org/?private=hidden' })
+  contents.openWindow?.({ url: 'https://example.org/other' })
+  await Bun.sleep(0)
+  expect(question).toHaveBeenCalledTimes(1)
+  expect(controller.listTabs('g44')).toHaveLength(1)
+  controller.close('g44')
 })
