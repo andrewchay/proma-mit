@@ -24,6 +24,9 @@ cd "$PROJECT_ROOT"
 echo "🛠  开始构建 macOS 应用..."
 echo "   项目根目录: $PROJECT_ROOT"
 
+echo "📦 按锁文件同步当前工作树的依赖..."
+bun install --frozen-lockfile
+
 cd apps/electron
 
 case "${1:-}" in
