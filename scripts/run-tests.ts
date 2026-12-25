@@ -41,6 +41,11 @@ async function runBatchAttempt(args: string[], directory: string, timeoutMs: num
 }
 
 function writeAttemptOutput(result: BatchAttemptResult): void {
+  // 审计标记和两路日志共用同一个输出队列，避免统计行落在批次结束标记之后。
+  if (marker) {
+    process.stderr.write(result.stdout + '\n' + result.stderr + '\n')
+    return
+  }
   process.stdout.write(result.stdout)
   process.stderr.write(result.stderr)
 }
@@ -90,7 +95,7 @@ const fileBatches: Record<string, string[]> = {
 }
 const marker = process.env.GRAVITAS_TEST_MARKER
 function reportBatch(fields: object) {
-  if (marker) console.error(marker + JSON.stringify(fields))
+  if (marker) process.stderr.write(marker + JSON.stringify(fields) + '\n')
 }
 let failures = 0
 for (const path of files) {

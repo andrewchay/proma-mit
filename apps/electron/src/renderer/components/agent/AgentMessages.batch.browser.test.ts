@@ -29,11 +29,12 @@ window.showBatch();
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.png': 'dataurl', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' }, logLevel: 'silent' })
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(readFileSync(join(directory, 'entry.js')), { headers: { 'Content-Type': 'text/javascript' } }) } })
-  const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
-  const page = await browser.newPage()
-  const errors: string[] = []
-  page.on('pageerror', error => errors.push(error.message))
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
   try {
+    browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
     await page.goto(`http://127.0.0.1:${server.port}`)
     await page.getByText('历史消息 59', { exact: true }).waitFor({ state: 'attached' })
     expect(await page.getByText('历史消息 00', { exact: true }).count()).toBe(0)
@@ -78,7 +79,9 @@ window.showBatch();
     }, undefined, { polling: 30, timeout: 2000 })
     expect(await distance()).toBeLessThan(5)
     expect(errors).toEqual([])
-  } finally { await browser.close(); server.stop(true) }
+  } finally {
+    try { await browser?.close() } finally { await server.stop(true) }
+  }
 }, 30000)
 
 browserTest('Given 用户已滚到历史位置 When 切换并返回会话 Then 定位最新消息', async () => {
@@ -91,9 +94,10 @@ const root = createRoot(document.getElementById('root')); window.show = id => ro
 `)
   await build({ entryPoints: [join(directory, 'scroll-entry.tsx')], outfile: join(directory, 'scroll-entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(readFileSync(join(directory, 'scroll-entry.js')), { headers: { 'Content-Type': 'text/javascript' } }) } })
-  const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
-  const page = await browser.newPage()
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
   try {
+    browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
+    const page = await browser.newPage()
     await page.goto(`http://127.0.0.1:${server.port}`)
     const scroll = page.locator('[role="log"] > div')
     await page.getByText('first 消息 49', { exact: true }).waitFor()
@@ -109,5 +113,7 @@ const root = createRoot(document.getElementById('root')); window.show = id => ro
     await page.getByText('first 消息 49', { exact: true }).waitFor()
     await page.waitForTimeout(100)
     expect(Math.abs(await scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThan(5)
-  } finally { await browser.close(); server.stop(true) }
+  } finally {
+    try { await browser?.close() } finally { await server.stop(true) }
+  }
 }, 30000)

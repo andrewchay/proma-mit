@@ -152,3 +152,17 @@ test('Given 普通测试与浏览器测试混排 When 指定浏览器过滤参�
   expect(conflict.exitCode).not.toBe(0)
   expect(conflict.markers).toEqual([])
 }, 60_000)
+
+test('Given 审计批次输出大量日志 When 收集测试结果 Then 统计始终位于本批标记内', () => {
+  const dir = createFixtureRepo('noisy.test.ts', `
+    import { test } from 'bun:test'
+    test('输出日志', () => { console.log('x'.repeat(128 * 1024)); console.error('y'.repeat(128 * 1024)) })
+  `)
+  const result = runRunner(dir, 'noisy.test.ts')
+  expect(result.exitCode).toBe(0)
+  const parts = result.output.split('TEST_MARKER:')
+  expect(parts).toHaveLength(3)
+  expect(parts[1]?.includes('xxx')).toBe(true)
+  expect(parts[1]?.includes('1 pass')).toBe(true)
+  expect(parts[1]?.includes('0 fail')).toBe(true)
+}, 30_000)

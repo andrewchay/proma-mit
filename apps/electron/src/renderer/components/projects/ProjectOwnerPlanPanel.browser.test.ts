@@ -131,5 +131,7 @@ createRoot(document.getElementById('root')).render(<App/>);
     expect(await counts()).toEqual({ writes: 4, confirms: 1 }); expect(errors).toEqual([])
     const artifacts = process.env.GRAVITAS_OWNER_PLAN_UI_ARTIFACT_DIR
     if (artifacts) { mkdirSync(artifacts, { recursive: true }); await page.screenshot({ path: join(artifacts, 'plan-small-window.png'), fullPage: true }); writeFileSync(join(artifacts, 'chromium-evidence.json'), JSON.stringify({ environment: 'Chromium + React + deterministic ProjectOwnerPlanApi fixture (not Electron/DB/Provider)', viewport: { width: 360, height: 480 }, counts: await counts(), pageErrors: errors, cases: ['empty zero write', 'outcome-focused conversation hides task breakdown', 'conversation load error has user-facing retry', 'edit-save-confirm', 'stale blocked and resaved', 'history read-only', 'conflict comparison', 'late save preserves input', 'late load and subject switch isolation', 'small viewport scroll'] }, null, 2)) }
-  } finally { await browser?.close(); server.stop(true) }
+  } finally {
+    try { await browser?.close() } finally { await server.stop(true) }
+  }
 }, 30000)

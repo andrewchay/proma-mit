@@ -15,8 +15,9 @@ test('Given已交付代码 When直接查看并点击下载HTML Then不执行正�
   writeFileSync(join(directory, 'entry.tsx'), `import React from 'react';import {createRoot} from 'react-dom/client';import {OwnerDeliveredArtifact} from ${JSON.stringify(join(import.meta.dir, 'OwnerDeliveredArtifact.tsx'))};const root=createRoot(document.getElementById('root'));window.renderItem=(item)=>root.render(<OwnerDeliveredArtifact item={item} validation={item.validation} onRequestChanges={(excerpt,intent)=>{window.lastExcerpt=excerpt;window.lastIntent=intent}}/>);window.renderItem(${JSON.stringify(item)});`)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], logLevel: 'silent' })
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => new Response(new URL(request.url).pathname === '/entry.js' ? readFileSync(join(directory, 'entry.js')) : '<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': new URL(request.url).pathname === '/entry.js' ? 'text/javascript' : 'text/html' } }) })
-  const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
   try {
+    browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
     const page = await browser.newPage({ acceptDownloads: true })
     const externalFailures: string[] = []
     page.on('requestfailed', request => { if (request.url().includes('preview-')) externalFailures.push(request.failure()?.errorText ?? '') })
@@ -83,5 +84,7 @@ test('Given已交付代码 When直接查看并点击下载HTML Then不执行正�
     expect(await validation.getByText('记录结果：通过 · 证据时效未知 · 来源无法核对', { exact: true }).isVisible()).toBe(true)
     expect(await validation.getByText('浏览器断言：browser:test', { exact: true }).isVisible()).toBe(true)
     expect(await validation.getByText('交互：未执行 · 未执行', { exact: true }).isVisible()).toBe(true)
-  } finally { await browser.close(); server.stop(true) }
+  } finally {
+    try { await browser?.close() } finally { await server.stop(true) }
+  }
 }, 30000)
