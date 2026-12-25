@@ -36,7 +36,10 @@ export async function runPlainPrompt(
       systemPrompt,
       historyMessages: [],
       permissionMode: 'bypassPermissions',
-      maxTurns: 2,
+      // Builder 和评判模型只处理给定文字，禁止读取本地目录或调用工具。
+      disableTools: true,
+      systemPromptMode: 'direct',
+      maxTurns: 1,
       abortSignal: signal,
     })) {
       messages.push(msg)

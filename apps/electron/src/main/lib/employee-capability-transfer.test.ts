@@ -162,3 +162,28 @@ test('Stable 员工审批只接受冻结能力候选，已决候选不能被再�
   expect(resolveEmployeeCapabilityApproval(id, 'reject')).toMatchObject({ status: 'approved', executionStatus: 'succeeded' })
   expect(getApproval(unrelated.id)?.status).toBe('pending')
 })
+
+test('员工与评判仅使用冻结文字，空响应不进入评分，普通代理仍可使用工具', async () => {
+  const { ProviderAgnosticAgentAdapter } = await import('./adapters/provider-agnostic-agent-adapter')
+  const { runPlainPrompt } = await import('./agent-runtime/eval/builder')
+  const f = fixture()
+  const channel = { channelId: f.input.channelId, provider: 'openai' as const, baseUrl: 'https://example.invalid/v1', apiKey: 'fixture', modelId: 'tested' }
+  const query = spyOn(ProviderAgnosticAgentAdapter.prototype, 'query').mockImplementation(async function* () {
+    yield { type: 'assistant', message: { content: [{ type: 'text', text: '   ' }] }, parent_tool_use_id: null, session_id: 'qa' } as import('@gravitas/shared').SDKMessage
+  })
+  patches.push(query)
+  await runPlainPrompt(channel, '冻结评分要求', '候选正文')
+  const request = { agentName: 'code-reviewer', task: '只核对数量', workspaceDir: configDir }
+  const employee = evalRunner.buildEvalDelegate(channel, { type: 'employee_capability', id: f.target.id, scope: 'workspace', workspaceId })
+  await expect(employee(request)).rejects.toThrow('员工评测未返回正文')
+  expect(query.mock.calls[0]![0]).toMatchObject({ disableTools: true, systemPromptMode: 'direct', maxTurns: 1, systemPrompt: '冻结评分要求' })
+  expect(query.mock.calls[1]![0]).toMatchObject({ disableTools: true, systemPromptMode: 'direct', runtimeTools: [] })
+  const targets = await import('./agent-runtime/eval/eval-target-capability')
+  patches.push(spyOn(targets, 'resolveEvalTargetCapability').mockReturnValue({
+    target: { type: 'agent', id: request.agentName }, source: 'code-fallback', version: 0,
+    contentHash: hash('普通代理'), systemPrompt: '普通代理', runtimeTools: [],
+  }))
+  await evalRunner.buildEvalDelegate(channel)(request)
+  expect(query.mock.calls[2]![0].disableTools).not.toBe(true)
+  expect(query.mock.calls[2]![0].systemPromptMode).not.toBe('direct')
+})

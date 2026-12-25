@@ -145,6 +145,8 @@ export function buildEvalDelegate(channel: EvalChannelInfo, defaultTarget?: impo
         systemPrompt: input.systemPrompt ?? capability.systemPrompt,
         historyMessages: [],
         runtimeTools: capability.runtimeTools,
+        // 员工样本只评测冻结的文本策略，不能注入工作区工具、路径或额外指令。
+        ...(target.type === 'employee_capability' ? { disableTools: true, systemPromptMode: 'direct' as const } : {}),
         permissionMode: 'bypassPermissions',
         maxTurns: input.maxTurns ?? 12,
         abortSignal: input.abortSignal,
@@ -165,6 +167,7 @@ export function buildEvalDelegate(channel: EvalChannelInfo, defaultTarget?: impo
           }
         }
       }
+      if (target.type === 'employee_capability' && !texts.some(text => text.trim())) throw new Error('员工评测未返回正文')
       return { text: texts.join('\n\n') || '（评测：子代理未返回文本）', trace: { runId, tracePath: trace.tracePath } }
     } finally {
       trace.close()
