@@ -35,6 +35,12 @@ test('目标附件引用逐项核对冻结摘录，历史无附件引用提示�
 
   const current = protocol.buildProjectOwnerPlanningRequest(c)
   expect(current.systemPrompt).toContain('goalFileReferences')
+  expect(current.systemPrompt).toContain('提交说明正文时用 text')
+  const example = current.systemPrompt.split('完整示例为下一行 JSON：\n')[1]!.split('\n')[0]!
+  expect(JSON.parse(example).proposal.steps[0].deliveryKind).toBe('text')
+  const oldPrompt = { ...current, systemPrompt: current.systemPrompt.split('\n').filter(line => !line.startsWith('输入附件名')).join('\n')
+    .replace(example, example.replace('"deliveryKind":"text"', '"deliveryKind":"development"')) }
+  expect(protocol.resolveProjectOwnerPlanningRequest(c, createHash('sha256').update(JSON.stringify(oldPrompt)).digest('hex'))).toEqual(oldPrompt)
   const restriction = current.systemPrompt.split('\n').find(line => line.startsWith('当前未提供仓库源码。'))!
   expect(restriction).toContain('方案步骤禁止填入 sourceReferences')
   const beforeClarifying = { ...current, systemPrompt: current.systemPrompt.replace(`\n${restriction}`, '') }
@@ -53,6 +59,12 @@ test('Given 主流程的计划字段放错层级 When 本地解析 Then 只恢�
   const criteriaTrace = [{ key: 'goal', source: 'objective', sourceIndex: 0, sourceText: c.goal.goal.objective,
     criticality: 'critical', stepKey: steps[0]!.key, verification: 'manual_review' }]
   const expected = parseProjectOwnerPlanningResponse({ ...raw, proposal: { ...raw.proposal, criteriaTrace } }, c)
+  const binding = { projectId: raw.projectId, contextFingerprint: raw.contextFingerprint, goalVersion: raw.goalVersion }
+  const echoed = { schemaVersion: 1, kind: raw.kind, binding, goalVersion: raw.goalVersion, proposal: { ...raw.proposal, criteriaTrace } }
+  expect(parseProjectOwnerPlanningResponse(echoed, c)).toEqual(expected)
+  expect(() => parseProjectOwnerPlanningResponse({ ...echoed, goalVersion: 2 }, c)).toThrow('混用')
+  expect(() => parseProjectOwnerPlanningResponse({ ...echoed, binding: { projectId: 'p', contextFingerprint: c.fingerprint } }, c)).toThrow('混用')
+  expect(() => parseProjectOwnerPlanningResponse({ ...echoed, projectId: 'p' }, c)).toThrow('混用')
   const displaced = { ...raw, proposal: summary, steps, criteriaTrace }
   expect(parseProjectOwnerPlanningResponse(displaced, c)).toEqual(expected)
   const nested = { ...raw, proposal: { ...summary, steps: [{ ...steps[0]!, criteriaTrace }] } }
@@ -344,6 +356,7 @@ test('Given普通对话要求修改交付 When Owner选择冻结目录项 Then�
     changes: [{ criterion: '现场可复用', disposition: 'addressed', proposedChange: '给出正确运行路径' }] }
   const prompt = protocol.buildProjectOwnerPlanningRequest(c).systemPrompt
   expect(prompt).toContain('普通对话中明确要求修改')
+  expect(prompt).toContain('不得追加其他成果的标准')
   expect(prompt).toContain('"deliveryFeedbackAssessment":{"messageId"')
   expect(prompt).toContain('"changes":[{"criterion"')
   const priorRequest = protocol.buildProjectOwnerPlanningRequest(c, 'envelope', true, true, true, true, true, true, true, true, true, false)
@@ -358,6 +371,7 @@ test('Given普通对话要求修改交付 When Owner选择冻结目录项 Then�
   expect(() => protocol.parseProjectOwnerPlanningResponse(displaced, context())).toThrow('未知字段')
   expect(() => parse({ ...feedback, artifactHash: '4'.repeat(64) })).toThrow('冻结交付目录')
   expect(() => parse({ ...feedback, changes: [{ ...feedback.changes[0]!, criterion: '不存在的标准' }] })).toThrow('原完成标准')
+  expect(() => parse({ ...feedback, changes: [...feedback.changes, { ...feedback.changes[0]!, criterion: '由独立检查步骤核对' }] })).toThrow('原完成标准')
 })
 
 test('Given 三步项目已交付 When 只新增一行的计划引用旧依赖 Then 只免除同一目录已验收的旧步骤', async () => {
@@ -946,4 +960,30 @@ test('Given 单文件成果的真实浏览器回执以同一文件版本开头 W
   expect(parseProjectOwnerPlanningResponse({ ...input, binding_note: null }, c)).toMatchObject({ kind: 'plan_proposal' })
   expect(() => parseProjectOwnerPlanningResponse({ ...input, binding_note: '改变项目绑定' }, c)).toThrow('未知字段')
   expect(() => parseProjectOwnerPlanningResponse({ ...input, binding_note: null, projectId: 'other' }, c)).toThrow('不匹配')
+})
+
+test('只有明确的单份逐行附件核对按新请求收窄到文本，历史请求和明确写文件仍按原样解析', async () => {
+  const protocol = await import('./project-owner-planning-protocol')
+  const objective = '核对附件第 2、3 行的原文和行号，逐字引用。只提交一份不超过 8 行的 Markdown 核对说明。成果仅留本机。'
+  function sample(constraints: string[]) {
+    const c = context()
+    c.goal.goal = { ...c.goal.goal, objective, constraints }
+    const file = { messageId: 'a'.repeat(64), filename: 'inventory.txt', sha256: 'c'.repeat(64), bytes: 3, complete: true,
+      excerpts: [{ line: 2, text: '100' }, { line: 3, text: '130' }] }
+    c.sources.goalFiles = [file]
+    c.fingerprint = createHash('sha256').update(JSON.stringify({ goalRevision: c.goal.revision, goal: c.goal.goal, sources: c.sources })).digest('hex')
+    const raw = proposal(c)
+    const refs = file.excerpts.map(({ line }) => ({ filename: file.filename, line, sha256: file.sha256 }))
+    const response = { ...raw, proposal: { ...raw.proposal, steps: [{ ...raw.proposal.steps[0], deliveryKind: 'development', goalFileReferences: refs }] } }
+    const request = protocol.buildProjectOwnerPlanningRequest(c)
+    const parse = (frozen = request) => protocol.parseProjectOwnerPlanningResponse(response, c, Date.now(), true, ...protocol.ownerPlanningResponseRules(frozen))
+    return { parse, request, refs }
+  }
+  const { parse, request, refs } = sample(['只使用附件 inventory.txt'])
+  expect(parse()).toMatchObject({ proposal: { steps: [{ deliveryKind: 'text', goalFileReferences: refs }] } })
+  expect(parse({ ...request, systemPrompt: request.systemPrompt.split('\n').filter(line => !line.startsWith('本轮按行号核对附件')).join('\n') }))
+    .toMatchObject({ proposal: { steps: [{ deliveryKind: 'development' }] } })
+  for (const constraint of ['必须保存到工作区', '文件名 report.md', '另附一份脚本', '以 PDF 文件交付', '成果命名为 report.txt']) {
+    expect(sample([constraint]).parse()).toMatchObject({ proposal: { steps: [{ deliveryKind: 'development' }] } })
+  }
 })

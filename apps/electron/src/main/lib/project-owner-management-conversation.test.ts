@@ -440,6 +440,9 @@ test('Given已验收交付与精确版本 When用户发送修改意见 Then主�
   const f = fixture(), content = '已验收的原始交付正文', artifactHash = createHash('sha256').update(content, 'utf8').digest('hex')
   const delivery = appendOwnerManagementMessage({ projectId: f.project.id, eventId: `delivery:${randomUUID()}`, role: 'assistant', kind: 'delivery', ...(f.taskId ? { taskId: f.taskId } : {}), content: 'Owner已验收成果', delivery: { schemaVersion: 1, planVersion: 1, items: [{ stepKey: 'brief', title: '产品建议', acceptanceCriteria: ['给出依据'], artifactHash, content, ownerDecision: '按标准接受', reviewerSummary: '独立检查通过' }, { stepKey: 'appendix', title: '补充建议', acceptanceCriteria: ['列出限制'], artifactHash, content, ownerDecision: '按标准接受', reviewerSummary: '独立检查通过' }] } })
   const reference = { messageId: delivery.id, artifactHash, stepKey: 'brief' }
+  const conflict = { ...f.message('仅在最后追加一行“复核完成”，其余内容保持不变。仍然不超过1行。'), deliveryReference: reference, deliveryReviewDecision: 'changes_requested' }
+  expect(() => sendOwnerManagementMessage(conflict)).toThrow('超过 1 行')
+  expect(getOwnerManagementConversation(f.project.id).messages.some(item => item.content === conflict.content)).toBe(false)
   const input = { ...f.message('请按反馈调整这份建议'), deliveryReference: reference }
   const saved = sendOwnerManagementMessage(input)
   expect(saved.deliveryReference).toEqual(reference)

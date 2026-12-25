@@ -614,6 +614,8 @@ test('Given授权续期只消耗在对话上 When核对管理 Then补一次安�
     // 幂等：再次核对不会重复排队。
     reconcileOwnerManagement(f.project.id)
     expect(renewalEvents()).toBe(1)
+    expect(listOwnerExecutionAssignmentRuns(f.subject)).toHaveLength(1)
+    expect(getOwnerManagementConversation(f.project.id).messages.some(item => item.content.includes('没有生成可核对的安排结果'))).toBe(false)
   } finally { delegation.revokeOwnerManagementDelegation(f.project.id, renewed.id) }
 })
 
@@ -646,6 +648,13 @@ test('Given 已有可用团队和管理委托 When 用户确认方案 Then 无�
     reconcileOwnerManagement(f.project.id)
     expect(listOwnerExecutionAssignmentRuns(f.subject)).toHaveLength(1)
     delegation.revokeOwnerManagementDelegation(f.project.id, grant.id)
+    const renewed = authorize(f)
+    try {
+      for (let i = 0; i < 3; i++) reconcileOwnerManagement(f.project.id)
+      expect(listOwnerExecutionAssignmentRuns(f.subject)).toHaveLength(1)
+      expect(calls.filter(item => item.projectId === f.project.id)).toHaveLength(1)
+      expect(getOwnerManagementConversation(f.project.id).messages.some(item => item.content.includes('没有生成可核对的安排结果'))).toBe(false)
+    } finally { delegation.revokeOwnerManagementDelegation(f.project.id, renewed.id) }
   } finally { stop() }
 }, 30000)
 
@@ -1492,3 +1501,23 @@ test('Given 已有批次的方案来自无法重建提示词的历史规划 When
     expect((db.prepare('SELECT COUNT(*) AS count FROM project_owner_task_materializations WHERE project_id=?').get(f.project.id) as { count: number }).count).toBe(count)
   } finally { await stop(); delegation.revokeOwnerManagementDelegation(f.project.id, issued.id) }
 }, 15000)
+
+test('已确认方案的续期事件未准备安排时，消费补排事件必须生成一次真实安排', () => {
+  const f = fixture()
+  const grant = authorize(f)
+  try {
+    confirm(f)
+    // 模拟旧版消费了授权与方案事件但尚未准备安排就退出。
+    for (const event of listPendingOwnerManagementEvents(f.project.id)) consumeOwnerManagementEvent(event)
+    expect(listOwnerExecutionAssignmentRuns(f.subject)).toHaveLength(0)
+    reconcileOwnerManagement(f.project.id)
+    expect(listPendingOwnerManagementEvents(f.project.id).some(event => event.sourceId === `delegation-renewal:${grant.id}`)).toBe(true)
+    reconcileOwnerManagement(f.project.id)
+    const runs = listOwnerExecutionAssignmentRuns(f.subject)
+    expect(runs).toHaveLength(1)
+    expect(runs[0]!.link.planRevision).toBe(2)
+    reconcileOwnerManagement(f.project.id)
+    expect(listOwnerExecutionAssignmentRuns(f.subject)).toHaveLength(1)
+    expect(getOwnerManagementConversation(f.project.id).messages.some(item => item.content.includes('没有生成可核对的安排结果'))).toBe(false)
+  } finally { delegation.revokeOwnerManagementDelegation(f.project.id, grant.id) }
+})

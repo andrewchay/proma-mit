@@ -380,6 +380,23 @@ test('Given独立评审已确认具体缺陷 When Owner明确返工并引用整�
   expect(() => parse(decision)).toThrow()
 })
 
+test('文本返工的占位词判为缺项，错误绑定或改为通过仍须拒绝', async () => {
+  const { parseOwnerQualityDecision } = await import('./project-owner-quality-protocol')
+  const c = context(), delivery = c.conversation!.deliveryReview!, review = delivery.review!
+  delete delivery.developmentArtifact
+  delivery.qualityDecisionBindingVersion = 2
+  const content = '第一行\n\n附注'
+  delivery.artifact = { schemaVersion: 1, projectId: 'project-1', grantId: 'grant-1', commandId: 'executor', executionId: 'exec', sessionId: 'session', taskId: 'task-1', stepLinkId: 'link-1', sourceHash: 'd'.repeat(64), planRevision: 2, reworkOrdinal: 0, messageId: 'message', content, contentSha256: 'c'.repeat(64), byteLength: Buffer.byteLength(content), capturedAt: 1, integrityHash: 'e'.repeat(64) }
+  review.verdict = 'changes_requested'
+  Object.assign(review.criteria[0]!, { status: 'not_met', quote: null })
+  const parse = (raw: unknown) => parseOwnerQualityDecision(raw, c, Date.now(), true)
+  const decision = { ...acceptDecision(), verdict: 'rework', findings: [{ severity: 'medium', description: '多余附注', requestedChange: '删除附注和空行' }] }
+  const placeholder = { ...decision, criteria: 'criteria' }
+  expect(() => parse(placeholder)).toThrow('未覆盖全部验收标准')
+  expect(() => parse({ ...placeholder, artifactHash: 'f'.repeat(64) })).toThrow('不匹配')
+  expect(() => parse({ ...placeholder, verdict: 'accept' })).toThrow('不匹配')
+})
+
 test('Given旧评审放行了互相矛盾的预算 When Owner发现冲突并以reviewer简写要求返工 Then按同版复算纠正验收而不放宽绑定', async () => {
   const { parseOwnerQualityDecision } = await import('./project-owner-quality-protocol')
   const c = context(), delivery = c.conversation!.deliveryReview!, review = delivery.review!

@@ -531,6 +531,14 @@ export interface OwnerManagementAttentionCheck {
   reason: 'missing_execution' | 'missing_outcome' | 'non_continueable_outcome' | 'missing_receipt' | 'missing_usage' | 'invalid_usage' | 'output_limit'
   requestStartedAt: number | null
   receiptCapturedAt: number | null
+  /** 只读对账线索，不改变原结论或授权余额。 */
+  lateUsage?: {
+    capturedAt: number
+    inputTokens: number
+    outputTokens: number
+    providerRequestId?: string
+    providerResponseId?: string
+  }
   modelId?: string
   outcomeDetail?: string
   providerRequestId?: string

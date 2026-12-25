@@ -49,6 +49,15 @@ describe('Prompt 构建器', () => {
     expect(prompt).toContain('🔴')
   })
 
+  test('Owner 冻结正文与评审协议不注入普通会话的状态行和文件链接格式', () => {
+    const prompt = buildAgentSystemPrompt('对照原文行号', '/tmp/workspace', undefined, 'owner-command')
+    expect(prompt).toContain('对照原文行号')
+    expect(prompt).toContain('仅按冻结任务规定的格式交付')
+    expect(prompt).not.toContain('任务完成态红绿灯')
+    expect(prompt).not.toContain('逐一给出 Markdown 文件链接')
+    expect(prompt).toContain('征求同意')
+  })
+
   test('sdkMessagesToChatMessages 转换文本对话', () => {
     const messages: SDKMessage[] = [
       {

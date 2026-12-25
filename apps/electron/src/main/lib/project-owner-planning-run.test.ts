@@ -90,6 +90,23 @@ test('Given 取消/网络unknown后晚到 When 返回原文token费用 Then 新�
   const costs = rows.map(({ payload }) => (JSON.parse(payload) as { cost: { usd: number | null } }).cost.usd)
   expect(costs).toContain(null); expect(costs).toContain(0.2); expect(plans.getProjectOwnerPlanDraft(f.project.id)).toBeNull()
 })
+test('未知终态后仅展示同一次请求的唯一完整迟到用量，不重做规划或释放预留', () => {
+  const f = accepted(prepared())
+  const first = runService.recordOwnerPlanningRun(f.executionId, 'unknown')!
+  const receipt = runService.getOwnerPlanningRunReceipt(first.receiptId)!
+  const read = () => runService.readLateOwnerPlanningUsage(receipt)
+  expect(read()).toBeUndefined()
+  const result = { ...f.result, usage: { input_tokens: 3170, output_tokens: 790 },
+    owner_planning_usage: { inputTokens: 3170, outputTokens: 790, cacheReadTokens: 0, cacheWriteTokens: null } }
+  for (let i = 0; i < 2; i++) expect(runService.recordOwnerPlanningRun(f.executionId, 'ai-sdk', result)).toEqual(first)
+  expect(read()).toMatchObject({ inputTokens: 3170, outputTokens: 790, providerRequestId: 'provider-request-1', providerResponseId: 'provider-response-1' })
+  expect(runService.readLateOwnerPlanningUsage({ ...receipt, requestHash: 'b'.repeat(64) })).toBeUndefined()
+  expect(runService.readLateOwnerPlanningUsage({ ...receipt, sessionId: 'unrelated' })).toBeUndefined()
+  runService.recordOwnerPlanningRun(f.executionId, 'ai-sdk', { ...result, provider_response_id: 'conflict' })
+  expect(read()).toBeUndefined()
+  expect(runService.getOwnerPlanningRunOutcome(f.executionId)).toEqual(first)
+  expect(plans.getProjectOwnerPlanDraft(f.project.id)).toBeNull()
+})
 test('Given 澄清 When 完成 Then 人答前无提案或补请求', () => {
   const f = accepted(prepared()); const { proposal: _proposal, ...binding } = f.response; const response = { ...binding, kind: 'needs_clarification', reason: '验收范围影响结果', questions: [{ key: 'audience', reasonType: 'source_conflict', question: '核心受众是谁？', why: '决定定位范围', options: [], sourceReferences: [{ sourceId: 'goal.objective', quote: '提出可评审的定位建议' }, { sourceId: 'project.title', quote: 'Owner定位' }] }] }
   const outcome = runService.recordOwnerPlanningRun(f.executionId, 'ai-sdk', { ...f.result, result: JSON.stringify(response) })!; expect(outcome.state).toBe('needs_clarification'); expect(outcome.clarification?.questions).toHaveLength(1); expect(outcome.clarification?.questions[0]?.sourceReferences).toEqual(response.questions[0]?.sourceReferences); expect(runService.getOwnerPlanningRunOutcome(f.executionId)?.clarification?.questions[0]?.sourceReferences).toEqual(response.questions[0]?.sourceReferences); expect(plans.getProjectOwnerPlanDraft(f.project.id)).toBeNull()

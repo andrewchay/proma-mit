@@ -6,7 +6,7 @@ import type { OwnerExecutionRevalidationSource, OwnerTextDelivery } from '@gravi
 import { getProjectsDir } from './config-paths'
 import { ownerExecutionHash } from './project-owner-execution-hash'
 import { ownerTaskHasTextDelivery, readOwnerCommandFrozenSource } from './project-owner-employee-runtime'
-import { applyOwnerTextInsertionProposal, ownerTextDeliveryCharacterLimit, OWNER_NOTICE_BODY_ONLY_INSTRUCTION, OWNER_SINGLE_TEXT_LINE_BREAK_INSTRUCTION, OWNER_SINGLE_TEXT_RESPONSE_INSTRUCTION, OWNER_TEXT_HANDOFF_HEADER, OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION, readOwnerSingleTextBody } from './project-owner-delivery-content'
+import { applyOwnerTextInsertionProposal, ownerTextDeliveryCharacterLimit, OWNER_NOTICE_BODY_ONLY_INSTRUCTION, OWNER_SINGLE_TEXT_LINE_BREAK_INSTRUCTION, OWNER_SINGLE_TEXT_RESPONSE_INSTRUCTION, OWNER_TEXT_HANDOFF_HEADER, OWNER_TEXT_APPEND_RESPONSE_INSTRUCTION, OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION, readOwnerSingleTextBody } from './project-owner-delivery-content'
 import { getOwnerTaskMaterializationRecord } from './project-owner-task-materialization'
 import * as store from './project-sqlite-store'
 
@@ -85,7 +85,7 @@ export function captureOwnerTextDelivery(commandId: string, executionId: string,
   if (!current) return null
   const { command, frozen, execution } = current
   if (execution.id !== executionId || execution.status !== 'running' || command.state !== 'running' || typeof message.content !== 'string' || !message.content.trim() || !message.id || !Number.isSafeInteger(capturedAt) || capturedAt < 1) throw new Error('文本成果捕获来源或运行状态无效')
-  const commandUsesInsertion = execution.prompt.includes(OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION)
+  const commandUsesInsertion = execution.prompt.includes(OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION) || execution.prompt.includes(OWNER_TEXT_APPEND_RESPONSE_INSTRUCTION)
   const rule = commandUsesInsertion
     ? (require('./project-owner-execution-command') as typeof import('./project-owner-execution-command')).readOwnerExactTextInsertion(frozen)
     : null

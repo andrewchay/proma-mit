@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { prepareOwnerLocalResourceSample, readOwnerLocalResourceWait, recheckOwnerLocalResources } from './project-owner-local-resources'
 import { findOwnerFollowupFuse, hasUnstartedOwnerConversation, preparePendingOwnerConversation } from './project-owner-management-conversation'
 import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
-import { prepareOwnerManagementAssignment, projectOwnerManagementAssignmentResult, queueOwnerAssignmentProtocolRetry, isRecoverableOwnerAssignmentRejection } from './project-owner-management-assignment'
+import { hasMaterializedOwnerPlan, prepareOwnerManagementAssignment, projectOwnerManagementAssignmentResult, queueOwnerAssignmentProtocolRetry, isRecoverableOwnerAssignmentRejection } from './project-owner-management-assignment'
 import { getOwnerInitialPlanningRecoveryCutoff, getPendingOwnerInitialPlanningRecovery, getOwnerManagementClaim, getOwnerManagementDelegation, hasAccountedOwnerManagementRun, hasActiveOwnerManagementRequest, renewExpiredOwnerManagementDelegation, reportOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import type { OwnerManagementEvent, OwnerManagementTracePhase } from '@gravitas/shared'
 import { prepareOwnerUnchangedAnswer, projectOwnerManagementRunResult } from './project-owner-management-questions'
@@ -152,7 +152,10 @@ function handle(event: OwnerManagementEvent): void {
       appendOwnerManagementMessage({ projectId: event.projectId, eventId: event.id, ...(event.taskId ? { taskId: event.taskId } : {}), role: 'assistant', kind: 'attention', content: '当前方案或持续管理授权已变化，我已停止使用旧安排条件；请在项目对话中核对最新方案与管理范围。' })
       return
     }
-    prepareOwnerManagementAssignment(event)
+    // 续期已核对当前授权与方案版本。沿用授权确认的去重逻辑，不能按普通提案补排处理。
+    prepareOwnerManagementAssignment(renewalRetry && delegation.delegation
+      ? { ...event, kind: 'delegation_confirmed', sourceId: delegation.delegation.id }
+      : event)
     return
   }
   if (event.kind === 'answer_saved') { prepareOwnerUnchangedAnswer(event); return }
@@ -516,6 +519,8 @@ function recoverConfirmedPlanRenewalAssignment(projectId: string): void {
     const view = getOwnerManagementDelegation(projectId, taskId)
     if (plan?.state !== 'confirmed' || view.state !== 'active' || !view.delegation) continue
     if (hasActiveOwnerManagementRequest(view.delegation.id)) continue
+    // 手工准备或已派工的同一方案继续使用原任务链。即使没有安排模型记录，也不能再补派一次。
+    if (hasMaterializedOwnerPlan(projectId, taskId, plan.planFingerprint)) continue
     if (hasCompleteOwnerManagementDelivery(projectId, taskId, plan)) continue
     const assignments = listOwnerExecutionAssignmentRuns({ projectId, ...(taskId ? { taskId } : {}) })
     // 当前授权签发后只要准备过安排就交给既有链路：成功、失败、待启动都有各自处理，
@@ -536,10 +541,14 @@ function recoverConfirmedPlanRenewalAssignment(projectId: string): void {
       break
     }
     if (queued.consumed_at === null) continue
-    // 已消费却没有产生任何安排运行，说明补排没有落地；明确告知而不是静默重试。
-    const responded = store.getProjectDb().prepare('SELECT 1 FROM project_owner_management_messages WHERE project_id = ? AND event_id = ? LIMIT 1').get(projectId, queued.id)
-    if (!responded) appendOwnerManagementMessage({ projectId, eventId: `renewal-recheck-incomplete:${queued.id}`, ...(taskId ? { taskId } : {}), role: 'assistant', kind: 'attention', content: '续期后我尝试恢复团队安排，但这份已确认方案没有生成可核对的安排结果。原方案和授权仍保留；为避免重复请求，我没有自动重试。请在这里告诉我是否调整结果范围或项目可用团队。' })
-    break
+    // 续期可能沿用待启动任务，或按原执行 ID 回放结论，两者都没有新的补排消息。
+    if (assignments.some(run => run.sourceStatus === 'current' && (!run.executions.length || run.outcomes.length))) continue
+    // 能力不足按当前方案及授权去重，任务级对话另带 task-owner 后缀。
+    const responded = store.getProjectDb().prepare(`SELECT 1 FROM project_owner_management_messages
+      WHERE project_id = ? AND (event_id IN (?, ?) OR event_id GLOB ?) LIMIT 1`)
+      .get(projectId, queued.id, `${queued.id}:task-owner`, `owner-capability:${projectId}:${taskId ?? 'project'}:${plan.revision}:*:${view.delegation.id}*`)
+    if (responded) continue
+    appendOwnerManagementMessage({ projectId, eventId: `renewal-recheck-incomplete:${queued.id}`, ...(taskId ? { taskId } : {}), role: 'assistant', kind: 'attention', content: '续期后我尝试恢复团队安排，但这份已确认方案没有生成可核对的安排结果。原方案和授权仍保留；为避免重复请求，我没有自动重试。请在这里告诉我是否调整结果范围或项目可用团队。' })
   }
 }
 

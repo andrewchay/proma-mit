@@ -87,6 +87,12 @@ export function parseOwnerQualityDecision(raw: unknown, context: ProjectOwnerPla
       quote: item.status === 'met' ? { from: 'reviewer' } : item.quote ?? null,
     })
   }
+  // 文本返工把逐项标准误写成字段名时，拒绝该决定，仅允许已有的有界补判流程处理。
+  if (value.criteria === 'criteria' && value.verdict === 'rework' && artifact && delivery.qualityDecisionBindingVersion === 2
+    && value.reviewerCommandId === observed.commandId && value.artifactHash === artifactHash && agreesWithReview
+    && Array.isArray(value.findings) && value.findings.length > 0 && value.findings.length <= 32) {
+    throw new Error(OWNER_INCOMPLETE_QUALITY_CRITERIA)
+  }
   if (value.reviewerCommandId !== observed.commandId || value.artifactHash !== artifactHash || !['accept', 'rework', 'escalate'].includes(String(value.verdict)) || !Array.isArray(value.criteria) || value.criteria.length > review.criteria.length + (context.goal.goal.acceptanceCriteria?.length ?? 0) || !Array.isArray(value.findings) || value.findings.length > 32) throw new Error('Owner质量决定与准确评审/成果不匹配')
   if (value.criteria.length < review.criteria.length) {
     const numbered = delivery.qualityDecisionBindingVersion === 2 && value.criteria.length > 0

@@ -276,7 +276,7 @@ export class AISDKRuntimeCore {
       const discoverySummary = loadingPlan ? `\n\n${loadingPlan.summary}` : ''
       const effectiveSystemPrompt = owner ? owner.systemPrompt : `${buildAgentSystemPrompt(input.systemPrompt, input.cwd, input.workspaceSlug
         ? { workspaceSlug: input.workspaceSlug, skills: safeGetWorkspaceSkills(input.workspaceSlug) }
-        : undefined)}${discoverySummary}`
+        : undefined, ownerExecutionMaxOutputTokens !== undefined ? 'owner-command' : 'chat')}${discoverySummary}`
     const history = owner ? [] : await enrichHistoryWithDocuments(
       input.historyMessages ? sdkMessagesToChatMessages(input.historyMessages) : [],
     )

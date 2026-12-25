@@ -45,6 +45,8 @@ beforeAll(async () => {
   })
 })
 beforeEach(() => {
+  // 每个用例独立。重启管理循环时不再扫描或续跑先前用例的历史项目。
+  store.getProjectDb().prepare('UPDATE projects SET archived_at=? WHERE archived_at IS NULL').run(Date.now())
   // 上一个场景的模拟运行不能占用下一个独立场景的本机并发名额。
   store.getProjectDb().prepare("UPDATE agent_executions SET status='cancelled', completed_at=? WHERE status='running'").run(Date.now())
 })
@@ -717,6 +719,32 @@ test('Given 只余一次请求或一次预算 When 再占额 Then 拒绝并回�
   const next = getOwnerManagementConversation(f.project.id).messages.findLast(item => item.planningTaskId)?.planningTaskId!
   await expect(startDelegatedOwnerPlanningTask(next)).rejects.toThrow('用尽')
   expect(service.getOwnerManagementDelegation(f.project.id)).toMatchObject({ state: 'exhausted', usedRequests: 1, reservedCostMicros: grant.perRequestCeilingMicros })
+  service.revokeOwnerManagementDelegation(f.project.id, grant.id)
+})
+
+test('Given 原运行失联后真实用量晚到 When 查看核对卡 Then 分列迟到用量，仍暂停且不释放预留', async () => {
+  const f = fixture('glm-5.3-flash', 'zhipu', 'fake', undefined, 'https://open.bigmodel.cn/api/paas/v4')
+  const grant = issue(f)
+  await startDelegatedOwnerPlanningTask(f.taskId)
+  const run = store.listAgentExecutionsByEntity('task', f.taskId)[0]!
+  const { recordOwnerPlanningRun } = await import('./project-owner-planning-run-service')
+  recordOwnerPlanningRun(run.id, 'unknown')
+  const before = service.getOwnerManagementDelegation(f.project.id)
+  expect(before.state).toBe('attention')
+  expect(before.attentionCheck?.lateUsage).toBeUndefined()
+  const sent = calls
+  recordOwnerPlanningRun(run.id, 'ai-sdk', {
+    type: 'result', subtype: 'success', session_id: run.sessionId!, result: '{}', finish_reason: 'stop',
+    provider_request_id: 'qa-request', provider_response_id: 'qa-response',
+    usage: { input_tokens: 10848, output_tokens: 846 },
+    owner_planning_usage: { inputTokens: 10848, outputTokens: 846, cacheReadTokens: 0, cacheWriteTokens: null },
+  })
+  const after = service.getOwnerManagementDelegation(f.project.id)
+  expect(after).toMatchObject({ state: 'attention', usedRequests: 1, reservedCostMicros: grant.perRequestCeilingMicros,
+    attentionCheck: { reason: 'missing_usage', inputTokens: null, costSource: 'unknown',
+      lateUsage: { inputTokens: 10848, outputTokens: 846, providerRequestId: 'qa-request', providerResponseId: 'qa-response' } } })
+  expect(after.ownerModelBudget).toEqual(before.ownerModelBudget)
+  expect(calls).toBe(sent)
   service.revokeOwnerManagementDelegation(f.project.id, grant.id)
 })
 

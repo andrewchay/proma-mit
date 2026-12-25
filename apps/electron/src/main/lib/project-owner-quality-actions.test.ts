@@ -1407,6 +1407,37 @@ test('Markdown 定向追加基于已验收正文逐字核对且拒绝额外空�
   expect(matchesOwnerExactMarkdownAppend('核对表\n', '核对表\n\n' + request.line + '\n', request.line)).toBe(false)
 })
 
+test('限定末尾追加必须逐字保留原件、核对空行和总行数，不能夹带列表符号', async () => {
+  const { parseOwnerExactTextInsertion, matchesOwnerExactTextInsertion, findOwnerTextLineIssue, applyOwnerTextInsertionProposal } = await import('./project-owner-delivery-content')
+  const feedback = '只修改选定的这份已验收核对说明。将正文完整复制后，仅在最后追加一行“复核校验码：INV-QA-26”，其余全部内容含空行和标点逐字不变。仍然不超过8行，请由执行员工提交完整新版、独立评审并由Owner重新验收。'
+  const rule = parseOwnerExactTextInsertion(feedback)!
+  expect(rule).toEqual({ line: '复核校验码：INV-QA-26', atEnd: true, maxLines: 8 })
+  expect(parseOwnerExactTextInsertion(feedback + '同时改写开头。')).toBeNull()
+  expect(parseOwnerExactTextInsertion('不要只在最后追加一行“X”。')).toBeNull()
+  const original = '标题\r\n\r\n正文\r\n'
+  expect(matchesOwnerExactTextInsertion(original, original + rule.line + '\r\n', rule.line, undefined, rule.atEnd)).toBe(true)
+  expect(matchesOwnerExactTextInsertion(original, original + '- ' + rule.line + '\r\n', rule.line, undefined, rule.atEnd)).toBe(false)
+  expect(matchesOwnerExactTextInsertion(original, '标题\r\n' + rule.line + '\r\n\r\n正文\r\n', rule.line, undefined, rule.atEnd)).toBe(false)
+  expect(findOwnerTextLineIssue(['说明正文不超过 3 行且只提交一份'], original)).toBeNull()
+  expect(findOwnerTextLineIssue(['不超过 3 行的 Markdown 核对说明'], original + rule.line)?.index).toBe(0)
+  expect(findOwnerTextLineIssue(['只提交一份不超过 3 行的 Markdown 核对说明。'], original + rule.line)?.index).toBe(0)
+  const proposal = '{"insertAfter":"正文"}'
+  const append = (response: string) => applyOwnerTextInsertionProposal(response, { ...rule, original })
+  const fenced = '```json\n' + proposal + '\n```'
+  expect(append('未验证项说明：仅依据已交接正文。\n\n' + fenced)?.content).toBe(original + rule.line + '\r\n')
+  expect(append(proposal + '\n\n说明：基于冻结原件定位。')?.content).toBe(original + rule.line + '\r\n')
+  expect(append(proposal + '\n\n说明：' + proposal)).toBeNull()
+  expect(append('未验证项：' + proposal + '\n\n' + fenced)).toBeNull()
+  expect(append('未验证项：未读取。\n\n{"insertAfter":"标题"}')).toBeNull()
+  expect(append('非标说明\n\n' + fenced)).toBeNull()
+  expect(applyOwnerTextInsertionProposal('未验证项：未读取。\n\n' + fenced, { original, line: rule.line })).toBeNull()
+  for (const text of ['A\nA', 'A\n\n']) {
+    expect(applyOwnerTextInsertionProposal('{"insertAfter":"A"}', { ...rule, original: text })?.content)
+      .toBe(text.endsWith('\n') ? text + rule.line + '\n' : text + '\n' + rule.line)
+  }
+  expect(findOwnerTextLineIssue(['每段不超过 1 行', '不超过 2 行的代码示例'], original)).toBeNull()
+})
+
 test('Given 单行修订 When 按原文验收 Then 保留换行并核对可唯一定位的标题', async () => {
   const { applyOwnerLocalTextInsertion, applyOwnerTextInsertionProposal, matchesOwnerExactTextInsertion, parseOwnerExactTextInsertion } = await import('./project-owner-delivery-content')
   expect(parseOwnerExactTextInsertion('不要只新增一行「X」，还要改成蓝色。')).toBeNull()
@@ -1827,6 +1858,27 @@ test.each([false, true])('Given旧批次因质量问题待协商 When用户回�
     }
   } finally { await f.stop() }
 }, 15000)
+
+test('手工派工后才消费授权确认与续期补排时，不再为相同方案调用安排模型', async () => {
+  const f = await fixture({ queueOnly: true })
+  try {
+    const id = f.project.id
+    const events = await import('./project-owner-management-store')
+    const grant = delegation.getOwnerManagementDelegation(id)
+    expect(grant.state).toBe('active')
+    const confirmed = events.listPendingOwnerManagementEvents(id).find(event => event.kind === 'delegation_confirmed')
+    expect(confirmed?.sourceId).toBe(grant.delegation!.id)
+    const { prepareOwnerManagementAssignment } = await import('./project-owner-management-assignment')
+    const { listOwnerExecutionAssignmentRuns } = await import('./project-owner-execution-assignment-service')
+    prepareOwnerManagementAssignment(confirmed!)
+    expect(listOwnerExecutionAssignmentRuns({ projectId: id })).toHaveLength(0)
+    for (const event of events.listPendingOwnerManagementEvents(id)) events.consumeOwnerManagementEvent(event)
+    const recheck = events.recordOwnerManagementRenewalRecheck(id, 2, grant.delegation!.id)
+    management.reconcileOwnerManagement(id)
+    expect(events.listPendingOwnerManagementEvents(id).some(event => event.id === recheck.id)).toBe(false)
+    expect(listOwnerExecutionAssignmentRuns({ projectId: id })).toHaveLength(0)
+  } finally { await f.stop() }
+})
 
 test('Given手册任务业务状态暂停但员工仍在运行 When准备进度对话 Then冻结后台事实且后续状态变化不改写请求', async () => {
   const f = await fixture({ queueOnly: true })
@@ -3211,6 +3263,9 @@ test('Given质量恢复请求已在途且恢复入口随管理状态关闭 When�
     expect(() => delegation.assertOwnerManagementTask(executionId)).toThrow('委托已撤销')
   } finally {
     restartManagement?.(); f.stop()
+    // 撤权后仍须收回测试替身持有的在途运行，避免占用后续用例的本机并发名额。
+    const held = pending.get(f.project.id)
+    if (held && store.getAgentExecution(held.executionId)?.status === 'running') held.finish()
     if (savedSmoke === undefined) delete process.env.GRAVITAS_PACKAGE_SMOKE
     else process.env.GRAVITAS_PACKAGE_SMOKE = savedSmoke
     if (savedRecovery === undefined) delete process.env.GRAVITAS_OWNER_CHAIN_SMOKE_RECOVER_OWNER_EXECUTION_ID

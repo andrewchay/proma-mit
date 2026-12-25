@@ -154,6 +154,7 @@ export function buildAgentSystemPrompt(
   baseSystemPrompt: string | undefined,
   cwd: string,
   skillContext?: SkillPromptContext,
+  outputMode: 'chat' | 'owner-command' = 'chat',
 ): string {
   const base = baseSystemPrompt?.trim() || DEFAULT_AGENT_SYSTEM_PROMPT
   const skillsBlock = formatAvailableSkills(skillContext)
@@ -162,7 +163,12 @@ export function buildAgentSystemPrompt(
   const pluginPrompts = collectContributingPrompts()
   const pluginSection = pluginPrompts.length ? `\n\n${pluginPrompts.join('\n\n')}` : ''
   const computerUseSection = computerUseToolsAvailable() ? `\n\n${COMPUTER_USE_GUIDE}` : ''
-  return `${base}\n\n${WEB_AND_MEMORY_GUIDE}${computerUseSection}\n\n${TRAFFIC_LIGHT_GUIDE}${skillsSection}${pluginSection}\n\n当前工作目录：${cwd}\n本轮生成交付文件时，在最终回复中逐一给出 Markdown 文件链接，使用已确认存在的绝对路径。含空格的路径用尖括号包住。\n你可以使用工具来完成任务。需要调用工具时，请使用函数调用格式。`
+  // Owner 会将整条回复冻结为成果或解析为评审协议。通用进度行会污染正文或破坏 JSON。
+  const outputGuide = outputMode === 'owner-command'
+    ? '仅按冻结任务规定的格式交付，不在成果或评审回执之外添加进度状态行、目标清单或文件链接。'
+    : TRAFFIC_LIGHT_GUIDE
+  const fileGuide = outputMode === 'owner-command' ? '' : '本轮生成交付文件时，在最终回复中逐一给出 Markdown 文件链接，使用已确认存在的绝对路径。含空格的路径用尖括号包住。\n'
+  return `${base}\n\n${WEB_AND_MEMORY_GUIDE}${computerUseSection}\n\n${outputGuide}${skillsSection}${pluginSection}\n\n当前工作目录：${cwd}\n${fileGuide}你可以使用工具来完成任务。需要调用工具时，请使用函数调用格式。`
 }
 
 /**

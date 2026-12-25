@@ -1,4 +1,4 @@
-import { deliveryContentMatchesArtifact } from './project-owner-delivery-content'
+import { deliveryContentMatchesArtifact, ownerTextLineCount, parseOwnerExactTextInsertion } from './project-owner-delivery-content'
 import { findOwnerFeedbackTarget } from './project-owner-intervention-review'
 import { confirmsOwnerBudget, ownerSuppliedSourceText, parseOwnerDeliveryNoticePreference, parseOwnerInterventionFeedback } from './project-owner-intervention-policy'
 import { listPendingOwnerSourcePrompts, OWNER_SOURCE_REPLY_PREFIX } from './project-owner-source-recovery'
@@ -139,6 +139,13 @@ export function sendOwnerManagementMessage(raw: unknown, fileInput?: { fileReque
     if (!goal || goal.revision !== input.expectedGoalRevision) throw new Error('目标已更新，请读取当前对话后再发送；输入已保留')
     if (input.deliveryReference) {
       const feedback = readOwnerManagementDeliveryFeedback(input.projectId, manager.conversationId, input.taskId, input.deliveryReference)
+      if ((!input.deliveryReviewDecision || input.deliveryReviewDecision === 'changes_requested')
+        && createHash('sha256').update(feedback.content, 'utf8').digest('hex') === feedback.artifactHash) {
+        const insertion = parseOwnerExactTextInsertion(input.content)
+        if (insertion?.maxLines !== undefined && ownerTextLineCount(feedback.content) + 1 > insertion.maxLines) {
+          throw new Error(`按要求保留原文并追加一行会超过 ${insertion.maxLines} 行（含空行）。请放宽行数或允许压缩原文。`)
+        }
+      }
       if (input.deliveryReviewDecision === 'accepted') {
         const source = getOwnerManagementMessage(input.projectId, input.deliveryReference.messageId)!
         const records = (require('./project-owner-management-delivery') as typeof import('./project-owner-management-delivery')).listOwnerDeliveryValidations(input.projectId, [source])

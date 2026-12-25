@@ -70,11 +70,18 @@ function assignmentConversationEvent(event: OwnerManagementEvent, eventId: strin
   return { projectId: event.projectId, ...(event.taskId ? { taskId: event.taskId, eventId: `${eventId}:task-owner` } : { eventId }) }
 }
 
+export function hasMaterializedOwnerPlan(projectId: string, taskId: string | undefined, fingerprint: string): boolean {
+  return Boolean(store.getProjectDb().prepare('SELECT 1 FROM project_owner_task_step_links WHERE project_id=? AND subject_key=? AND plan_fingerprint=? LIMIT 1')
+    .get(projectId, taskId ? `task:${taskId}` : 'project', fingerprint))
+}
+
+function hasArrangedMessage(projectId: string, planningTaskId: string): boolean {
+  return Boolean(store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.planningTaskId') = ? AND json_extract(payload, '$.kind') = 'execution_arranged' LIMIT 1").get(projectId, planningTaskId))
+}
+
 export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): void {
-  if (event.kind === 'delegation_confirmed') {
-    const view = getOwnerManagementDelegation(event.projectId, event.taskId)
-    if (view.state !== 'active' || view.delegation?.id !== event.sourceId) return
-  }
+  const view = event.kind === 'delegation_confirmed' ? getOwnerManagementDelegation(event.projectId, event.taskId) : null
+  if (view && (view.state !== 'active' || !view.delegation || view.delegation.id !== event.sourceId)) return
   const plan = getProjectOwnerPlanDraft(event.projectId, event.taskId)
   if (!plan || !['proposed', 'confirmed'].includes(plan.state)
     || event.kind === 'planning_result' && (plan.state !== 'proposed' || plan.sourceRun?.executionId !== event.sourceId || plan.goalRevision !== event.sourceRevision)
@@ -83,6 +90,7 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
     || event.kind === 'team_changed' && plan.revision !== event.sourceRevision
     || event.kind === 'team_changed' && plan.state !== 'confirmed' && !(plan.state === 'proposed' && event.sourceId?.startsWith('team-access:') && getOwnerManagementDelegation(event.projectId, event.taskId).state === 'active')
     || !['planning_result', 'plan_confirmed', 'team_changed', 'delegation_confirmed', 'assignment_recheck'].includes(event.kind)) return
+  if (view && plan.state === 'confirmed' && hasMaterializedOwnerPlan(event.projectId, event.taskId, plan.planFingerprint)) return
   if ((plan.state === 'proposed' && ownerPlanRequestsUserConfirmation(plan))
     || !isOwnerRevisionCurrentForAutomation(plan) || hasCompleteOwnerManagementDelivery(event.projectId, event.taskId, plan)) return
   const binding = getOwnerRuntimeBinding(event.projectId)
@@ -126,10 +134,13 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
   trace('assignment_preparation', 'completed', 'team_check', source.context.contextFingerprint)
   // 计划只发生确认版本变化时，复用原团队候选；实际写入范围仍由主进程核对。
   const independentlyConfirmedNarrowing = plan.actor === 'system:owner-manager' && plan.proposal.deliveryFeedbackAssessment?.authorizationImpact === 'additional_confirmation'
-  if (event.kind === 'plan_confirmed') {
+  const grant = view?.delegation
+  // 仅续期管理（未授权启动）时，旧提案阶段已生成的安排在方案确认后仍然可用。
+  const reuseArranged = grant && !grant.startApproval && !grant.autonomousExecution
+  if (event.kind === 'plan_confirmed' || reuseArranged) {
     const prepared = store.getProjectDb().prepare("SELECT planning_task_id, assignment_snapshot FROM project_owner_planning_links WHERE project_id = ? AND json_extract(payload, '$.purpose') = 'owner_execution_assignment' AND json_extract(payload, '$.targetTaskId') IS ? AND json_extract(payload, '$.planRevision') = ? ORDER BY rowid DESC").all(event.projectId, event.taskId ?? null, plan.revision - 1) as Array<{ planning_task_id: string; assignment_snapshot: string | null }>
     const reusable = prepared.find(row => {
-      if (!row.assignment_snapshot) return false
+      if (!row.assignment_snapshot || (reuseArranged && !hasArrangedMessage(event.projectId, row.planning_task_id))) return false
       try {
         const previous = parseOwnerExecutionAssignmentContext(JSON.parse(row.assignment_snapshot))
         if (!ownerAssignmentContextMatchesApprovalTransition(previous, source.context)) return false
@@ -138,7 +149,7 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
       } catch { return false }
     })
     if (reusable) {
-      if (independentlyConfirmedNarrowing) {
+      if (independentlyConfirmedNarrowing && !reuseArranged) {
         const execution = store.listAgentExecutionsByEntity('task', reusable.planning_task_id).at(0)
         const outcome = execution ? getOwnerPlanningRunOutcome(execution.id) : null
         if (outcome) projectOwnerManagementAssignmentResult({
@@ -178,11 +189,10 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
   }
   // 只复用同一已确认方案和完整候选快照，人工旧入口也不能导致重复准备。
   const existing = store.getProjectDb().prepare("SELECT planning_task_id FROM project_owner_planning_links WHERE project_id = ? AND json_extract(payload, '$.purpose') = 'owner_execution_assignment' AND json_extract(payload, '$.targetTaskId') IS ? AND json_extract(payload, '$.assignmentContextFingerprint') = ? ORDER BY rowid DESC LIMIT 1").get(event.projectId, event.taskId ?? null, source.context.contextFingerprint) as { planning_task_id: string } | undefined
-  const startApproval = getOwnerManagementDelegation(event.projectId, event.taskId).delegation?.startApproval
+  const startApproval = (view ?? getOwnerManagementDelegation(event.projectId, event.taskId)).delegation?.startApproval
   if (existing && event.kind === 'plan_confirmed' && !startApproval) return
   if (existing && event.kind === 'delegation_confirmed' && !startApproval) {
-    const arranged = store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.planningTaskId') = ? AND json_extract(payload, '$.kind') = 'execution_arranged' LIMIT 1").get(event.projectId, existing.planning_task_id)
-    if (arranged) return
+    if (hasArrangedMessage(event.projectId, existing.planning_task_id)) return
     const execution = store.getProjectDb().prepare("SELECT status FROM agent_executions WHERE entity_type = 'task' AND entity_id = ? ORDER BY started_at DESC LIMIT 1").get(existing.planning_task_id) as { status: string } | undefined
     // 已准备但尚未派发的安排仍待后台调度，不是已结束且缺少结论。
     if (!execution || ['queued', 'running'].includes(execution.status)) return

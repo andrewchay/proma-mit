@@ -17,11 +17,25 @@ export function ownerTextDeliveryCharacterLimit(criteria: readonly string[]): nu
 
 const CHINESE_LINE_COUNTS = '一二三四五六七八九十'
 
-/** 对冻结标准中明确约定的非空行数作全文检查。 */
+export function ownerTextLineCount(content: string): number {
+  return content.replace(/(?:\r\n|[\r\n])$/, '').split(/\r\n|[\r\n]/u).length
+}
+
+function ownerTextLineLimit(text: string): number | null {
+  const match = /(?:^\s*|(?:全文|正文|(?:只|仅)(?:提交|交付|输出)一份)\s*)(?:仍然|仍|须|应)?(?:不超过|最多|至多)\s*(\d{1,4})\s*行(?=\s*(?:$|[。!,;]|且|的\s*(?:Markdown\s*)?(?:核对说明|说明正文|报告|正文)))/i.exec(text.normalize('NFKC'))
+  return match ? Number(match[1]) : null
+}
+
+/** 总行数上限包括空行，旧版精确行数约定仍按非空行计。 */
 export function findOwnerTextLineIssue(criteria: readonly string[], content: string): { index: number; detail: string } | null {
   const lines = content.split(/\r\n|[\r\n]/u).filter(line => line.trim()).length
   for (const [index, criterion] of criteria.entries()) {
     const text = criterion.normalize('NFKC')
+    const maximum = ownerTextLineLimit(text)
+    if (maximum !== null) {
+      const count = ownerTextLineCount(content)
+      if (count > maximum) return { index, detail: `成果正文共 ${count} 行（含空行），超过 ${maximum} 行上限。` }
+    }
     const match = /(?:^\s*|(?:改(?:成|为)|排成|恰好|严格为|分为|正文为|正文共|总共)\s*)(\d{1,3}|[一二三四五六七八九十])\s*(?:个非空)?行(?=\s*(?:$|[。！？，、：,;]|结构|排版|非空))/u.exec(text)
       ?? /\bexactly\s+(\d{1,3})\s+(?:non[ -]?empty\s+)?lines?\b/i.exec(text)
     const value = match?.[1]
@@ -124,7 +138,23 @@ export function deliveryContentMatchesArtifact(content: string, artifactHash: st
 }
 
 /** 只识别开头明确限定的带引文单行新增；追加其他编辑指令的反馈仍走原评审。 */
-export function parseOwnerExactTextInsertion(feedback: string): { line: string; placement?: string } | null {
+export function parseOwnerExactTextInsertion(feedback: string): { line: string; placement?: string; atEnd?: true; maxLines?: number } | null {
+  // 保留末尾语义，不把“最后”当作可由评审自行解释的章节名。
+  const text = feedback.trim().replace(/^这个成果版本需要修改。\s+/, '')
+    .replace(/^只修改选定的这份已验收[^。！？；，\r\n「」“”]{1,32}。/, '')
+    .replace(/^将正文完整复制后[，,]\s*/, '')
+  const append = /^(?:请)?(?:只|仅)(?:在|于)(?:最后|末尾)(?:追加|新增|添加)一行[：: \t]*(?:「([^」\r\n]{1,240})」|“([^”\r\n]{1,240})”)(.*)$/s.exec(text)
+  if (append) {
+    const line = append[1] ?? append[2]!
+    const parts = append[3]!.split(/[。！？；，,、\r\n]+/).map(part => part.trim()).filter(Boolean)
+    let maxLines: number | undefined
+    for (const part of parts) {
+      const limit = ownerTextLineLimit(part)
+      if (limit !== null && maxLines === undefined && /行$/.test(part)) maxLines = limit
+      else if (!/^(?:其余(?:全部)?(?:内容|原文)(?:含空行和标点)?(?:逐字|保持)?不变|请由执行员工提交完整新版|独立评审(?:并由\s*Owner\s*重新验收)?)$/i.test(part)) return null
+    }
+    return line.trim() ? { line, atEnd: true, ...(maxLines === undefined ? {} : { maxLines }) } : null
+  }
   const request = feedback.trim().match(/^(?:(?:这份|刚交付的|已交付的)[^。！？；，\r\n「」“”]{0,32}?请|请?)(?:只|仅需|仅)(?:在([^。！？；，\r\n「」“”]{1,40}?)(?:下方|下面|之后|后))?(?:新增|添加|插入|增加)一行[：: \t]*(?:「([^」\r\n]{1,240})」|“([^”\r\n]{1,240})”)(.*)$/s)
   const line = request?.[2] ?? request?.[3]
   if (!line?.trim() || !request) return null
@@ -149,13 +179,18 @@ export function parseOwnerExactMarkdownAppend(feedback: string): { path: string;
   return { path: request[1]!, line }
 }
 
-export function matchesOwnerExactMarkdownAppend(original: string, revised: string, line: string): boolean {
+function appendOwnerTextLine(original: string, line: string): string {
   const newline = original.includes('\r\n') ? '\r\n' : '\n'
   const insertion = original.endsWith(newline) ? line + newline : newline + line
-  return revised === original + insertion
+  return original + insertion
 }
 
-export function matchesOwnerExactTextInsertion(original: string, revised: string, line: string, placement?: string): boolean {
+export function matchesOwnerExactMarkdownAppend(original: string, revised: string, line: string): boolean {
+  return revised === appendOwnerTextLine(original, line)
+}
+
+export function matchesOwnerExactTextInsertion(original: string, revised: string, line: string, placement?: string, atEnd = false): boolean {
+  if (atEnd) return matchesOwnerExactMarkdownAppend(original, revised, line)
   const newline = original.includes('\r\n') ? '\r\n' : '\n'
   const before = original.split(newline)
   const after = revised.split(newline)
@@ -186,13 +221,18 @@ export function matchesOwnerExactTextInsertion(original: string, revised: string
   return !insertionInsideFence && !(cursor === before.length && fence) && cursor > anchor.index && cursor <= (nextHeading?.index ?? before.length)
 }
 
+export const OWNER_TEXT_APPEND_RESPONSE_INSTRUCTION = '本次只输出 JSON {"insertAfter":"从已验收原文逐字复制最后一个非空行"}。仅根据交接原文定位，不需要另读磁盘。系统保留末尾空行并在全文末尾追加指定行。不要附加说明或输出重写后的文档。'
+
 export const OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION = '本次只输出 JSON {"insertAfter":"从已验收原文逐字复制、仅出现一次的完整非空行"}，用这行指明新增位置。系统将在锚点后插入用户指定行并保留原文。不要输出重写后的文档。'
 
 /** 员工只负责定位原文锚点，系统执行用户已经限定的单行插入。 */
 export function applyOwnerTextInsertionProposal(
-  response: string, rule: { original: string; line: string; placement?: string },
+  response: string, rule: { original: string; line: string; placement?: string; atEnd?: boolean },
 ): { content: string; insertAfter: string } | null {
-  const raw = response.trim()
+  // 末尾追加的内容与位置均由用户限定。只剥离单行说明，正文仍须是唯一锚点且逐字命中末行。
+  const raw = rule.atEnd ? response.trim()
+    .replace(/^未验证项(?:说明)?[：:][^{}\r\n]{1,600}\r?\n[ \t]*\r?\n/, '')
+    .replace(/\r?\n[ \t]*\r?\n说明[：:][^{}\r\n]{1,600}$/, '') : response.trim()
   const body = raw.replace(/\r?\n[ \t]*\r?\n(?:🟢[ \t]*)?(?:锚点说明|需求已达成|已按冻结任务要求仅输出锚点 JSON)[：:][^{}\r\n]{1,600}$/, '')
   const json = /^\s*```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(body)?.[1] ?? body
   const proposal = json.match(/^\s*\{\s*"insertAfter"\s*:\s*("(?:[^"\\]|\\.)*")\s*\}\s*$/s)
@@ -202,6 +242,10 @@ export function applyOwnerTextInsertionProposal(
   if (typeof insertAfter !== 'string' || !insertAfter.trim() || insertAfter.length > rule.original.length) return null
   const newline = rule.original.includes('\r\n') ? '\r\n' : '\n'
   const rows = rule.original.split(newline)
+  if (rule.atEnd) {
+    if (rows.findLast(row => row.trim()) !== insertAfter) return null
+    return { content: appendOwnerTextLine(rule.original, rule.line), insertAfter }
+  }
   const anchors = rows.flatMap((row, index) => row === insertAfter ? [index] : [])
   if (anchors.length !== 1) return null
   rows.splice(anchors[0]! + 1, 0, rule.line)

@@ -13,7 +13,7 @@ import { getPilotPolicy } from './project-pilot-policy'
 import { readOwnerGrantUsage } from './project-owner-execution-settlement'
 import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
 import { requestOwnerManagementChanged } from './project-owner-management-events'
-import { matchesOwnerExactMarkdownAppend, matchesOwnerExactTextInsertion } from './project-owner-delivery-content'
+import { matchesOwnerExactMarkdownAppend, matchesOwnerExactTextInsertion, ownerTextLineCount } from './project-owner-delivery-content'
 import { findOwnerCounterSupplementValidation, isOwnerCounterSupplementCurrent, readOwnerCounterSupplement } from './project-owner-counter-supplement'
 import { isCompletedStatus } from './task-status-logic'
 import { isOwnerEvidenceGapRework, OWNER_ACCEPT_WITH_FINDINGS, OWNER_INCOMPLETE_QUALITY_CRITERIA, OWNER_INVALID_EVIDENCE_REFERENCE, OWNER_INVALID_QUALITY_FIELDS, parseOwnerQualityDecision } from './project-owner-quality-protocol'
@@ -189,7 +189,10 @@ function execute(value: OwnerQualityAction, planningTaskId: string): Pick<OwnerQ
   const append = text ? null : readOwnerExactMarkdownAppend(frozen, value.taskId)
   const candidate = append ? (JSON.parse(artifact.content) as { files: Array<{ file: { path: string }; newContent: string | null }> })
     .files.find(entry => entry.file.path === append.path)?.newContent : undefined
-  const outOfScope = (insertion !== null && !matchesOwnerExactTextInsertion(insertion.original, artifact.content, insertion.line, insertion.placement))
+  if (insertion?.maxLines !== undefined && ownerTextLineCount(insertion.original) + 1 > insertion.maxLines) {
+    return { state: 'blocked', detail: '完整保留原文并追加一行会超过指定行数，请先确认是否允许调整上限或删减原文。' }
+  }
+  const outOfScope = (insertion !== null && !matchesOwnerExactTextInsertion(insertion.original, artifact.content, insertion.line, insertion.placement, insertion.atEnd))
     || (append !== null && (typeof candidate !== 'string' || !matchesOwnerExactMarkdownAppend(append.original, candidate, append.line)))
   const lengthViolation = ownerTextDeliveryLengthViolation(frozen, value.taskId, artifact.content)
   if (insertion && !outOfScope && lengthViolation) throw new Error(`${lengthViolation}按要求保留原文并仅新增指定行后会超过上限，请确认是否放宽字数或允许删减原文。`)

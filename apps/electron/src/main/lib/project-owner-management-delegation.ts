@@ -522,7 +522,10 @@ export function getOwnerManagementDelegation(projectId: string, taskId?: string)
           if (action?.projectId === projectId && (action.state === 'accepted' || action.state === 'rework_authorized')) continue
         }
       }
+      const lateUsage = receipt?.projectId === projectId && receipt.planningTaskId === entry.taskId
+        ? runs.readLateOwnerPlanningUsage(receipt) : undefined
       const attentionCheck: OwnerManagementAttentionCheck = {
+        ...(lateUsage ? { lateUsage } : {}),
         ...(phase ? { phase } : {}),
         ...(phase === 'quality_decision' && !isQualityRetry && !retryExists && receipt?.runtimeResult?.finish_reason === 'length'
           && row.revoked_at === null && delegation.expiresAt > Date.now() ? { retryExecutionId: entry.executionId } : {}),
