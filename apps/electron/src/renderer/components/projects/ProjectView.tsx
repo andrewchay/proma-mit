@@ -1558,7 +1558,7 @@ function ProjectDetail({
           }
         }} />}
         {detailTab === 'owner-sources' && <OwnerExternalSourcesPanel key={project.id} projectId={project.id} />}
-        {detailTab === 'web-watch' && <ProjectWebWatchPanel projectId={project.id} projectTitle={project.title} projectDescription={project.description} />}
+        {detailTab === 'web-watch' && <ProjectWebWatchPanel key={project.id} projectId={project.id} projectTitle={project.title} projectDescription={project.description} />}
         {visitedDetailTabs.current.has('chain') && <div hidden={detailTab !== 'chain'}><ProjectChainPanel key={project.id} projectId={project.id} tasks={dependencyTasks} dependencies={dependencies} blockers={blockers} refreshTasks={loadData} /></div>}
         <CreateProjectTaskDialog
           open={showOverviewCreate}
@@ -1757,30 +1757,36 @@ function WebWatchSourcesEditor({ sources, onChange }: { sources: WebWatchSource[
   )
 }
 
-function ProjectWebWatchPanel({ projectId, projectTitle, projectDescription }: { projectId: string; projectTitle: string; projectDescription: string }): React.ReactElement {
+export function ProjectWebWatchPanel({ projectId, projectTitle, projectDescription }: { projectId: string; projectTitle: string; projectDescription: string }): React.ReactElement {
   const [config, setConfig] = useState<ProjectWebWatchConfigView>({ projectId, enabled: false, topics: [], sources: [], localTime: '09:00' })
   const [topicsText, setTopicsText] = useState('')
   const [sources, setSources] = useState<WebWatchSource[]>([])
   const [runs, setRuns] = useState<ProjectWebWatchRunView[]>([])
   const [quality, setQuality] = useState<WebObservationQualityView | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useAtom(useMemo(() => atom(false), []))
+  const [running, setRunning] = useAtom(useMemo(() => atom(false), []))
+  const busy = saving || running
   const [message, setMessage] = useState('')
-  const load = useCallback(async () => {
+  const load = useCallback(async (keepDraft = false) => {
     const [saved, history, summary] = await Promise.all([
       callProjectAPI<ProjectWebWatchConfigView>('getWebWatch', projectId),
       callProjectAPI<ProjectWebWatchRunView[]>('listWebWatchRuns', projectId),
       callProjectAPI<WebObservationQualityView>('getWebObservationQuality', projectId, Date.now() - 7 * 24 * 60 * 60 * 1000),
     ])
-    setConfig(saved)
-    setTopicsText(saved.topics.join('\n'))
-    setSources(saved.sources ?? [])
+    if (keepDraft) {
+      setConfig(current => ({ ...current, enabled: saved.enabled, lastSuccessAt: saved.lastSuccessAt }))
+    } else {
+      setConfig(saved)
+      setTopicsText(saved.topics.join('\n'))
+      setSources(saved.sources ?? [])
+    }
     setRuns(history)
     setQuality(summary)
   }, [projectId])
   useEffect(() => { void load().catch((error) => setMessage(error instanceof Error ? error.message : String(error))) }, [load])
 
   const save = async (enabled = config.enabled) => {
-    setBusy(true)
+    setSaving(true)
     setMessage('')
     try {
       const next = await callProjectAPI<ProjectWebWatchConfigView>('saveWebWatch', {
@@ -1790,17 +1796,27 @@ function ProjectWebWatchPanel({ projectId, projectTitle, projectDescription }: {
       setSources(next.sources ?? [])
       setMessage('设置已保存')
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
-    finally { setBusy(false) }
+    finally { setSaving(false) }
+  }
+  const pause = async () => {
+    setSaving(true)
+    try {
+      await callProjectAPI<ProjectWebWatchConfigView>('saveWebWatch', { projectId, pauseOnly: true })
+      setConfig(current => ({ ...current, enabled: false }))
+      setMessage('已暂停。已发出的请求可能仍会返回，旧结果将被忽略。')
+    } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
+    finally { setSaving(false) }
   }
   const runNow = async () => {
-    setBusy(true)
+    setRunning(true)
     setMessage('正在搜索并分析公开网页…')
     try {
-      await callProjectAPI<ProjectWebWatchRunView>('runWebWatch', projectId)
-      await load()
-      setMessage('扫描完成')
+      const run = await callProjectAPI<ProjectWebWatchRunView>('runWebWatch', projectId)
+      await load(true)
+      setMessage(run.skipReason === 'config_changed' ? '扫描设置已变化，旧结果已忽略'
+        : run.status === 'skipped' ? '本轮已跳过，请查看扫描历史' : '扫描完成')
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
-    finally { setBusy(false) }
+    finally { setRunning(false) }
   }
 
   return <section className="mx-auto max-w-4xl space-y-5">
@@ -1813,9 +1829,10 @@ function ProjectWebWatchPanel({ projectId, projectTitle, projectDescription }: {
         <label className="grid gap-1 text-sm">扫描主题（每行一个，最多 8 个；配置监控源后可为空）<textarea className="min-h-24 rounded-md border bg-background px-3 py-2" placeholder={`${projectTitle}\n${projectDescription}`} value={topicsText} onChange={(event) => setTopicsText(event.target.value)} /></label>
         <WebWatchSourcesEditor sources={sources} onChange={setSources} />
       </div>
-      <div className="mt-4 flex items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <button onClick={() => void save()} disabled={busy} className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">保存设置</button>
         <button onClick={() => void save(true)} disabled={busy} className="rounded-md border px-3 py-2 text-sm disabled:opacity-50">启用每日扫描</button>
+        <button onClick={() => void pause()} disabled={saving} className="rounded-md border px-3 py-2 text-sm disabled:opacity-50">暂停扫描</button>
         <button onClick={() => void runNow()} disabled={busy} className="rounded-md border px-3 py-2 text-sm disabled:opacity-50">立即扫描</button>
         {message && <span role="status" className="text-sm text-muted-foreground">{message}</span>}
       </div>

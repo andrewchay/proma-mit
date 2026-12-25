@@ -36,6 +36,8 @@ export interface ProjectWebWatchConfig {
   /** 结构化监控源（agent-reach 渠道）；旧配置无此字段视为空数组。 */
   sources?: AgentReachWatchSource[]
   localTime: string
+  /** 仅保存设置时更换，区分同一毫秒内的暂停和重新启用。 */
+  revision?: string
   lastAttemptAt?: number
   lastSuccessAt?: number
   /** 最近一次成功提醒时间；同一天最多提醒一次。 */
@@ -49,8 +51,8 @@ export interface ProjectWebWatchConfig {
 
 export type ProjectWebWatchRunStatus = 'success' | 'failed' | 'skipped'
 
-/** 跳过原因：预算不足时整轮跳过，不产生观察记录（用户 2026-10-31 决定）。 */
-export type ProjectWebWatchSkipReason = 'budget_exhausted'
+/** 已发出的旧请求无法撤回，但其结果不进入新配置的判断、通知和调度。 */
+export type ProjectWebWatchSkipReason = 'budget_exhausted' | 'config_changed'
 
 export interface ProjectWebWatchRun {
   id: string
@@ -94,8 +96,19 @@ export function getProjectWebWatchConfig(projectId: string): ProjectWebWatchConf
   }
 }
 
-export async function saveProjectWebWatchConfig(input: Pick<ProjectWebWatchConfig, 'projectId' | 'enabled' | 'topics' | 'localTime'> & { sources?: AgentReachWatchSource[] }): Promise<ProjectWebWatchConfig> {
+type WebWatchChange = Pick<ProjectWebWatchConfig, 'projectId' | 'enabled' | 'topics' | 'localTime'> & { sources?: AgentReachWatchSource[] }
+  | { projectId: string; pauseOnly: true }
+
+export async function saveProjectWebWatchConfig(input: WebWatchChange): Promise<ProjectWebWatchConfig> {
   if (!await getProject(input.projectId)) throw new Error('项目不存在')
+  const current = getProjectWebWatchConfig(input.projectId)
+  const revision = randomUUID()
+  if ('pauseOnly' in input) {
+    if (input.pauseOnly !== true) throw new Error('暂停请求无效')
+    const next = { ...current, enabled: false, revision, updatedAt: Date.now() }
+    writeJsonFileAtomic(configPath(input.projectId), next)
+    return next
+  }
   const parts = input.localTime.split(':').map((part) => Number(part ?? ''))
   const hour = parts[0] ?? Number.NaN
   const minute = parts[1] ?? Number.NaN
@@ -103,7 +116,6 @@ export async function saveProjectWebWatchConfig(input: Pick<ProjectWebWatchConfi
   const topics = [...new Set(input.topics.map((topic) => topic.trim()).filter(Boolean))]
   if (topics.length > MAX_TOPICS) throw new Error(`最多配置 ${MAX_TOPICS} 个扫描主题`)
   if (topics.some((topic) => topic.length > 200)) throw new Error('单个扫描主题不能超过 200 个字符')
-  const current = getProjectWebWatchConfig(input.projectId)
   // sources 缺省时保留现有监控源：旧调用方（不含 sources 的保存请求）不能静默清空。
   const sources = input.sources ?? current.sources ?? []
   if (sources.length > MAX_WATCH_SOURCES) throw new Error(`最多配置 ${MAX_WATCH_SOURCES} 个监控源`)
@@ -114,7 +126,7 @@ export async function saveProjectWebWatchConfig(input: Pick<ProjectWebWatchConfi
     if (typeof source.label !== 'string' || source.label.length > 100) throw new Error('监控源名称过长')
   }
   if (input.enabled && topics.length === 0 && !sources.some((source) => source.enabled)) throw new Error('启用外网扫描前，请至少填写一个主题或启用一个监控源')
-  const next = { ...current, ...input, topics, sources, updatedAt: Date.now() }
+  const next = { ...current, enabled: input.enabled, localTime: input.localTime, topics, sources, revision, updatedAt: Date.now() }
   writeJsonFileAtomic(configPath(input.projectId), next)
   return next
 }
@@ -131,15 +143,34 @@ export async function runProjectWebWatch(projectId: string, options: { notify?: 
   if (activeProjectIds.has(projectId)) throw new Error('该项目的外网扫描正在运行')
   activeProjectIds.add(projectId)
   try {
+    // 在首次异步让出前冻结本轮设置，避免调度命中后读到刚被暂停的新计划。
+    const config = readJsonFileSafe<ProjectWebWatchConfig>(configPath(projectId))
+    if (!config || config.projectId !== projectId) throw new Error('请先配置扫描主题或启用一个监控源')
+    const current = () => {
+      const latest = readJsonFileSafe<ProjectWebWatchConfig>(configPath(projectId))
+      return latest?.projectId === projectId && (config.revision ?? config.updatedAt) === (latest.revision ?? latest.updatedAt)
+    }
+    const assertCurrent = () => {
+      if (!current()) throw new Error('扫描配置已变化')
+    }
     const project = await getProject(projectId)
     if (!project) throw new Error('项目不存在')
-    const config = getProjectWebWatchConfig(projectId)
     const startedAt = Date.now()
     const coverageFrom = config.lastSuccessAt ?? startedAt - 24 * 60 * 60 * 1000
     try {
-      return await executeProjectWebWatch(projectId, options)
+      assertCurrent()
+      return await executeProjectWebWatch(project, config, options, assertCurrent)
     } catch (error) {
       const endedAt = Date.now()
+      if (!current()) {
+        const skipped: ProjectWebWatchRun = {
+          id: randomUUID(), projectId, startedAt, endedAt, coverageFrom, coverageTo: endedAt,
+          status: 'skipped', skipReason: 'config_changed', queries: [], sources: [], newSources: [],
+        }
+        // 项目已删除时不能重新创建该项目的扫描文件。
+        if (existsSync(configPath(projectId))) appendRun(projectId, skipped)
+        return skipped
+      }
       const message = error instanceof Error ? error.message : String(error)
       const failed: ProjectWebWatchRun = { id: randomUUID(), projectId, startedAt, endedAt, coverageFrom, coverageTo: endedAt, status: 'failed', queries: config.topics, sources: [], newSources: [], error: message }
       const failures = (config.consecutiveFailures ?? 0) + 1
@@ -158,10 +189,11 @@ export async function runProjectWebWatch(projectId: string, options: { notify?: 
   }
 }
 
-async function executeProjectWebWatch(projectId: string, options: { notify?: boolean }): Promise<ProjectWebWatchRun> {
-  const project = await getProject(projectId)
-  if (!project) throw new Error('项目不存在')
-  const config = getProjectWebWatchConfig(projectId)
+async function executeProjectWebWatch(
+  project: NonNullable<Awaited<ReturnType<typeof getProject>>>, config: ProjectWebWatchConfig,
+  options: { notify?: boolean }, assertCurrent: () => void,
+): Promise<ProjectWebWatchRun> {
+  const { projectId } = config
   const enabledSources = (config.sources ?? []).filter((source) => source.enabled)
   if (config.topics.length === 0 && enabledSources.length === 0) throw new Error('请先配置扫描主题或启用一个监控源')
   const startedAt = Date.now()
@@ -182,8 +214,9 @@ async function executeProjectWebWatch(projectId: string, options: { notify?: boo
   const collected: WatchSourceItem[] = []
   let topicsOk = 0
   for (const query of queries) {
+    assertCurrent()
     try {
-      collected.push(...(await searchWebResults(query)).map((item) => ({ ...item, origin: { type: 'websearch' } as const })))
+      collected.push(...(await searchWebResults(query, assertCurrent)).map((item) => ({ ...item, origin: { type: 'websearch' } as const })))
       topicsOk += 1
     } catch (error) {
       // 单个主题搜索失败不再掀翻整轮，只留错误明细（设计稿 §5 部分失败容忍）。
@@ -192,11 +225,12 @@ async function executeProjectWebWatch(projectId: string, options: { notify?: boo
   }
   let agentReachErrors = 0
   if (enabledSources.length > 0) {
-    const agentReach = await collectAgentReachSources(enabledSources)
+    const agentReach = await collectAgentReachSources(enabledSources, { assertCurrent })
     collected.push(...agentReach.items)
     sourceErrors.push(...agentReach.errors)
     agentReachErrors = agentReach.errors.length
   }
+  assertCurrent()
   // 全部采集路径失败才判整轮失败；agent-reach 采集本身不抛异常，错误数即失败源数。
   const okCollectors = topicsOk + (enabledSources.length - agentReachErrors)
   if (okCollectors === 0) {
@@ -257,12 +291,13 @@ async function executeProjectWebWatch(projectId: string, options: { notify?: boo
   let rawResponse: string | null = null
   let callFailureReason: string | null = null
   try {
-    rawResponse = await caller(prompt.prompt)
+    rawResponse = await caller(prompt.prompt, assertCurrent)
   } catch (error) {
     // 搜索成功但判断失败：不把整轮扫描记为 failed，改为 insufficient_evidence 观察留证。
     callFailureReason = error instanceof Error ? error.message : String(error)
   }
 
+  assertCurrent()
   const judged = judgeAndRecordWebObservation({
     projectId,
     runId,
@@ -362,10 +397,13 @@ function isOwnerBudgetExhausted(projectId: string): boolean {
   }
 }
 
-/** 落盘一次运行：追加流水、按上限轮转、更新配置时间戳与失败计数。 */
-function finishRun(projectId: string, config: ProjectWebWatchConfig, run: ProjectWebWatchRun, patch: Partial<ProjectWebWatchConfig> = {}): ProjectWebWatchRun {
+function appendRun(projectId: string, run: ProjectWebWatchRun): void {
   appendFileSync(runsPath(projectId), `${JSON.stringify(run)}\n`, 'utf8')
   rotateProjectWebWatchRuns(projectId)
+}
+
+function finishRun(projectId: string, config: ProjectWebWatchConfig, run: ProjectWebWatchRun, patch: Partial<ProjectWebWatchConfig> = {}): ProjectWebWatchRun {
+  appendRun(projectId, run)
   writeJsonFileAtomic(configPath(projectId), {
     ...config,
     lastAttemptAt: run.endedAt,
@@ -392,13 +430,14 @@ export function rotateProjectWebWatchRuns(projectId: string): void {
   }
 }
 
-function createProxiedLlmCaller(config: { provider: import('@gravitas/shared').ProviderType; baseUrl: string; apiKey: string; modelId: string }): (prompt: string) => Promise<string> {
+function createProxiedLlmCaller(config: { provider: import('@gravitas/shared').ProviderType; baseUrl: string; apiKey: string; modelId: string }): (prompt: string, assertCurrent: () => void) => Promise<string> {
   const adapter = getAdapter(config.provider)
-  return async (prompt) => {
+  return async (prompt, assertCurrent) => {
     const request = adapter.buildTitleRequest({ ...config, prompt })
     const body = JSON.parse(request.body) as Record<string, unknown>
     body.max_tokens = 2200
     const proxyUrl = await getEffectiveProxyUrl()
+    assertCurrent()
     const response = await getFetchFn(proxyUrl)(request.url, { method: 'POST', headers: request.headers, body: JSON.stringify(body) })
     if (!response.ok) throw new Error(`AI 分析请求失败 (${response.status})`)
     const result = adapter.parseTitleResponse(await response.json())

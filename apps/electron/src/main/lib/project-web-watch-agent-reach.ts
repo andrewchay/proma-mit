@@ -223,7 +223,7 @@ export function mapEnvelopeItem(item: AgentReachEnvelopeItem, origin: WatchSourc
  */
 export async function collectAgentReachSources(
   sources: AgentReachWatchSource[],
-  options: { timeoutPerSourceMs?: number } = {},
+  options: { timeoutPerSourceMs?: number; assertCurrent?: () => void } = {},
 ): Promise<AgentReachCollectResult> {
   const enabled = sources.filter((source) => source.enabled)
   const result: AgentReachCollectResult = { items: [], errors: [] }
@@ -239,6 +239,7 @@ export async function collectAgentReachSources(
 
   const timeoutMs = options.timeoutPerSourceMs ?? AGENT_REACH_SOURCE_TIMEOUT_MS
   for (const source of enabled) {
+    options.assertCurrent?.()
     const template = AGENT_REACH_TEMPLATES.find((candidate) => candidate.channel === source.channel && candidate.action === source.action)
     if (!template) {
       result.errors.push({ sourceId: source.id, channel: source.channel, code: 'BAD_INPUT', message: `不支持的渠道动作：${source.channel}/${source.action}` })

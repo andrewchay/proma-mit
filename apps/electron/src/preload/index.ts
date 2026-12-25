@@ -2149,7 +2149,7 @@ export interface ElectronAPI {
       checkOwnerExternalDocument: (projectId: string, id: string) => Promise<void>
       setOwnerDocumentWebhook: (projectId: string, id: string, enabled: boolean) => Promise<{ url: string; token: string } | null>
       getWebWatch: (projectId: string) => Promise<unknown>
-      saveWebWatch: (input: { projectId: string; enabled: boolean; topics: string[]; localTime: string; sources?: import('@gravitas/shared').WebWatchSource[] }) => Promise<unknown>
+      saveWebWatch: (input: { projectId: string; enabled: boolean; topics: string[]; localTime: string; sources?: import('@gravitas/shared').WebWatchSource[] } | { projectId: string; pauseOnly: true }) => Promise<unknown>
       runWebWatch: (projectId: string) => Promise<unknown>
       listWebWatchRuns: (projectId: string) => Promise<unknown>
       getWebChangeObservation: (projectId: string, id: string) => Promise<unknown>

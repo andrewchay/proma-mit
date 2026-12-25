@@ -115,3 +115,59 @@ test('外网巡检跑完采集后没有新证据时，缺少 AI 渠道也能成�
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('Given 扫描在途 When 暂停并更换监控源 Then 丢弃旧回执、不再请求下一源且不覆盖新计划', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'owner-watch-cancel-'))
+  const previous = process.env.PROMA_TEST_CONFIG_DIR
+  process.env.PROMA_TEST_CONFIG_DIR = directory
+  const store = await import('./project-sqlite-store')
+  const service = await import('./project-web-watch-service')
+  const { setAgentReachProbe, setAgentReachSpawnRunner } = await import('./project-web-watch-agent-reach')
+  try {
+    await store.initProjectDb()
+    const { id: projectId } = store.createProject({ title: '暂停验证', description: '' })
+    const source = { label: '公开来源', enabled: true, channel: 'github' as const, action: 'search' as const, params: { query: 'example', limit: 5 }, addedAt: 0 }
+    let calls = 0
+    setAgentReachProbe('agent-reach')
+    for (const fail of [false, true]) {
+      await service.saveProjectWebWatchConfig({
+        projectId, enabled: true, topics: [], localTime: '09:00',
+        sources: [{ ...source, id: 'a' }, { ...source, id: 'b' }],
+      })
+      const paused = { projectId, enabled: false, topics: ['新主题'], sources: [], localTime: '12:00' }
+      setAgentReachSpawnRunner(async () => {
+        calls++
+        await service.saveProjectWebWatchConfig(paused)
+        if (fail) throw new Error('旧源迟到失败')
+        return { timedOut: false, stdout: JSON.stringify({ ok: true, items: [{ url: 'https://example.invalid/old', title: '旧回执', text: '已过时' }] }) }
+      })
+      const run = await service.runProjectWebWatch(projectId, { notify: true })
+      expect(run).toMatchObject({ status: 'skipped', skipReason: 'config_changed', sources: [], newSources: [] })
+      expect(service.getProjectWebWatchConfig(projectId)).toMatchObject(paused)
+      expect(service.getProjectWebWatchConfig(projectId).lastAttemptAt).toBeUndefined()
+    }
+    const selected = await service.saveProjectWebWatchConfig({
+      projectId, enabled: true, topics: [], localTime: '10:05', sources: [{ ...source, id: 'c' }],
+    })
+    setAgentReachSpawnRunner(async () => {
+      const paused = await service.saveProjectWebWatchConfig({ projectId, pauseOnly: true })
+      expect(paused.enabled).toBe(false)
+      expect(paused.sources).toEqual(selected.sources)
+      await service.saveProjectWebWatchConfig({ ...selected, enabled: true })
+      return { timedOut: false, stdout: JSON.stringify({ ok: true, items: [] }) }
+    })
+    expect((await service.runProjectWebWatch(projectId)).skipReason).toBe('config_changed')
+    expect(service.getProjectWebWatchConfig(projectId).enabled).toBe(true)
+    expect(service.getProjectWebWatchConfig(projectId).revision).not.toBe(selected.revision)
+    expect(calls).toBe(2)
+    expect(service.listProjectWebWatchRuns(projectId)).toHaveLength(3)
+    expect(JSON.stringify(service.listProjectWebWatchRuns(projectId))).not.toContain('旧回执')
+  } finally {
+    setAgentReachSpawnRunner(null)
+    setAgentReachProbe(null)
+    store.closeProjectDb()
+    if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
+    else process.env.PROMA_TEST_CONFIG_DIR = previous
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

@@ -102,10 +102,11 @@ async function searchTavily(query: string, apiKey: string, fetchFn: typeof fetch
 }
 
 /** 项目扫描等后台流程使用的结构化搜索入口，沿用同一凭据与代理配置。 */
-export async function searchWebResults(query: string): Promise<WebSearchResultItem[]> {
+export async function searchWebResults(query: string, assertCurrent?: () => void): Promise<WebSearchResultItem[]> {
   const credentials = getToolCredentials('web-search') as WebSearchCredentials
   const provider = resolveWebSearchProvider(credentials)
   const proxyUrl = await getEffectiveProxyUrl()
+  assertCurrent?.()
   const fetchFn = getFetchFn(proxyUrl)
   if (provider === 'metaso') {
     if (!credentials.metasoApiKey) throw new Error('未配置 MetaSo 搜索 API Key')

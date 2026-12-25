@@ -21,6 +21,7 @@ mock.module('../../chat-tool-config', () => ({
 
 const {
   executeWebSearchTool,
+  searchWebResults,
   createWebSearchToolDefinition,
   resolveWebSearchProvider,
   WEB_SEARCH_TOOL_NAME,
@@ -51,6 +52,16 @@ describe('WebSearch 工具', () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch
+  })
+
+  test('Given 延迟解析代理 When 巡检计划已暂停 Then 两种搜索入口均不发出请求', async () => {
+    let calls = 0
+    globalThis.fetch = (async () => { calls++; throw new Error('不应发送') }) as unknown as typeof fetch
+    for (const credentials of [{ apiKey: 'test' }, { metasoApiKey: 'test' }]) {
+      mockCredentials = credentials
+      await expect(searchWebResults('旧计划', () => { throw new Error('已暂停') })).rejects.toThrow('已暂停')
+    }
+    expect(calls).toBe(0)
   })
 
   test('工具定义包含名称与必填参数', () => {

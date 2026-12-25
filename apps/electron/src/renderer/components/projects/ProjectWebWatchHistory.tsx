@@ -8,7 +8,7 @@ export interface ProjectWebWatchRunView {
   coverageTo: number
   status: 'success' | 'failed' | 'skipped'
   judgment?: string
-  skipReason?: 'budget_exhausted'
+  skipReason?: 'budget_exhausted' | 'config_changed'
   newSources: Array<{
     title: string
     url: string
@@ -44,7 +44,8 @@ export function ProjectWebWatchHistory({ runs }: { runs: ProjectWebWatchRunView[
       {runs.length === 0 && <p className="text-sm text-muted-foreground">还没有扫描记录。</p>}
       {runs.map((run) => {
         const date = new Date(run.startedAt)
-        const skipReason = run.skipReason === 'budget_exhausted' ? 'Owner 模型额度不足，未做任何外部请求' : null
+        const skipReason = run.skipReason === 'config_changed' ? '扫描设置已更改，已忽略旧任务的结果'
+          : run.skipReason === 'budget_exhausted' ? 'Owner 模型额度不足，未做任何外部请求' : null
         const analysis = run.analysis || (run.judgment && (judgmentLabels.get(run.judgment) ?? run.judgment))
         const preview = run.error || skipReason || analysis
         return (
