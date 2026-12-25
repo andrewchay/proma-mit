@@ -1,4 +1,4 @@
-import { buildConversationTitlePrompt, cleanConversationTitle } from './conversation-title'
+import { buildConversationTitlePrompt, cleanConversationTitle, fallbackConversationTitle } from './conversation-title'
 import { assertNoOwnerBusinessSession } from './project-owner-task-evidence'
 import { assertToolAllowedForSessionPurpose, isOwnerWorkspaceFileActionCandidate } from './project-owner-execution-gates'
 import { bindRuntimeSessionIdentity, requireBoundSessionId } from './agent-runtime/runtime-session-identity'
@@ -1240,7 +1240,7 @@ export class AgentOrchestrator {
         try { updateAgentSessionMeta(sessionId, { stoppedByUser: true }) } catch { /* 会话可能已删除 */ }
       }
       if (!stoppedByUser && !failed) {
-        this.generateTitleAsync(sessionId, userMessage, accumulatedMessages, channelId, modelId, callbacks)
+        this.generateTitleAsync(sessionId, userMessage, accumulatedMessages, channelId, resolvedModelId, callbacks)
       }
       callbacks.onComplete(accumulatedMessages as unknown as AgentMessage[], {
         startedAt,
@@ -1465,7 +1465,6 @@ export class AgentOrchestrator {
       .map((message) => this.extractTextFromSDKMessage(message))
       .filter(Boolean)
       .join('\n')
-    if (!assistantReply || !modelId) return
 
     void this.generateTitle({ userMessage, assistantReply, channelId, modelId }, sessionId)
       .then((title) => {
@@ -1782,17 +1781,18 @@ export class AgentOrchestrator {
    *
    * 使用 Provider 适配器系统，支持所有渠道。任何错误返回 null。
    */
-  async generateTitle(input: AgentGenerateTitleInput, sessionId?: string): Promise<string | null> {
+  async generateTitle(input: Omit<AgentGenerateTitleInput, 'modelId'> & { modelId?: string }, sessionId?: string): Promise<string | null> {
     const { userMessage, assistantReply, channelId, modelId } = input
     const prompt = buildConversationTitlePrompt(userMessage, assistantReply)
+    const fallback = fallbackConversationTitle(userMessage)
     try {
       if (sessionId) assertNoOwnerBusinessSession(sessionId)
-      if (!prompt) return null
+      if (!prompt || !modelId) return fallback
       const channel = await this.runtimeServices.credentials.resolveChannel(channelId)
       if (sessionId) assertNoOwnerBusinessSession(sessionId)
       if (!channel) {
         console.warn('[Agent 标题生成] 渠道不存在:', channelId)
-        return null
+        return fallback
       }
 
       if (channel.provider === 'openai-codex') {
@@ -1800,9 +1800,9 @@ export class AgentOrchestrator {
         if (sessionId) assertNoOwnerBusinessSession(sessionId)
         const { content } = await streamCodexChat({
           channelId, modelId, history: [], userMessage: prompt,
-          signal: new AbortController().signal, onDelta: () => {},
+          signal: AbortSignal.timeout(15_000), onDelta: () => {},
         })
-        return cleanConversationTitle(content)
+        return cleanConversationTitle(content) ?? fallback
       }
       const providerAdapter = getAdapter(channel.provider)
       const request = providerAdapter.buildTitleRequest({
@@ -1822,13 +1822,14 @@ export class AgentOrchestrator {
       const title = await fetchTitle(request, providerAdapter, fetchFn)
       if (!title) {
         console.warn('[Agent 标题生成] API 返回空标题')
-        return null
+        return fallback
       }
 
-      return cleanConversationTitle(title)
+      return cleanConversationTitle(title) ?? fallback
     } catch (error) {
+      try { if (sessionId) assertNoOwnerBusinessSession(sessionId) } catch { return null }
       console.warn('[Agent 标题生成] 生成失败:', error)
-      return null
+      return fallback
     }
   }
 
