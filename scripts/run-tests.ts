@@ -140,5 +140,7 @@ for (const path of files) {
   }
   if (fileFailed) failures++
 }
-console.log('测试文件: ' + files.length + '，失败文件: ' + failures)
+const summary = '测试文件: ' + files.length + '，失败文件: ' + failures
+if (marker) process.stderr.write(summary + '\n')
+else console.log(summary)
 process.exitCode = failures ? 1 : 0

@@ -165,4 +165,5 @@ test('Given 审计批次输出大量日志 When 收集测试结果 Then 统计�
   expect(parts[1]?.includes('xxx')).toBe(true)
   expect(parts[1]?.includes('1 pass')).toBe(true)
   expect(parts[1]?.includes('0 fail')).toBe(true)
+  expect(parts[2]?.trimEnd().endsWith('测试文件: 1，失败文件: 0')).toBe(true)
 }, 30_000)
