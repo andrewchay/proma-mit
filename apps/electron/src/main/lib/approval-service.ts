@@ -111,6 +111,22 @@ function isCapabilityAdoption(change: unknown): boolean {
   return typeof change === 'object' && change !== null && 'type' in change && change.type === 'employee_capability_adopt'
 }
 
+/** 稳定渠道只通过员工专用入口读取和决定已冻结的能力候选。 */
+export function listPendingEmployeeCapabilityApprovals(): ProactiveApproval[] {
+  return getPendingApprovals().filter(approval =>
+    approval.sourceType === 'employee_capability' && isCapabilityAdoption(approval.proposedChange))
+}
+
+export function resolveEmployeeCapabilityApproval(id: string, decision: unknown, reason?: string) {
+  if (decision !== 'approve' && decision !== 'reject') throw new Error('无效的员工能力审批决定')
+  const approval = getApproval(id)
+  if (!approval || approval.sourceType !== 'employee_capability' || !isCapabilityAdoption(approval.proposedChange)) {
+    throw new Error('找不到员工能力审批')
+  }
+  if (approval.status !== 'pending' && approval.status !== 'edited') return approval
+  return decision === 'approve' ? approveApproval(id, reason) : rejectApproval(id)
+}
+
 export async function approveApproval(id: string, decisionReason?: string): Promise<ProactiveApproval | null> {
   const approvals = loadApprovals()
   const idx = approvals.findIndex((a) => a.id === id)

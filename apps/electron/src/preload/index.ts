@@ -2304,6 +2304,8 @@ export interface ElectronAPI {
       getCapabilityObservations: (agentId: string) => Promise<import('@gravitas/shared').AgentEmployeeCapabilityObservationResult[]>
       rollbackCapabilityVersion: (agentId: string, versionId: string, reason: string) => Promise<import('@gravitas/shared').AgentEmployeeCapabilityRollbackAuditResult>
       listCapabilityRollbackAudits: (agentId: string) => Promise<import('@gravitas/shared').AgentEmployeeCapabilityRollbackAuditResult[]>
+      listCapabilityApprovals: () => Promise<import('@gravitas/shared').ProactiveApproval[]>
+      resolveCapabilityApproval: (id: string, decision: 'approve' | 'reject', reason?: string) => Promise<import('@gravitas/shared').ProactiveApproval | null>
       runCapabilityEvaluation: (input: import('@gravitas/shared').RunAgentEmployeeCapabilityEvaluationInput) => Promise<import('@gravitas/shared').AgentEmployeeCapabilityEvaluationResult>
       getCapabilityHealth: (agentId: string, windowDays?: number) => Promise<import('@gravitas/shared').AgentEmployeeCapabilityHealthResult[]>
       listCapabilityCanary: (agentId: string) => Promise<import('@gravitas/shared').AgentEmployeeCanaryConfigResult[]>
@@ -5326,6 +5328,8 @@ const electronAPI: ElectronAPI = {
       getCapabilityObservations: (agentId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.GET_CAPABILITY_OBSERVATIONS, agentId),
       rollbackCapabilityVersion: (agentId, versionId, reason) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.ROLLBACK_CAPABILITY_VERSION, agentId, versionId, reason),
       listCapabilityRollbackAudits: (agentId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_CAPABILITY_ROLLBACK_AUDITS, agentId),
+      listCapabilityApprovals: () => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_CAPABILITY_APPROVALS),
+      resolveCapabilityApproval: (id, decision, reason) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.RESOLVE_CAPABILITY_APPROVAL, id, decision, reason),
       runCapabilityEvaluation: (input) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.RUN_CAPABILITY_EVALUATION, input),
       getCapabilityHealth: (agentId, windowDays) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.GET_CAPABILITY_HEALTH, agentId, windowDays),
       listCapabilityCanary: (agentId) => ipcRenderer.invoke(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_CAPABILITY_CANARY, agentId),

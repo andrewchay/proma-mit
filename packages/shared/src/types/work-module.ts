@@ -687,6 +687,9 @@ export const AGENT_EMPLOYEE_IPC_CHANNELS = {
   ROLLBACK_CAPABILITY_VERSION: 'agent-employee:rollback-capability-version',
   /** 查询能力版本回滚审计。 */
   LIST_CAPABILITY_ROLLBACK_AUDITS: 'agent-employee:list-capability-rollback-audits',
+  /** 稳定渠道的员工能力审批读取和决定。 */
+  LIST_CAPABILITY_APPROVALS: 'agent-employee:list-capability-approvals',
+  RESOLVE_CAPABILITY_APPROVAL: 'agent-employee:resolve-capability-approval',
   /** 手动运行受控评测；通过门禁后只创建待审批候选。 */
   RUN_CAPABILITY_EVALUATION: 'agent-employee:run-capability-evaluation',
   /** 查询带时间窗的版本健康指标。 */

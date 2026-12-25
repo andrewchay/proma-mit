@@ -47,6 +47,11 @@ beforeAll(async () => {
     }))
     const approval = {id:'approval-1', targetId:'draft-1', kind:'publish', platform:'xiaohongshu',
       summary:'待审发布申请', status:'pending_approval', requestedAt:100, attempts:0}
+    const capabilityApproval = {id:'transfer-1', title:'迁移方法候选', sourceType:'employee_capability', summary:'复核合成样本',
+      status:'pending', createdAt:130, proposedChange:{type:'employee_capability_adopt', agentId:'target', scope:'role',
+        versionNumber:2, content:'方法正文', contentHash:'candidate-hash', evaluation:{splitHash:'split-proof',
+          transferSource:{agentId:'source',versionId:'source-version',contentHash:'source-hash'}}}}
+    const capabilityDecisions = []
     const previewRequests = []
     const ok = value => ({ok:true, value})
     const empty = async () => []
@@ -103,7 +108,14 @@ beforeAll(async () => {
         setBounds: async (sessionId,bounds) => { browserCalls.bounds.push({sessionId,bounds}) },
         close: async sessionId => { browserCalls.close.push(sessionId) },
       },
-      paa:{project, newMedia:{
+      paa:{project, ...(window.capabilityFixture ? {agentEmployees:{
+        listCapabilityApprovals:async()=>capabilityApproval.status==='pending' ? [{...capabilityApproval}] : [],
+        resolveCapabilityApproval:async(id,decision,reason)=>{
+          capabilityDecisions.push({id,decision,reason})
+          capabilityApproval.status='approved'
+          return {...capabilityApproval,executionStatus:'failed', executionError:'目标样本已失效'}
+        },
+      }} : {}), newMedia:{
         content:{listDrafts:empty,listPublicationJobs:empty},
         controlledOutbound:{list:async()=>[{...approval}],listExecutors:empty, approve:async()=>{approval.status='approved';return {...approval}}},
         community:{listEngagements:empty},listening:{listQueries:empty,listMentions:empty},
@@ -120,7 +132,7 @@ beforeAll(async () => {
       workbench:()=>store.set(activeViewAtom,'workbench'),
       facts:()=>({view:store.get(activeViewAtom),mode:store.get(appModeAtom),
         owner:store.get(ownerConversationNavigationAtom), agentId:store.get(currentAgentSessionIdAtom),
-        chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests, savedFollowUps, conflictAt, browserCalls, agentQuestions}),
+        chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests, savedFollowUps, conflictAt, browserCalls, agentQuestions, capabilityDecisions}),
     }
     function App() {
       const view=useAtomValue(activeViewAtom)
@@ -145,10 +157,10 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-async function renderWorkbenchFixture(count: number, width: number, reschedule = false) {
+async function renderWorkbenchFixture(count: number, width: number, reschedule = false, capability = false) {
   await page.goto('about:blank')
   await page.setViewportSize({ width, height: 850 })
-  await page.setContent(`<div id="root"></div><script>window.projectCount=${count};window.rescheduleFixture=${reschedule}</script>`)
+  await page.setContent(`<div id="root"></div><script>window.projectCount=${count};window.rescheduleFixture=${reschedule};window.capabilityFixture=${capability}</script>`)
   await page.addStyleTag({ path: join(dir, 'app.css') })
   await page.addScriptTag({ path: join(dir, 'entry.js') })
 }
@@ -218,6 +230,26 @@ browserTest('待审批跳到原操作，来源批准后返回工作台时待办�
   await original.getByText('待执行').waitFor()
   await page.getByRole('button', { name: '打开工作台' }).click()
   await page.getByRole('button', { name: '去审批 · 待审发布申请' }).waitFor({ state: 'detached' })
+}, 15000)
+
+browserTest('工作台员工审批展示冻结来源、要求填写理由，并如实报告执行失败', async () => {
+  await renderWorkbenchFixture(1, 1280, false, true)
+  await page.getByRole('button', { name: '打开工作台' }).click()
+  await page.getByRole('button', { name: '去审批 · 迁移方法候选' }).click()
+  const dialog = page.getByRole('dialog', { name: '迁移方法候选' })
+  const approve = dialog.getByRole('button', { name: '同意并激活' })
+  expect(await approve.isDisabled()).toBe(true)
+  await dialog.getByText('查看 AI 员工能力候选').click()
+  await dialog.getByText('source-version', { exact: true }).waitFor()
+  await dialog.getByText('split-proof', { exact: true }).waitFor()
+  await dialog.getByRole('textbox', { name: '审批理由（同意时必填）' }).fill('核对来源与留出证据')
+  await approve.click()
+  await dialog.getByRole('alert').getByText('目标样本已失效').waitFor()
+  expect(await page.evaluate<unknown>('window.fixture.facts().capabilityDecisions')).toEqual([
+    { id: 'transfer-1', decision: 'approve', reason: '核对来源与留出证据' },
+  ])
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('button', { name: '去审批 · 迁移方法候选' }).waitFor({ state: 'detached' })
 }, 15000)
 
 browserTest('跨项目跟进冲突只在确认后按原版本保存改期', async () => {

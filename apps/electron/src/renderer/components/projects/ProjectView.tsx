@@ -502,6 +502,7 @@ async function resolveMemberId(displayName: string): Promise<string | undefined>
 export function ProjectView(): React.ReactElement {
   const [projects, setProjects] = useState<Project[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [teamOpen, setTeamOpen] = useAtom(useMemo(() => atom(false), []))
   const [projectsError, setProjectsError] = useState('')
   const [refreshVersion, setRefreshVersion] = useState(0)
   const selectedAtom = useMemo(() => atom<{
@@ -566,13 +567,22 @@ export function ProjectView(): React.ReactElement {
   return <div className="flex h-full flex-col bg-background">
     <header className="flex items-center justify-between gap-3 border-b border-border/60 px-5 py-3">
       <h1 className="text-xl font-semibold tracking-tight">项目 Owner</h1>
-      <button type="button" onClick={refresh} className="titlebar-no-drag rounded-md border px-3 py-1.5 text-xs hover:bg-muted">刷新</button>
+      <div className="flex gap-2">
+        <button type="button" onClick={() => setTeamOpen(true)} className="titlebar-no-drag rounded-md border px-3 py-1.5 text-xs hover:bg-muted">AI 员工团队</button>
+        <button type="button" onClick={refresh} className="titlebar-no-drag rounded-md border px-3 py-1.5 text-xs hover:bg-muted">刷新</button>
+      </div>
     </header>
     <main className="min-h-0 flex-1 overflow-auto px-4 py-4 md:px-6">
       {projectsError && <p role="alert" className="mb-3 text-sm text-destructive">项目列表读取失败：{projectsError}</p>}
       <ProjectList projects={projects} rows={rows} isLoading={isLoading || Boolean(projectsError && !projects.length)}
         onSelectProject={item => openProject(item.id)} onOpenProject={openProject} onProjectsChange={setProjects} />
     </main>
+    <Sheet open={teamOpen} onOpenChange={setTeamOpen}>
+      <SheetContent aria-describedby={undefined} className="titlebar-no-drag w-[min(100%,48rem)] overflow-auto sm:max-w-none">
+        <SheetTitle>AI 员工团队</SheetTitle>
+        {teamOpen && <AgentTeamPanel />}
+      </SheetContent>
+    </Sheet>
     <Sheet open={Boolean(project)} onOpenChange={open => { if (!open) close() }}>
       {project && selected && <SheetContent aria-describedby={undefined}
         onCloseAutoFocus={event => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus() } }}

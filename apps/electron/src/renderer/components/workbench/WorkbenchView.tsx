@@ -1,7 +1,8 @@
+import { WorkbenchCapabilityApproval } from './WorkbenchCapabilityApproval'
 import { portfolioHints } from './portfolio'
 import { WorkbenchBrowserPanel, workbenchBrowserOpenAtom } from './WorkbenchBrowserPanel'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
-import type { OwnerScheduledFollowUp } from '@gravitas/shared'
+import type { OwnerScheduledFollowUp, ProactiveApproval } from '@gravitas/shared'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
@@ -25,6 +26,7 @@ import {
 } from './workbench-model'
 import {
   refreshWorkbenchApprovalsAtom, refreshWorkbenchFilesAtom, refreshWorkbenchProjectsAtom,
+  refreshWorkbenchCapabilityApprovalsAtom, workbenchCapabilityApprovalsAtom,
   workbenchApprovalsAtom, workbenchFilesAtom, workbenchProjectsAtom,
 } from './workbench-sources'
 
@@ -90,12 +92,17 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="border-t border-border/40 px-4 py-4 text-sm text-muted-foreground">{children}</p>
 }
 
+const openCapabilityApprovalAtom = atom<ProactiveApproval | null>(null)
 const portfolioRescheduleAtom = atom<{ projectId: string; followUp: OwnerScheduledFollowUp; suggestedAt: number } | null>(null)
 
 export function WorkbenchView(): React.ReactElement {
   const projectSource = useAtomValue(workbenchProjectsAtom)
   const fileSource = useAtomValue(workbenchFilesAtom)
   const approvalSource = useAtomValue(workbenchApprovalsAtom)
+  const capabilityApprovalSource = useAtomValue(workbenchCapabilityApprovalsAtom)
+  const loadCapabilityApprovals = useSetAtom(refreshWorkbenchCapabilityApprovalsAtom)
+  const [capabilityApproval, setCapabilityApproval] = useAtom(openCapabilityApprovalAtom)
+  const capabilityApprovalsAvailable = Boolean(window.electronAPI?.paa?.agentEmployees?.listCapabilityApprovals)
   const loadProjects = useSetAtom(refreshWorkbenchProjectsAtom)
   const loadFiles = useSetAtom(refreshWorkbenchFilesAtom)
   const loadApprovals = useSetAtom(refreshWorkbenchApprovalsAtom)
@@ -151,10 +158,15 @@ export function WorkbenchView(): React.ReactElement {
     if (mediaVisible) void loadApprovals()
   }, [loadApprovals, mediaVisible])
 
+  useEffect(() => {
+    if (capabilityApprovalsAvailable) void loadCapabilityApprovals()
+  }, [capabilityApprovalsAvailable, loadCapabilityApprovals])
+
   function refresh() {
     void loadProjects()
     void loadFiles()
     if (mediaVisible) void loadApprovals()
+    if (capabilityApprovalsAvailable) void loadCapabilityApprovals()
     setProjectRefresh(value => value + 1)
   }
 
@@ -167,6 +179,11 @@ export function WorkbenchView(): React.ReactElement {
     if (target.kind === 'approval') {
       navigateApproval({ actionId: target.actionId })
       setView('new-media')
+      return
+    }
+    if (target.kind === 'capability-approval') {
+      const approval = capabilityApprovalSource.data.find(item => item.id === target.approvalId)
+      if (approval) setCapabilityApproval(approval)
       return
     }
     const mode = target.kind === 'file' ? 'agent' : target.mode
@@ -184,7 +201,7 @@ export function WorkbenchView(): React.ReactElement {
     }
   }
 
-  const pending = pendingWorkbenchItems(projects, mediaVisible ? approvalSource.data : [])
+  const pending = pendingWorkbenchItems(projects, mediaVisible ? approvalSource.data : [], capabilityApprovalSource.data)
   const pendingShown = pending.filter(item => pendingFilter === 'all' || item.category === pendingFilter)
   const recent = recentWorkbenchItems(agents, chats, drafts, fileSource.data, previews)
   const recentShown = recentFilter === 'conversation' ? recent.conversations : recentFilter === 'file' ? recent.files
@@ -193,10 +210,12 @@ export function WorkbenchView(): React.ReactElement {
   const next = nextWorkbenchFollowUp(projects)
   const projectLoading = projectSource.status === 'idle' || projectSource.status === 'loading' || projects.some(row => row.status === 'loading')
   const pendingLoading = projectLoading || (mediaVisible && ['idle', 'loading'].includes(approvalSource.status))
+  const capabilityLoading = capabilityApprovalsAvailable && ['idle', 'loading'].includes(capabilityApprovalSource.status)
   const errors = [
     projectSource.status === 'error' || projects.some(row => row.errors.length > 0) ? '项目状态' : null,
     fileSource.status === 'error' ? '文件记录' : null,
     mediaVisible && approvalSource.status === 'error' ? '新媒体审批' : null,
+    capabilityApprovalSource.status === 'error' ? '员工能力审批' : null,
   ].filter(Boolean)
 
   return <main aria-labelledby="workbench-title" className="min-h-0 flex-1 overflow-y-auto bg-content-area">
@@ -218,6 +237,8 @@ export function WorkbenchView(): React.ReactElement {
           </button>
         </div>
       </header>
+      {capabilityApproval && <WorkbenchCapabilityApproval key={capabilityApproval.id} approval={capabilityApproval}
+        onClose={() => setCapabilityApproval(null)} onResolved={() => void loadCapabilityApprovals()} />}
       {browserOpen && <WorkbenchBrowserPanel onClose={() => setBrowserOpen(false)} />}
       {errors.length > 0 && <p role="status" className="rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive">
         部分来源读取失败（{errors.join('、')}），已显示可用记录。
@@ -225,9 +246,9 @@ export function WorkbenchView(): React.ReactElement {
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(15rem,18rem)]">
         <div className="min-w-0 space-y-5">
           <Section title="需要你处理" count={pending.length}>
-            <FilterButtons label="待办筛选" options={mediaVisible ? pendingOptions : pendingOptions.slice(0, 3)} value={pendingFilter} onChange={setPendingFilter} />
+            <FilterButtons label="待办筛选" options={mediaVisible || capabilityApprovalsAvailable ? pendingOptions : pendingOptions.slice(0, 3)} value={pendingFilter} onChange={setPendingFilter} />
             {pendingShown.length > 0 ? <ItemRows items={pendingShown} onOpen={openTarget} />
-              : <Empty>{pendingLoading ? '正在读取待办…' : errors.length > 0 ? '暂未读取到匹配的待办。' : '当前筛选下没有待办。'}</Empty>}
+              : <Empty>{pendingLoading || capabilityLoading ? '正在读取待办…' : errors.length > 0 ? '暂未读取到匹配的待办。' : '当前筛选下没有待办。'}</Empty>}
           </Section>
           <Section title="继续工作">
             <FilterButtons label="最近工作筛选" options={recentOptions} value={recentFilter} onChange={setRecentFilter} />

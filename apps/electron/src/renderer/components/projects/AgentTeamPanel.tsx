@@ -7,12 +7,14 @@ import { AgentExecutionStopButton } from './AgentExecutionStopButton'
  */
 
 import * as React from 'react'
-import { useAtom } from 'jotai'
+import { atom, useAtom } from 'jotai'
 import { agentWorkspacesAtom } from '@/atoms/agent-atoms'
 import { useOpenSession } from '@/hooks/useOpenSession'
 import { Bot, Plus, Pencil, Trash2, Play, Square, CheckCircle2, XCircle, Clock3, Loader2, Users, RefreshCw } from 'lucide-react'
-import type { AgentEmployeeResult, AgentExecutionResult, Channel, WorkflowDefinition, MemberResult, MemberSyncAllResult } from '@gravitas/shared'
+import type { AgentEmployeeCapabilityRollbackPreviewResult, AgentEmployeeResult, AgentExecutionResult, Channel, WorkflowDefinition, MemberResult, MemberSyncAllResult } from '@gravitas/shared'
 import { cn } from '@/lib/utils'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
+import { Button } from '../ui/button'
 import { FileEventPanel } from './FileEventPanel'
 import { TodoEventPanel } from './TodoEventPanel'
 import { MailboxPanel } from './MailboxPanel'
@@ -59,6 +61,12 @@ export function AgentTeamPanel(): React.ReactElement {
   const [reviewingSampleId, setReviewingSampleId] = React.useState<string | null>(null)
   const [sampleDrafts, setSampleDrafts] = React.useState<Record<string, string>>({})
   const [rollingBackVersionId, setRollingBackVersionId] = React.useState<string | null>(null)
+  const [rollbackRequest, setRollbackRequest] = useAtom(React.useMemo(() => atom<{
+    agentId: string
+    preview: AgentEmployeeCapabilityRollbackPreviewResult
+    reason: string
+    error?: string
+  } | null>(null), []))
   const [evaluatingAgentId, setEvaluatingAgentId] = React.useState<string | null>(null)
   const [evaluationResult, setEvaluationResult] = React.useState<Record<string, import('@gravitas/shared').AgentEmployeeCapabilityEvaluationResult>>({})
   const [evaluationForm, setEvaluationForm] = React.useState<Record<string, { scope: 'role' | 'workspace'; channelId: string; modelId: string; judgeChannelId: string; judgeModelId: string; sourceAgentId?: string; workspaceId?: string }>>({})
@@ -192,22 +200,28 @@ export function AgentTeamPanel(): React.ReactElement {
   }
 
   const rollbackCapability = async (agentId: string, versionId: string): Promise<void> => {
-    try {
-      const preview = await window.electronAPI.paa.agentEmployees.previewCapabilityRollback(agentId, versionId)
-      const targetText = preview.targetIsBaseline ? '回到基线（不再附加能力文本）' : `回滚到父版本 v${preview.targetVersionNumber ?? '?'}`
-      if (!confirm(`回滚影响预览：\n\n${targetText}\n进行中执行：${preview.activeExecutionCount} 个（保持已冻结版本）\n关联工作区版本：${preview.dependentWorkspaceVersionCount} 个\n历史执行：不受影响\n\n${preview.note}\n\n确认继续？`)) return
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '回滚影响预览失败')
-      return
-    }
-    const reason = prompt('请输入回滚原因。该原因将写入不可变审计记录：')?.trim()
-    if (!reason) return
     setRollingBackVersionId(versionId)
     try {
-      await window.electronAPI.paa.agentEmployees.rollbackCapabilityVersion(agentId, versionId, reason)
+      const preview = await window.electronAPI.paa.agentEmployees.previewCapabilityRollback(agentId, versionId)
+      setRollbackRequest({ agentId, preview, reason: '' })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '回滚影响预览失败')
+    } finally {
+      setRollingBackVersionId(null)
+    }
+  }
+
+  const confirmCapabilityRollback = async (): Promise<void> => {
+    const request = rollbackRequest
+    if (!request?.reason.trim()) return
+    const { agentId, preview, reason } = request
+    setRollingBackVersionId(preview.versionId)
+    try {
+      await window.electronAPI.paa.agentEmployees.rollbackCapabilityVersion(agentId, preview.versionId, reason.trim())
+      setRollbackRequest(null)
       await loadCapabilities(agentId)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '能力版本回滚失败')
+      setRollbackRequest({ ...request, error: err instanceof Error ? err.message : '能力版本回滚失败' })
     } finally {
       setRollingBackVersionId(null)
     }
@@ -623,6 +637,29 @@ export function AgentTeamPanel(): React.ReactElement {
           </div>
         </div>
       )}
+      {rollbackRequest && <Dialog open onOpenChange={open => { if (!open && !rollingBackVersionId) setRollbackRequest(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>回滚能力版本</DialogTitle>
+            <DialogDescription>{rollbackRequest.preview.targetIsBaseline
+              ? '回到基线（不再附加能力文本）'
+              : `回滚到父版本 v${rollbackRequest.preview.targetVersionNumber ?? '?'}`}</DialogDescription>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">进行中执行 {rollbackRequest.preview.activeExecutionCount} 个，保持已冻结版本。关联工作区版本 {rollbackRequest.preview.dependentWorkspaceVersionCount} 个。历史执行不受影响。</p>
+          <p className="text-sm text-muted-foreground">{rollbackRequest.preview.note}</p>
+          <label className="block text-sm">回滚原因
+            <textarea className="mt-1 min-h-16 w-full rounded-md border bg-background p-2"
+              value={rollbackRequest.reason} disabled={Boolean(rollingBackVersionId)} maxLength={1000}
+              onChange={event => setRollbackRequest({ ...rollbackRequest, reason: event.target.value })} />
+          </label>
+          {rollbackRequest.error && <p role="alert" className="text-sm text-destructive">{rollbackRequest.error}</p>}
+          <DialogFooter>
+            <Button variant="outline" disabled={Boolean(rollingBackVersionId)} onClick={() => setRollbackRequest(null)}>取消</Button>
+            <Button variant="destructive" disabled={Boolean(rollingBackVersionId) || !rollbackRequest.reason.trim()}
+              onClick={() => void confirmCapabilityRollback()}>确认回滚</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>}
     </div>
   )
 }

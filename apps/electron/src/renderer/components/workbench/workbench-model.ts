@@ -1,4 +1,4 @@
-import type { AgentSessionMeta, ConversationMeta, NewMediaControlledAction, OwnerWorkbenchDecision, WorkspaceFileEvent } from '@gravitas/shared'
+import type { AgentSessionMeta, ConversationMeta, NewMediaControlledAction, OwnerWorkbenchDecision, ProactiveApproval, WorkspaceFileEvent } from '@gravitas/shared'
 import type { PreviewFile } from '../../atoms/preview-atoms'
 import { PLATFORM_LABEL } from '../new-media/labels'
 import type { ProjectViewModel, WorkbenchProject } from '../projects/project-owner-workbench-model'
@@ -8,6 +8,7 @@ export type WorkbenchTarget =
   | { kind: 'session'; mode: 'agent' | 'chat'; sessionId: string }
   | { kind: 'file'; sessionId: string; filePath: string }
   | { kind: 'approval'; actionId: string }
+  | { kind: 'capability-approval'; approvalId: string }
 
 export interface WorkbenchItem {
   id: string
@@ -49,7 +50,7 @@ export function sameWorkbenchProjects(previous: WorkbenchProject[], next: Workbe
   })
 }
 
-export function pendingWorkbenchItems(projects: ProjectViewModel[], approvals: NewMediaControlledAction[]): PendingWorkbenchItem[] {
+export function pendingWorkbenchItems(projects: ProjectViewModel[], approvals: NewMediaControlledAction[], capabilityApprovals: ProactiveApproval[] = []): PendingWorkbenchItem[] {
   const ownerItems = projects.flatMap(({ project, decisions, current, snapshot }) => {
     if (project.archivedAt != null || project.status === 'cancelled') return []
     return decisions.map((decision): PendingWorkbenchItem => {
@@ -82,7 +83,15 @@ export function pendingWorkbenchItems(projects: ProjectViewModel[], approvals: N
       at: action.requestedAt,
       target: { kind: 'approval', actionId: action.id },
     }))
-  return [...ownerItems, ...mediaItems]
+  const capabilityItems = capabilityApprovals.map((approval): PendingWorkbenchItem => ({
+    id: `employee-capability:${approval.id}`,
+    title: approval.title,
+    source: 'AI 员工能力',
+    category: 'approval',
+    at: approval.createdAt,
+    target: { kind: 'capability-approval', approvalId: approval.id },
+  }))
+  return [...ownerItems, ...mediaItems, ...capabilityItems]
 }
 
 function absoluteLocalPath(path?: string): path is string {

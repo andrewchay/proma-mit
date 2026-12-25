@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { approveApproval, editApproval, getApproval, listApprovals, setApprovedChangeExecutor } from './approval-service'
+import { approveApproval, createApproval, editApproval, getApproval, listApprovals, listPendingEmployeeCapabilityApprovals, resolveEmployeeCapabilityApproval, setApprovedChangeExecutor } from './approval-service'
 import { runEmployeeCapabilityEvaluation } from './agent-employee-evaluation-service'
 import { readBenchmark, readScoreboard } from './agent-runtime/eval/benchmark-store'
 import * as evalRunner from './agent-runtime/eval/eval-runner'
@@ -145,4 +145,20 @@ test('来源方法在审批前撤回时，旧候选不能激活', async () => {
   store.rollbackAgentEmployeeCapabilityVersion(f.source.id, f.sourceVersion.id, '撤回原方法')
   expect(await approveApproval(result.approvalId!, '检查来源方法')).toMatchObject({ executionStatus: 'failed', executionError: '来源员工没有已激活的角色级方法' })
   expect(store.getActiveAgentEmployeeCapabilityVersions(f.target.id, workspaceId).find((item) => item.scope === 'workspace')?.id).toBe(f.targetVersion.id)
+})
+
+test('Stable 员工审批只接受冻结能力候选，已决候选不能被再次修改', async () => {
+  const unrelated = createApproval({ sourceType: 'file', title: '无关审批', summary: '', proposedChange: {} })
+  const f = fixture()
+  stubModels(90)
+  const result = await runEmployeeCapabilityEvaluation(f.input)
+  const id = result.approvalId!
+  expect(listPendingEmployeeCapabilityApprovals().map(approval => approval.id)).toContain(id)
+  expect(listPendingEmployeeCapabilityApprovals().map(approval => approval.id)).not.toContain(unrelated.id)
+  expect(() => resolveEmployeeCapabilityApproval(unrelated.id, 'approve', '不应批准')).toThrow('找不到员工能力审批')
+  expect(() => resolveEmployeeCapabilityApproval(id, 'edit')).toThrow('无效的员工能力审批决定')
+  await expect(resolveEmployeeCapabilityApproval(id, 'approve', '')).rejects.toThrow('必须填写审批理由')
+  expect(await resolveEmployeeCapabilityApproval(id, 'approve', '复核来源版本及留出证据')).toMatchObject({ status: 'approved', executionStatus: 'succeeded' })
+  expect(resolveEmployeeCapabilityApproval(id, 'reject')).toMatchObject({ status: 'approved', executionStatus: 'succeeded' })
+  expect(getApproval(unrelated.id)?.status).toBe('pending')
 })

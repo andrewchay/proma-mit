@@ -1093,6 +1093,14 @@ export function registerWorkModuleIpcHandlers(): void {
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.GET_CAPABILITY_OBSERVATIONS, (_, agentId: string) => getAgentEmployeeCapabilityObservations(agentId))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.ROLLBACK_CAPABILITY_VERSION, (_, agentId: string, versionId: string, reason: string) => rollbackAgentEmployeeCapabilityVersion(agentId, versionId, reason))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_CAPABILITY_ROLLBACK_AUDITS, (_, agentId: string) => listAgentEmployeeCapabilityRollbackAudits(agentId))
+  ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_CAPABILITY_APPROVALS, async () => {
+    const { listPendingEmployeeCapabilityApprovals } = await import('./approval-service')
+    return listPendingEmployeeCapabilityApprovals()
+  })
+  ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.RESOLVE_CAPABILITY_APPROVAL, async (_, id: string, decision: unknown, reason?: string) => {
+    const { resolveEmployeeCapabilityApproval } = await import('./approval-service')
+    return resolveEmployeeCapabilityApproval(id, decision, reason)
+  })
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.RUN_CAPABILITY_EVALUATION, (_, input: import('@gravitas/shared').RunAgentEmployeeCapabilityEvaluationInput) => runEmployeeCapabilityEvaluation(input))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.GET_CAPABILITY_HEALTH, (_, agentId: string, windowDays?: number) => getAgentEmployeeCapabilityHealth(agentId, windowDays))
   ipcMain.handle(AGENT_EMPLOYEE_IPC_CHANNELS.LIST_CAPABILITY_CANARY, (_, agentId: string) => listEmployeeCanaryConfigs().filter((config) => config.agentId === agentId))

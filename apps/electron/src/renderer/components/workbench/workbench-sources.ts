@@ -1,5 +1,5 @@
 import { atom } from 'jotai'
-import type { NewMediaControlledAction, WorkspaceFileEvent } from '@gravitas/shared'
+import type { NewMediaControlledAction, ProactiveApproval, WorkspaceFileEvent } from '@gravitas/shared'
 import { readWorkbenchProjects, sameWorkbenchProjects } from './workbench-model'
 import type { WorkbenchProject } from '../projects/project-owner-workbench-model'
 
@@ -49,4 +49,9 @@ export const [workbenchFilesAtom, refreshWorkbenchFilesAtom] = workbenchSource<W
 export const [workbenchApprovalsAtom, refreshWorkbenchApprovalsAtom] = workbenchSource<NewMediaControlledAction[]>(
   [],
   async () => (await window.electronAPI.paa.newMedia.controlledOutbound.list()).filter(action => action.status === 'pending_approval'),
+)
+
+export const [workbenchCapabilityApprovalsAtom, refreshWorkbenchCapabilityApprovalsAtom] = workbenchSource<ProactiveApproval[]>(
+  [],
+  () => window.electronAPI.paa.agentEmployees.listCapabilityApprovals(),
 )
