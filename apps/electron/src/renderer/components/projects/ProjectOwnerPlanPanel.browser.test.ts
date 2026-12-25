@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
@@ -43,12 +43,12 @@ createRoot(document.getElementById('root')).render(<App/>);
   execFileSync(process.execPath, [join(root, 'node_modules/tailwindcss/lib/cli.js'), '-i', join(directory, 'input.css'), '-o', join(directory, 'style.css'), '--content', join(renderer, 'components/projects/ProjectOwnerPlanPanel.tsx')], { cwd: root, env: process.env, stdio: 'pipe' })
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     const path = new URL(request.url).pathname
-    if (path === '/entry.js' || path === '/style.css') return new Response(Bun.file(join(directory, path.slice(1))))
+    if (path === '/entry.js' || path === '/style.css') return new Response(readFileSync(join(directory, path.slice(1))), { headers: { 'Content-Type': path === '/entry.js' ? 'text/javascript' : 'text/css' } })
     return new Response('<!doctype html><html><head><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script src="/entry.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } })
   } })
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
   try {
-    browser = await chromium.launch({ headless: true }); const page = await browser.newPage({ viewport: { width: 360, height: 480 } }); page.setDefaultTimeout(3000); const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
+    browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] }); const page = await browser.newPage({ viewport: { width: 360, height: 480 } }); page.setDefaultTimeout(3000); const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
     await page.goto(`http://127.0.0.1:${server.port}`)
     await page.getByRole('status').filter({ hasText: '尚无方案' }).waitFor()
     expect(await page.getByRole('button', { name: '保存计划新版本', exact: true }).isVisible()).toBe(false)
