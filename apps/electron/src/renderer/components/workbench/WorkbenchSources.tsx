@@ -1,3 +1,4 @@
+import { WorkbenchStoryboard } from './WorkbenchStoryboard'
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
 import { workbenchNumbers, type Snapshot, type WorkbenchComparison, type WorkbenchPick, type WorkbenchReading, type WorkbenchResource } from '@gravitas/shared'
@@ -10,8 +11,8 @@ function useLocal<T>(initial: T) {
   return useAtom(React.useMemo(() => atom<T>(saved.current), []))
 }
 
-function SourceCard({ item, onChange, remove, verify }: {
-  item: Selection; onChange: (item: Selection) => void; remove: () => void; verify: () => void
+function SourceCard({ item, onChange, remove, verify, inspect }: {
+  item: Selection; onChange: (item: Selection) => void; remove: () => void; verify: () => void; inspect: () => void
 }) {
   const { document: doc, row, numberIndex } = item
   const [search, setSearch] = useLocal('')
@@ -33,6 +34,7 @@ function SourceCard({ item, onChange, remove, verify }: {
       <span>有效至 {new Date(doc.snapshot.capturedAt + 600_000).toLocaleTimeString()}</span>
       {doc.kind === 'file' && <button className="text-primary" onClick={verify}>重选并核对版本</button>}
     </div>
+    {doc.kind === 'file' && <button className="text-primary" onClick={inspect}>检查此版对成片的影响</button>}
     {doc.snapshot.missingReasons.length > 0 && <p className="text-amber-700 dark:text-amber-400">{doc.snapshot.missingReasons.join('，')}</p>}
     {doc.rows.length > 1 && <>
       <input className={selectStyle} type="search" aria-label={'查找 ' + doc.label} placeholder="查找原文、页码或单元格" value={search} onChange={e => setSearch(e.target.value)} />
@@ -76,6 +78,7 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
     finally { setPending(false) }
   }
   const replace = (next: Selection[]) => {
+    setNotice('')
     setItems(next)
     setResult(null)
     invalidate()
@@ -116,7 +119,12 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
         </>}
       </div>}
       {!items.length && <p className="leading-5 text-muted-foreground">先读取网页或选区，再加入摘录。也可选择 PDF、Word、Excel、PPT、CSV 或文本。每份资料选择一处原文，勾选后在本机核对。</p>}
-      {items.map(item => <SourceCard key={item.snapshotId} item={item} verify={() => void run(async () => {
+      {items.map(item => <SourceCard key={item.snapshotId} item={item} inspect={() => void run(async () => {
+        const impacts = await api.videoImpact(sessionId, item.snapshotId)
+        setNotice(impacts.length ? impacts.map(impact => '《' + impact.title + '》' + impact.assetId.slice(0, 8) + ' 需复核 · ' +
+          impact.shots.map(shot => '镜头 ' + (shot.index + 1) + (shot.state === 'changed' ? ' 原文变化' : ' 原位置未找到')).join('、')).join('；')
+          : '在当前范围内，未发现同路径资料影响已绑定的成片。')
+      })} verify={() => void run(async () => {
         const verified = await api.read(sessionId, { kind: 'file', verifySnapshotId: item.snapshotId })
         if (verified) setNotice(verified.label + ' 与原版一致')
       })} onChange={next => replace(items.map(other => other === item ? next : other))} remove={() => void run(async () => {
@@ -144,6 +152,9 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
           <button onClick={() => onUse(result)}>引用到提问</button>
           <button onClick={() => void run(() => navigator.clipboard.writeText(result.text))}>复制带出处原文</button>
         </div>
+        <WorkbenchStoryboard key={result.snapshot.snapshotId} comparisonId={result.snapshot.snapshotId}
+          citations={selected.map(item => ({ label: item.document.label, ...item.document.rows[item.row]! }))}
+          save={(input, complete) => void run(async () => complete((await api.storyboard(sessionId, input)).title))} />
       </div>}
     </fieldset>
     {notice && <p role="status">{notice}</p>}

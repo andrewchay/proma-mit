@@ -36,6 +36,7 @@ export interface EditorialVideoVersionRecord extends EditorialVideoRecord, Edito
   parentAssetId?: string
   scriptHash?: string
   storyboard?: Storyboard
+  shotEvidence?: import('@gravitas/shared').EditorialShotEvidence[]
   narration?: EditorialNarration
   shotSources?: EditorialShotSource[]
 }

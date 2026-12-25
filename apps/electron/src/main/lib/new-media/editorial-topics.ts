@@ -18,6 +18,7 @@ export interface EditorialStoryboardRecord {
   id: string
   scriptHash: string
   storyboard: Storyboard
+  shotEvidence?: EditorialCopy['shotEvidence']
 }
 
 export const activeEditorialProductionJobs = new Set<string>()
@@ -26,7 +27,15 @@ export function editorialHash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
-export async function createEditorialTopic(input: EditorialTopicInput): Promise<EditorialTopic> {
+export function assertStoryboardEvidence(storyboard: Storyboard, evidence: EditorialCopy['shotEvidence']) {
+  if (!evidence && !storyboard.shots.some(shot => shot.evidenceDigest)) return
+  if (!evidence || evidence.length !== storyboard.shots.length || storyboard.shots.some((shot, i) => {
+    const item = evidence[i]
+    return !item || item.quote !== shot.subtitle || item.timeRange !== shot.timeRange || editorialHash(item) !== shot.evidenceDigest
+  })) throw new Error('镜头来源记录与分镜版本不一致，请重新核对')
+}
+
+export function prepareEditorialTopic(input: EditorialTopicInput) {
   const title = requireRichText(input.title, '选题', 200)
   const brief = requireRichText(input.brief, '创作简报', 10000)
   const id = randomUUID()
@@ -35,7 +44,7 @@ export async function createEditorialTopic(input: EditorialTopicInput): Promise<
   const topic = { id, title, brief, autoProduce: input.autoProduce === true, planIds, createdAt: now }
   const brandSnapshot = { id, name: title, brief, revision: 1, createdAt: now }
   // 点击「创建并开始制作」授权这份简报的三渠道制作。发布仍由用户确认成稿后授权。
-  await putNewMediaRecords([
+  const records = [
     { kind: 'editorial-topic', value: topic },
     ...NEW_MEDIA_PLATFORMS.map((channel) => ({
       kind: 'director-plan',
@@ -44,7 +53,13 @@ export async function createEditorialTopic(input: EditorialTopicInput): Promise<
         status: 'confirmed', createdAt: now, confirmedAt: now,
       },
     })),
-  ])
+  ]
+  return { topic, records }
+}
+
+export async function createEditorialTopic(input: EditorialTopicInput): Promise<EditorialTopic> {
+  const { topic, records } = prepareEditorialTopic(input)
+  await putNewMediaRecords(records)
   return topic
 }
 
@@ -81,6 +96,7 @@ async function editorialCopyView(topic: EditorialTopic, platform: NewMediaPlatfo
     platform === 'douyin' ? listEditorialVideoVersions(topic.id) : undefined,
   ])
   const liveStoryboard = storyboard?.scriptHash === editorialHash(draft.douyinScript ?? '') ? storyboard : undefined
+  if (liveStoryboard) assertStoryboardEvidence(liveStoryboard.storyboard, liveStoryboard.shotEvidence)
   const videoAssetId = liveStoryboard && video?.sourceHash === editorialHash(liveStoryboard.storyboard) ? video.assetId : undefined
   const illustrationAssetIds = illustrations.map(asset => asset.id)
   const fingerprint = editorialHash([
@@ -93,6 +109,7 @@ async function editorialCopyView(topic: EditorialTopic, platform: NewMediaPlatfo
   return {
     platform, draftId: draft.id, ...copy, script: draft.douyinScript, coverAssetId: cover?.id,
     illustrationAssetIds, videoAssetId, videoShotCount: videoAssetId ? video?.shotHashes?.length : undefined, hasStoryboard: Boolean(liveStoryboard), fingerprint, missing,
+    shotEvidence: liveStoryboard?.shotEvidence,
     storyboardShotCount: liveStoryboard?.storyboard.shots.length,
     videoVersions,
     videoOwnerAcceptance: videoAssetId && video

@@ -12,7 +12,7 @@ import { getOwnerManagementMessage } from '../project-owner-management-store'
 import { readOwnerMessageFileOriginal } from '../project-owner-message-files'
 import { getProject } from '../project-sqlite-store'
 import { withDirectorDraftLock } from './director-draft-lock'
-import { editorialHash, getEditorialTopicView } from './editorial-topics'
+import { assertStoryboardEvidence, editorialHash, getEditorialTopicView } from './editorial-topics'
 import {
   fileDigest, getEditorialVideoOwnerAcceptance, getEditorialVideoVersion, VIDEO_OWNER_ACCEPTANCE_KIND, videoVersionId,
 } from './editorial-video-versions'
@@ -48,6 +48,10 @@ export async function prepareEditorialVideoOwnerReview(
   if (version && (version.assetId !== assetId || version.sha256 !== video.sha256 || version.sourceHash !== video.sourceHash)) {
     throw new Error('成片版本与审阅记录不一致')
   }
+  if (version?.shotEvidence || version?.storyboard?.shots.some(shot => shot.evidenceDigest)) {
+    if (!version.storyboard || editorialHash(version.storyboard) !== version.sourceHash) throw new Error('成片与分镜来源版本不一致')
+    assertStoryboardEvidence(version.storyboard, version.shotEvidence)
+  }
   const parent = version?.parentAssetId ? await getEditorialVideoVersion(input.topicId, version.parentAssetId) : undefined
   const parentShots = parent && version && parent.assetId === version.parentAssetId && parent.draftId === version.draftId
     ? parent.shotHashes : undefined
@@ -79,6 +83,8 @@ export async function prepareEditorialVideoOwnerReview(
       ...(version?.narration ? ['- 本地配音 SHA-256（版本记录）：`' + version.narration.sha256 + '`'] : []),
       '', '## 版本记录的原始镜头摘要', '',
       ...(shots.length ? ['| 镜头 | SHA-256 | 与上一版对照 |', '|---:|---|---|', ...shots] : ['该版本没有可核对的镜头摘要。']),
+      ...(version?.shotEvidence ?? []).map((item, i) =>
+        '- 镜头 ' + (i + 1) + '（' + item.timeRange + '）来源记录 SHA-256：`' + editorialHash(item) + '`'),
       '', '## 需人工预览', '',
       '请打开上面的准确成片版本，核对字幕、画面、人物一致性、音画同步和内容。请在已发送的 Owner 对话中记录正式验收结论。',
       '',

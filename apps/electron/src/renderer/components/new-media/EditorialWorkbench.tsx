@@ -34,9 +34,11 @@ interface AssetPreviewProps {
   assetId: string
   label: string
   video?: boolean
+  evidence?: EditorialCopy['shotEvidence']
 }
 
-function AssetPreview({ reference, assetId, label, video }: AssetPreviewProps): React.ReactElement {
+function AssetPreview({ reference, assetId, label, video, evidence }: AssetPreviewProps): React.ReactElement {
+  const player = React.useRef<HTMLVideoElement>(null)
   const [preview, setPreview] = useAtom(React.useMemo(() => atom({ url: '', error: '' }), []))
   const { topicId, platform, fingerprint } = reference
   React.useEffect(() => {
@@ -50,7 +52,15 @@ function AssetPreview({ reference, assetId, label, video }: AssetPreviewProps): 
 
   if (preview.error) return <p role="alert" className="text-xs text-destructive">{preview.error}</p>
   if (!preview.url) return <p role="status" className="text-xs text-muted-foreground">正在读取{label}…</p>
-  if (video) return <video aria-label={label} src={preview.url} controls playsInline preload="metadata" className="max-h-[30rem] w-full rounded-xl bg-black" />
+  if (video) return <>
+    <video ref={player} aria-label={label} src={preview.url} controls playsInline preload="metadata" className="max-h-[30rem] w-full rounded-xl bg-black" />
+    {evidence && <div className="flex flex-wrap gap-2">
+      {evidence.map((item, i) => <button key={i} className={quietButton} title={item.quote} onClick={() => {
+        const start = Number(item.timeRange.split('-')[0])
+        if (player.current && Number.isFinite(start) && start >= 0) player.current.currentTime = start
+      }}>定位镜头 {i + 1} · {item.timeRange}</button>)}
+    </div>}
+  </>
   return <img src={preview.url} alt={label} className="max-h-60 rounded-lg object-contain" />
 }
 
@@ -325,6 +335,15 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
       <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{editorialStatus(copy)}</span>
     </header>
     {copy.title && <h3 className="mt-3 break-words text-lg font-semibold leading-snug">{copy.title}</h3>}
+    {copy.shotEvidence && <details className="mt-3 rounded-lg bg-muted/40 p-3 text-sm">
+      <summary className="cursor-pointer font-medium">逐镜核对字幕出处</summary>
+      {copy.shotEvidence.map((item, i) => <div key={i} className="mt-3 space-y-1 break-words">
+        <strong>镜头 {i + 1} · {item.timeRange}</strong>
+        <blockquote>{item.quote}</blockquote>
+        <p className="text-xs text-muted-foreground">{item.label} · {item.location} · {item.version.slice(0, 12)} · {new Date(item.capturedAt).toLocaleString()}</p>
+        {item.missingReasons.length > 0 && <p className="text-xs">{item.missingReasons.join('，')}</p>}
+      </div>)}
+    </details>}
     {copy.body && <details className="mt-3 rounded-lg bg-muted/40 p-3 text-sm">
       <summary className="cursor-pointer font-medium">阅读文案{copy.script ? '与脚本' : ''}</summary>
       <div className="mt-3 max-h-80 space-y-3 overflow-y-auto whitespace-pre-wrap break-words text-foreground/75">
@@ -339,7 +358,7 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
         {copy.illustrationAssetIds.map((assetId, index) => <AssetPreview key={assetId} reference={reference} assetId={assetId} label={'配图 ' + (index + 1)} />)}
       </div>}
       {copy.videoAssetId && <>
-        <AssetPreview reference={reference} assetId={copy.videoAssetId} label="抖音成片" video />
+        <AssetPreview reference={reference} assetId={copy.videoAssetId} label="抖音成片" evidence={copy.shotEvidence} video />
         <p className="break-all text-xs text-muted-foreground">版本 <code>{copy.videoAssetId}</code></p>
       </>}
     </div>}
@@ -395,7 +414,8 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
             {Array.from({ length: copy.videoShotCount }, (_, index) => <option key={index} value={index}>镜头 {index + 1}</option>)}
           </select>
           <textarea name="visual" aria-label="镜头的新画面描述" className={inputClass} placeholder="新画面描述（可选）" rows={2} maxLength={1500} />
-          <input name="subtitle" aria-label="镜头的新字幕" className={inputClass} placeholder="新字幕（可选）" maxLength={60} />
+          {copy.shotEvidence ? <p className="text-xs text-muted-foreground">事实字幕随出处锁定，重做仅调整画面。</p>
+            : <input name="subtitle" aria-label="镜头的新字幕" className={inputClass} placeholder="新字幕（可选）" maxLength={60} />}
           <VideoChannelSelect label="单镜头视频渠道" options={videoOptions} />
           {supportsFirstFrame && <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" name="firstFrame" disabled={operation.busy || productionRunning} />选择本地首帧图片

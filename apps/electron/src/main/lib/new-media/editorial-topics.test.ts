@@ -128,3 +128,21 @@ test('模型只能在选题明确授权且三份文案与分镜齐备后启动�
   await expect(startEditorialProduction(automatic.id, 'director')).rejects.toThrow('待三个平台文案和抖音分镜')
   expect((await getEditorialTopicView(automatic.id)).production).toBeUndefined()
 })
+
+test('Given 工作台资料 When 落盘前撤权 Then 不留选题、草稿和分镜', async () => {
+  const { createEvidenceStoryboard } = await import('./editorial-evidence')
+  const { listNewMediaRecords } = await import('./new-media-sqlite-store')
+  const inspect = async () => Promise.all(['editorial-topic', 'content-draft', 'editorial-storyboard', 'director-plan'].map(kind => listNewMediaRecords(kind)))
+  const before = await inspect()
+  const row = {
+    snapshot: {
+      sourceId: 'local', snapshotId: 'id', version: 'v1', capturedAt: Date.now(),
+      contentDigest: 'a'.repeat(64), coverage: 'complete' as const, missingReasons: [],
+    },
+    label: '材料', location: '第 1 行', text: '收入 68 元',
+  }
+  await expect(createEvidenceStoryboard({
+    title: '撤权测试', comparisonId: 'test', shots: [{ citation: 1, seconds: 5, visual: '卡片', subtitle: '68 元' }],
+  }, [row], { workspaceId: 'account' }, () => { throw new Error('已撤权') })).rejects.toThrow('已撤权')
+  expect(await inspect()).toEqual(before)
+})

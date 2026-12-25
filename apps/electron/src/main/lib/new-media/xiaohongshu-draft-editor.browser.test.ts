@@ -6,7 +6,7 @@ import { runXiaohongshuDraftEditor, XHS_CREATOR_ORIGIN, XHS_IMAGE_EDITOR_PATH } 
 const browserTest = existsSync(chromium.executablePath()) ? test : test.skip
 
 browserTest('只填充官方图文的空白编辑器，保留已输入的内容且不提交', async () => {
-  const browser = await chromium.launch()
+  const browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(2500)

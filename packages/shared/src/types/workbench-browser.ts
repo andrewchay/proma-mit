@@ -99,6 +99,8 @@ export type WorkbenchLibraryAction =
 export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   READ: 'workbench-browser:read',
   COMPARE: 'workbench-browser:compare',
+  STORYBOARD: 'workbench-browser:storyboard',
+  VIDEO_IMPACT: 'workbench-browser:video-impact',
   REMOVE: 'workbench-browser:remove',
   RESOURCES: 'workbench-browser:resources',
   OPEN: 'workbench-browser:open',
@@ -131,6 +133,18 @@ export interface WorkbenchPick {
   /** 选中的数字在原文中的序号，主进程重新解析，不采信渲染层传值。 */
   numberIndex?: number
 }
+export interface WorkbenchVideoImpact {
+  title: string
+  assetId: string
+  shots: Array<{ index: number; state: 'changed' | 'unresolved' }>
+}
+
+export interface WorkbenchStoryboardInput {
+  comparisonId: string
+  title: string
+  shots: Array<{ citation: number; visual: string; subtitle: string; seconds: number }>
+}
+
 export interface WorkbenchComparison {
   snapshot: Snapshot
   text: string

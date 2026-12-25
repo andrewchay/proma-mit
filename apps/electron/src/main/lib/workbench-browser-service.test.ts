@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test'
 import type { IpcMainInvokeEvent } from 'electron'
+import { buildElectronMock } from './testing/electron-mock'
 import type { AgentSendInput } from '@gravitas/shared'
 
 const root = mkdtempSync(join(tmpdir(), 'gravitas-browser-'))
@@ -37,7 +38,7 @@ const controller = {
   }),
 }
 const picked = join(root, '对照.csv')
-mock.module('electron', () => ({ BrowserWindow: { fromWebContents: () => hostWindow },
+mock.module('electron', () => ({ ...buildElectronMock(), BrowserWindow: { fromWebContents: () => hostWindow },
   dialog: { showOpenDialog: async () => ({ filePaths: [picked] }) },
 }))
 mock.module('./agent-workspace-manager', () => ({ getAgentWorkspace: () => ({ id: 'workspace-a', slug: 'workspace-a' }), getWorkspaceMcpConfig: () => ({ servers: {} }) }))
@@ -353,4 +354,34 @@ test('Given 不同来源的同一数值 When 比较两份资料 Then 保留各�
   expect(compare().warnings).toContain('指标单位或口径不一致')
   readings.get('b')!.reading.snapshot.capturedAt = Date.now() - 601000
   expect(compare).toThrow('过期')
+})
+
+test('Given 仅勾选部分原文 When 保存本机分镜 Then 拒绝伪造、重复与移除后的引用，选题只含指定字幕', async () => {
+  const event = { sender: { id: 89 } } as unknown as IpcMainInvokeEvent
+  const { sessionId } = await service.openWorkbenchBrowser(event, { workspaceId: 'workspace-a', bounds: { x: 1, y: 1, width: 500, height: 400 } })
+  currentText = '不应保存的第一行\n本季原文 68%，未选片段'
+  const page = await service.captureWorkbenchBrowserSnapshot(event, sessionId)
+  const web = await service.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId: page.snapshot.snapshotId })
+  const picks = [{ snapshotId: web!.snapshot.snapshotId, row: 1 }]
+  const compare = () => service.compareWorkbenchSources(event, sessionId, picks).snapshot.snapshotId
+  const shot = { citation: 1, seconds: 10, visual: '图表背景', subtitle: '本季原文 68%' }
+  const input = { comparisonId: compare(), title: '工作台选题', shots: [shot] }
+  const save = (patch: Partial<typeof shot>) => service.saveWorkbenchStoryboard(event, sessionId, { ...input, shots: [{ ...shot, ...patch }] })
+  await expect(save({ citation: 2 })).rejects.toThrow('镜头引用不在')
+  await expect(save({ subtitle: '原文 95%' })).rejects.toThrow('连续片段')
+  const pending = save({})
+  await expect(save({})).rejects.toThrow('已用于')
+  const topic = await pending
+  const { getEditorialTopicView } = await import('./new-media/editorial-topics')
+  const view = await getEditorialTopicView(topic.id)
+  expect(view.topic.autoProduce).toBe(false)
+  expect(view.topic.brief).toContain('本季原文 68%')
+  expect(JSON.stringify(view)).not.toMatch(/第一行|未选片段|HIDDEN/)
+  expect(view.copies.find(copy => copy.platform === 'douyin')).toMatchObject({ hasStoryboard: true, storyboardShotCount: 1 })
+  input.comparisonId = compare()
+  service.removeWorkbenchSource(event, sessionId, picks[0]!.snapshotId)
+  await expect(save({})).rejects.toThrow('请先核对')
+  service.closeWorkbenchBrowser(event, sessionId)
+  const { closeNewMediaDb } = await import('./new-media/new-media-sqlite-store')
+  closeNewMediaDb()
 })

@@ -334,6 +334,8 @@ export interface PortSkillResult {
 export interface ElectronAPI {
   workbenchBrowser: {
     read: (id: string, input: import('@gravitas/shared').WorkbenchReadRequest) => Promise<import('@gravitas/shared').WorkbenchReading | null>
+    videoImpact: (id: string, snapshotId: string) => Promise<import('@gravitas/shared').WorkbenchVideoImpact[]>
+    storyboard: (id: string, input: import('@gravitas/shared').WorkbenchStoryboardInput) => Promise<{ id: string; title: string }>
     compare: (id: string, picks: import('@gravitas/shared').WorkbenchPick[]) => Promise<import('@gravitas/shared').WorkbenchComparison>
     remove: (id: string, snapshotId: string) => Promise<void>
     resources: (id: string, server?: string) => Promise<import('@gravitas/shared').WorkbenchResource[]>
@@ -2600,6 +2602,8 @@ interface MigrationExportResult {
 const electronAPI: ElectronAPI = {
   workbenchBrowser: {
     read: (id, input) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.READ, id, input),
+    videoImpact: (id, key) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.VIDEO_IMPACT, id, key),
+    storyboard: (id, input) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.STORYBOARD, id, input),
     compare: (id, picks) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.COMPARE, id, picks),
     remove: (id, snapshotId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.REMOVE, id, snapshotId),
     resources: (id, server) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.RESOURCES, id, server),

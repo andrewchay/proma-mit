@@ -4,7 +4,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
-import type { WorkbenchReading, WorkbenchReadRequest, WorkbenchPick } from '@gravitas/shared'
+import type { WorkbenchStoryboardInput, WorkbenchReading, WorkbenchReadRequest, WorkbenchPick } from '@gravitas/shared'
 import { buildWorkbenchComparison, readingKey, type LocalReading, type ResourceLink } from './workbench-comparison'
 import { readPickedFile, readingFormats, readingRows } from './workbench-file-source'
 import { connectResourceList, enabledResourceServers } from './workbench-connector'
@@ -34,6 +34,8 @@ interface FrozenBrowserSnapshot {
   previewDigest?: string
   consumedRequest?: string
   dependencies?: string[]
+  picks?: WorkbenchPick[]
+  storyboardStarted?: boolean
   checkSources?: () => void
 }
 
@@ -467,7 +469,7 @@ export function compareWorkbenchSources(event: IpcMainInvokeEvent, id: string, p
   frozenSnapshots.set(result.snapshot.snapshotId, {
     ownerId: event.sender.id, browserSessionId: id, tabId: '', workspaceId: scope.workspaceId,
     projectId: scope.projectId, source: `资料对照 · ${picks.length} 份`, snapshot: result.snapshot,
-    text: result.text, dependencies, checkSources: () => checks.forEach(check => check?.()),
+    text: result.text, dependencies, picks: picks.map(({ snapshotId, row }) => ({ snapshotId, row })), checkSources: () => checks.forEach(check => check?.()),
   })
   pruneFrozenSnapshots()
   return result
@@ -491,4 +493,46 @@ function dropReading(scope: SessionScope, id: string, snapshotId: string) {
   for (const [key, item] of frozenSnapshots) {
     if (item.browserSessionId === id && (item.dependencies?.includes(snapshotId) || key === snapshotId)) frozenSnapshots.delete(key)
   }
+}
+
+/** 只允许把本窗口已经核对过的原文片段保存到本机选题。事务落盘前再次验权。 */
+export async function saveWorkbenchStoryboard(event: IpcMainInvokeEvent, id: string, input: WorkbenchStoryboardInput) {
+  const scope = assertOwner(event, id)
+  const frozen = frozenSnapshots.get(input?.comparisonId)
+  if (!frozen?.picks || frozen.browserSessionId !== id || frozen.ownerId !== event.sender.id) throw new Error('请先核对当前窗口的资料')
+  if (frozen.storyboardStarted) throw new Error('本次对照已用于生成分镜，请重新核对')
+  const check = () => {
+    if (assertOwner(event, id) !== scope || frozenSnapshots.get(input.comparisonId) !== frozen
+      || Date.now() - frozen.snapshot.capturedAt >= 600_000) throw new Error('资料已移除或过期，请重新核对')
+    frozen.checkSources?.()
+  }
+  check()
+  const rows = frozen.picks.map(pick => {
+    const reading = scope.readings?.get(pick.snapshotId)?.reading
+    const row = reading?.rows[pick.row]
+    if (!reading || !row) throw new Error('已选资料失效，请重新核对')
+    return { snapshot: reading.snapshot, label: reading.label, location: row.location, text: row.text }
+  })
+  frozen.storyboardStarted = true
+  try {
+    const { createEvidenceStoryboard } = await import('./new-media/editorial-evidence')
+    return await createEvidenceStoryboard(input, rows, scope, check)
+  } catch (error) {
+    frozen.storyboardStarted = false
+    throw error
+  }
+}
+
+export async function workbenchVideoImpact(event: IpcMainInvokeEvent, id: string, key: string) {
+  const scope = assertOwner(event, id)
+  const read = () => {
+    const file = assertOwner(event, id).readings?.get(key)?.reading
+    if (!file || file.kind !== 'file' || Date.now() - file.snapshot.capturedAt >= 600_000) throw new Error('请重新选取文件')
+    return file
+  }
+  const file = read()
+  const { findVideoImpacts } = await import('./new-media/editorial-evidence')
+  const result = await findVideoImpacts(file, scope)
+  if (read() !== file) throw new Error('资料已变化，请重新核对')
+  return result
 }

@@ -10,6 +10,8 @@
 export interface StoryboardShot {
   /** 镜号 */
   shotId: string;
+  /** 本机事实字幕的来源摘要，随镜头版本参与校验。 */
+  evidenceDigest?: string;
   /** 时间范围 */
   timeRange: string;
   /** 时长（秒） */

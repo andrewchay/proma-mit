@@ -26,6 +26,9 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
       const store = createStore()
       const topic = { id: 'topic-1', title: '旧选题', brief: '旧材料' }
       const copy = { platform: 'douyin', title: '旧稿', draftId: 'draft-1', fingerprint: 'v1',
+        shotEvidence: ['0-10s', '10-20s'].map((timeRange, i) => ({
+          timeRange, label: '报告', version: 'v1', location: '行 ' + i, quote: '原文第 ' + i + ' 项', missingReasons: [], capturedAt: 100,
+        })),
         videoAssetId: 'current', hasStoryboard: true, illustrationAssetIds: [], missing: [], videoShotCount: 2,
         videoVersions: [{ assetId: 'historical' }], videoRecovery: 'needs-reconciliation' }
       const miniMax = { engine: 'minimax-h3', channelId: 'h3', model: 'MiniMax-H3', label: 'MiniMax', channelUpdatedAt: 1 }
@@ -95,6 +98,10 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
     await page.addScriptTag({ path: bundle })
     await page.getByLabel('切换选题').selectOption('topic-1')
     await page.getByText('Seedance 提交结果待对账。请先在供应商后台核对任务。').waitFor()
+    await page.getByText('逐镜核对字幕出处').click()
+    await page.getByText('原文第 1 项', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '定位镜头 2 · 10-20s' }).click()
+    expect(await page.evaluate<number>("document.querySelector('video[aria-label=抖音成片]').currentTime")).toBe(10)
     await page.getByLabel('每镜头估算（人民币元）').fill('1.25')
     await page.getByLabel('单作业预算上限（人民币元）').fill('4.00')
     await page.getByRole('button', { name: '保存 Seedance 费用配置' }).click()

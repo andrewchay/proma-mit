@@ -62,6 +62,8 @@ export interface CompositionResult {
 }
 
 export interface VideoInfo {
+  /** 画面轨时长，容器可能因音轨更长而延长。 */
+  videoDuration?: number;
   /** 时长（秒） */
   duration: number;
   /** 分辨率 */
@@ -363,6 +365,7 @@ export async function getVideoInfo(videoPath: string): Promise<VideoInfo> {
 
     return {
       duration: parseFloat(format.duration),
+      videoDuration: parseFloat(videoStream.duration),
       resolution: `${videoStream.width}x${videoStream.height}`,
       fileSize: formatSize(parseInt(format.size)),
       bitrate: format.bit_rate,

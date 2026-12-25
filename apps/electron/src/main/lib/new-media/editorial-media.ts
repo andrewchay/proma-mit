@@ -10,20 +10,21 @@ import { registerPromaFilePath } from '../local-file-protocol'
 import { resolveFrameGeneratorConfig, runCreativeVideoPipeline } from '../marketing/creative-video-service'
 import { generateFrames } from '../marketing/video/frame-generator'
 import { composeVideo, getVideoInfo } from '../marketing/video/video-composition-service'
-import type { Storyboard, StoryboardShot } from '../marketing/video/storyboard-engine'
+import type { Storyboard } from '../marketing/video/storyboard-engine'
 import { readDirectorDesign, saveDirectorRasterImage } from './director-design'
 import { renderDirectorSvg } from './director-design-renderer'
 import { withDirectorDraftLock } from './director-draft-lock'
 import { saveDouyinDraft } from './douyin-operations'
 import type { readEditorialFirstFrame } from './editorial-first-frame'
-import { createEditorialTopic, editorialHash, getEditorialTopicView, requireEditorialVersion } from './editorial-topics'
+import { assertStoryboardEvidence, createEditorialTopic, editorialHash, getEditorialTopicView, requireEditorialVersion } from './editorial-topics'
 import type { EditorialStoryboardRecord } from './editorial-topics'
 import {
   editorialVideoPath, fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId,
   type EditorialVideoRecord, type EditorialVideoVersionRecord,
 } from './editorial-video-versions'
 import { editorialNarrationPath, renderEditorialNarration, snapshotNarration } from './editorial-narration'
-import { assertPlainObject, requireRichText } from './new-media-ipc-validation'
+import { parseStoryboard } from './editorial-storyboard'
+import { requireRichText } from './new-media-ipc-validation'
 import { editorialSeedanceReceiptId, SEEDANCE_RECONCILIATION_REQUIRED, SEEDANCE_SOURCE_CHANGED } from './editorial-seedance-dispatch'
 import { SEEDANCE_AUTHORIZATION_PREFIX, SeedanceAuthorizationError, type SeedanceApprovalRequest } from './editorial-seedance-budget'
 import { getNewMediaRecord, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
@@ -102,31 +103,6 @@ export async function generateEditorialImage(input: EditorialImageInput): Promis
   })
 }
 
-function parseStoryboard(input: unknown): Storyboard {
-  if (!Array.isArray(input) || input.length < 1 || input.length > 3) throw new Error('请提供 1 到 3 个镜头')
-  let duration = 0
-  const shots = input.map((item, index): StoryboardShot => {
-    const shot = assertPlainObject(item, '镜头')
-    const seconds = shot.seconds
-    if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 5 || seconds > 10) {
-      throw new Error('每个镜头应为 5 到 10 秒的整数')
-    }
-    const visual = requireRichText(shot.visual, '画面', 1500)
-    const subtitle = requireRichText(shot.subtitle, '字幕', 60)
-    const narration = typeof shot.narration === 'string' ? shot.narration.trim() : ''
-    if (narration.length > seconds * 4) throw new Error('口播字数超过镜头时长')
-    const from = duration
-    duration += seconds
-    return {
-      shotId: String(index + 1), timeRange: from + '-' + duration + 's',
-      duration: seconds, scene: '镜头 ' + (index + 1), visualDescription: visual,
-      camera: '竖屏短视频', narration, subtitle, firstFramePrompt: visual,
-      videoPrompt: visual, generationMethod: 'text_to_video', transitionToNext: 'cut',
-    }
-  })
-  return { shots, totalDuration: duration, totalShots: shots.length, recommendedEngine: 'seedance', creativeDirection: '抖音竖屏成片' }
-}
-
 export async function saveEditorialStoryboard(
   topicId: string, draftId: string, shots: unknown, assertActive: () => void,
 ): Promise<void> {
@@ -135,6 +111,8 @@ export async function saveEditorialStoryboard(
     const { copies } = await getEditorialTopicView(topicId)
     const copy = copies.find(item => item.platform === 'douyin')
     if (!copy?.script || copy.draftId !== draftId || copy.publication) throw new Error('请先保存该选题当前的抖音脚本')
+    const current = await getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', draftId)
+    if (current?.shotEvidence) throw new Error('该分镜已绑定资料，不能用普通分镜覆盖，请在工作台重新核对出处')
     await putNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', {
       id: draftId, scriptHash: editorialHash(copy.script), storyboard,
     }, assertActive)
@@ -156,6 +134,12 @@ export async function createEditorialVideoSample() {
 
 function escapeXml(text: string): string {
   return text.replace(/[<>&]/g, char => char === '<' ? '&lt;' : char === '>' ? '&gt;' : '&amp;')
+}
+
+function checkTimeline(seconds: number | undefined, expected: number, label: string): void {
+  if (seconds === undefined || !Number.isFinite(seconds) || Math.abs(seconds - expected) > 0.1) {
+    throw new Error(label + '画面时长与证据时间轴不符，未保存成片')
+  }
 }
 
 async function burnEditorialCaptions(input: string, output: string, storyboard: Storyboard, scratch: string): Promise<void> {
@@ -216,6 +200,9 @@ async function snapshotReusableShots(
 function reviseStoryboard(storyboard: Storyboard, revision: EditorialVideoShotRevision): Storyboard {
   const source = storyboard.shots[revision.index]
   if (!source) throw new Error('镜头不存在')
+  if (source.evidenceDigest && revision.subtitle?.trim() && revision.subtitle.trim() !== source.subtitle) {
+    throw new Error('事实字幕已绑定资料，请先在工作台重新核对出处')
+  }
   const visual = revision.visual?.trim() || source.visualDescription
   const subtitle = revision.subtitle?.trim() || source.subtitle
   const shots = storyboard.shots.map((shot, index) => index === revision.index ?
@@ -235,6 +222,7 @@ export async function generateEditorialVideo(
   if (frame && (typeof selection === 'string' || selection.engine !== 'seedance' || !selection.channelId || !seedanceApproval)) {
     throw new SeedanceAuthorizationError('请在工作台选择明确的方舟渠道并确认首帧外发')
   }
+  assertStoryboardEvidence(original.storyboard, original.shotEvidence)
   const sourceHash = editorialHash(original.storyboard)
   if (frame && frame.sourceHash !== sourceHash) throw new Error('选择首帧时分镜已更新，请重新选择')
   return withMediaJob(copy.draftId, async () => {
@@ -303,6 +291,12 @@ export async function generateEditorialVideo(
         const composition = await composeVideo({ inputVideos: rawPaths, outputPath: stitched, outputFormat: { resolution: '1080x1920' } })
         if (!composition.success) throw new Error('镜头已生成，重新拼接未成功')
       }
+      if (original.shotEvidence) {
+        await Promise.all(rawPaths.map(async (path, index) => {
+          const { videoDuration } = await getVideoInfo(path)
+          checkTimeline(videoDuration, storyboard.shots[index]!.duration, '镜头 ' + (index + 1))
+        }))
+      }
       const captionedPath = join(scratch, 'captioned.mp4')
       await burnEditorialCaptions(stitched, captionedPath, storyboard, scratch)
       const renderedPath = narration ? join(scratch, 'with-narration.mp4') : captionedPath
@@ -310,6 +304,7 @@ export async function generateEditorialVideo(
       const [sha256, shotHashes, info] = await Promise.all([
         fileDigest(renderedPath), Promise.all(rawPaths.map(fileDigest)), getVideoInfo(renderedPath),
       ])
+      if (original.shotEvidence) checkTimeline(info.videoDuration, storyboard.totalDuration, '成片')
       if (info.resolution !== '1080x1920' || !Number.isFinite(info.duration) || info.duration <= 0 || (narration && !info.hasAudio)) {
         throw new Error('成片校验失败，未生成可读取的竖屏视频')
       }
@@ -336,6 +331,7 @@ export async function generateEditorialVideo(
           parentAssetId: previous?.assetId,
           scriptHash: current.scriptHash,
           storyboard,
+          shotEvidence: current.shotEvidence,
           revisedShotIndex: revision?.index,
           hasAudio: info.hasAudio,
           narration,
@@ -394,7 +390,7 @@ async function saveEditorialVideoFiles({
     const matchingSource = previous.sourceHash === editorialHash(current.storyboard)
     const archived: EditorialVideoVersionRecord = {
       ...previous, id: videoVersionId(topicId, previous.assetId), draftId: video.id,
-      ...(matchingSource ? { scriptHash: current.scriptHash, storyboard: current.storyboard } : {}),
+      ...(matchingSource ? { scriptHash: current.scriptHash, storyboard: current.storyboard, shotEvidence: current.shotEvidence } : {}),
     }
     records.push({ kind: VIDEO_VERSION_KIND, value: archived })
   }
@@ -443,6 +439,7 @@ export async function replaceEditorialVideoNarration(input: EditorialCopyReferen
       const [info, originalInfo, sha256] = await Promise.all([
         getVideoInfo(renderedPath), getVideoInfo(videoSnapshot), fileDigest(renderedPath),
       ])
+      if (current.shotEvidence) checkTimeline(info.videoDuration, current.storyboard.totalDuration, '配音成片')
       if (!info.hasAudio || info.resolution !== originalInfo.resolution || info.duration <= 0
         || !Number.isFinite(info.duration) || Math.abs(info.duration - originalInfo.duration) > 0.25) {
         throw new Error('配音成片检查失败，原成片仍可使用')
@@ -455,7 +452,7 @@ export async function replaceEditorialVideoNarration(input: EditorialCopyReferen
         const version: EditorialVideoVersionRecord = {
           ...video, id: videoVersionId(input.topicId, assetId), draftId: copy.draftId,
           parentAssetId: previous.assetId, createdAt: Date.now(), hasAudio: true, narration,
-          scriptHash: current.scriptHash, storyboard: current.storyboard,
+          scriptHash: current.scriptHash, storyboard: current.storyboard, shotEvidence: current.shotEvidence,
           shotSources: previous.shotHashes?.map(() => ({ reusedFromAssetId: video.rawShotAssetId })),
         }
         await saveEditorialVideoFiles({ topicId: input.topicId, video, version, previous, current, renderedPath, newNarrationPath })

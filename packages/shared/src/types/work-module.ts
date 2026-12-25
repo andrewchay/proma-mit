@@ -1865,7 +1865,21 @@ export interface EditorialVideoVersion {
   ownerAcceptance?: EditorialVideoOwnerAcceptance
 }
 
+export interface EditorialShotEvidence {
+  sourceId: string
+  snapshotId: string
+  version: string
+  capturedAt: number
+  label: string
+  location: string
+  quote: string
+  rowDigest: string
+  timeRange: string
+  missingReasons: string[]
+}
+
 export interface EditorialCopy {
+  shotEvidence?: EditorialShotEvidence[]
   platform: NewMediaPlatform
   draftId?: string
   title?: string

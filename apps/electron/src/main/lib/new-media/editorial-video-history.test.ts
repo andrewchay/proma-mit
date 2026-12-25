@@ -10,12 +10,15 @@ import type { CreativeVideoPipelineOptions } from '../marketing/creative-video-s
 import { buildElectronMock } from '../testing/electron-mock'
 import { composeVideo } from '../marketing/video/video-composition-service'
 
+const rasterizer = Bun.which('rsvg-convert')
 mock.module('electron', () => buildElectronMock())
 mock.module('./director-design-renderer', () => ({
   DIRECTOR_DESIGN_WIDTH: 1080,
   DIRECTOR_DESIGN_HEIGHT: 1440,
   validateDirectorSvg: () => {},
-  renderDirectorSvg: async () => Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
+  renderDirectorSvg: async (svg: string) => rasterizer
+    ? execFileSync(rasterizer, [], { input: svg, timeout: 5000 })
+    : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
 }))
 
 const generations: string[][] = []
@@ -29,9 +32,9 @@ mock.module('../marketing/creative-video-service', () => ({
       const path = join(assetsRoot, "镜头 '原片' " + index + '.mp4')
       const color = shot.visualDescription === '重做' ? 'green' : shot.shotId === '1' ? 'blue' : 'red'
       execFileSync('ffmpeg', [
-        '-v', 'error', '-f', 'lavfi', '-i', 'color=c=' + color + ':s=180x320:r=30:d=5',
-        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5',
-        '-c:v', 'libx264', '-c:a', 'aac', '-shortest', path,
+        '-v', 'error', '-f', 'lavfi', '-i', 'color=c=' + color + ':s=180x320:r=30:d=' + (shot.visualDescription === '短片夹具' ? 5 : shot.duration),
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=' + shot.duration,
+        '-c:v', 'libx264', '-c:a', 'aac', path,
       ], { timeout: 20000, stdio: 'pipe' })
       return path
     })
@@ -267,3 +270,86 @@ testWithVideoTools('本地配音保留原画面、生成新版本并在单镜重
   await expect(generateEditorialVideo(revised.reference, 'seedance', { index: 0 })).rejects.toThrow('来源素材已修改或损坏')
   expect(generations).toHaveLength(requestsBeforeTamper)
 }, 60_000)
+
+testWithVideoTools('Given 三份资料 When 合成 30 秒成片并重做第二镜 Then 其余原片摘要稳定且 Owner 只验收所选版本', async () => {
+  const { createEvidenceStoryboard } = await import('./editorial-evidence')
+  const { getVideoInfo } = await import('../marketing/video/video-composition-service')
+  const rows = [1, 2, 3].map(i => ({
+    snapshot: {
+      sourceId: 'source-' + i, snapshotId: 'snapshot-' + i, version: 'v' + i,
+      capturedAt: Date.now(), missingReasons: [], coverage: 'complete' as const, contentDigest: 'a'.repeat(64),
+    },
+    label: '资料' + i, location: '第 2 行', text: '第' + i + '季收入 ' + i + '万元，其他原文',
+  }))
+  const shots = rows.map((row, i) => ({
+    seconds: 10, subtitle: row.text.split('，')[0]!, visual: '画面' + i, citation: i + 1,
+  }))
+  const before = generations.length
+  const topic = await createEvidenceStoryboard({ title: '三镜对照', comparisonId: 'test', shots }, rows, { workspaceId: 'workspace-a' }, () => {})
+  const initial = await current(topic.id)
+  expect((await getEditorialTopicView(topic.id)).topic.brief).toBe(shots.map(shot => shot.subtitle).join('\n'))
+  expect(generations).toHaveLength(before)
+  expect(initial.copy.shotEvidence?.map(e => e.timeRange)).toEqual(['0-10s', '10-20s', '20-30s'])
+  expect(JSON.stringify(initial.copy)).not.toContain('其他原文')
+  const firstId = await generateEditorialVideo(initial.reference, 'seedance')
+  const first = await current(topic.id)
+  const { findVideoImpacts } = await import('./editorial-evidence')
+  const newFile = {
+    label: '资料2', kind: 'file' as const, snapshot: { ...rows[1]!.snapshot, version: 'v3' },
+    rows: [{ location: '第 2 行', text: '收入已变' }],
+  }
+  const impacts = await findVideoImpacts(newFile, { workspaceId: 'workspace-a' })
+  expect(impacts).toEqual([{ title: topic.title, assetId: firstId, shots: [{ index: 1, state: 'changed' }] }])
+  expect(await findVideoImpacts(newFile, { workspaceId: 'workspace-b' })).toEqual([])
+  newFile.rows[0]!.text = rows[1]!.text
+  expect(await findVideoImpacts(newFile, { workspaceId: 'workspace-a' })).toEqual([])
+  newFile.rows = []
+  expect((await findVideoImpacts(newFile, { workspaceId: 'workspace-a' }))[0]?.shots[0]?.state).toBe('unresolved')
+  const original = await getEditorialVideoVersion(topic.id, firstId)
+  expect(original?.shotHashes).toHaveLength(3)
+  const project = projectWithOwner()
+  const { projectId } = project
+  const packet = await prepareEditorialVideoOwnerReview(first.reference, firstId, projectId)
+  expect(Buffer.from(packet.data, 'base64').toString()).toContain('镜头 2（10-20s）来源记录')
+  const handoff = await sendOwnerReview(project, packet)
+  await decideEditorialVideoOwnerReview({ ...handoff, assetId: firstId, verdict: 'approved', note: '通过' })
+  await expect(generateEditorialVideo(first.reference, 'seedance', { index: 1, subtitle: '虚构收入' })).rejects.toThrow('事实字幕')
+  const secondId = await generateEditorialVideo(first.reference, 'seedance', { index: 1, visual: '重做' })
+  const next = await current(topic.id)
+  expect(next.copy.videoOwnerAcceptance).toBeUndefined()
+  const revisedPacket = await prepareEditorialVideoOwnerReview(next.reference, secondId, projectId)
+  const nextMessage = await sendOwnerReview(project, revisedPacket)
+  await decideEditorialVideoOwnerReview({ ...nextMessage, assetId: secondId, verdict: 'approved', note: '已复核第二镜' })
+  expect((await current(topic.id)).copy.videoOwnerAcceptance?.assetId).toBe(secondId)
+  const revised = await getEditorialVideoVersion(topic.id, secondId)
+  expect(revised?.shotEvidence).toEqual(original?.shotEvidence)
+  expect(revised?.shotHashes?.map((hash, i) => hash === original!.shotHashes![i])).toEqual([true, false, true])
+  expect(generations.slice(before)).toEqual([['画面0', '画面1', '画面2'], ['重做']])
+  await expect(generateEditorialVideo(first.reference, 'seedance', { index: 1, visual: '旧版' })).rejects.toThrow()
+  for (const assetId of [firstId, secondId]) {
+    const info = await getVideoInfo(await requireEditorialVideoPath(next.reference, assetId))
+    expect(Math.abs(info.duration - 30)).toBeLessThan(0.5)
+    if (rasterizer) {
+      for (const at of [5, 15, 25]) {
+        const frame = execFileSync('ffmpeg', [
+          '-v', 'error', '-ss', String(at), '-i', await requireEditorialVideoPath(next.reference, assetId),
+          '-frames:v', '1', '-vf', 'crop=1080:72:0:1608,format=gray', '-f', 'rawvideo', '-',
+        ], { timeout: 5000 })
+        expect(frame.filter(pixel => pixel > 200).length).toBeGreaterThan(100)
+      }
+    }
+  }
+}, 120_000)
+
+testWithVideoTools('Given 10 秒证据镜头 When 画面只有 5 秒而音频仍有 10 秒 Then 拒绝失配且不登记成片', async () => {
+  const { createEvidenceStoryboard } = await import('./editorial-evidence')
+  const topic = await createEvidenceStoryboard({
+    title: '时长冲突', comparisonId: 'check',
+    shots: [{ seconds: 10, visual: '短片夹具', subtitle: '收入', citation: 1 }],
+  }, [{
+    snapshot: { sourceId: 'file', snapshotId: 'id', version: 'v1', capturedAt: Date.now(), missingReasons: [], coverage: 'complete', contentDigest: 'b'.repeat(64) },
+    label: '保密文件名', location: '第 1 行', text: '收入',
+  }], { workspaceId: 'workspace-a' }, () => {})
+  await expect(generateEditorialVideo((await current(topic.id)).reference, 'seedance')).rejects.toThrow('画面时长')
+  expect((await current(topic.id)).copy.videoAssetId).toBeUndefined()
+}, 30_000)

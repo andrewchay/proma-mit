@@ -97,6 +97,8 @@ beforeAll(async () => {
           const file = request.kind === 'file'
           return { label:file?'报告.csv':'网页',kind:request.kind,snapshot:{snapshotId:file?'doc':'web',version:'1234',capturedAt:100,missingReasons:[]},rows:[{location:'第 1 行',text:file?'收入 15 元':'收入 10 元'}] }
         },
+        videoImpact: async () => [{ title: '两期比较', assetId: '12345678', shots: [{ index: 1, state: 'changed' }] }],
+        storyboard: async (_, input) => { window.savedStoryboard = input; return { id: 'new-topic', title: input.title } },
         compare: async (_, picks) => ({ snapshot:{snapshotId:'combined',sourceId:'comparison-1',missingReasons:['仅选定摘录']},text:'核对结果 '+JSON.stringify(picks) }),
         remove: async () => undefined,
         open: async input => {
@@ -398,6 +400,17 @@ browserTest('G49 分栏勾选网页与文件，预览后移除一份立即撤掉
   expect(await panel.locator('pre').textContent()).toContain('"numberIndex":0')
   await click('[2] 查看原文')
   expect(await page.evaluate<boolean>("document.activeElement?.tagName === 'ARTICLE' && document.activeElement.textContent.includes('报告.csv')")).toBe(true)
+  await click('检查此版对成片的影响')
+  await panel.getByText(/镜头 2 原文变化/).waitFor()
+  await click('用引用起草分镜')
+  await page.getByLabel('分镜选题').fill('两期比较')
+  await page.getByLabel('镜头 2 字幕').fill('虚构数据')
+  expect(await page.getByRole('button', { name: '确认保存本机分镜' }).isDisabled()).toBe(true)
+  await page.getByLabel('镜头 2 字幕').fill('15 元')
+  await page.getByRole('button', { name: '删除该镜' }).first().click()
+  await click('确认保存本机分镜')
+  await panel.getByText(/已保存到本机/).waitFor()
+  expect(await page.evaluate<unknown[]>('window.savedStoryboard.shots')).toEqual([expect.objectContaining({ citation: 2, subtitle: '15 元' })])
   await click('引用到提问')
   await page.getByLabel('关于资料的问题').fill('比较这两项')
   await click('预览资料提问')
