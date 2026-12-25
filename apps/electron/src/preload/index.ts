@@ -333,12 +333,17 @@ export interface PortSkillResult {
  */
 export interface ElectronAPI {
   workbenchBrowser: {
+    library: (scope: import('@gravitas/shared').WorkbenchScope, action?: import('@gravitas/shared').WorkbenchLibraryAction) => Promise<import('@gravitas/shared').WorkbenchLibrary>
+    bookmark: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchLibrary>
+    sync: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
+    travel: (sessionId: string, action: 'back' | 'forward' | 'reload') => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     open: (input: import('@gravitas/shared').WorkbenchBrowserOpenInput) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     navigate: (sessionId: string, url: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     createTab: (sessionId: string, url?: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     selectTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     closeTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
-    captureSnapshot: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSnapshotResult>
+    preview: (input: import('@gravitas/shared').WorkbenchPreviewRequest) => Promise<import('@gravitas/shared').WorkbenchPreview>
+    captureSnapshot: (sessionId: string, mode?: import('@gravitas/shared').WorkbenchCaptureMode) => Promise<import('@gravitas/shared').WorkbenchBrowserSnapshotResult>
     createEvidence: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchEvidenceCreateResult>
     locateEvidence: (sessionId: string, evidenceId: string) => Promise<import('@gravitas/shared').WorkbenchEvidenceLocateResult>
     setBounds: (sessionId: string, bounds: import('@gravitas/shared').WorkbenchBrowserBounds) => Promise<void>
@@ -2333,18 +2338,25 @@ export interface ElectronAPI {
     // --- 新媒体运营本地工作台 ---
     newMedia: {
       editorial: {
+        createVideoSample: () => Promise<import('@gravitas/shared').EditorialTopic>
         createTopic: (input: import('@gravitas/shared').EditorialTopicInput) => Promise<import('@gravitas/shared').EditorialTopic>
         listTopics: () => Promise<import('@gravitas/shared').EditorialTopic[]>
         startProduction: (topicId: string) => Promise<boolean>
         getTopic: (topicId: string) => Promise<import('@gravitas/shared').EditorialTopicView>
         review: (input: import('@gravitas/shared').EditorialReviewInput) => Promise<import('@gravitas/shared').EditorialReview>
         generateImage: (input: import('@gravitas/shared').EditorialImageInput) => Promise<void>
+        getSeedanceBudget: (selection: import('@gravitas/shared').EditorialVideoSelection, mode?: import('@gravitas/shared').EditorialSeedanceBudgetMode) => Promise<import('@gravitas/shared').EditorialSeedanceBudgetStatus>
+        saveSeedanceBudget: (selection: import('@gravitas/shared').EditorialVideoSelection, input: import('@gravitas/shared').EditorialSeedanceBudgetInput, mode?: import('@gravitas/shared').EditorialSeedanceBudgetMode) => Promise<import('@gravitas/shared').EditorialSeedanceBudgetStatus>
+        listVideoTasks: (topicId: string) => Promise<import('@gravitas/shared').EditorialVideoTask[]>
+        queryVideoTask: (topicId: string, receiptId: string) => Promise<import('@gravitas/shared').EditorialVideoProviderStatus>
         listVideoOptions: () => Promise<import('@gravitas/shared').EditorialVideoOption[]>
-        generateVideo: (input: import('@gravitas/shared').EditorialCopyReference, engine: import('@gravitas/shared').EditorialVideoEngine | import('@gravitas/shared').EditorialVideoSelection, shot?: import('@gravitas/shared').EditorialVideoShotRevision) => Promise<void>
+        generateVideo: (input: import('@gravitas/shared').EditorialCopyReference, engine: import('@gravitas/shared').EditorialVideoEngine | import('@gravitas/shared').EditorialVideoSelection, shot?: import('@gravitas/shared').EditorialVideoShotRevision, withFirstFrame?: boolean) => Promise<void>
         revokeSeedance: (input: import('@gravitas/shared').EditorialCopyReference) => Promise<void>
         assetUrl: (input: import('@gravitas/shared').EditorialCopyReference, assetId: string) => Promise<string>
         exportVideo: (input: import('@gravitas/shared').EditorialCopyReference, assetId?: string) => Promise<boolean>
-        prepareVideoOwnerReview: (input: import('@gravitas/shared').EditorialCopyReference, assetId: string) => Promise<import('@gravitas/shared').OwnerMessageFileInput>
+        prepareVideoOwnerReview: (input: import('@gravitas/shared').EditorialCopyReference, assetId: string, projectId: string) => Promise<import('@gravitas/shared').OwnerMessageFileInput>
+        getVideoOwnerReviews: (input: import('@gravitas/shared').EditorialVideoOwnerReviewMessage) => Promise<import('@gravitas/shared').EditorialVideoOwnerReviewView[]>
+        decideVideoOwnerReview: (input: import('@gravitas/shared').EditorialVideoOwnerReviewDecision) => Promise<import('@gravitas/shared').EditorialVideoOwnerAcceptance>
         replaceVideoNarration: (input: import('@gravitas/shared').EditorialCopyReference) => Promise<boolean>
         publishWechat: (input: import('@gravitas/shared').EditorialPublishInput & { confirmed: true }) => Promise<void>
         refreshWechat: (topicId: string) => Promise<void>
@@ -2583,12 +2595,17 @@ interface MigrationExportResult {
  */
 const electronAPI: ElectronAPI = {
   workbenchBrowser: {
+    library: (scope, action) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.LIBRARY, scope, action),
+    bookmark: id => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.BOOKMARK, id),
+    sync: id => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SYNC, id),
+    travel: (id, action) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.TRAVEL, id, action),
     open: input => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.OPEN, input),
     navigate: (sessionId, url) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.NAVIGATE, sessionId, url),
     createTab: (sessionId, url) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CREATE_TAB, sessionId, url),
     selectTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SELECT_TAB, sessionId, tabId),
     closeTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CLOSE_TAB, sessionId, tabId),
-    captureSnapshot: sessionId => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CAPTURE_SNAPSHOT, sessionId),
+    preview: input => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.PREVIEW, input),
+    captureSnapshot: (sessionId, mode) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CAPTURE_SNAPSHOT, sessionId, mode),
     createEvidence: sessionId => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CREATE_EVIDENCE, sessionId),
     locateEvidence: (sessionId, evidenceId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.LOCATE_EVIDENCE, sessionId, evidenceId),
     setBounds: (sessionId, bounds) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SET_BOUNDS, sessionId, bounds),
@@ -5367,18 +5384,25 @@ const electronAPI: ElectronAPI = {
         schedulePublication: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SCHEDULE_PUBLICATION, input),
       },
       editorial: {
+        createVideoSample: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CREATE_EDITORIAL_VIDEO_SAMPLE),
         createTopic: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.CREATE_EDITORIAL_TOPIC, input),
         listTopics: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_TOPICS),
         startProduction: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.START_EDITORIAL_PRODUCTION, topicId),
         getTopic: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_TOPIC, topicId),
         review: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REVIEW_EDITORIAL_COPY, input),
         generateImage: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_IMAGE, input),
+        getSeedanceBudget: (selection, mode) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_SEEDANCE_BUDGET, selection, mode),
+        saveSeedanceBudget: (selection, input, mode) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SAVE_EDITORIAL_SEEDANCE_BUDGET, selection, input, mode),
+        listVideoTasks: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_TASKS, topicId),
+        queryVideoTask: (topicId, receiptId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.QUERY_EDITORIAL_VIDEO_TASK, topicId, receiptId),
         listVideoOptions: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_OPTIONS),
-        generateVideo: (input, engine, shot) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, input, engine, shot),
+        generateVideo: (input, engine, shot, withFirstFrame) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, input, engine, shot, withFirstFrame),
         revokeSeedance: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REVOKE_EDITORIAL_SEEDANCE, input),
         assetUrl: (input, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_ASSET_URL, input, assetId),
         exportVideo: (input, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.EXPORT_EDITORIAL_VIDEO, input, assetId),
-        prepareVideoOwnerReview: (input, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_EDITORIAL_VIDEO_OWNER_REVIEW, input, assetId),
+        prepareVideoOwnerReview: (input, assetId, projectId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PREPARE_EDITORIAL_VIDEO_OWNER_REVIEW, input, assetId, projectId),
+        getVideoOwnerReviews: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_VIDEO_OWNER_REVIEWS, input),
+        decideVideoOwnerReview: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.DECIDE_EDITORIAL_VIDEO_OWNER_REVIEW, input),
         replaceVideoNarration: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REPLACE_EDITORIAL_VIDEO_NARRATION, input),
         publishWechat: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_WECHAT, input),
         refreshWechat: (topicId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.REFRESH_EDITORIAL_WECHAT, topicId),

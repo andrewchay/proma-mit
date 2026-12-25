@@ -96,6 +96,7 @@ export interface VideoPipelineConfig {
   seedanceSubmit?: (shotId: string) => SeedanceSubmit
   /** 引擎凭据配置（渠道优先，未传则使用环境变量兜底） */
   engineConfig?: VideoEngineConfig
+  firstFrames?: ReadonlyMap<string, string>
   /** 首帧图生成器凭据（Proma Cloud GPT Image 2，用于 image_to_video 镜头；未传则降级文生视频） */
   frameGeneratorConfig?: FrameGeneratorConfig
   /** 是否为 image_to_video 镜头生成首帧图（默认 true，无凭据自动降级） */
@@ -178,7 +179,7 @@ export async function runVideoPipeline(
     progress.phase = 'generate'
     emit()
 
-    const firstFrameMap = await generateFirstFrames(config, progress, emit)
+    const firstFrameMap = config.firstFrames ?? await generateFirstFrames(config, progress, emit)
 
     // 3. 逐镜生成（受限并发）
     const resolvedShots = await runShotsWithConcurrency(config, firstFrameMap, progress, emit)
@@ -350,7 +351,7 @@ async function generateFirstFrames(
  */
 async function runShotsWithConcurrency(
   config: VideoPipelineConfig,
-  firstFrameMap: FirstFrameMap,
+  firstFrameMap: ReadonlyMap<string, string>,
   progress: PipelineProgress,
   emit: () => void,
 ): Promise<ShotProgress[]> {

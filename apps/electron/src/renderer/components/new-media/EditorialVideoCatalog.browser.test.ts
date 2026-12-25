@@ -29,7 +29,7 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
         videoAssetId: 'current', hasStoryboard: true, illustrationAssetIds: [], missing: [], videoShotCount: 2,
         videoVersions: [{ assetId: 'historical' }], videoRecovery: 'needs-reconciliation' }
       const miniMax = { engine: 'minimax-h3', channelId: 'h3', model: 'MiniMax-H3', label: 'MiniMax', channelUpdatedAt: 1 }
-      const seedance = { engine: 'seedance', channelId: 'ark', model: 'seedance', label: 'Seedance', channelUpdatedAt: 2 }
+      const seedance = { engine: 'seedance', channelId: 'ark', model: 'seedance', label: 'Seedance', channelUpdatedAt: 2, operations: ['text', 'frames'] }
       let options = [miniMax, seedance]
       window.calls = []
       window.historyCalls = []
@@ -43,6 +43,8 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
       store.set(editOwnerMessageAtom, { subject, text: '已有草稿。' })
       window.reviewCalls = []
       window.ownerSendCalls = 0
+      window.budgetCalls = []
+      const budgets = new Map()
       window.ownerDraft = () => ({
         activeView: store.get(activeViewAtom),
         navigation: store.get(ownerConversationNavigationAtom),
@@ -56,6 +58,13 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
         listTopics: async () => [topic],
         getTopic: async () => ({ topic, copies: [copy] }),
         listVideoOptions: async () => options,
+        getSeedanceBudget: async (_, mode) => budgets.get(mode) ?? { status: 'missing' },
+        saveSeedanceBudget: async (option, input, mode) => {
+          window.budgetCalls.push({ channelId: option.channelId, ...input, ...(mode ? { mode } : {}) })
+          const budget = { status: 'ready', ...input, expiresAt: Date.now() + 86400000 }
+          budgets.set(mode, budget)
+          return budget
+        },
         generateVideo: async (...args) => {
           window.calls.push(args)
           if (args[1].engine === 'seedance') await new Promise(resolve => { releaseSeedance = resolve })
@@ -86,6 +95,20 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
     await page.addScriptTag({ path: bundle })
     await page.getByLabel('切换选题').selectOption('topic-1')
     await page.getByText('Seedance 提交结果待对账。请先在供应商后台核对任务。').waitFor()
+    await page.getByLabel('每镜头估算（人民币元）').fill('1.25')
+    await page.getByLabel('单作业预算上限（人民币元）').fill('4.00')
+    await page.getByRole('button', { name: '保存 Seedance 费用配置' }).click()
+    await page.getByText(/每镜头预留 ¥1.25/).waitFor()
+    expect(await page.evaluate<unknown>('window.budgetCalls')).toEqual([{ channelId: 'ark', perShotFen: 125, operationLimitFen: 400 }])
+    await page.getByLabel('生成方式').selectOption('first-frame')
+    await page.getByLabel('每镜头估算（人民币元）').fill('2.50')
+    await page.getByLabel('单作业预算上限（人民币元）').fill('2.50')
+    await page.getByRole('button', { name: '保存 Seedance 费用配置' }).click()
+    await page.getByText(/每镜头预留 ¥2.50/).waitFor()
+    expect(await page.evaluate<unknown>('window.budgetCalls.at(-1)')).toEqual({ channelId: 'ark', perShotFen: 250, operationLimitFen: 250, mode: 'first-frame' })
+    await page.getByLabel('生成方式').selectOption('text')
+    await page.getByText(/每镜头预留 ¥1.25/).waitFor()
+    expect(await page.evaluate<number>('window.calls.length')).toBe(0)
     await page.getByRole('button', { name: '复制 Agent 制作指令' }).click()
     const instruction: unknown = await page.evaluate('window.agentInstruction')
     expect(instruction).toContain('GenerateEditorialSeedanceVideo')
@@ -103,10 +126,11 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
     await page.getByRole('button', { name: '重做选中镜头' }).click()
     expect(Number(await page.evaluate('window.calls.length'))).toBe(1)
     await shotChannel.selectOption({ label: 'Seedance · seedance' })
+    await page.getByRole('checkbox', { name: '选择本地首帧图片' }).check()
     await page.getByRole('button', { name: '重做选中镜头' }).click()
     expect(await page.evaluate('JSON.parse(JSON.stringify(window.calls))')).toMatchObject([
-      [{ topicId: 'topic-1', fingerprint: 'v1' }, { engine: 'minimax-h3', channelId: 'h3', channelUpdatedAt: 1 }, null],
-      [{ topicId: 'topic-1', fingerprint: 'v1' }, { engine: 'seedance', channelId: 'ark', channelUpdatedAt: 2 }, { index: 0 }],
+      [{ topicId: 'topic-1', fingerprint: 'v1' }, { engine: 'minimax-h3', channelId: 'h3', channelUpdatedAt: 1 }, null, null],
+      [{ topicId: 'topic-1', fingerprint: 'v1' }, { engine: 'seedance', channelId: 'ark', channelUpdatedAt: 2 }, { index: 0 }, true],
     ])
     await page.getByRole('button', { name: '撤销 Seedance 授权' }).click()
     const revocationCalls: unknown = await page.evaluate('window.revocationCalls')
@@ -115,14 +139,14 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
     ])
     await page.getByRole('button', { name: '撤销 Seedance 授权' }).waitFor({ state: 'hidden' })
     expect(Number(await page.evaluate('window.historyCalls.length'))).toBe(0)
-    await page.getByText('旧版成片', { exact: true }).click()
+    await page.getByText('旧版成片 · 未验收', { exact: true }).click()
     await page.getByLabel('历史成片 · 旧版成片').waitFor()
     await page.getByRole('button', { name: '导出此版本' }).click()
     expect(await page.evaluate('window.historyCalls')).toMatchObject([
       ['preview', { topicId: 'topic-1', fingerprint: 'v1' }, 'historical'],
       ['export', { topicId: 'topic-1', fingerprint: 'v1' }, 'historical'],
     ])
-    const historicalReview = page.getByText('旧版成片', { exact: true }).locator('xpath=..')
+    const historicalReview = page.getByText('旧版成片 · 未验收', { exact: true }).locator('xpath=..')
     for (let attempt = 0; attempt < 2; attempt++) {
       await historicalReview.getByRole('button', { name: '交给 Owner 审阅' }).click()
       const project = historicalReview.getByLabel('Owner 审阅项目')
@@ -133,8 +157,8 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
     }
     const reviewCalls: unknown = await page.evaluate('window.reviewCalls')
     expect(reviewCalls).toEqual([
-      [{ topicId: 'topic-1', platform: 'douyin', fingerprint: 'v1' }, 'historical'],
-      [{ topicId: 'topic-1', platform: 'douyin', fingerprint: 'v1' }, 'historical'],
+      [{ topicId: 'topic-1', platform: 'douyin', fingerprint: 'v1' }, 'historical', 'owner-1'],
+      [{ topicId: 'topic-1', platform: 'douyin', fingerprint: 'v1' }, 'historical', 'owner-1'],
     ])
     expect(Number(await page.evaluate('window.ownerSendCalls'))).toBe(0)
     const owner: unknown = await page.evaluate('window.ownerDraft()')

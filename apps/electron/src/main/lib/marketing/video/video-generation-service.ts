@@ -1,3 +1,4 @@
+import type { EditorialVideoProviderStatus } from '@gravitas/shared'
 import { writeFile } from 'node:fs/promises'
 
 /**
@@ -94,12 +95,22 @@ export interface SeedanceContentItem {
   type: "text" | "image_url";
   text?: string;
   image_url?: { url: string };
+  role?: 'first_frame';
 }
 
-/** 提交包装器负责在网络调用前登记、在轮询前保存任务号。 */
+interface SeedanceTaskBody {
+  model: string
+  content: SeedanceContentItem[]
+  resolution?: '720p'
+  ratio?: VideoGenerationRequest['aspectRatio'] | 'adaptive'
+  duration?: VideoGenerationRequest['duration']
+}
+
+/** 提交包装器负责登记派发及回执。旧请求只用于匹配升级前已落盘的回执。 */
 export type SeedanceSubmit = (
-  body: { model: string; content: SeedanceContentItem[] },
+  body: SeedanceTaskBody,
   create: () => Promise<string>,
+  previousBody?: SeedanceTaskBody,
 ) => Promise<string>
 
 /**
@@ -119,7 +130,15 @@ export async function generateVideoWithSeedance(
   const model = request.model ?? SEEDANCE_DEFAULT_MODEL;
 
   try {
-    const body = { model, content: buildSeedanceContent(request) };
+    const previousBody = { model, content: buildSeedanceContent(request) }
+    // 受控作业显式传输规格。旧请求体只用于查找兼容回执。
+    const content: SeedanceContentItem[] = [{ type: 'text', text: request.prompt }]
+    if (request.method === 'image_to_video' && request.firstFrameImage) {
+      content.push({ type: 'image_url', image_url: { url: request.firstFrameImage }, role: 'first_frame' })
+    }
+    const body: SeedanceTaskBody = submit
+      ? { model, content, resolution: '720p', ratio: content.length === 2 ? 'adaptive' : request.aspectRatio, duration: request.duration }
+      : previousBody
     const create = async (): Promise<string> => {
       const createResponse = await fetch(`${config.baseUrl}/contents/generations/tasks`, {
         method: "POST",
@@ -142,7 +161,7 @@ export async function generateVideoWithSeedance(
       }
       return taskId;
     };
-    const taskId = submit ? await submit(body, create) : await create();
+    const taskId = submit ? await submit(body, create, body === previousBody ? undefined : previousBody) : await create();
     const result = await pollSeedanceTask(taskId, config, submit ? model : undefined);
 
     return {
@@ -164,7 +183,7 @@ export async function generateVideoWithSeedance(
 /**
  * 组装 Seedance 文本提示词（prompt + 生成参数）
  *
- * 火山方舟把时长/宽高比/分辨率等以 "--key value" 形式追加在 prompt 文本尾部：
+ * 保留旧生成链路及历史回执中以 "--key value" 追加参数的请求格式：
  *   "...文案... --ratio 9:16 --fps 24 --resolution 720p --duration 5"
  */
 function buildSeedanceTextPrompt(request: VideoGenerationRequest): string {
@@ -199,6 +218,49 @@ export function buildSeedanceContent(request: VideoGenerationRequest): SeedanceC
   return content;
 }
 
+async function requestSeedanceTask(taskId: string, config: VideoEngineConfig, verifySource: boolean) {
+  return fetch(`${config.baseUrl}/contents/generations/tasks/${taskId}`, {
+    headers: { Authorization: `Bearer ${config.apiKey}` },
+    ...(verifySource ? { redirect: 'error', signal: AbortSignal.timeout(30_000) } as const : {}),
+  })
+}
+
+// 手动对账和受控轮询都必须认出同一任务、同一模型，别名同时出现时不能冲突。
+function matchesSeedanceReceipt(data: VideoTaskJson | null, taskId: string, model: string): boolean {
+  return !!data && (data.id ?? data.task_id) === taskId
+    && (data.id === undefined || data.id === taskId)
+    && (data.task_id === undefined || data.task_id === taskId)
+    && data.model === model
+}
+
+/** 单次读取原任务。返回白名单字段，不向工作台传递签名链接和原始响应。 */
+export async function readSeedanceTaskStatus(taskId: string, config: VideoEngineConfig, model: string): Promise<EditorialVideoProviderStatus> {
+  if (!/^[\w-]{1,256}$/.test(taskId)) throw new Error('原任务号无效')
+  const response = await requestSeedanceTask(taskId, config, true).catch(() => {
+    throw new Error('无法连接方舟查询原任务')
+  })
+  if (!response.ok || response.redirected) throw new Error('方舟原任务查询失败（HTTP ' + response.status + '）')
+  const data = await response.json().catch(() => null)
+  if (!matchesSeedanceReceipt(data, taskId, model)) {
+    throw new Error('方舟返回的任务号或模型与原记录不符')
+  }
+
+  const status = data.status === 'completed' ? 'succeeded' : data.status === 'canceled' ? 'cancelled' : data.status
+  const known = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired']
+  const positive = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+  const tokens = data.usage?.completion_tokens
+  return {
+    status: known.includes(status) ? status : 'unknown',
+    ...(typeof data.resolution === 'string' && /^(480p|720p|1080p|4k)$/i.test(data.resolution) ? { resolution: data.resolution } : {}),
+    ...(typeof data.ratio === 'string' && /^\d{1,2}:\d{1,2}$/.test(data.ratio) ? { ratio: data.ratio } : {}),
+    duration: positive(data.duration),
+    fps: positive(data.framespersecond),
+    completionTokens: Number.isSafeInteger(tokens) && tokens >= 0 ? tokens : undefined,
+    checkedAt: Date.now(),
+  }
+}
+
 /**
  * 轮询 Seedance 视频生成任务
  * @param taskId 任务 ID
@@ -212,16 +274,12 @@ async function pollSeedanceTask(
   maxAttempts: number = 60,
 ): Promise<VideoGenerationResult> {
   const pollInterval = 5000; // 5 秒
-  const statusUrl = `${config.baseUrl}/contents/generations/tasks/${taskId}`;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (!expectedModel || attempt > 0) await new Promise((resolve) => setTimeout(resolve, pollInterval));
 
     try {
-      const response = await fetch(statusUrl, {
-        headers: { "Authorization": `Bearer ${config.apiKey}` },
-        ...(expectedModel ? { redirect: 'error', signal: AbortSignal.timeout(30_000) } as const : {}),
-      });
+      const response = await requestSeedanceTask(taskId, config, Boolean(expectedModel));
 
       if (!response.ok) {
         console.warn(`Poll attempt ${attempt + 1} failed: ${response.status}`);
@@ -229,11 +287,7 @@ async function pollSeedanceTask(
       }
 
       const data = await response.json() as VideoTaskJson;
-      if (expectedModel && (
-        response.redirected || (data.id !== undefined && data.id !== taskId) ||
-        (data.task_id !== undefined && data.task_id !== taskId) ||
-        (data.model !== undefined && data.model !== expectedModel)
-      )) {
+      if (expectedModel && (response.redirected || !matchesSeedanceReceipt(data, taskId, expectedModel))) {
         return { status: "failed", taskId, error: "Seedance 回执与原任务或模型不匹配", engine: "seedance", createdAt: Date.now() };
       }
       const status = data.status;

@@ -14,7 +14,9 @@ import type { Storyboard, StoryboardShot } from '../marketing/video/storyboard-e
 import { readDirectorDesign, saveDirectorRasterImage } from './director-design'
 import { renderDirectorSvg } from './director-design-renderer'
 import { withDirectorDraftLock } from './director-draft-lock'
-import { editorialHash, getEditorialTopicView, requireEditorialVersion } from './editorial-topics'
+import { saveDouyinDraft } from './douyin-operations'
+import type { readEditorialFirstFrame } from './editorial-first-frame'
+import { createEditorialTopic, editorialHash, getEditorialTopicView, requireEditorialVersion } from './editorial-topics'
 import type { EditorialStoryboardRecord } from './editorial-topics'
 import {
   editorialVideoPath, fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId,
@@ -22,7 +24,7 @@ import {
 } from './editorial-video-versions'
 import { editorialNarrationPath, renderEditorialNarration, snapshotNarration } from './editorial-narration'
 import { assertPlainObject, requireRichText } from './new-media-ipc-validation'
-import { SEEDANCE_RECONCILIATION_REQUIRED, SEEDANCE_SOURCE_CHANGED } from './editorial-seedance-dispatch'
+import { editorialSeedanceReceiptId, SEEDANCE_RECONCILIATION_REQUIRED, SEEDANCE_SOURCE_CHANGED } from './editorial-seedance-dispatch'
 import { SEEDANCE_AUTHORIZATION_PREFIX, SeedanceAuthorizationError, type SeedanceApprovalRequest } from './editorial-seedance-budget'
 import { getNewMediaRecord, putNewMediaRecord, putNewMediaRecords } from './new-media-sqlite-store'
 
@@ -139,6 +141,19 @@ export async function saveEditorialStoryboard(
   })
 }
 
+// 本地样片无需用其他模型生成文案或分镜，也不会在创建时提交视频任务。
+export async function createEditorialVideoSample() {
+  const title = 'Seedance 一镜样片'
+  const visual = '竖屏微距镜头，一滴清水落入浅蓝色水面，圆形涟漪向外扩散，固定相机，自然柔光，纯色背景。'
+  const subtitle = '一滴水的涟漪'
+  const topic = await createEditorialTopic({ title, brief: visual })
+  const draft = await saveDouyinDraft({ title, caption: subtitle, script: visual, hashtags: [] }, {
+    planId: topic.planIds.douyin, beforeWrite: () => {},
+  })
+  await saveEditorialStoryboard(topic.id, draft.id, [{ seconds: 5, visual, subtitle }], () => {})
+  return topic
+}
+
 function escapeXml(text: string): string {
   return text.replace(/[<>&]/g, char => char === '<' ? '&lt;' : char === '>' ? '&gt;' : '&amp;')
 }
@@ -211,12 +226,17 @@ function reviseStoryboard(storyboard: Storyboard, revision: EditorialVideoShotRe
 export async function generateEditorialVideo(
   input: EditorialCopyReference, selection: EditorialVideoEngine | EditorialVideoSelection, revision?: EditorialVideoShotRevision,
   seedanceApproval?: SeedanceApprovalRequest,
+  frame?: Awaited<ReturnType<typeof readEditorialFirstFrame>> & { sourceHash: string },
 ): Promise<string> {
   const copy = await requireEditorialVersion(input)
   if (input.platform !== 'douyin' || !copy.hasStoryboard || copy.publication) throw new Error('请先准备该版本的抖音分镜')
   const original = await getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId)
   if (!original) throw new Error('该草稿的分镜不存在')
+  if (frame && (typeof selection === 'string' || selection.engine !== 'seedance' || !selection.channelId || !seedanceApproval)) {
+    throw new SeedanceAuthorizationError('请在工作台选择明确的方舟渠道并确认首帧外发')
+  }
   const sourceHash = editorialHash(original.storyboard)
+  if (frame && frame.sourceHash !== sourceHash) throw new Error('选择首帧时分镜已更新，请重新选择')
   return withMediaJob(copy.draftId, async () => {
     seedanceApproval?.assertAccess?.()
     const ffmpeg = await runCommand('ffmpeg', ['-hide_banner', '-filters'], { timeout: 5000 }).catch(() => undefined)
@@ -243,13 +263,18 @@ export async function generateEditorialVideo(
         if (!one) throw new Error('镜头不存在')
         renderInput = { ...storyboard, shots: [one], totalShots: 1, totalDuration: one.duration }
       }
+      const frameShot = frame && renderInput.shots.length === 1 ? renderInput.shots[0] : undefined
+      if (frame && !frameShot) throw new Error('请选择一镜样片或单镜头重做来使用首帧图片')
+      if (frameShot) renderInput = { ...renderInput, shots: [{ ...frameShot, generationMethod: 'image_to_video' }] }
+      const editorialSeedanceJob = {
+        draftId: copy.draftId, fingerprint: input.fingerprint,
+        operation: editorialHash([input.fingerprint, sourceHash, revision, ...(frame && frameShot ? [frameShot.shotId, frame.summary.sha256] : [])]),
+        firstFrame: frame && frameShot ? { dataUrl: frame.dataUrl, summary: frame.summary, shotId: frameShot.shotId } : undefined,
+        assertAccess: seedanceApproval?.assertAccess,
+      }
       const result = await runCreativeVideoPipeline({
         assetsRoot: scratch, storyboard: renderInput, aspectRatio: '9:16', burnSubtitles: false,
-        editorialSeedanceJob: {
-          draftId: copy.draftId, fingerprint: input.fingerprint,
-          operation: editorialHash([input.fingerprint, sourceHash, revision]),
-          assertAccess: seedanceApproval?.assertAccess,
-        },
+        editorialSeedanceJob,
         ...(seedanceApproval ? { editorialSeedanceApproval: {
           ...seedanceApproval,
           validateDraft: async () => {
@@ -316,9 +341,13 @@ export async function generateEditorialVideo(
           narration,
           shotSources: rawPaths.map((_, index) => {
             if (revision && index !== revision.index) return { reusedFromAssetId: previous?.assetId }
-            return typeof selection === 'string' ? { engine: selection } : {
-              engine: selection.engine, model: selection.model, channelId: selection.channelId,
-              channelUpdatedAt: selection.channelUpdatedAt,
+            const shotId = storyboard.shots[index]?.shotId
+            const engine = typeof selection === 'string' ? selection : selection.engine
+            const seedanceReceiptId = engine === 'seedance' && shotId
+              ? editorialSeedanceReceiptId(editorialSeedanceJob, shotId) : undefined
+            return typeof selection === 'string' ? { engine, seedanceReceiptId } : {
+              engine, model: selection.model, channelId: selection.channelId,
+              channelUpdatedAt: selection.channelUpdatedAt, seedanceReceiptId,
             }
           }),
         }

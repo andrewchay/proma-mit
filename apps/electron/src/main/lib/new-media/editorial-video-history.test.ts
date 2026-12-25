@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { appendFile, mkdir } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { EditorialCopyReference } from '@gravitas/shared'
+import type { EditorialCopyReference, OwnerMessageFileInput } from '@gravitas/shared'
 import type { CreativeVideoPipelineOptions } from '../marketing/creative-video-service'
 import { buildElectronMock } from '../testing/electron-mock'
 import { composeVideo } from '../marketing/video/video-composition-service'
@@ -46,8 +47,11 @@ const { generateEditorialVideo, saveEditorialStoryboard, requireEditorialVideoPa
 const { saveDouyinDraft } = await import('./douyin-operations')
 const { closeNewMediaDb, deleteNewMediaRecord } = await import('./new-media-sqlite-store')
 const { editorialNarrationPath } = await import('./editorial-narration')
-const { prepareEditorialVideoOwnerReview } = await import('./editorial-video-owner-review')
-const { prepareOwnerMessageFiles, readOwnerMessageFileOriginal } = await import('../project-owner-message-files')
+const { decideEditorialVideoOwnerReview, getEditorialVideoOwnerReviews, prepareEditorialVideoOwnerReview } = await import('./editorial-video-owner-review')
+const projectStore = await import('../project-sqlite-store')
+const ownerManagement = await import('../project-owner-management-store')
+const { saveProjectOwnerGoalDraft } = await import('../project-owner-goal-service')
+const { prepareOwnerMessageFiles, readOwnerMessageFileOriginal, withOwnerImportedFiles } = await import('../project-owner-message-files')
 const { fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId } = await import('./editorial-video-versions')
 
 const originalConfig = process.env.PROMA_TEST_CONFIG_DIR
@@ -57,8 +61,10 @@ beforeAll(async () => {
   const configDir = join(temporaryRoot, '配置 路径')
   await mkdir(configDir)
   process.env.PROMA_TEST_CONFIG_DIR = configDir
+  await projectStore.initProjectDb()
 })
 afterAll(() => {
+  projectStore.closeProjectDb()
   closeNewMediaDb()
   if (originalConfig === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
   else process.env.PROMA_TEST_CONFIG_DIR = originalConfig
@@ -82,9 +88,29 @@ async function current(topicId: string) {
 }
 
 
+function projectWithOwner() {
+  const { id } = projectStore.createProject({ title: '成片验收夹具', description: '' })
+  ownerManagement.recordOwnerManagementGoal(saveProjectOwnerGoalDraft(id, 0, { objective: '审阅成片' }))
+  const manager = ownerManagement.getOwnerManager(id)!
+  return { projectId: id, conversationId: manager.conversationId }
+}
+
+async function sendOwnerReview(project: ReturnType<typeof projectWithOwner>, file: OwnerMessageFileInput) {
+  const message = await withOwnerImportedFiles(project.conversationId, { raw: [file] }, files => ({
+    result: ownerManagement.appendOwnerManagementMessage({
+      projectId: project.projectId, eventId: randomUUID(), role: 'user', kind: 'conversation', content: '审阅这个成片版本', ...files,
+    }),
+    retained: true,
+  }))
+  return { projectId: project.projectId, messageId: message.id }
+}
+
 const testWithVideoTools = Bun.which('ffmpeg') && Bun.which('ffprobe') ? test : test.skip
 testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重开库后按选题读取并校验摘要', async () => {
   const topic = await fixture('历史成片')
+  const project = projectWithOwner()
+  const otherProject = projectWithOwner()
+  const { projectId } = project
   const firstId = await generateEditorialVideo((await current(topic.id)).reference, 'seedance')
   const first = await current(topic.id)
   expect(first.copy.videoAssetId).toBe(firstId)
@@ -94,16 +120,37 @@ testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重
 
   // 模拟升级前数据库，仅保留旧的当前成片记录。
   await deleteNewMediaRecord(VIDEO_VERSION_KIND, videoVersionId(topic.id, firstId))
+  const initialPacket = await prepareEditorialVideoOwnerReview(first.reference, firstId, projectId)
+  const request = { assetId: firstId, verdict: 'approved' as const, note: '首版验收通过' }
+  await expect(decideEditorialVideoOwnerReview({ ...request, projectId, messageId: 'unsent' })).rejects.toThrow('原始审阅附件')
+  const forwarded = await sendOwnerReview(otherProject, initialPacket)
+  expect(await getEditorialVideoOwnerReviews(forwarded)).toEqual([])
+  await expect(decideEditorialVideoOwnerReview({ ...forwarded, ...request })).rejects.toThrow('原始审阅附件')
+  const firstMessage = await sendOwnerReview(project, initialPacket)
+  const firstDecision = { ...firstMessage, ...request }
+  expect(await getEditorialVideoOwnerReviews(firstMessage)).toEqual([expect.objectContaining({ assetId: firstId, current: true, decided: false })])
+  const attempts = await Promise.all([decideEditorialVideoOwnerReview(firstDecision), decideEditorialVideoOwnerReview(firstDecision)])
+  const approved = attempts[0]
+  expect(attempts[1]).toEqual(approved)
+  expect(approved).toMatchObject({ ...firstDecision, topicId: topic.id, sha256: firstManifest?.sha256 })
+  await expect(decideEditorialVideoOwnerReview({ ...firstDecision, verdict: 'changes-requested' })).rejects.toThrow('已有正式结论')
+  expect((await current(topic.id)).copy.videoOwnerAcceptance).toMatchObject(approved)
+
   await generateEditorialVideo(first.reference, 'seedance', { index: 0, visual: '重做', subtitle: '修订版' })
   expect(generations.slice(-2)).toEqual([['第一个镜头', '第二个镜头'], ['重做']])
   expect(seedanceJobs.at(-1)).toMatchObject({ draftId: first.copy.draftId, fingerprint: first.reference.fingerprint })
   expect(seedanceJobs.at(-2)?.operation).not.toBe(seedanceJobs.at(-1)?.operation)
 
   closeNewMediaDb()
+  projectStore.closeProjectDb()
+  await projectStore.initProjectDb()
   const second = await current(topic.id)
   const secondId = second.copy.videoAssetId!
   expect(secondId).not.toBe(firstId)
-  expect(second.copy.videoVersions?.map(version => version.assetId)).toContain(firstId)
+  expect(second.copy.videoOwnerAcceptance).toBeUndefined()
+  expect(second.copy.videoVersions?.find(version => version.assetId === firstId)?.ownerAcceptance).toMatchObject(approved)
+  expect(await getEditorialVideoOwnerReviews(firstMessage)).toEqual([expect.objectContaining({ current: false, acceptance: expect.objectContaining(approved) })])
+  await expect(decideEditorialVideoOwnerReview(firstDecision)).rejects.toThrow('重新验收')
   const manifest = await getEditorialVideoVersion(topic.id, secondId)
   expect(manifest).toMatchObject({ parentAssetId: firstId, revisedShotIndex: 0, hasAudio: true, shotSources: [
     { engine: 'seedance' }, { reusedFromAssetId: firstId },
@@ -116,13 +163,29 @@ testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重
   expect(archived?.storyboard?.shots.map(shot => shot.visualDescription)).toEqual(['第一个镜头', '第二个镜头'])
   expect(await requireEditorialVideoPath(second.reference, firstId)).toBe(firstPath)
   expect(await fileDigest(firstPath)).toBe(firstManifest?.sha256)
-  const historicalReview = await prepareEditorialVideoOwnerReview(second.reference, firstId)
+  const historicalReview = await prepareEditorialVideoOwnerReview(second.reference, firstId, projectId)
   const historicalFacts = Buffer.from(historicalReview.data, 'base64').toString('utf8')
   expect(historicalReview.filename).toBe('视频审阅-' + firstId + '.md')
   expect(historicalFacts).toContain(firstManifest.sha256)
   expect(historicalFacts).not.toContain(manifest.sha256)
 
-  const review = await prepareEditorialVideoOwnerReview(second.reference, secondId)
+  const review = await prepareEditorialVideoOwnerReview(second.reference, secondId, projectId)
+  const forgedReview = { filename: review.filename, data: Buffer.from('同名但不同内容').toString('base64') }
+  const forgedMessage = await sendOwnerReview(project, forgedReview)
+  expect(await getEditorialVideoOwnerReviews(forgedMessage)).toEqual([])
+  await expect(decideEditorialVideoOwnerReview({ ...firstMessage, ...request, assetId: secondId })).rejects.toThrow('原始审阅附件')
+  const secondMessage = await sendOwnerReview(project, review)
+  const secondDecision = { ...secondMessage, assetId: secondId, verdict: 'approved' as const }
+  await expect(decideEditorialVideoOwnerReview({ ...secondDecision, verdict: 'changes-requested' })).rejects.toThrow('填写需要返工')
+  const approvedPath = await requireEditorialVideoPath(second.reference)
+  const unchangedBytes = await readFile(approvedPath)
+  await appendFile(approvedPath, '改动')
+  await expect(decideEditorialVideoOwnerReview(secondDecision)).rejects.toThrow('已修改或损坏')
+  expect((await current(topic.id)).copy.videoOwnerAcceptance).toBeUndefined()
+  await writeFile(approvedPath, unchangedBytes)
+  expect(await decideEditorialVideoOwnerReview(secondDecision)).toMatchObject({ ...secondDecision, sha256: manifest.sha256 })
+  expect((await current(topic.id)).copy.videoOwnerAcceptance?.messageId).toBe(secondMessage.messageId)
+
   const [ownerFile] = await prepareOwnerMessageFiles('owner-review-fixture', undefined, [review], [])
   if (!ownerFile) throw new Error('Owner 未读到审阅附件')
   const revisedFacts = readOwnerMessageFileOriginal(ownerFile).toString('utf8')
@@ -141,12 +204,12 @@ testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重
 
   const another = await fixture('其他选题')
   await expect(requireEditorialVideoPath((await current(another.id)).reference, firstId)).rejects.toThrow('不属于当前选题')
-  await expect(prepareEditorialVideoOwnerReview((await current(another.id)).reference, firstId)).rejects.toThrow('不属于当前选题')
-  await expect(prepareEditorialVideoOwnerReview(first.reference, firstId)).rejects.toThrow('成稿版本已更新')
+  await expect(prepareEditorialVideoOwnerReview((await current(another.id)).reference, firstId, projectId)).rejects.toThrow('不属于当前选题')
+  await expect(prepareEditorialVideoOwnerReview(first.reference, firstId, projectId)).rejects.toThrow('成稿版本已更新')
   await expect(requireEditorialVideoPath(first.reference)).rejects.toThrow('成稿版本已更新')
   await appendFile(firstPath, '变更')
   await expect(requireEditorialVideoPath(second.reference, firstId)).rejects.toThrow('已修改或损坏')
-  await expect(prepareEditorialVideoOwnerReview(second.reference, firstId)).rejects.toThrow('已修改或损坏')
+  await expect(prepareEditorialVideoOwnerReview(second.reference, firstId, projectId)).rejects.toThrow('已修改或损坏')
   const secondPath = await requireEditorialVideoPath(second.reference)
   await appendFile(secondPath.replace(/\.mp4$/, '-shot-2.mp4'), '变更')
   const requestsBeforeTamper = generations.length
@@ -171,7 +234,12 @@ testWithVideoTools('本地配音保留原画面、生成新版本并在单镜重
   const named = await current(topic.id)
   const version = await getEditorialVideoVersion(topic.id, named.copy.videoAssetId!)
   const narration = version?.narration
-  if (!narration) throw new Error('缺少配音来源')
+  if (!version || !narration) throw new Error('缺少配音来源')
+  const project = projectWithOwner()
+  const packet = await prepareEditorialVideoOwnerReview(named.reference, version.assetId, project.projectId)
+  const message = await sendOwnerReview(project, packet)
+  const request = { ...message, assetId: version.assetId, verdict: 'changes-requested' as const, note: '调整首镜字幕' }
+  expect(await decideEditorialVideoOwnerReview(request)).toMatchObject({ ...request, sha256: version.sha256 })
   expect(version).toMatchObject({ parentAssetId: previous?.assetId, rawShotAssetId: previous?.assetId, hasAudio: true })
   expect(narration.sha256).toBe(await fileDigest(audio))
   expect(named.copy.videoVersions).toContainEqual(expect.objectContaining({ assetId: version?.assetId, hasNarration: true }))
@@ -188,6 +256,8 @@ testWithVideoTools('本地配音保留原画面、生成新版本并在单镜重
   await generateEditorialVideo(restored.reference, 'seedance', { index: 0, visual: '重做' })
   const revised = await current(topic.id)
   const revisedManifest = await getEditorialVideoVersion(topic.id, revised.copy.videoAssetId!)
+  expect(revised.copy.videoOwnerAcceptance).toBeUndefined()
+  expect(revised.copy.videoVersions?.find(item => item.assetId === version.assetId)?.ownerAcceptance).toMatchObject(request)
   expect(revisedManifest?.shotHashes?.[1]).toEqual(previous?.shotHashes?.[1])
   expect(revisedManifest?.narration).toEqual(narration)
   expect(await fileDigest(editorialNarrationPath(narration))).toBe(narration.sha256)

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SEEDANCE_RECONCILIATION_REQUIRED, SEEDANCE_SOURCE_CHANGED } from './editorial-seedance-dispatch'
+import { createHash } from 'node:crypto'
 
 const fixture = join(import.meta.dir, '../testing/editorial-seedance-crash-child.ts')
 const crashTest = process.platform === 'win32' ? test.skip : test
@@ -21,9 +22,9 @@ async function configureBudget(root: string, limit: number, expiresAt = Date.now
   }))
 }
 
-async function forceKillAt(root: string, stage: string) {
+async function forceKillAt(root: string, stage: string, mode = 'original') {
   await configureBudget(root, 250)
-  const child = launch(root, stage)
+  const child = launch(root, stage, mode)
   const reader = child.stdout.getReader()
   const decoder = new TextDecoder()
   let received = ''
@@ -45,6 +46,58 @@ async function forceKillAt(root: string, stage: string) {
   }
   expect(child.signalCode).toBe('SIGKILL')
 }
+
+async function configureFrameBudget(root: string) {
+  const key = createHash('sha256').update(JSON.stringify(['fixture-channel', 'fixture-seedance', 'first-frame'])).digest('hex')
+  await writeFile(join(root, 'editorial-seedance-budget-' + key + '.json'), JSON.stringify({
+    channelId: 'fixture-channel', channelUpdatedAt: 1, model: 'fixture-seedance', baseUrl: 'https://provider.invalid/api/v3',
+    version: 'synthetic-frame-v1', expiresAt: Date.now() + 600_000, perShotFen: 184, operationLimitFen: 184, mode: 'first-frame',
+  }))
+}
+
+test('图生预算独立，拒绝外发或图片不符时不派发，原图只提交一次', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gravitas-seedance-frame-'))
+  try {
+    await configureBudget(root, 250)
+    expect((await runFixture(root, 'fresh', 'frame')).result.error).toContain('配置首帧图生预算')
+    await configureFrameBudget(root)
+    const declined = await runFixture(root, 'fresh', 'frame-decline')
+    expect(declined.confirmation).toMatchObject({ additionalFen: 184, firstFrame: { width: 720, height: 1280 } })
+    expect(declined.result.error).toContain('未确认外发')
+    expect((await runFixture(root, 'fresh', 'frame-mismatch')).result.error).toContain('与授权图片不符')
+    expect(await Bun.file(join(root, 'synthetic-provider.jsonl')).exists()).toBe(false)
+    const accepted = await runFixture(root, 'fresh', 'frame')
+    expect(accepted.result.status).toBe('success')
+    expect(accepted.receipts[0]).toMatchObject({ firstFrame: accepted.confirmation.firstFrame, reservation: { estimatedFen: 184 } })
+    const recovered = await runFixture(root, 'restart', 'frame')
+    expect(recovered.result.status).toBe('success')
+    expect(recovered.confirmation).toBeUndefined()
+    expect((await providerCalls(root)).map(call => call.method)).toEqual(['POST', 'GET', 'GET'])
+    expect(await readFile(join(root, 'unknown-actions.jsonl'), 'utf8')).not.toMatch(/data:image|fixture-private-prompt|fixture-secret/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+crashTest('首帧提交窗口强杀，未知回执阻止换图重提，已落盘只查询原任务', async () => {
+  for (const stage of ['before-receipt', 'after-receipt']) {
+    const root = await mkdtemp(join(tmpdir(), 'gravitas-seedance-frame-crash-'))
+    try {
+      await configureFrameBudget(root)
+      await forceKillAt(root, stage, 'frame')
+      if (stage === 'before-receipt') {
+        expect((await runFixture(root, 'fresh', 'frame-other')).result.error).toBe(SEEDANCE_RECONCILIATION_REQUIRED)
+        expect((await checkRestart(root, 'frame')).recovery).toBe('needs-reconciliation')
+        expect((await providerCalls(root)).map(call => call.method)).toEqual(['POST'])
+      } else {
+        expect((await checkRestart(root, 'frame')).result.status).toBe('success')
+        expect((await providerCalls(root)).map(call => call.method)).toEqual(['POST', 'GET', 'GET'])
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+}, 15_000)
 
 async function runFixture(root: string, stage: string, mode?: string) {
   const child = launch(root, stage, mode)
@@ -92,6 +145,21 @@ crashTest('供应商已受理、本机尚无回执时强杀，重启进入待对
     for (const forbidden of ['fixture-secret', 'fixture-private-prompt', 'fixture-url-secret']) {
       expect(pending).not.toContain(forbidden)
     }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15_000)
+
+test('升级后复用旧提示词格式的已受理任务，照原渠道只查询一次', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gravitas-seedance-wire-upgrade-'))
+  try {
+    await configureBudget(root, 250)
+    const taskId = 'fixture-accepted-original'
+    expect((await runFixture(root, 'legacy')).result).toEqual({ status: 'success', taskId })
+    expect(await checkRestart(root)).toEqual({
+      recovery: 'resumable', result: { status: 'success', taskId },
+    })
+    expect(await providerCalls(root)).toEqual([{ method: 'POST', taskId }, { method: 'GET', taskId }])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -215,3 +283,19 @@ crashTest('旧作业回执已落盘时可以核对旧动作并授权明确发起
     await rm(root, { recursive: true, force: true })
   }
 }, 15_000)
+
+test('Given 成功回执缺少模型 When 重启取得完整回执 Then 只重查原任务且不再付费创建', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gravitas-seedance-model-'))
+  try {
+    await configureBudget(root, 100)
+    const taskId = 'fixture-accepted-original'
+    const first = await runFixture(root, 'fresh', 'missing-model')
+    expect(first.result).toMatchObject({ status: 'failed', taskId })
+    expect(first.result.error).toContain('任务或模型不匹配')
+    expect(first.receipts).toMatchObject([{ taskId, reservation: { estimatedFen: 100 } }])
+    expect(await checkRestart(root)).toEqual({ recovery: 'resumable', result: { status: 'success', taskId } })
+    expect(await providerCalls(root)).toEqual(['POST', 'GET', 'GET'].map(method => ({ method, taskId })))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

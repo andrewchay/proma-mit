@@ -127,7 +127,7 @@ test('Given G47 实际回跳表达式 When 交给 JavaScript 解析器 Then 不�
   const host = new FakeBrowserWindow()
   controller.attachHost('syntax', host as unknown as BrowserWindow, { partition: 'partition-syntax' })
   const tab = controller.createNewTab('syntax')
-  await controller.locateQuote('syntax', tab.tabId, '证据')
+  await controller.locateQuote('syntax', tab.tabId, '证据', { url: 'https://example.com/', title: '原页', fullHash: 'abc' })
   const expression = FakeWebContentsView.instances[0]!.webContents.lastExpression
   expect(expression).toContain('createTreeWalker')
   expect(() => new Function(expression)).not.toThrow()

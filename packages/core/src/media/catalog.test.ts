@@ -41,6 +41,9 @@ describe('媒体目录只声明适配器实际接受的能力', () => {
     const tail: VideoRequest = { ...base, mode: 'frames', media: [{ type: 'last_frame', url }] }
     validateVideo('happywan', tail)
     expect(() => validateVideo('seedance', tail)).toThrow()
+    const seedanceFrame: VideoRequest = { ...tail, ratio: 'adaptive', media: [{ type: 'first_frame', url }] }
+    validateVideo('seedance', seedanceFrame)
+    expect(() => validateVideo('seedance', { ...seedanceFrame, ratio: '9:16' })).toThrow('画幅与生成方式不匹配')
     expect(() => validateVideo('kling', { ...base, duration: 6 })).toThrow()
     expect(() => validateVideo('kling', { ...base, audio: true, resolution: '720p' })).toThrow()
     expect(() => validateVideo('minimax', { ...base, audio: true })).toThrow()

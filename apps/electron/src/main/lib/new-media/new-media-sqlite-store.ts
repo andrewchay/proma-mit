@@ -46,6 +46,8 @@ export const NEW_MEDIA_KIND_REGISTRY: readonly NewMediaKindDefinition[] = [
   { kind: 'editorial-production', domain: 'media', description: '选题批量素材制作的状态' },
   { kind: 'editorial-topic', domain: 'content', description: '多平台内容选题' },
   { kind: 'editorial-review', domain: 'governance', description: '按成稿版本绑定的审稿结论' },
+  { kind: 'editorial-video-owner-handoff', domain: 'governance', description: '绑定 Owner 项目及审阅附件摘要的成片交接' },
+  { kind: 'editorial-video-owner-acceptance', domain: 'governance', description: '绑定成片版本和已发送 Owner 消息的验收结论' },
   { kind: 'editorial-storyboard', domain: 'content', description: '抖音成片分镜' },
   { kind: 'editorial-seedance-task', domain: 'media', description: '抖音镜头的 Seedance 已受理回执' },
   { kind: 'editorial-video-version', domain: 'media', description: '选题的历史成片及镜头来源' },

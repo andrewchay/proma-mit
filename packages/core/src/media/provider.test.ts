@@ -103,6 +103,7 @@ test('首帧请求遵循各家输入格式', async () => {
         break
       case 'seedance':
         expect(body).toHaveProperty('content.1.image_url.url', url)
+        expect(body).toHaveProperty('ratio', 'adaptive')
         break
       case 'kling':
         expect(calls[0]!.url).toEndWith('/image-to-video/kling-2.6')

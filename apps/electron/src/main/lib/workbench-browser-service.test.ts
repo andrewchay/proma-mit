@@ -1,20 +1,35 @@
-import { beforeEach, expect, mock, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeEach, expect, mock, test } from 'bun:test'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { AgentSendInput } from '@gravitas/shared'
 
+const root = mkdtempSync(join(tmpdir(), 'gravitas-browser-'))
+process.env.PROMA_TEST_CONFIG_DIR = root
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+let endpoint = 'http://127.0.0.1:1234/v1?private=credential'
+let modelEnabled = true
+let channelVersion = 1
+mock.module('./channel-manager', () => ({ getChannelById: (id: string) => ({ name: id, baseUrl: endpoint, enabled: true, provider: 'openai', updatedAt: channelVersion, models: [{ id: 'model-a', enabled: modelEnabled }] }) }))
+let bound = true
+let changedAtHighlight = false
+mock.module('./project-workspace-bindings', () => ({ hasProjectWorkspaceBinding: () => bound }))
 const hostWindow = { isDestroyed: () => false, once: () => undefined }
 let currentText = '分子 43，分母 67'
 let selection = ''
 let captureSequence = 0
 const locateCalls: string[] = []
 const controller = {
+  close: () => undefined,
+  selectTab: async () => undefined,
   attachHost: () => undefined,
-  createNewTab: () => undefined,
-  listTabs: () => [{ tabId: 'tab-1', visible: true }],
-  locateQuote: async (_sessionId: string, _tabId: string, quote: string) => { locateCalls.push(quote) },
+  createNewTab: () => ({tabId: 'tab-1'}),
+  listTabs: () => [{ tabId: 'tab-1', visible: true, url: 'https://example.org/a?token=HIDDEN#private', title: '新闻', loading: false }],
+  locateQuote: async (_sessionId: string, _tabId: string, quote: string) => { locateCalls.push(quote); return changedAtHighlight ? 'changed' : 'located' },
   captureSnapshot: async () => ({
     tabId: 'tab-1',
-    text: currentText, selection,
+    text: currentText, selection, url: 'https://example.org/a?token=HIDDEN#private', title: '新闻',
     snapshot: {
       snapshotId: `snapshot-${++captureSequence}`, sourceId: 'source-1', capturedAt: Date.now(), version: currentText === '分子 43，分母 67' ? 'v1' : 'v2', contentDigest: 'a'.repeat(64),
       coverage: 'complete' as const, missingReasons: [],
@@ -30,6 +45,8 @@ const service = await import('./workbench-browser-service')
 beforeEach(() => {
   currentText = '分子 43，分母 67'
   selection = ''
+  endpoint = 'http://127.0.0.1:1234/v1?private=credential'
+  changedAtHighlight = false
   captureSequence = 0
   locateCalls.length = 0
 })
@@ -71,6 +88,34 @@ test('Given 冻结快照与合法会话 When 构造 Agent 输入 Then 只读指�
     workspaceId: 'workspace-a', clientQueueId: 'queue-1',
     sourceSnapshot: { sessionId: opened.sessionId, snapshotId: captured.snapshot.snapshotId },
   }
+  expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).toThrow('先预览')
+  const request = { ...input.sourceSnapshot!, channelId: 'channel-a', modelId: 'model-a', userMessage: input.userMessage }
+  expect(() => service.previewWorkbenchSnapshot({ sender: { id: 10 } } as unknown as IpcMainInvokeEvent, request)).toThrow('无权')
+  for (const userMessage of [' @goal 继续读取其他页', '/compact']) {
+    expect(() => service.previewWorkbenchSnapshot(event, { ...request, userMessage })).toThrow('只读快照')
+  }
+  const preview = service.previewWorkbenchSnapshot(event, request)
+  expect(preview.text).toBe(currentText)
+  expect(preview.destination).toContain('http://127.0.0.1:1234')
+  expect(preview.destination).not.toContain('credential')
+  input.clientQueueId = preview.clientQueueId
+  for (const patch of [{channelId:'channel-b'}, {modelId:'other'}, {userMessage:'新问题'}]) {
+    expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, ...patch })).toThrow('重新预览')
+  }
+  try {
+    modelEnabled = false
+    expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).toThrow('模型未启用')
+    modelEnabled = true
+    channelVersion++
+    expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).toThrow('重新预览')
+  } finally {
+    modelEnabled = true
+    channelVersion = 1
+  }
+  const previous = endpoint
+  endpoint = 'http://127.0.0.1:1235/v1'
+  expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).toThrow('重新预览')
+  endpoint = previous
   const resolved = service.resolveWorkbenchSnapshotForAgent(event, input)
   expect(resolved.userMessage).toBe('这里怎么算的？')
   expect(resolved.runtimeInstruction).toContain('分子 43，分母 67')
@@ -136,6 +181,8 @@ test('Given 同一轮重试与另一轮新提问 When 消费快照 Then 仅允�
     sessionId: 'agent-1', channelId: 'channel-a', userMessage: '读取', workspaceId: 'workspace-a', clientQueueId: 'queue-original',
     sourceSnapshot: { sessionId: opened.sessionId, snapshotId: captured.snapshot.snapshotId },
   }
+  input.modelId = 'model-a'
+  input.clientQueueId = service.previewWorkbenchSnapshot(event, { ...input.sourceSnapshot!, channelId: 'channel-a', modelId: 'model-a', userMessage: input.userMessage }).clientQueueId
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).not.toThrow()
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).not.toThrow()
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, { ...input, clientQueueId: 'queue-new' })).toThrow('另一轮提问')
@@ -172,4 +219,73 @@ test('Given 保存证据路径连续产生快照 When 超过 50 条 Then 同样�
     sourceSnapshot: { sessionId: opened.sessionId, snapshotId: oldestSnapshotId },
   }
   expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).toThrow('快照无效')
+})
+
+test('G44 重开工作台可恢复标签和收藏，地址不保留查询参数或锚点', async () => {
+  const event = { sender: { id: 101 } } as unknown as IpcMainInvokeEvent
+  const input = { workspaceId: 'workspace-a', accountRef: 'account-a', bounds: { x: 0, y: 0, width: 800, height: 600 } }
+  const first = await service.openWorkbenchBrowser(event, input)
+  service.syncWorkbench(event, first.sessionId)
+  service.bookmarkWorkbench(event, first.sessionId)
+  service.closeWorkbenchBrowser(event, first.sessionId)
+  const data = service.workbenchLibrary(input)
+  for (const list of [data.history, data.tabs, data.bookmarks]) expect(list[0]?.url).toBe('https://example.org/a')
+  expect(JSON.stringify(data)).not.toContain('HIDDEN')
+  expect(service.workbenchLibrary({ ...input, accountRef: 'b' }).tabs).toHaveLength(0)
+  const next = await service.openWorkbenchBrowser(event, { ...input, restoreTabs: true })
+  expect(next.sessionId).not.toBe(first.sessionId)
+  expect(service.workbenchLibrary(input, { kind: 'clear-history' }).bookmarks).toHaveLength(1)
+  expect(service.workbenchLibrary(input).history).toHaveLength(0)
+})
+
+test('G47 跨会话回跳须同项目同版本且仍有授权，移除证据后旧引用失效', async () => {
+  const event = { sender: { id: 102 } } as unknown as IpcMainInvokeEvent
+  const input = { workspaceId: 'workspace-a', projectId: 'project-a', bounds: { x: 0, y: 0, width: 800, height: 600 } }
+  const first = await service.openWorkbenchBrowser(event, input)
+  selection = '分母 67'
+  const { evidence } = await service.createWorkbenchBrowserEvidence(event, first.sessionId)
+  service.closeWorkbenchBrowser(event, first.sessionId)
+  expect(service.workbenchLibrary({ ...input, projectId: 'project-b' }).excerpts).toHaveLength(0)
+  const next = await service.openWorkbenchBrowser(event, input)
+  const locate = () => service.locateWorkbenchBrowserEvidence(event, next.sessionId, evidence.evidenceId)
+  expect((await locate()).status).toBe('located')
+  currentText = '已换版'
+  expect((await locate()).status).toBe('changed')
+  expect(service.workbenchLibrary(input).excerpts[0]?.quote).toBe('分母 67')
+  bound = false
+  try { await expect(locate()).rejects.toThrow('绑定') } finally { bound = true }
+  service.workbenchLibrary(input, { kind: 'remove-evidence', evidenceId: evidence.evidenceId })
+  await expect(locate()).rejects.toThrow('无权')
+})
+
+test('G46 只问选中文字时不能向模型提供整页、附件或额外运行指令', async () => {
+  const event = { sender: { id: 120 } } as unknown as IpcMainInvokeEvent
+  const { sessionId } = await service.openWorkbenchBrowser(event, { workspaceId: 'workspace-a', bounds: {x:0,y:0,width:500,height:300} })
+  await expect(service.captureWorkbenchBrowserSnapshot(event, sessionId, 'selection')).rejects.toThrow('选取')
+  selection = '分子 43'
+  const captured = await service.captureWorkbenchBrowserSnapshot(event, sessionId, 'selection')
+  expect(captured.excerpt).toBe(selection)
+  expect(captured.snapshot.coverage).toBe('partial')
+  const preview = service.previewWorkbenchSnapshot(event, { sessionId, snapshotId: captured.snapshot.snapshotId, channelId: 'channel-a', modelId: 'model-a', userMessage: '解释一下' })
+  expect(preview.text).toBe('分子 43')
+  const result = service.resolveWorkbenchSnapshotForAgent(event, {
+    sessionId: 'agent-1', channelId: 'channel-a', modelId: 'model-a', workspaceId: 'workspace-a', clientQueueId: preview.clientQueueId,
+    userMessage: '解释一下', runtimeInstruction: '额外内容', sourceSnapshot: { sessionId, snapshotId: captured.snapshot.snapshotId },
+  })
+  expect(result.runtimeInstruction).toContain('分子 43')
+  expect(result.runtimeInstruction).not.toContain('分母 67')
+  expect(result.runtimeInstruction).not.toContain('额外内容')
+  expect(result.disableTools).toBe(true)
+})
+
+test('G47 版本检查和高亮之间改变筛选时将 changed 返回给用户', async () => {
+  const event = { sender: { id: 47 } } as unknown as IpcMainInvokeEvent
+  const scope = { workspaceId: 'workspace-a', accountRef: 'race' }
+  const { sessionId } = await service.openWorkbenchBrowser(event, { ...scope, bounds: { x: 0, y: 0, width: 800, height: 600 } })
+  selection = '分子 43'
+  const { evidence } = await service.createWorkbenchBrowserEvidence(event, sessionId)
+  changedAtHighlight = true
+  expect(await service.locateWorkbenchBrowserEvidence(event, sessionId, evidence.evidenceId)).toMatchObject({ status: 'changed' })
+  expect(service.workbenchLibrary(scope).excerpts[0]?.quote).toBe('分子 43')
+  service.closeWorkbenchBrowser(event, sessionId)
 })

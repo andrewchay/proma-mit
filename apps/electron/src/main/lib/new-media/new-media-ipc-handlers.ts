@@ -54,6 +54,8 @@ export function registerNewMediaIpcHandlers(): void {
       autoProduce: topic.autoProduce === true,
     })
   })
+  handle(NEW_MEDIA_IPC_CHANNELS.CREATE_EDITORIAL_VIDEO_SAMPLE, async () =>
+    (await import('./editorial-media')).createEditorialVideoSample())
   handle(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_TOPICS, async () => (await import('./editorial-topics')).listEditorialTopics())
   handle(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_TOPIC, async (_: unknown, topicId: unknown) => {
     const { requireId } = await nmValidation()
@@ -86,6 +88,41 @@ export function registerNewMediaIpcHandlers(): void {
   })
   handle(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_OPTIONS, async () =>
     (await import('../marketing/video/video-catalog-service')).listEditorialVideoOptions())
+  handle(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_TASKS, async (_: unknown, topic: unknown) => {
+    const { requireId } = await nmValidation()
+    return (await import('./editorial-video-tasks')).listEditorialVideoTasks(requireId(topic, '选题'))
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.QUERY_EDITORIAL_VIDEO_TASK, async (_: unknown, topic: unknown, task: unknown) => {
+    const { requireId } = await nmValidation()
+    return (await import('./editorial-video-tasks')).queryEditorialVideoTask(requireId(topic, '选题'), requireId(task, '原任务记录'))
+  })
+  const seedanceBudgetChannel = async (raw: unknown) => {
+    const v = await nmValidation()
+    const value = v.assertPlainObject(raw, 'Seedance 渠道')
+    const { resolveSelectedVideoEngine } = await import('../marketing/video/video-credential-resolver')
+    return resolveSelectedVideoEngine({
+      engine: 'seedance',
+      channelId: v.requireId(value.channelId, '视频渠道'),
+      channelUpdatedAt: v.requireFiniteNumber(value.channelUpdatedAt, '视频渠道版本', { min: 1 }),
+      model: v.requireRichText(value.model, '视频模型', 256),
+    })
+  }
+  const seedanceBudgetMode = async (mode: unknown) =>
+    (await nmValidation()).requireEnum(mode ?? 'text', ['text', 'first-frame'] as const, '视频输入类型')
+  handle(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_SEEDANCE_BUDGET, async (_: unknown, selection: unknown, mode: unknown) => {
+    const channel = await seedanceBudgetChannel(selection)
+    return (await import('./editorial-seedance-budget')).getSeedanceBudgetStatus(channel, await seedanceBudgetMode(mode))
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.SAVE_EDITORIAL_SEEDANCE_BUDGET, async (_: unknown, selection: unknown, raw: unknown, mode: unknown) => {
+    const v = await nmValidation()
+    const input = v.assertPlainObject(raw, 'Seedance 费用配置')
+    const { saveSeedanceBudgetPolicy } = await import('./editorial-seedance-budget')
+    const policy = {
+      perShotFen: v.requireFiniteNumber(input.perShotFen, '每镜头预留分', { min: 1, max: Number.MAX_SAFE_INTEGER }),
+      operationLimitFen: v.requireFiniteNumber(input.operationLimitFen, '单作业上限分', { min: 1, max: Number.MAX_SAFE_INTEGER }),
+    }
+    return saveSeedanceBudgetPolicy(await seedanceBudgetChannel(selection), policy, await seedanceBudgetMode(mode))
+  })
   const seedanceApprovals = new Map<string, AbortController>()
   const seedanceApprovalKey = (sender: WebContents, reference: { topicId: string, fingerprint: string }) =>
     JSON.stringify([sender.id, reference.topicId, reference.fingerprint])
@@ -95,9 +132,10 @@ export function registerNewMediaIpcHandlers(): void {
     if (reference.platform !== 'douyin') return
     seedanceApprovals.get(seedanceApprovalKey(event.sender, reference))?.abort()
   })
-  handle(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, async (event, input: unknown, engine: unknown, shot: unknown) => {
+  handle(NEW_MEDIA_IPC_CHANNELS.GENERATE_EDITORIAL_VIDEO, async (event, input: unknown, engine: unknown, shot: unknown, withFirstFrame: unknown) => {
     const v = await nmValidation()
     const reference = await editorialReference(v.assertPlainObject(input, '成片'))
+    if (withFirstFrame !== undefined && typeof withFirstFrame !== 'boolean') throw new Error('首帧选项无效')
     let revision: import('@gravitas/shared').EditorialVideoShotRevision | undefined
     if (shot !== undefined) {
       const part = v.assertPlainObject(shot, '单镜头重做')
@@ -122,6 +160,7 @@ export function registerNewMediaIpcHandlers(): void {
     })()
     const { generateEditorialVideo } = await import('./editorial-media')
     if (typeof selection === 'string' || selection.engine !== 'seedance' || !selection.channelId) {
+      if (withFirstFrame) throw new Error('首帧图生需要已配置的火山方舟渠道')
       await generateEditorialVideo(reference, selection, revision)
       return
     }
@@ -130,24 +169,53 @@ export function registerNewMediaIpcHandlers(): void {
     const grant = new AbortController()
     seedanceApprovals.set(key, grant)
     try {
+      let firstFrame: Parameters<typeof generateEditorialVideo>[4]
+      let firstFrameName: string | undefined
+      if (withFirstFrame) {
+        const { listEditorialVideoOptions } = await import('../marketing/video/video-catalog-service')
+        if (!listEditorialVideoOptions().some(option => option.engine === 'seedance' && option.channelId === selection.channelId
+          && option.channelUpdatedAt === selection.channelUpdatedAt && option.model === selection.model && option.operations.includes('frames'))) {
+          throw new Error('所选渠道或模型不支持首帧图生，或者渠道已经更新')
+        }
+        const { editorialHash, requireEditorialVersion } = await import('./editorial-topics')
+        const copy = await requireEditorialVersion(reference)
+        const { getNewMediaRecord } = await import('./new-media-sqlite-store')
+        const board = await getNewMediaRecord<import('./editorial-topics').EditorialStoryboardRecord>('editorial-storyboard', copy.draftId)
+        if (reference.platform !== 'douyin' || !copy.hasStoryboard || !board || copy.publication
+          || (revision ? !copy.videoAssetId || !board.storyboard.shots[revision.index] : board.storyboard.shots.length !== 1)) {
+          throw new Error('请选择一镜样片或当前成片的单镜头重做')
+        }
+        const owner = BrowserWindow.fromWebContents(event.sender)
+        if (!owner || owner.isDestroyed()) return
+        const picked = await dialog.showOpenDialog(owner, {
+          title: '为镜头选择本地首帧图片', properties: ['openFile'],
+          filters: [{ name: '首帧图片', extensions: ['png', 'jpg', 'jpeg'] }],
+        })
+        if (picked.canceled || picked.filePaths.length !== 1 || grant.signal.aborted) return
+        const { readEditorialFirstFrame } = await import('./editorial-first-frame')
+        firstFrame = { ...await readEditorialFirstFrame(picked.filePaths[0]!), sourceHash: editorialHash(board.storyboard) }
+        firstFrameName = (await import('node:path')).basename(picked.filePaths[0]!).replace(/[\r\n]/g, ' ').slice(0, 120)
+      }
       await generateEditorialVideo(reference, selection, revision, {
         isRevoked: () => grant.signal.aborted || event.sender.isDestroyed(),
-        confirm: async ({ channelId, model, origin, shotCount, additionalFen, committedFen, limitFen }) => {
+        confirm: async ({ channelId, model, origin, shotCount, additionalFen, committedFen, limitFen, firstFrame: frame }) => {
           const owner = BrowserWindow.fromWebContents(event.sender)
           if (!owner || owner.isDestroyed()) return false
           const yuan = (fen: number) => (fen / 100).toFixed(2)
           const answer = await dialog.showMessageBox(owner, {
             type: 'warning',
             title: '确认 Seedance 外发与预算',
-            message: '允许向 ' + origin + ' 发送本稿件的镜头提示词？',
+            message: '允许向 ' + origin + (frame ? ' 发送镜头提示词和所选首帧图片？' : ' 发送本稿件的镜头提示词？'),
             detail: channelId + ' · ' + model + ' · ' + shotCount + ' 个待提交镜头\n'
+              + (frame ? '图片 ' + firstFrameName + ' · ' + frame.width + '×' + frame.height + ' · 摘要 ' + frame.sha256.slice(0, 12)
+                + '\n方舟按首帧画幅生成，工作台再合成为竖屏。\n' : '')
               + '新增预留 ¥' + yuan(additionalFen) + '，已有预留 ¥' + yuan(committedFen)
-              + '，本次作业上限 ¥' + yuan(limitFen) + '。本次使用文生视频，实际费用以供应商账单为准。授权最长 1 小时。',
+              + '，本次作业上限 ¥' + yuan(limitFen) + '。实际费用以供应商账单为准。授权最长 1 小时。',
             buttons: ['取消', '授权并生成'], defaultId: 0, cancelId: 0, noLink: true,
           })
           return answer.response === 1
         },
-      })
+      }, firstFrame)
     } finally {
       seedanceApprovals.delete(key)
     }
@@ -175,10 +243,31 @@ export function registerNewMediaIpcHandlers(): void {
     await copyFile(path, result.filePath)
     return true
   })
-  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_EDITORIAL_VIDEO_OWNER_REVIEW, async (_: unknown, input: unknown, assetId: unknown) => {
+  handle(NEW_MEDIA_IPC_CHANNELS.PREPARE_EDITORIAL_VIDEO_OWNER_REVIEW, async (_: unknown, input: unknown, assetId: unknown, projectId: unknown) => {
     const v = await nmValidation()
     const reference = await editorialReference(v.assertPlainObject(input, '成片审阅'))
-    return (await import('./editorial-video-owner-review')).prepareEditorialVideoOwnerReview(reference, v.requireId(assetId, '成片版本'))
+    return (await import('./editorial-video-owner-review')).prepareEditorialVideoOwnerReview(
+      reference, v.requireId(assetId, '成片版本'), v.requireId(projectId, 'Owner 项目'),
+    )
+  })
+  const ownerReviewMessage = async (input: Record<string, unknown>) => {
+    const { requireId } = await nmValidation()
+    return { projectId: requireId(input.projectId, 'Owner 项目'), messageId: requireId(input.messageId, 'Owner 消息') }
+  }
+  handle(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_VIDEO_OWNER_REVIEWS, async (_: unknown, raw: unknown) => {
+    const v = await nmValidation()
+    const input = await ownerReviewMessage(v.assertPlainObject(raw, '成片审阅消息'))
+    return (await import('./editorial-video-owner-review')).getEditorialVideoOwnerReviews(input)
+  })
+  handle(NEW_MEDIA_IPC_CHANNELS.DECIDE_EDITORIAL_VIDEO_OWNER_REVIEW, async (_: unknown, raw: unknown) => {
+    const v = await nmValidation()
+    const input = v.assertPlainObject(raw, '成片验收结论')
+    return (await import('./editorial-video-owner-review')).decideEditorialVideoOwnerReview({
+      ...await ownerReviewMessage(input),
+      assetId: v.requireId(input.assetId, '成片版本'),
+      verdict: v.requireEnum(input.verdict, ['approved', 'changes-requested'] as const, '成片验收结论'),
+      note: input.note === undefined ? undefined : v.requireRichText(input.note, '验收备注', 2000),
+    })
   })
   handle(NEW_MEDIA_IPC_CHANNELS.REPLACE_EDITORIAL_VIDEO_NARRATION, async (event, input: unknown) => {
     const v = await nmValidation()

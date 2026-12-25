@@ -146,7 +146,8 @@ export async function runCreativeVideoPipeline(
     engineModel: options.engineSelection?.model,
     engineConfig,
     seedanceSubmit: seedanceJob ? shotId => editorialSeedanceSubmit(seedanceJob, shotId, engineConfig, approval) : undefined,
-    // 本次外发只许可 Seedance 文生视频，首帧生图会另走外部服务。
+    firstFrames: seedanceJob?.firstFrame ? new Map([[seedanceJob.firstFrame.shotId, seedanceJob.firstFrame.dataUrl]]) : undefined,
+    // 付费作业只使用工作台选定的本地图，禁止附带调用独立生图服务。
     frameGeneratorConfig: seedanceJob ? undefined : resolveFrameGeneratorConfig(),
     concurrency: seedanceJob ? 1 : options.concurrency ?? 2,
     burnSubtitles: options.burnSubtitles ?? true,

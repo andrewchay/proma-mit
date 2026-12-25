@@ -345,7 +345,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
         ? (systemPrompt?.trim() || '请根据提供的任务直接回答。')
         : buildAgentSystemPrompt(systemPrompt, cwd, buildSkillPromptContext(workspaceSlug))
       // 用户在消息中显式要求读取的 Skill：注入指令块引导模型先 ReadSkill 再执行
-      const skillRequestedBlock = buildSkillRequestedBlock(skillMentions, prompt)
+      const skillRequestedBlock = disableTools ? undefined : buildSkillRequestedBlock(skillMentions, prompt)
 
       // Plan 模式状态
       let planModeEntered = activeSession.permissionMode === 'plan'

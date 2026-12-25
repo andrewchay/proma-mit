@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { EditorialVideoFirstFrame, EditorialVideoProviderStatus, EditorialVideoTaskSpecs } from '@gravitas/shared'
 import {
   beginTrackedAction, buildActionKey, findPendingUnknownAction, finishTrackedAction, listPendingUnknownActions,
   resolveUnknownAction,
@@ -13,6 +14,7 @@ export interface EditorialSeedanceJob {
   draftId: string
   fingerprint: string
   operation: string
+  firstFrame?: { shotId: string; dataUrl: string; summary: EditorialVideoFirstFrame }
   assertAccess?: () => void
 }
 
@@ -22,7 +24,7 @@ interface SeedanceChannelBinding extends VideoEngineConfig {
   model?: string
 }
 
-interface AcceptedTask {
+export interface EditorialSeedanceReceipt {
   id: string
   actionId: string
   fingerprint: string
@@ -30,6 +32,11 @@ interface AcceptedTask {
   requestHash: string
   taskId: string
   reservation?: SeedanceChargeReservation
+  acceptedAt?: number
+  selection?: { channelId: string; channelUpdatedAt: number; model: string }
+  requested?: EditorialVideoTaskSpecs
+  provider?: EditorialVideoProviderStatus
+  firstFrame?: EditorialVideoFirstFrame
 }
 
 export interface EditorialSeedanceApproval extends SeedanceApprovalRequest {
@@ -41,17 +48,18 @@ interface ApprovedDispatch {
   validateCurrent: () => Promise<void>
 }
 
-const kind = 'editorial-seedance-task'
+export const EDITORIAL_SEEDANCE_TASK_KIND = 'editorial-seedance-task'
+const kind = EDITORIAL_SEEDANCE_TASK_KIND
 const tool = 'SeedanceVideoSubmit'
 export const SEEDANCE_RECONCILIATION_REQUIRED = 'Seedance 提交结果待对账，请先核对供应商任务，当前镜头不会重新提交'
 export const SEEDANCE_SOURCE_CHANGED = 'Seedance 原任务与当前渠道或请求不匹配，请恢复原配置后查询'
 const scope = (draftId: string) => 'editorial-video:' + draftId
 
-function receiptId(job: EditorialSeedanceJob, shotId: string): string {
+export function editorialSeedanceReceiptId(job: EditorialSeedanceJob, shotId: string): string {
   return [job.draftId, job.operation, shotId].join(':')
 }
 
-function channelHash(config: SeedanceChannelBinding): string {
+export function editorialSeedanceChannelHash(config: SeedanceChannelBinding): string {
   return createHash('sha256')
     .update(JSON.stringify([config.channelId, config.channelUpdatedAt, config.baseUrl, config.apiKey, config.model]))
     .digest('hex')
@@ -61,8 +69,8 @@ async function hasUnreconciledDispatch(sessionId: string): Promise<boolean> {
   for (const action of await listPendingUnknownActions(sessionId)) {
     if (action.tool !== tool) continue
     const id = action.detail.receiptId
-    const receipt = typeof id === 'string' ? await getNewMediaRecord<AcceptedTask>(kind, id) : undefined
-    if (!receipt || receipt.actionId !== action.id || !isTaskId(receipt.taskId)) return true
+    const receipt = typeof id === 'string' ? await getNewMediaRecord<EditorialSeedanceReceipt>(kind, id) : undefined
+    if (!receipt || receipt.actionId !== action.id || !isSeedanceTaskId(receipt.taskId)) return true
     // 受理回执与旧动作已能匹配。仍在本进程派发时，继续等待该动作自行结算。
     if (!await resolveUnknownAction({
       sessionId, id: action.id, resolution: 'Seedance 已受理回执已核对，原占额随回执保留',
@@ -75,14 +83,17 @@ export async function prepareEditorialSeedanceDispatch(
   job: EditorialSeedanceJob, shotIds: readonly string[], config: SeedanceChannelBinding,
   approval: EditorialSeedanceApproval | undefined, validateChannel: () => void,
 ): Promise<ApprovedDispatch | undefined> {
+  if (job.firstFrame && (shotIds.length !== 1 || shotIds[0] !== job.firstFrame.shotId)) {
+    throw new SeedanceAuthorizationError('首帧图片须为单镜头指定并经工作台授权')
+  }
   if (!approval) return
-  const receipts = await Promise.all(shotIds.map(shotId => getNewMediaRecord<AcceptedTask>(kind, receiptId(job, shotId))))
+  const receipts = await Promise.all(shotIds.map(shotId => getNewMediaRecord<EditorialSeedanceReceipt>(kind, editorialSeedanceReceiptId(job, shotId))))
   const missing = new Set(shotIds.filter((_, index) => !receipts[index]))
   if (!missing.size || await hasUnreconciledDispatch(scope(job.draftId))) return
   if (process.env.PROMA_ALLOW_MULTI_INSTANCE === '1') {
     throw new SeedanceAuthorizationError('多实例模式无法安全登记同一费用，请关闭其他实例')
   }
-  const expectedChannel = channelHash(config)
+  const expectedChannel = editorialSeedanceChannelHash(config)
   let committedFen = 0
   for (const receipt of receipts) {
     if (!receipt) continue
@@ -100,7 +111,7 @@ export async function prepareEditorialSeedanceDispatch(
     await approval.validateDraft()
     validateChannel()
   }
-  const reserve = await approveSeedanceBudget(config, missing.size, committedFen, approval, validateCurrent)
+  const reserve = await approveSeedanceBudget(config, missing.size, committedFen, approval, validateCurrent, job.firstFrame?.summary)
   return {
     validateCurrent,
     reserve(shotId) {
@@ -110,7 +121,7 @@ export async function prepareEditorialSeedanceDispatch(
   }
 }
 
-function isTaskId(value: unknown): value is string {
+export function isSeedanceTaskId(value: unknown): value is string {
   return typeof value === 'string' && /^[\w-]{1,256}$/.test(value)
 }
 
@@ -122,18 +133,20 @@ export function editorialSeedanceSubmit(
   approval?: ApprovedDispatch,
 ): SeedanceSubmit {
   const sessionId = scope(job.draftId)
-  const id = receiptId(job, shotId)
+  const id = editorialSeedanceReceiptId(job, shotId)
   const actionKey = buildActionKey(tool, shotId)
-  return async (body, create) => {
+  return async (body, create, previousBody) => {
     job.assertAccess?.()
     // 仅存请求摘要。渠道地址、凭据、提示词及素材地址留在当前进程。
     const { channelId, channelUpdatedAt, baseUrl, apiKey } = config
-    const requestHash = createHash('sha256')
-      .update(JSON.stringify([channelId, channelUpdatedAt, baseUrl, apiKey, body]))
+    const hashRequest = (value: typeof body) => createHash('sha256')
+      .update(JSON.stringify([channelId, channelUpdatedAt, baseUrl, apiKey, value]))
       .digest('hex')
-    const readReceipt = () => getNewMediaRecord<AcceptedTask>(kind, id)
-    const taskFromReceipt = (saved: AcceptedTask) => {
-      if (saved.requestHash !== requestHash || !isTaskId(saved.taskId)) throw new Error(SEEDANCE_SOURCE_CHANGED)
+    const requestHash = hashRequest(body)
+    const readReceipt = () => getNewMediaRecord<EditorialSeedanceReceipt>(kind, id)
+    const taskFromReceipt = (saved: EditorialSeedanceReceipt) => {
+      const matchesPrevious = previousBody && saved.requestHash === hashRequest(previousBody)
+      if ((!matchesPrevious && saved.requestHash !== requestHash) || !isSeedanceTaskId(saved.taskId)) throw new Error(SEEDANCE_SOURCE_CHANGED)
       return saved.taskId
     }
 
@@ -152,16 +165,20 @@ export function editorialSeedanceSubmit(
       throw new Error(SEEDANCE_RECONCILIATION_REQUIRED)
     }
     if (!approval) throw new SeedanceAuthorizationError('新任务需要在工作台确认提示词外发与费用')
-    if (body.model !== config.model || body.content.length !== 1 || body.content[0]?.type !== 'text'
+    const frame = job.firstFrame
+    const image = body.content[1]
+    const matchedFrame = frame && frame.shotId === shotId && image?.type === 'image_url' && image.role === 'first_frame'
+      && image.text === undefined && image.image_url?.url === frame.dataUrl
+    if (body.model !== config.model || body.content.length !== (frame ? 2 : 1) || (frame && !matchedFrame) || body.content[0]?.type !== 'text'
       || typeof body.content[0].text !== 'string' || body.content[0].image_url !== undefined) {
-      throw new SeedanceAuthorizationError('当前授权仅允许所选 Seedance 模型接收镜头提示词')
+      throw new SeedanceAuthorizationError(frame ? '首帧请求与授权图片不符' : '当前授权仅允许所选 Seedance 模型接收镜头提示词')
     }
     await approval.validateCurrent()
     const reservation = approval.reserve(shotId)
     // 预留与派发意图在同一条 G10 事件内持久化，写入失败时禁止 POST。
     const ticket = await beginTrackedAction({
       sessionId, actionKey, tool, reason: '已登记 Seedance 创建请求与费用预留，等待供应商任务号',
-      detail: { draftId: job.draftId, shotId, receiptId: id, reservation },
+      detail: { draftId: job.draftId, shotId, receiptId: id, reservation, firstFrame: frame?.summary },
     })
     if (!ticket) throw new Error(SEEDANCE_RECONCILIATION_REQUIRED)
     let taskId: string
@@ -177,9 +194,14 @@ export function editorialSeedanceSubmit(
         approval.reserve(shotId)
         posted = true
         taskId = await create()
-        if (!isTaskId(taskId)) throw new Error(SEEDANCE_RECONCILIATION_REQUIRED)
-        await putNewMediaRecord<AcceptedTask>(kind, {
-          id, taskId, actionId: ticket.id, fingerprint: job.fingerprint, channelHash: channelHash(config), requestHash, reservation,
+        if (!isSeedanceTaskId(taskId)) throw new Error(SEEDANCE_RECONCILIATION_REQUIRED)
+        await putNewMediaRecord<EditorialSeedanceReceipt>(kind, {
+          id, taskId, actionId: ticket.id, fingerprint: job.fingerprint, channelHash: editorialSeedanceChannelHash(config), requestHash, reservation,
+          acceptedAt: Date.now(),
+          firstFrame: frame?.summary,
+          selection: channelId && channelUpdatedAt !== undefined && config.model
+            ? { channelId, channelUpdatedAt, model: config.model } : undefined,
+          requested: body.resolution ? { resolution: body.resolution, ratio: body.ratio, duration: body.duration } : undefined,
         })
       }
     } catch (error) {
@@ -196,11 +218,19 @@ export function editorialSeedanceSubmit(
 }
 
 export async function getEditorialSeedanceRecovery(draftId: string, fingerprint: string) {
-  const [pending, receipts] = await Promise.all([
-    listPendingUnknownActions(scope(draftId)),
-    listNewMediaRecords<AcceptedTask>(kind, { idFrom: draftId + ':', idBefore: draftId + ';' }),
-  ])
-  if (pending.some(action => action.tool === tool && action.phase !== 'dispatched'
-    && !receipts.some(receipt => receipt.actionId === action.id))) return 'needs-reconciliation'
+  const { receipts, pending } = await readEditorialSeedanceActivity(draftId)
+  if (pending.some(action => action.phase !== 'dispatched')) return 'needs-reconciliation'
   if (receipts.some(receipt => receipt.fingerprint === fingerprint)) return 'resumable'
+}
+
+export async function readEditorialSeedanceActivity(draftId: string) {
+  const [receipts, pending] = await Promise.all([
+    listNewMediaRecords<EditorialSeedanceReceipt>(kind, { idFrom: draftId + ':', idBefore: draftId + ';' }),
+    listPendingUnknownActions(scope(draftId)),
+  ])
+  const acceptedActionIds = new Set(receipts.map(receipt => receipt.actionId))
+  return {
+    receipts,
+    pending: pending.filter(action => action.tool === tool && !acceptedActionIds.has(action.id)),
+  }
 }

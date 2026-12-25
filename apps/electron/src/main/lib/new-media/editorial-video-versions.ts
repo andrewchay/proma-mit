@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { EditorialVideoEngine, EditorialVideoVersion } from '@gravitas/shared'
+import type { EditorialVideoEngine, EditorialVideoOwnerAcceptance, EditorialVideoVersion } from '@gravitas/shared'
 import { getNewMediaDir } from '../config-paths'
 import type { Storyboard } from '../marketing/video/storyboard-engine'
 import { getNewMediaRecord, listNewMediaRecords } from './new-media-sqlite-store'
@@ -22,6 +22,7 @@ interface EditorialShotSource {
   model?: string
   channelId?: string
   channelUpdatedAt?: number
+  seedanceReceiptId?: string
 }
 
 export interface EditorialNarration {
@@ -49,15 +50,26 @@ export function getEditorialVideoVersion(topicId: string, assetId: string): Prom
   return getNewMediaRecord(VIDEO_VERSION_KIND, videoVersionId(topicId, assetId))
 }
 
-export async function listEditorialVideoVersions(topicId: string): Promise<EditorialVideoVersion[]> {
+export const VIDEO_OWNER_ACCEPTANCE_KIND = 'editorial-video-owner-acceptance'
+
+export async function getEditorialVideoOwnerAcceptance(topicId: string, assetId: string, sha256: string): Promise<EditorialVideoOwnerAcceptance | undefined> {
+  const record = await getNewMediaRecord<{ acceptance: EditorialVideoOwnerAcceptance }>(VIDEO_OWNER_ACCEPTANCE_KIND, videoVersionId(topicId, assetId))
+  const result = record?.acceptance
+  return result?.topicId === topicId && result.assetId === assetId && result.sha256 === sha256 ? result : undefined
+}
+
+export function listEditorialVideoVersionRecords(topicId: string): Promise<EditorialVideoVersionRecord[]> {
   // 记录键按「选题 UUID:素材 UUID」命名，利用现有复合主键读取该选题范围。
-  const records = await listNewMediaRecords<EditorialVideoVersionRecord>(VIDEO_VERSION_KIND, {
-    idFrom: topicId + ':', idBefore: topicId + ';',
-  })
+  return listNewMediaRecords(VIDEO_VERSION_KIND, { idFrom: topicId + ':', idBefore: topicId + ';' })
+}
+
+export async function listEditorialVideoVersions(topicId: string): Promise<EditorialVideoVersion[]> {
+  const records = await listEditorialVideoVersionRecords(topicId)
   records.sort((first, second) => (second.createdAt ?? 0) - (first.createdAt ?? 0))
-  return records.map(({ assetId, createdAt, revisedShotIndex, hasAudio, narration }) => ({
+  return Promise.all(records.map(async ({ assetId, sha256, createdAt, revisedShotIndex, hasAudio, narration }) => ({
     assetId, createdAt, revisedShotIndex, hasAudio, hasNarration: narration ? true : undefined,
-  }))
+    ownerAcceptance: await getEditorialVideoOwnerAcceptance(topicId, assetId, sha256),
+  })))
 }
 
 export function editorialVideoPath(assetId: string): string {

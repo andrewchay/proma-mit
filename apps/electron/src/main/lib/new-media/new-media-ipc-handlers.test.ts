@@ -4,8 +4,9 @@
  * 通过 electron mock 捕获 ipcMain.handle 注册的处理器，直接调用它们，
  * 验证渲染进程传入畸形参数时在进入服务层之前就被拒绝。
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mock } from 'bun:test'
@@ -97,6 +98,195 @@ describe('新媒体 IPC 处理器', () => {
     expect((await videoCatalogTool.execute({}, context)).isError).toBe(true)
   })
 
+  test('一镜样片只创建本地选题和分镜，刷新后可进入视频制作', async () => {
+    const topic = await invoke(NEW_MEDIA_IPC_CHANNELS.CREATE_EDITORIAL_VIDEO_SAMPLE) as import('@gravitas/shared').EditorialTopic
+    expect(topic.autoProduce).toBe(false)
+    const view = await invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_TOPIC, topic.id) as import('@gravitas/shared').EditorialTopicView
+    expect(view.production).toBeUndefined()
+    expect(view.copies.find(copy => copy.platform === 'douyin')).toMatchObject({
+      hasStoryboard: true, fingerprint: expect.any(String), missing: expect.arrayContaining(['短视频成片']),
+    })
+  })
+
+  test('旧成片回查唯一原任务，方舟用量持久化且独立于账单', async () => {
+    const { createChannel, updateChannel } = await import('../channel-manager')
+    const { resolveSeedanceConfig } = await import('../marketing/video/video-credential-resolver')
+    const { editorialHash } = await import('./editorial-topics')
+    const { editorialSeedanceChannelHash, editorialSeedanceReceiptId } = await import('./editorial-seedance-dispatch')
+    const { getNewMediaRecord } = await import('./new-media-sqlite-store')
+    const { LIST_EDITORIAL_VIDEO_TASKS, QUERY_EDITORIAL_VIDEO_TASK, CREATE_EDITORIAL_VIDEO_SAMPLE, GET_EDITORIAL_TOPIC } = NEW_MEDIA_IPC_CHANNELS
+    const channel = createChannel({
+      name: '方舟任务测试', provider: 'doubao', baseUrl: 'https://example.invalid/api/v3',
+      apiKey: 'seedance-fixture-key', models: [], enabled: true,
+    })
+    const config = resolveSeedanceConfig(channel.id)
+    const topic = await invoke(CREATE_EDITORIAL_VIDEO_SAMPLE) as import('@gravitas/shared').EditorialTopic
+    const other = await invoke(CREATE_EDITORIAL_VIDEO_SAMPLE) as import('@gravitas/shared').EditorialTopic
+    const view = await invoke(GET_EDITORIAL_TOPIC, topic.id) as import('@gravitas/shared').EditorialTopicView
+    const copy = view.copies.find(item => item.platform === 'douyin')!
+    const draftId = copy.draftId!
+    const fingerprint = copy.fingerprint!
+    const { storyboard } = (await getNewMediaRecord<import('./editorial-topics').EditorialStoryboardRecord>('editorial-storyboard', draftId))!
+    const sourceHash = editorialHash(storyboard)
+    const id = editorialSeedanceReceiptId({ draftId, fingerprint, operation: editorialHash([fingerprint, sourceHash, undefined]) }, '1')
+    const receipt = { id, fingerprint, actionId: 'action', requestHash: 'prior-request-hash', taskId: 'cgt-fixture',
+      channelHash: editorialSeedanceChannelHash(config), reservation: { estimatedFen: 756, actualFen: null, authorizedAt: 100 } }
+    const asset = { id: topic.id + ':fixture-video', assetId: 'fixture-video', draftId, sourceHash, storyboard, createdAt: 200,
+      shotHashes: ['shot-digest'], shotSources: [{ engine: 'seedance', model: config.model }], sha256: 'file-digest' }
+    await putNewMediaRecord('editorial-video-version', asset)
+    await putNewMediaRecord('editorial-video-version', { ...asset, id: topic.id + ':fixture-dubbed', assetId: 'fixture-dubbed',
+      parentAssetId: asset.assetId, shotSources: [{ reusedFromAssetId: asset.assetId }] })
+    await putNewMediaRecord('editorial-seedance-task', receipt)
+    expect(await invoke(LIST_EDITORIAL_VIDEO_TASKS, topic.id)).toMatchObject([{
+      id, taskId: 'cgt-fixture', model: config.model, estimatedFen: 756, canQuery: true,
+      versions: expect.arrayContaining([
+        { assetId: 'fixture-dubbed', association: 'reused' }, { assetId: 'fixture-video', association: 'historical' },
+      ]),
+    }])
+
+    const calls: Array<{ url: string; method: string }> = []
+    let responseId = 'wrong-task'
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = Object.assign(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), method: init?.method ?? 'GET' })
+      return Response.json({
+        id: responseId, model: config.model, status: 'succeeded', resolution: '720p', ratio: '9:16', duration: 5,
+        framespersecond: 24, usage: { completion_tokens: 108000 },
+        content: { video_url: 'https://example.invalid/video?signature=secret-signature' },
+      })
+    }, { preconnect: () => {} }) as typeof fetch
+    try {
+      await expect(invoke(QUERY_EDITORIAL_VIDEO_TASK, other.id, id)).rejects.toThrow('此选题没有可查询的原任务')
+      expect(calls).toHaveLength(0)
+      await expect(invoke(QUERY_EDITORIAL_VIDEO_TASK, topic.id, id)).rejects.toThrow('任务号或模型')
+      responseId = 'cgt-fixture'
+      const status = await invoke(QUERY_EDITORIAL_VIDEO_TASK, topic.id, id)
+      expect(status).toMatchObject({ status: 'succeeded', duration: 5, resolution: '720p', ratio: '9:16', fps: 24, completionTokens: 108000 })
+      expect(calls).toEqual(Array.from({ length: 2 }, () => ({ url: config.baseUrl + '/contents/generations/tasks/cgt-fixture', method: 'GET' })))
+      closeNewMediaDb()
+      const saved = await invoke(LIST_EDITORIAL_VIDEO_TASKS, topic.id)
+      expect(saved).toMatchObject([{ provider: status, estimatedFen: 756 }])
+      expect(JSON.stringify(saved)).not.toMatch(/actualFen|secret-signature|seedance-fixture-key/)
+      updateChannel(channel.id, { apiKey: 'new-key' })
+      await expect(invoke(QUERY_EDITORIAL_VIDEO_TASK, topic.id, id)).rejects.toThrow('恢复提交时的原渠道')
+      expect(calls).toHaveLength(2)
+
+      const alternativeFingerprint = 'other-frozen-draft'
+      const alternativeId = editorialSeedanceReceiptId({ draftId, fingerprint: alternativeFingerprint,
+        operation: editorialHash([alternativeFingerprint, sourceHash, undefined]) }, '1')
+      await putNewMediaRecord('editorial-seedance-task', {
+        ...receipt, id: alternativeId, fingerprint: alternativeFingerprint, taskId: 'cgt-other', actionId: 'other-action',
+      })
+      await putNewMediaRecord('editorial-video-version', { ...asset, id: topic.id + ':fixture-explicit', assetId: 'fixture-explicit',
+        shotSources: [{ engine: 'seedance', seedanceReceiptId: id }] })
+      const ambiguous = await invoke(LIST_EDITORIAL_VIDEO_TASKS, topic.id) as import('@gravitas/shared').EditorialVideoTask[]
+      expect(ambiguous.find(item => item.id === id)?.versions).toEqual([{ assetId: 'fixture-explicit', association: 'recorded' }])
+      expect(ambiguous.find(item => item.id === alternativeId)?.versions).toEqual([])
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  test('工作台保存渠道费用配置后，生成仍需单独确认，其他渠道不继承该费用', async () => {
+    const { createChannel } = await import('../channel-manager')
+    const options = { provider: 'doubao' as const, baseUrl: 'https://example.invalid/api/v3', apiKey: 'seedance-fixture-key', models: [], enabled: true }
+    const first = createChannel({ ...options, name: '方舟费用测试' })
+    const second = createChannel({ ...options, name: '另一个方舟渠道' })
+    const catalog = await invoke(NEW_MEDIA_IPC_CHANNELS.LIST_EDITORIAL_VIDEO_OPTIONS) as import('@gravitas/shared').EditorialVideoOption[]
+    const selected = catalog.find(option => option.channelId === first.id)!
+    const other = catalog.find(option => option.channelId === second.id)!
+    expect(await invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_SEEDANCE_BUDGET, selected)).toEqual({ status: 'missing' })
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.SAVE_EDITORIAL_SEEDANCE_BUDGET, selected, { perShotFen: 100, operationLimitFen: 50 })).rejects.toThrow('至少应覆盖一个镜头')
+    const budget = await invoke(NEW_MEDIA_IPC_CHANNELS.SAVE_EDITORIAL_SEEDANCE_BUDGET, selected, { perShotFen: 125, operationLimitFen: 200 })
+    expect(budget).toMatchObject({ status: 'ready', perShotFen: 125, operationLimitFen: 200 })
+    expect(JSON.stringify(budget)).not.toMatch(/seedance-fixture-key|example.invalid/)
+    expect(await invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_SEEDANCE_BUDGET, selected)).toEqual(budget)
+    expect(await invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_SEEDANCE_BUDGET, other)).toEqual({ status: 'missing' })
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_SEEDANCE_BUDGET, { ...selected, model: 'other-model' })).rejects.toThrow('已变更')
+    const { resolveSelectedVideoEngine } = await import('../marketing/video/video-credential-resolver')
+    const { approveSeedanceBudget } = await import('./editorial-seedance-budget')
+    const confirm = mock(async () => false)
+    await expect(approveSeedanceBudget(resolveSelectedVideoEngine(selected), 1, 0,
+      { confirm, isRevoked: () => false }, async () => {})).rejects.toThrow('用户未确认')
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ additionalFen: 125, limitFen: 200 }))
+  })
+
+  const videoTest = Bun.which('ffmpeg') && Bun.which('ffprobe') ? test : test.skip
+  videoTest('首帧从本机选择并确认，模拟方舟生成可解码的竖屏成片，任务追溯到送出的图片', async () => {
+    const { BrowserWindow, dialog, nativeImage } = await import('electron')
+    const { createChannel } = await import('../channel-manager')
+    const { requireEditorialVideoPath } = await import('./editorial-media')
+    const captionRenderer = await import('./director-design-renderer')
+    const { getVideoInfo } = await import('../marketing/video/video-composition-service')
+    const { CREATE_EDITORIAL_VIDEO_SAMPLE, GET_EDITORIAL_TOPIC, LIST_EDITORIAL_VIDEO_OPTIONS, SAVE_EDITORIAL_SEEDANCE_BUDGET,
+      GENERATE_EDITORIAL_VIDEO, LIST_EDITORIAL_VIDEO_TASKS } = NEW_MEDIA_IPC_CHANNELS
+    const channel = createChannel({ name: '方舟首帧', provider: 'doubao', baseUrl: 'https://frames.invalid/api/v3', apiKey: 'test-key', models: [], enabled: true })
+    const options = await invoke(LIST_EDITORIAL_VIDEO_OPTIONS) as import('@gravitas/shared').EditorialVideoOption[]
+    const selected = options.find(option => option.channelId === channel.id)!
+    await invoke(SAVE_EDITORIAL_SEEDANCE_BUDGET, selected, { perShotFen: 188, operationLimitFen: 188 }, 'first-frame')
+    const topic = await invoke(CREATE_EDITORIAL_VIDEO_SAMPLE) as import('@gravitas/shared').EditorialTopic
+    const readCopy = async () => ((await invoke(GET_EDITORIAL_TOPIC, topic.id)) as import('@gravitas/shared').EditorialTopicView).copies.find(copy => copy.platform === 'douyin')!
+    const input = { topicId: topic.id, platform: 'douyin' as const, fingerprint: (await readCopy()).fingerprint! }
+    const framePath = join(testDir, '合成首帧.png')
+    const png = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=360x640', '-frames:v', '1', '-threads', '1', '-c:v', 'png', '-f', 'image2pipe', '-'])
+    const mp4 = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=360x640:r=24:d=5', '-c:v', 'libx264', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', '-'])
+    writeFileSync(framePath, png)
+    const owner = { isDestroyed: () => false } as import('electron').BrowserWindow
+    const restoreWindow = spyOn(BrowserWindow, 'fromWebContents').mockReturnValue(owner)
+    const picker = spyOn(dialog, 'showOpenDialog').mockResolvedValue({ canceled: true, filePaths: [] })
+    const confirm = spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 0, checkboxChecked: false })
+    const decode = spyOn(nativeImage, 'createFromBuffer').mockReturnValue({ isEmpty: () => false, getSize: () => ({ width: 360, height: 640 }),
+      toPNG: () => png } as import('electron').NativeImage)
+    const renderCaption = spyOn(captionRenderer, 'renderDirectorSvg').mockResolvedValue(png)
+    const requests: Array<{ method: string; url: string; body: unknown }> = []
+    const beforeFetch = globalThis.fetch
+    globalThis.fetch = Object.assign(async (url: string | URL | Request, init?: RequestInit) => {
+      requests.push({ method: init?.method ?? 'GET', url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined })
+      if (String(url) === 'https://frames.invalid/sample.mp4') return new Response(new Uint8Array(mp4))
+      if (init?.method === 'POST') return Response.json({ id: 'fixture-frame-task' })
+      return Response.json({ id: 'fixture-frame-task', model: selected.model, status: 'succeeded', content: { video_url: 'https://frames.invalid/sample.mp4' } })
+    }, { preconnect: () => {} }) as typeof fetch
+    const sender = { id: 1, isDestroyed: () => false }
+    const generate = () => handlers.get(GENERATE_EDITORIAL_VIDEO)!({ sender }, input, selected, undefined, true)
+    try {
+      await generate()
+      expect(confirm).not.toHaveBeenCalled()
+      picker.mockResolvedValue({ canceled: false, filePaths: [framePath] })
+      const invalidPath = join(testDir, '假图片.png')
+      writeFileSync(invalidPath, Buffer.alloc(64))
+      picker.mockResolvedValueOnce({ canceled: false, filePaths: [invalidPath] })
+      await expect(generate()).rejects.toThrow('仅支持 PNG 或 JPEG')
+      await expect(generate()).rejects.toThrow('用户未确认外发')
+      expect(confirm).toHaveBeenCalledWith(owner, expect.objectContaining({
+        message: expect.stringContaining('镜头提示词和所选首帧图片'), detail: expect.stringContaining('合成首帧.png'),
+      }))
+      expect(requests).toHaveLength(0)
+      confirm.mockResolvedValue({ response: 1, checkboxChecked: false })
+      await generate()
+      expect(requests.map(call => call.method)).toEqual(['POST', 'GET', 'GET'])
+      expect(requests[0]?.body).toMatchObject({ model: selected.model, resolution: '720p', ratio: 'adaptive', duration: 5,
+        content: [{ type: 'text' }, { type: 'image_url', role: 'first_frame', image_url: { url: 'data:image/png;base64,' + png.toString('base64') } }],
+      })
+      const copy = await readCopy()
+      const path = await requireEditorialVideoPath({ ...input, fingerprint: copy.fingerprint! })
+      const video = await getVideoInfo(path)
+      expect(video.resolution).toBe('1080x1920')
+      expect(video.duration).toBeCloseTo(5, 1)
+      const tasks = await invoke(LIST_EDITORIAL_VIDEO_TASKS, topic.id)
+      expect(tasks).toMatchObject([{ firstFrame: { width: 360, height: 640 }, estimatedFen: 188, taskId: 'fixture-frame-task', requested: { ratio: 'adaptive' },
+        versions: [{ assetId: copy.videoAssetId, association: 'recorded' }],
+      }])
+      expect(JSON.stringify(tasks)).not.toMatch(/data:image|合成首帧\.png|test-key/)
+    } finally {
+      globalThis.fetch = beforeFetch
+      picker.mockRestore()
+      confirm.mockRestore()
+      decode.mockRestore()
+      renderCaption.mockRestore()
+      restoreWindow.mockRestore()
+    }
+  }, 30_000)
+
   test('畸形参数在进入服务层前被稳定错误拒绝', async () => {
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.CREATE_DRAFT, 'x', ['weibo'])).rejects.toThrow('new_media:invalid_enum:平台')
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.CREATE_DRAFT, '', ['xiaohongshu'])).rejects.toThrow('new_media:invalid_text:sourceText')
@@ -108,6 +298,10 @@ describe('新媒体 IPC 处理器', () => {
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.GET_ACCOUNT_AUDIT, '')).rejects.toThrow('new_media:invalid_text:accountId')
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.GET_ADAPTER_INFO, 'weibo')).rejects.toThrow('new_media:invalid_enum:平台')
     await expect(invoke(NEW_MEDIA_IPC_CHANNELS.GET_SOCIAL_REPORT, 'not-a-number', Date.now())).rejects.toThrow('new_media:invalid_number:periodStart')
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.GET_EDITORIAL_VIDEO_OWNER_REVIEWS, { projectId: 'p' })).rejects.toThrow('new_media:invalid_text:Owner 消息')
+    await expect(invoke(NEW_MEDIA_IPC_CHANNELS.DECIDE_EDITORIAL_VIDEO_OWNER_REVIEW, {
+      projectId: 'p', messageId: 'm', assetId: 'v', verdict: 'published',
+    })).rejects.toThrow('new_media:invalid_enum:成片验收结论')
   })
 
   test('抖音账号可编排、登记发布并保留数据历史，通用外发不会接管抖音交接', async () => {

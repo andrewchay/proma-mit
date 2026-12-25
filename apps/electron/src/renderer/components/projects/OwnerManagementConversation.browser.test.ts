@@ -466,6 +466,59 @@ window.dialogueFixture={renderFailedTask:()=>{trace=[{eventId:'task-run',project
     await discussion.getByRole('button', { name: '打开看板', exact: true }).click()
     await sentFile.getByText('已提取全文', { exact: true }).waitFor()
     expect(await discussion.getByRole('button', { name: '工作区外链接', exact: true }).count()).toBe(0)
+    await page.route('https://owner-test.invalid/g37.mp4', () => {})
+    await page.evaluate(`(() => {
+      const fixture = window.dialogueFixture
+      const assetIds = ['a', 'b'].map(letter => letter.repeat(36))
+      const reference = { topicId: 'video-topic', platform: 'douyin', fingerprint: 'second-cut' }
+      const previous = { assetId: assetIds[0], sha256: '1'.repeat(64), reference, current: false, decided: true,
+        acceptance: { verdict: 'approved', note: '首版记录保留' } }
+      const current = { assetId: assetIds[1], sha256: '2'.repeat(64), reference, current: true, decided: false }
+      window.mediaDecisions = []
+      window.electronAPI.paa.newMedia = { editorial: {
+        getVideoOwnerReviews: async ({ messageId }) => [messageId === 'cut-0' ? previous : current],
+        assetUrl: async (input, assetId) => {
+          window.mediaPreview = [input, assetId]
+          return '/g37.mp4'
+        },
+        decideVideoOwnerReview: async input => {
+          window.mediaDecisions.push(input)
+          return { ...input, reviewedAt: Date.now() }
+        }
+      } }
+      const messages = fixture.facts().messages
+      assetIds.forEach((assetId, index) => {
+        const id = 'cut-' + index
+        const filename = '视频审阅-' + assetId + '.md'
+        messages.push({ id, eventId: id, projectId: 'p', conversationId: 'conversation-p', role: 'user', kind: 'conversation',
+          content: '请审核第 ' + (index + 1) + ' 版', createdAt: Date.now(), files: [
+            { filename, sha256: '3'.repeat(64), bytes: 10, complete: true, excerpts: [],
+              attachment: { id, filename, mediaType: 'text/markdown', size: 10, localPath: 'fixture/' + id } }
+          ] })
+      })
+      fixture.clearTrace()
+    })()`)
+    const previousReview = page.locator('#owner-message-cut-0').getByLabel('成片正式验收')
+    const currentReview = page.locator('#owner-message-cut-1').getByLabel('成片正式验收')
+    await discussion.getByText(/^展开更早的对话/).click()
+    await previousReview.getByText('历史成片 · 验收通过', { exact: true }).waitFor()
+    await previousReview.getByText('首版记录保留').waitFor()
+    expect(await previousReview.getByRole('button', { name: '通过此版本' }).count()).toBe(0)
+    await currentReview.getByText('当前成片 · 待验收', { exact: true }).waitFor()
+    expect(await currentReview.getByRole('button', { name: '通过此版本' }).count()).toBe(0)
+    await currentReview.getByRole('button', { name: '预览此成片' }).click()
+    await currentReview.getByLabel('待核对的准确成片').waitFor()
+    expect(await page.evaluate<unknown>('window.mediaPreview')).toEqual([
+      { topicId: 'video-topic', platform: 'douyin', fingerprint: 'second-cut' }, 'b'.repeat(36),
+    ])
+    const requestChanges = currentReview.getByRole('button', { name: '要求返工' })
+    expect(await requestChanges.isDisabled()).toBe(true)
+    await currentReview.getByLabel('验收备注（要求返工时必填）').fill('第一镜字幕需校对')
+    await requestChanges.click()
+    await currentReview.getByText('当前成片 · 要求返工', { exact: true }).waitFor()
+    expect(await page.evaluate<unknown>('window.mediaDecisions')).toEqual([
+      { projectId: 'p', messageId: 'cut-1', assetId: 'b'.repeat(36), verdict: 'changes-requested', note: '第一镜字幕需校对' },
+    ])
     expect(errors).toEqual([])
   } catch (error) {
     throw new Error(`Owner 工作台未达到预期：${errors.join('\n')}\n${(await page.locator('body').innerText()).slice(0, 1200)}`, { cause: error })

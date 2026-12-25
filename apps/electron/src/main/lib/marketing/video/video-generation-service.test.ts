@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { buildSeedanceContent, type VideoGenerationRequest } from './video-generation-service'
+import { buildSeedanceContent, generateVideoWithSeedance, readSeedanceTaskStatus, type VideoGenerationRequest } from './video-generation-service'
 
 /**
  * video-generation-service 单元测试
@@ -62,4 +62,39 @@ describe('buildSeedanceContent', () => {
     expect(content).toHaveLength(1)
     expect(content[0]?.type).toBe('text')
   })
+})
+
+describe('Seedance 受控任务回执', () => {
+  const id = 'cgt-qa'
+  const model = 'qa-model'
+  const config = { apiKey: 'test', baseUrl: 'https://qa.invalid' }
+  const videoUrl = 'https://qa.invalid/movie.mp4'
+  for (const [fields, accepted] of [
+    [{ id, model }, true], [{ task_id: id, model }, true], [{ id, task_id: id, model }, true],
+    [{ model }, false], [{ id }, false], [{}, false],
+    [{ id: 'wrong', model }, false], [{ id, model: 'wrong' }, false],
+    [{ id, task_id: 'other', model }, false], [{ id: null, task_id: id, model }, false],
+  ] as const) {
+    test(`Given ${JSON.stringify(fields)} When 成功回执到达 Then 自动轮询和手动查询均${accepted ? '接受' : '拒绝'}该回执`, async () => {
+      const originalFetch = globalThis.fetch
+      const urls: string[] = []
+      try {
+        globalThis.fetch = (async (url: string) => {
+          urls.push(String(url))
+          return Response.json({ ...fields, status: 'succeeded', content: { video_url: videoUrl } })
+        }) as unknown as typeof fetch
+        const result = await generateVideoWithSeedance(baseRequest({ model }), config, async () => id)
+        expect(result.taskId).toBe(id)
+        expect(result.status).toBe(accepted ? 'success' : 'failed')
+        expect(result.videoUrl).toBe(accepted ? videoUrl : undefined)
+        const read = readSeedanceTaskStatus(id, config, model)
+        if (accepted) expect((await read).status).toBe('succeeded')
+        else await expect(read).rejects.toThrow('任务号或模型')
+        const queryUrl = config.baseUrl + '/contents/generations/tasks/' + id
+        expect(urls).toEqual([queryUrl, queryUrl])
+      } finally {
+        globalThis.fetch = originalFetch
+      }
+    })
+  }
 })

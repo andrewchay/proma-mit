@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { chromium, type Browser, type Page } from '@playwright/test'
+import { regionPicker } from './browser-region-picker'
 import { buildLocateQuoteExpression, buildSnapshotDomExpression } from './browser-controller'
 
 const available = existsSync(chromium.executablePath())
@@ -47,3 +48,78 @@ browserTest('多选框的首项不变，增选下一项也须更新快照', asyn
   await page.selectOption('select', ['A', 'B'])
   expect(JSON.parse(await page.evaluate<string>(expression)).fullHash).not.toBe(before.fullHash)
 })
+
+browserTest('框选只读取框内可见正文，排除框外及输入框，取消清理遮罩', async () => {
+  await page.setContent('<p style="margin:20px">指定金额</p><input value="表单秘密"><div style="opacity:0"><span>透明副本</span></div><div style="margin-top:150px">其他正文</div>')
+  const value = page.evaluate<string>(regionPicker)
+  await page.locator('div[style*="crosshair"]').waitFor()
+  await page.mouse.move(5, 5)
+  await page.mouse.down()
+  await page.mouse.move(250, 120)
+  await page.mouse.up()
+  expect(await value).toBe('指定金额')
+  const cancelled = page.evaluate<string>(regionPicker)
+  await page.locator('div[style*="crosshair"]').waitFor()
+  await page.keyboard.press('Escape')
+  expect(await cancelled).toBe('')
+  expect(await page.locator('div[style*="crosshair"]').count()).toBe(0)
+})
+
+// G47 逐页复核定位及版本，模型回答正确率须另测。
+const normal = [
+  ['N1 正文口径', '<article>月留存 43/67</article>', '月留存 43/67'],
+  ['N2 加粗单位', '<p>收入 <b>389</b> 元</p>', '收入 389 元'],
+  ['N3 表格', '<table><tr><td>十一月</td><td>68.0%</td></tr></table>', '68.0%'],
+  ['N4 列表', '<ol><li>样本 75 人</li><li>完成 51 人</li></ol>', '完成 51 人'],
+  ['N5 负数', '<main>较昨日 −3.8 个百分点</main>', '−3.8 个百分点'],
+  ['N6 标签内换行', '<pre>合计\n120 件</pre>', '合计\n120 件'],
+  ['N7 实体', '<div>R&amp;D 占比 10%</div>', 'R&D 占比 10%'],
+  ['N8 Unicode', '<p>🌊 海蓝周期 7 天</p>', '🌊 海蓝周期 7 天'],
+] as const
+for (const [name, markup, quote] of normal) {
+  browserTest('G47 ' + name + ' 只选中原文', async () => {
+    await page.setContent(markup)
+    const before = JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression()))
+    expect(before.text).toContain(quote)
+    expect(await page.evaluate<boolean | 'changed'>(buildLocateQuoteExpression(quote, before))).toBe(true)
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(quote)
+  })
+}
+
+const changes = [
+  ['D1 同 URL 改分母', 'document.querySelector("i").textContent="75"'],
+  ['D2 单选日期', 'document.querySelector("select").selectedIndex=1'],
+  ['D3 多选新增', 'document.querySelector("select[multiple]").options[1].selected=true'],
+  ['D4 勾选口径', 'document.querySelector("input").checked=true'],
+  ['D5 标题换版', 'document.title="新口径"'],
+  ['D6 追加行', 'document.body.append("新增 8 人")'],
+  ['D7 重排', 'document.body.prepend(document.querySelector("i"))'],
+  ['D8 截断点外变更', 'document.querySelector("footer").append("变更")'],
+] as const
+for (const [name, change] of changes) {
+  browserTest('G47 ' + name + ' 核版后至高亮前变化也须拒绝', async () => {
+    await page.setContent('<title>原口径</title><p>完成 43 人</p><i>67</i><select><option>A</option><option>B</option></select><select multiple><option selected>A</option><option>B</option></select><input type="checkbox"><footer>' + 'x'.repeat(16001) + '</footer>')
+    const before = JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression()))
+    await page.evaluate(change)
+    expect(await page.evaluate<boolean | 'changed'>(buildLocateQuoteExpression('完成 43 人', before))).toBe('changed')
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('')
+  })
+}
+
+const unavailable = [
+  ['M1 缺失', '<p>没有金额</p>'],
+  ['M2 重复', '<p>389 元</p><p>389 元</p>'],
+  ['M3 隐藏祖先', '<div hidden><b>389 元</b></div>'],
+  ['M4 透明祖先', '<div style="opacity:0"><b>389 元</b></div>'],
+  ['M5 非展示脚本', '<script type="application/json">"389 元"</script>'],
+  ['M6 编辑区', '<div contenteditable="true">389 元</div>'],
+  ['M7 拼接不同行', '<div>389 </div><p>元</p>'],
+  ['M8 不可见子树', '<div aria-hidden="true"><span>389 元</span></div>'],
+] as const
+for (const [name, markup] of unavailable) {
+  browserTest('G47 ' + name + ' 不产生证据高亮', async () => {
+    await page.setContent(markup)
+    expect(await page.evaluate<boolean | 'changed'>(buildLocateQuoteExpression('389 元'))).toBe(false)
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('')
+  })
+}

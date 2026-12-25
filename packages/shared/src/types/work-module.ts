@@ -1123,18 +1123,25 @@ export interface MemberSyncAllResult {
 
 export const NEW_MEDIA_IPC_CHANNELS = {
   LIST_DRAFTS: 'new-media:list-drafts',
+  CREATE_EDITORIAL_VIDEO_SAMPLE: 'new-media:create-editorial-video-sample',
   CREATE_EDITORIAL_TOPIC: 'new-media:create-editorial-topic',
   LIST_EDITORIAL_TOPICS: 'new-media:list-editorial-topics',
   GET_EDITORIAL_TOPIC: 'new-media:get-editorial-topic',
   START_EDITORIAL_PRODUCTION: 'new-media:start-editorial-production',
   REVIEW_EDITORIAL_COPY: 'new-media:review-editorial-copy',
   GENERATE_EDITORIAL_IMAGE: 'new-media:generate-editorial-image',
+  GET_EDITORIAL_SEEDANCE_BUDGET: 'new-media:get-editorial-seedance-budget',
+  SAVE_EDITORIAL_SEEDANCE_BUDGET: 'new-media:save-editorial-seedance-budget',
+  LIST_EDITORIAL_VIDEO_TASKS: 'new-media:list-editorial-video-tasks',
+  QUERY_EDITORIAL_VIDEO_TASK: 'new-media:query-editorial-video-task',
   LIST_EDITORIAL_VIDEO_OPTIONS: 'new-media:list-editorial-video-options',
   GENERATE_EDITORIAL_VIDEO: 'new-media:generate-editorial-video',
   REVOKE_EDITORIAL_SEEDANCE: 'new-media:revoke-editorial-seedance',
   GET_EDITORIAL_ASSET_URL: 'new-media:get-editorial-asset-url',
   EXPORT_EDITORIAL_VIDEO: 'new-media:export-editorial-video',
   PREPARE_EDITORIAL_VIDEO_OWNER_REVIEW: 'new-media:prepare-editorial-video-owner-review',
+  GET_EDITORIAL_VIDEO_OWNER_REVIEWS: 'new-media:get-editorial-video-owner-reviews',
+  DECIDE_EDITORIAL_VIDEO_OWNER_REVIEW: 'new-media:decide-editorial-video-owner-review',
   REPLACE_EDITORIAL_VIDEO_NARRATION: 'new-media:replace-editorial-video-narration',
   PUBLISH_EDITORIAL_WECHAT: 'new-media:publish-editorial-wechat',
   REFRESH_EDITORIAL_WECHAT: 'new-media:refresh-editorial-wechat',
@@ -1817,12 +1824,45 @@ export interface EditorialXhsFeedbackInput extends EditorialCopyReference {
   commentTexts: string[]
 }
 
+export interface EditorialVideoOwnerAcceptance {
+  topicId: string
+  assetId: string
+  sha256: string
+  projectId: string
+  messageId: string
+  evidenceSha256: string
+  verdict: 'approved' | 'changes-requested'
+  note?: string
+  reviewedAt: number
+}
+
+export interface EditorialVideoOwnerReviewMessage {
+  projectId: string
+  messageId: string
+}
+
+export interface EditorialVideoOwnerReviewDecision extends EditorialVideoOwnerReviewMessage {
+  assetId: string
+  verdict: EditorialVideoOwnerAcceptance['verdict']
+  note?: string
+}
+
+export interface EditorialVideoOwnerReviewView {
+  assetId: string
+  sha256: string
+  reference?: EditorialCopyReference
+  current: boolean
+  decided: boolean
+  acceptance?: EditorialVideoOwnerAcceptance
+}
+
 export interface EditorialVideoVersion {
   assetId: string
   createdAt?: number
   revisedShotIndex?: number
   hasAudio?: boolean
   hasNarration?: boolean
+  ownerAcceptance?: EditorialVideoOwnerAcceptance
 }
 
 export interface EditorialCopy {
@@ -1836,7 +1876,9 @@ export interface EditorialCopy {
   illustrationAssetIds: string[]
   videoAssetId?: string
   videoShotCount?: number
+  storyboardShotCount?: number
   videoVersions?: EditorialVideoVersion[]
+  videoOwnerAcceptance?: EditorialVideoOwnerAcceptance
   videoRecovery?: 'needs-reconciliation' | 'resumable' | 'unavailable'
   hasStoryboard: boolean
   fingerprint?: string
@@ -1880,6 +1922,53 @@ export interface EditorialVideoOption extends EditorialVideoSelection {
   availability: 'configured' | 'environment'
   operations: readonly string[]
 }
+
+export interface EditorialVideoTaskSpecs {
+  resolution?: string
+  ratio?: string
+  duration?: number
+  fps?: number
+}
+
+export interface EditorialVideoProviderStatus extends EditorialVideoTaskSpecs {
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired' | 'unknown'
+  completionTokens?: number
+  checkedAt: number
+}
+
+export interface EditorialVideoFirstFrame {
+  sha256: string
+  width: number
+  height: number
+}
+
+export interface EditorialVideoTask {
+  id: string
+  shotId?: string
+  taskId?: string
+  submission?: 'dispatching' | 'unreconciled'
+  submittedAt?: number
+  model?: string
+  channelLabel?: string
+  requested?: EditorialVideoTaskSpecs
+  firstFrame?: EditorialVideoFirstFrame
+  estimatedFen?: number
+  actualFen?: number
+  provider?: EditorialVideoProviderStatus
+  versions: Array<{ assetId: string; association: 'recorded' | 'historical' | 'reused' }>
+  canQuery: boolean
+}
+
+export type EditorialSeedanceBudgetMode = 'text' | 'first-frame'
+
+export interface EditorialSeedanceBudgetInput {
+  perShotFen: number
+  operationLimitFen: number
+}
+
+export type EditorialSeedanceBudgetStatus =
+  | { status: 'missing' | 'needs-review' }
+  | ({ status: 'ready'; expiresAt: number } & EditorialSeedanceBudgetInput)
 
 export interface EditorialVideoShotRevision {
   index: number

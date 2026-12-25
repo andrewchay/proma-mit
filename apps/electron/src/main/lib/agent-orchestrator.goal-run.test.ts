@@ -99,6 +99,27 @@ describe('真实Orchestrator Goal闭包边界（离线adapter）', () => {
   })
 
   for (const runtime of ['ai-sdk', 'pi'] as const) {
+    test(`Given 工作台冻结快照 When ${runtime} 接收请求 Then 仅发送已预览内容和问题`, async () => {
+      const w = fixture(runtime)
+      const running = w.o.sendMessage({
+        ...w.input, sourceSnapshot: { sessionId: 'browser', snapshotId: 'snapshot' },
+        runtimeInstruction: '冻结快照正文', userMessage: '解释选区', disableTools: true,
+      }, callbacks)
+      const e = await entry(w, 0)
+      try {
+        const options = e.options as PiAgentQueryOptions | ProviderAgnosticAgentQueryOptions
+        expect(options.prompt).toBe('冻结快照正文\n\n解释选区')
+        expect(options.disableTools).toBe(true)
+        expect(options.historyMessages).toEqual([])
+        expect(options.systemPrompt).toContain('仅依据本轮提供的资料')
+        expect(options.systemPrompt).not.toContain(directory)
+        if (runtime === 'ai-sdk') expect((options as ProviderAgnosticAgentQueryOptions).systemPromptMode).toBe('direct')
+      } finally {
+        e.release()
+        await running
+      }
+    })
+
     test(`${runtime}普通运行在query前签发身份，并传入同一固定检查点闭包`, async () => {
       const w = fixture(runtime)
       const running = w.o.sendMessage(w.input, callbacks)

@@ -4,7 +4,12 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
-import type { AgentSendInput, EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserOpenInput, WorkbenchBrowserSessionState, WorkbenchEvidenceCreateResult, WorkbenchEvidenceLocateResult } from '@gravitas/shared'
+import { getChannelById } from './channel-manager'
+import { resolveRequestedOperation } from './agent-runtime/requested-operation'
+import type { WorkbenchPreview, WorkbenchPreviewRequest, AgentSendInput, EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserOpenInput, WorkbenchBrowserSessionState, WorkbenchEvidenceCreateResult, WorkbenchEvidenceLocateResult } from '@gravitas/shared'
+import type { WorkbenchCaptureMode, WorkbenchScope, WorkbenchLibraryAction } from '@gravitas/shared'
+import { bookmarkPage, editLibrary, libraryPage, readLibrary, saveExcerpt, saveTabs } from './workbench-browser-library'
+import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
 import { getAgentWorkspace } from './agent-workspace-manager'
 import { getAgentSessionMeta } from './agent-session-manager'
 import { browserController } from './browser-engine/browser-controller'
@@ -18,22 +23,32 @@ interface FrozenBrowserSnapshot {
   browserSessionId: string
   tabId: string
   workspaceId: string
+  projectId?: string
   snapshot: Snapshot
   text: string
+  source: string
+  previewDigest?: string
   consumedRequest?: string
 }
 
-interface BrowserEvidenceRecord {
-  ownerId: number
-  tabId: string
-  quote: string
-  evidence: EvidenceRef
+type SessionScope = WorkbenchScope & { detach?: () => void; lastState?: string; lastVisit?: string }
+
+function checkScope(scope: WorkbenchScope): void {
+  if (!scope || typeof scope.workspaceId !== 'string' || !getAgentWorkspace(scope.workspaceId)) throw new Error('工作区不可用')
+  if (scope.accountRef !== undefined && (typeof scope.accountRef !== 'string' || !scope.accountRef.trim())) throw new Error('账户引用无效')
+  if (scope.projectId !== undefined && (!scope.projectId || !hasProjectWorkspaceBinding(scope.projectId, scope.workspaceId))) {
+    throw new Error('项目与当前工作区的绑定不可用')
+  }
+}
+
+export function workbenchLibrary(scope: WorkbenchScope, action?: WorkbenchLibraryAction) {
+  checkScope(scope)
+  return action ? editLibrary(scope, action) : readLibrary(scope)
 }
 
 /** 冻结摘录只留在主进程内存，供本轮 Agent 引用；渲染层只拿到 Snapshot 元数据。 */
 const frozenSnapshots = new Map<string, FrozenBrowserSnapshot>()
-const evidenceRecords = new Map<string, BrowserEvidenceRecord>()
-const sessionWorkspaces = new Map<string, string>()
+const scopes = new Map<string, SessionScope>()
 
 function pruneFrozenSnapshots(): void {
   while (frozenSnapshots.size > 50) {
@@ -72,35 +87,78 @@ function normalizeBounds(bounds: WorkbenchBrowserBounds): WorkbenchBrowserBounds
 
 function releaseSession(sessionId: string): void {
   owners.delete(sessionId)
-  sessionWorkspaces.delete(sessionId)
+  scopes.get(sessionId)?.detach?.()
+  scopes.delete(sessionId)
 }
 
-function assertOwner(event: IpcMainInvokeEvent, sessionId: string): void {
+function assertOwner(event: IpcMainInvokeEvent, sessionId: string): SessionScope {
   if (!sessionId || owners.get(sessionId) !== event.sender.id) throw new Error('无权操作该浏览器会话')
+  const scope = scopes.get(sessionId)!
+  checkScope(scope)
+  return scope
 }
 
 function state(sessionId: string): WorkbenchBrowserSessionState {
   return { sessionId, tabs: browserController.listTabs(sessionId) }
 }
 
+export function syncWorkbench(event: IpcMainInvokeEvent, sessionId: string): WorkbenchBrowserSessionState {
+  const scope = assertOwner(event, sessionId)
+  const result = state(sessionId)
+  if (result.tabs.some(tab => tab.loading)) return result
+  const key = JSON.stringify(result.tabs)
+  if (scope.lastState !== key) {
+    const current = result.tabs.find(tab => tab.visible)
+    const visit = current?.url ? current.tabId + ':' + current.url : undefined
+    if (visit || !result.tabs.length || scope.lastVisit) saveTabs(scope, result.tabs, !!visit && scope.lastVisit !== visit)
+    scope.lastState = key
+    scope.lastVisit = visit
+  }
+  return result
+}
+
+export function bookmarkWorkbench(event: IpcMainInvokeEvent, sessionId: string) {
+  const scope = assertOwner(event, sessionId)
+  const current = state(sessionId).tabs.find(tab => tab.visible)
+  if (!current || current.loading) throw new Error('请等待当前标签加载完成')
+  return bookmarkPage(scope, current)
+}
+
+export function travelWorkbench(event: IpcMainInvokeEvent, sessionId: string, action: 'back' | 'forward' | 'reload') {
+  assertOwner(event, sessionId)
+  browserController.travel(sessionId, action)
+  return state(sessionId)
+}
+
 export async function openWorkbenchBrowser(
   event: IpcMainInvokeEvent,
   input: WorkbenchBrowserOpenInput,
 ): Promise<WorkbenchBrowserSessionState> {
-  if (!input || typeof input !== 'object' || !getAgentWorkspace(input.workspaceId)) throw new Error('工作区不可用')
+  checkScope(input)
   const { BrowserWindow } = require('electron') as typeof import('electron')
   const hostWindow = BrowserWindow.fromWebContents(event.sender)
   if (!hostWindow || hostWindow.isDestroyed()) throw new Error('当前窗口无法承载浏览器')
 
   const sessionId = randomUUID()
-  const partition = workbenchBrowserPartition(input.workspaceId, input.accountRef)
+  const partition = workbenchBrowserPartition(input.workspaceId, JSON.stringify([input.projectId ?? null, input.accountRef ?? null]))
   const bounds = normalizeBounds(input.bounds)
   browserController.attachHost(sessionId, hostWindow, { partition, bounds })
   owners.set(sessionId, event.sender.id)
-  sessionWorkspaces.set(sessionId, input.workspaceId)
-  hostWindow.once('closed', () => releaseSession(sessionId))
+  const release = () => releaseSession(sessionId)
+  scopes.set(sessionId, {
+    workspaceId: input.workspaceId, projectId: input.projectId, accountRef: input.accountRef,
+    detach: () => hostWindow.removeListener?.('closed', release),
+  })
+  hostWindow.once('closed', release)
   try {
-    browserController.createNewTab(sessionId, input.url ? normalizeWorkbenchBrowserUrl(input.url) : undefined)
+    if (input.restoreTabs) {
+      const saved = readLibrary(input)
+      if (!saved.tabs.length) throw new Error('没有可恢复的标签')
+      const tabs = saved.tabs.map(page => browserController.createNewTab(sessionId, normalizeWorkbenchBrowserUrl(page.url)))
+      await browserController.selectTab(sessionId, (tabs[saved.active] ?? tabs[0]!).tabId)
+    } else {
+      browserController.createNewTab(sessionId, input.url ? normalizeWorkbenchBrowserUrl(input.url) : undefined)
+    }
     return state(sessionId)
   } catch (error) {
     browserController.close(sessionId)
@@ -133,11 +191,28 @@ export async function closeWorkbenchBrowserTab(event: IpcMainInvokeEvent, sessio
   return state(sessionId)
 }
 
-export async function captureWorkbenchBrowserSnapshot(event: IpcMainInvokeEvent, sessionId: string) {
+export async function captureWorkbenchBrowserSnapshot(event: IpcMainInvokeEvent, sessionId: string, mode: WorkbenchCaptureMode = 'page') {
   assertOwner(event, sessionId)
-  const captured = await browserController.captureSnapshot(sessionId)
-  rememberSnapshot(event, sessionId, captured)
-  return { tabId: captured.tabId, snapshot: captured.snapshot }
+  if (!['page', 'selection', 'region'].includes(mode)) throw new Error('未知的取证范围')
+  const region = mode === 'region' ? await browserController.selectRegion(sessionId) : undefined
+  const captured = await browserController.captureSnapshot(sessionId, undefined, mode === 'selection')
+  if (mode === 'page') {
+    rememberSnapshot(event, sessionId, captured)
+    return { tabId: captured.tabId, snapshot: captured.snapshot }
+  }
+  const excerpt = region?.quote ?? captured.selection
+  if (!excerpt || excerpt.length > 1000) throw new Error('请选取 1 至 1000 个字符')
+  if (region && (region.tabId !== captured.tabId || region.generation !== captured.generation)) throw new Error('框选页面已变化，请重新选取')
+  if (!(region ? excerpt.split('\n') : [excerpt]).every(text => captured.text.includes(text))) {
+    throw new Error('无法在当前正文中核实选区，请重新选取')
+  }
+  const snapshot: Snapshot = {
+    ...captured.snapshot,
+    coverage: 'partial', missingReasons: [region ? '仅引用框内可见文字' : '仅引用用户选中的文字'],
+    contentDigest: createHash('sha256').update(excerpt).digest('hex'),
+  }
+  rememberSnapshot(event, sessionId, { ...captured, snapshot, text: excerpt })
+  return { tabId: captured.tabId, snapshot, excerpt }
 }
 
 function rememberSnapshot(
@@ -147,12 +222,41 @@ function rememberSnapshot(
 ): FrozenBrowserSnapshot {
   assertOwner(event, sessionId)
   const frozen = {
+    source: libraryPage(captured)?.title || '当前页',
     ownerId: event.sender.id, browserSessionId: sessionId, tabId: captured.tabId,
-    workspaceId: sessionWorkspaces.get(sessionId) ?? '', snapshot: captured.snapshot, text: captured.text,
+    workspaceId: scopes.get(sessionId)!.workspaceId, projectId: scopes.get(sessionId)!.projectId, snapshot: captured.snapshot, text: captured.text,
   }
   frozenSnapshots.set(captured.snapshot.snapshotId, frozen)
   pruneFrozenSnapshots()
   return frozen
+}
+
+function previewTarget(input: WorkbenchPreviewRequest, clientQueueId: string) {
+  const channel = getChannelById(input.channelId)
+  if (!channel?.enabled || !input.modelId?.trim() || !input.userMessage?.trim()) throw new Error('请确认提问内容、渠道和模型')
+  if (/^\s*@goal\b/i.test(input.userMessage) || resolveRequestedOperation(input.userMessage)) {
+    throw new Error('只读快照提问不支持目标或压缩命令')
+  }
+  if (!channel.models.some(model => model.id === input.modelId && model.enabled)) {
+    throw new Error('模型未启用或已移出当前渠道，请重新预览确认')
+  }
+  const origin = new URL(channel.baseUrl).origin
+  const digest = createHash('sha256').update(JSON.stringify([
+    input.sessionId, input.snapshotId, clientQueueId, input.channelId, channel.baseUrl,
+    channel.provider, channel.updatedAt, input.modelId, input.userMessage,
+  ])).digest('hex')
+  return { destination: channel.name + ' · ' + origin + ' · ' + input.modelId, digest }
+}
+
+export function previewWorkbenchSnapshot(event: IpcMainInvokeEvent, input: WorkbenchPreviewRequest): WorkbenchPreview {
+  assertOwner(event, input.sessionId)
+  const frozen = frozenSnapshots.get(input.snapshotId)
+  if (!frozen || frozen.ownerId !== event.sender.id || frozen.browserSessionId !== input.sessionId) throw new Error('无权预览此快照')
+  if (frozen.consumedRequest || Date.now() - frozen.snapshot.capturedAt > 10 * 60_000) throw new Error('快照已使用或过期，请重新读取')
+  const clientQueueId = randomUUID()
+  const { destination, digest } = previewTarget(input, clientQueueId)
+  frozen.previewDigest = digest
+  return { clientQueueId, destination, source: frozen.source, text: frozen.text }
 }
 
 /** G46：只有原窗口可把冻结快照交给 Agent；正文始终由主进程注入。 */
@@ -167,6 +271,9 @@ export function resolveWorkbenchSnapshotForAgent(event: IpcMainInvokeEvent, inpu
   if (!getAgentWorkspace(frozen.workspaceId) || !targetSession || targetSession.workspaceId !== frozen.workspaceId || input.workspaceId !== frozen.workspaceId) {
     throw new Error('目标 Agent 工作区与快照工作区不一致')
   }
+  if (frozen.projectId && (targetSession.projectId !== frozen.projectId || !hasProjectWorkspaceBinding(frozen.projectId, frozen.workspaceId))) {
+    throw new Error('目标项目与快照授权范围不一致')
+  }
   if (Date.now() - frozen.snapshot.capturedAt > 10 * 60_000) throw new Error('页面快照已超过本轮有效期，请重新读取')
   if (!input.clientQueueId) throw new Error('当前页提问缺少轮次标识')
   const request = createHash('sha256').update(JSON.stringify([
@@ -175,6 +282,9 @@ export function resolveWorkbenchSnapshotForAgent(event: IpcMainInvokeEvent, inpu
   if (frozen.consumedRequest && frozen.consumedRequest !== request) {
     throw new Error('页面快照已被另一轮提问使用，请重新读取')
   }
+  if (!input.channelId || !input.modelId || !frozen.previewDigest) throw new Error('请先预览本轮发送内容')
+  const { digest } = previewTarget({ ...reference, channelId: input.channelId, modelId: input.modelId, userMessage: input.userMessage }, input.clientQueueId)
+  if (digest !== frozen.previewDigest) throw new Error('发送内容或目标已变化，请重新预览确认')
   frozen.consumedRequest = request
   const context = JSON.stringify({
     snapshotId: frozen.snapshot.snapshotId,
@@ -218,12 +328,9 @@ export async function createWorkbenchBrowserEvidence(event: IpcMainInvokeEvent, 
     quoteDigest: createHash('sha256').update(quote).digest('hex'),
     sourceRoot: frozen.snapshot.sourceId, version: frozen.snapshot.version,
   }
-  evidenceRecords.set(evidence.evidenceId, { ownerId: event.sender.id, tabId: captured.tabId, quote, evidence })
-  while (evidenceRecords.size > 100) {
-    const oldest = evidenceRecords.keys().next().value as string | undefined
-    if (!oldest) break
-    evidenceRecords.delete(oldest)
-  }
+  const page = libraryPage(captured)
+  if (!page) throw new Error('当前地址不能保存证据')
+  saveExcerpt(assertOwner(event, sessionId), { ...page, quote, evidence })
   return { evidence, snapshot: captured.snapshot }
 }
 
@@ -231,14 +338,14 @@ export async function locateWorkbenchBrowserEvidence(
   event: IpcMainInvokeEvent, sessionId: string, evidenceId: string,
 ): Promise<WorkbenchEvidenceLocateResult> {
   assertOwner(event, sessionId)
-  const record = evidenceRecords.get(evidenceId)
-  if (!record || record.ownerId !== event.sender.id) throw new Error('证据无效或无权使用')
-  // 回跳前重新冻结当前活动标签；换版只报告历史，不自动命中新内容。
+  const lookup = () => readLibrary(assertOwner(event, sessionId)).excerpts.find(item => item.evidence.evidenceId === evidenceId)
+  const record = lookup()
+  if (!record) throw new Error('证据无效或无权使用')
   const current = await browserController.captureSnapshot(sessionId)
-  if (current.tabId !== record.tabId) throw new Error('请先切换到证据所属标签')
+  if (!lookup()) throw new Error('证据已移除')
   if (current.snapshot.version !== record.evidence.version) return { status: 'changed', evidence: record.evidence }
-  await browserController.locateQuote(sessionId, record.tabId, record.quote)
-  return { status: 'located', evidence: record.evidence }
+  const status = await browserController.locateQuote(sessionId, current.tabId, record.quote, current)
+  return { status, evidence: record.evidence }
 }
 
 export function setWorkbenchBrowserBounds(event: IpcMainInvokeEvent, sessionId: string, bounds: WorkbenchBrowserBounds): void {
@@ -247,7 +354,9 @@ export function setWorkbenchBrowserBounds(event: IpcMainInvokeEvent, sessionId: 
 }
 
 export function closeWorkbenchBrowser(event: IpcMainInvokeEvent, sessionId: string): void {
-  assertOwner(event, sessionId)
-  browserController.close(sessionId)
-  releaseSession(sessionId)
+  if (owners.get(sessionId) !== event.sender.id) throw new Error('无权操作该浏览器会话')
+  try { syncWorkbench(event, sessionId) } finally {
+    browserController.close(sessionId)
+    releaseSession(sessionId)
+  }
 }

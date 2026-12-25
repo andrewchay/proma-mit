@@ -1,20 +1,20 @@
 import * as React from 'react'
 import { atom, useAtom, useAtomValue } from 'jotai'
 import { Globe, Loader2, Plus, X } from 'lucide-react'
-import type { EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserSessionState } from '@gravitas/shared'
+import type { WorkbenchPreview, WorkbenchLibrary, WorkbenchLibraryAction, WorkbenchScope, EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserSessionState } from '@gravitas/shared'
 import { agentChannelIdAtom, agentModelIdAtom, currentAgentWorkspaceIdAtom } from '../../atoms/agent-atoms'
+import { channelsAtom } from '../../atoms/chat-atoms'
 import { useCreateSession } from '../../hooks/useCreateSession'
 import { toast } from 'sonner'
 
 export const workbenchBrowserOpenAtom = atom(false)
-const sessionAtom = atom<WorkbenchBrowserSessionState | null>(null)
-const snapshotAtom = atom<Snapshot | null>(null)
-const evidenceAtom = atom<EvidenceRef | null>(null)
-const evidenceStatusAtom = atom('')
-const questionAtom = atom('')
-const addressAtom = atom('')
-const busyAtom = atom(false)
-const errorAtom = atom<string | null>(null)
+// 仅在当前应用进程记住上次选择。恢复归属前必须重新核对项目绑定。
+const lastBrowserScopeAtom = atom<WorkbenchScope | null>(null)
+// 每次切换工作区、项目或身份都创建新的界面状态，旧请求不会写入下一份资料。
+function useField<T>(initial: T) {
+  const value = React.useRef(initial)
+  return useAtom(React.useMemo(() => atom<T>(value.current), []))
+}
 
 function clippedBounds(element: HTMLElement): WorkbenchBrowserBounds {
   const rect = element.getBoundingClientRect()
@@ -28,24 +28,133 @@ function clippedBounds(element: HTMLElement): WorkbenchBrowserBounds {
   }
 }
 
-/** G44 首阶段：浏览与标签管理；页面取证和 Agent 问答不在此处注入。 */
 export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): React.ReactElement {
-  const api = window.electronAPI?.workbenchBrowser
   const workspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
+  if (!workspaceId) return <p>请先选择 Agent 工作区，以隔离浏览分区。<button onClick={onClose}>关闭浏览</button></p>
+  return <ScopedBrowser key={workspaceId} workspaceId={workspaceId} onClose={onClose} />
+}
+
+function ScopedBrowser({ workspaceId, onClose }: { workspaceId: string; onClose: () => void }) {
+  const [lastScope, remember] = useAtom(lastBrowserScopeAtom)
+  const selected = lastScope?.workspaceId === workspaceId ? lastScope : null
+  const accountRef = selected?.accountRef ?? 'default'
+  const [projects, setProjects] = useField<{id: string; title: string}[] | null>(null)
+  const projectId = projects?.find(p => p.id === selected?.projectId)?.id ?? ''
+  React.useEffect(() => {
+    const api = window.electronAPI.paa
+    if (!api?.projectWorkspace) { setProjects([]); return }
+    let live = true
+    void Promise.all([api.projectWorkspace.listByWorkspace(workspaceId), api.project.listProjects()]).then(([bindings, all]) => {
+      const allowed = new Set(bindings.map(b => b.projectId))
+      if (live) setProjects(all.filter((p): p is {id: string; title: string} => {
+        const item = p as {id?: string; title?: string}
+        return !!item?.id && !!item.title && allowed.has(item.id)
+      }))
+    }).catch(() => { if (live) { setProjects([]); toast.error('无法加载绑定项目') } })
+    return () => { live = false }
+  }, [workspaceId, setProjects])
+  const scope = React.useMemo(() => ({ workspaceId, projectId: projectId || undefined, accountRef: accountRef === 'default' ? undefined : accountRef }), [workspaceId, projectId, accountRef])
+  if (selected?.projectId && !projects) return <p role="status">核对项目绑定中… <button onClick={onClose}>关闭浏览</button></p>
+  return <div className="space-y-2">
+    {selected?.projectId && !projectId && <p role="status">原项目绑定不可用，当前仅显示工作区资料。</p>}
+    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+      <label>保存到 <select aria-label="浏览资料归属" className="max-w-60 rounded-md bg-card px-2 py-1 text-foreground" value={projectId} onChange={e => remember({ ...scope, projectId: e.target.value || undefined })}>
+        <option value="">当前工作区</option>
+        {projects?.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+      </select></label>
+      <select aria-label="浏览身份" className="rounded-md bg-card px-2 py-1" value={accountRef} onChange={e => remember({ ...scope, accountRef: e.target.value === 'default' ? undefined : e.target.value })}>
+        <option value="default">默认身份</option><option value="secondary">第二身份</option>
+      </select>
+      <span>切换范围会关闭当前标签，登录状态仅保留到退出应用。</span>
+    </div>
+    <BrowserContent key={JSON.stringify(scope)} scope={scope} onClose={onClose} />
+  </div>
+}
+
+function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: () => void }) {
+  const api = window.electronAPI?.workbenchBrowser
+  const { workspaceId } = scope
   const channelId = useAtomValue(agentChannelIdAtom)
   const modelId = useAtomValue(agentModelIdAtom)
   const { createAgent } = useCreateSession()
-  const [session, setSession] = useAtom(sessionAtom)
-  const [snapshot, setSnapshot] = useAtom(snapshotAtom)
-  const [evidence, setEvidence] = useAtom(evidenceAtom)
-  const [evidenceStatus, setEvidenceStatus] = useAtom(evidenceStatusAtom)
-  const [question, setQuestion] = useAtom(questionAtom)
-  const [address, setAddress] = useAtom(addressAtom)
-  const [busy, setBusy] = useAtom(busyAtom)
-  const [error, setError] = useAtom(errorAtom)
+  const [session, setSession] = useField<WorkbenchBrowserSessionState | null>(null)
+  const [snapshot, setSnapshot] = useField<Snapshot | null>(null)
+  const [excerpt, setExcerpt] = useField('')
+  const [picking, setPicking] = useField(false)
+  const channelName = useAtomValue(channelsAtom).find(item => item.id === channelId)?.name
+  const [evidence, setEvidence] = useField<EvidenceRef | null>(null)
+  const [evidenceStatus, setEvidenceStatus] = useField('')
+  const [question, setQuestion] = useField('')
+  const [review, setReview] = useField<(WorkbenchPreview & { key: string }) | null>(null)
+  const reviewKey = JSON.stringify([session?.sessionId, snapshot?.snapshotId, channelId, modelId, question.trim()])
+  const preview = review?.key === reviewKey ? review : null
+  React.useEffect(() => {
+    if (review && review.key !== reviewKey) setReview(null)
+  }, [review, reviewKey, setReview])
+  const [address, setAddress] = useField('')
+  const [busy, setBusy] = useField(false)
+  const [error, setError] = useField<string | null>(null)
+  const [library, setLibrary] = useField<WorkbenchLibrary | null>(null)
+  const [section, setSection] = useField<'bookmarks' | 'history' | 'excerpts' | null>(null)
+  const mounted = React.useRef(true)
+  const editing = React.useRef(false)
   const contentRef = React.useRef<HTMLDivElement>(null)
   const sessionRef = React.useRef(session)
   sessionRef.current = session
+
+  const refresh = React.useCallback(async (action?: WorkbenchLibraryAction) => {
+    if (!api?.library) return
+    try {
+      const data = await api.library(scope, action)
+      setLibrary(data)
+      if (action?.kind === 'remove-evidence') { setEvidence(null); setEvidenceStatus('') }
+    } catch (cause) { setError(String(cause)) }
+  }, [api, scope, setLibrary, setError, setEvidence, setEvidenceStatus])
+
+  React.useEffect(() => {
+    mounted.current = true
+    void refresh()
+    return () => { mounted.current = false }
+  }, [refresh])
+
+  const sessionId = session?.sessionId
+  React.useEffect(() => {
+    if (!sessionId || !api?.sync || busy) return
+    let live = true
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        const next = await api.sync(sessionId)
+        if (!live) return
+        const old = sessionRef.current
+        if (JSON.stringify(old?.tabs) !== JSON.stringify(next.tabs)) {
+          const previous = old?.tabs.find(tab => tab.visible)
+          const current = next.tabs.find(tab => tab.visible)
+          if (previous?.tabId !== current?.tabId || previous?.url !== current?.url || current?.loading) {
+            setSnapshot(null)
+            setEvidence(null)
+            setEvidenceStatus('')
+          }
+          if (!editing.current) setAddress(current?.url || '')
+          setSession(next)
+          if (!current?.loading) void refresh()
+        }
+        timer = setTimeout(poll, 850)
+      } catch (cause) {
+        if (!live) return
+        setError(String(cause))
+        setSession(null)
+        setSnapshot(null)
+        setLibrary(null)
+        setEvidence(null)
+        setEvidenceStatus('')
+        sessionRef.current = null
+        void api.close(sessionId).catch(() => undefined)
+      }
+    }
+    void poll()
+    return () => { live = false; clearTimeout(timer) }
+  }, [sessionId, api, busy, refresh, setSession, setAddress, setSnapshot, setEvidence, setEvidenceStatus, setLibrary, setError])
 
   React.useEffect(() => {
     const target = contentRef.current
@@ -57,6 +166,7 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     }
     const observer = new ResizeObserver(update)
     observer.observe(target)
+    if (target.parentElement) observer.observe(target.parentElement)
     window.addEventListener('scroll', update, true)
     window.addEventListener('resize', update)
     update()
@@ -66,6 +176,10 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
       window.removeEventListener('resize', update)
     }
   }, [api])
+
+  React.useLayoutEffect(() => {
+    if (sessionId && api && contentRef.current) void api.setBounds(sessionId, clippedBounds(contentRef.current)).catch(() => undefined)
+  }, [sessionId, api])
 
   React.useEffect(() => () => {
     const current = sessionRef.current
@@ -82,7 +196,14 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     setBusy(true)
     setError(null)
     try {
-      setSession(await action())
+      const result = await action()
+      if (!mounted.current) { await api.close(result.sessionId); return }
+      sessionRef.current = result
+      setSession(result)
+      const url = result.tabs.find(tab => tab.visible)?.url
+      if (url) setAddress(url)
+      setSection(null)
+      void refresh()
       setSnapshot(null)
       setEvidence(null)
       setEvidenceStatus('')
@@ -93,24 +214,30 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     }
   }
 
-  async function open(): Promise<void> {
+  async function open(url = address.trim(), restoreTabs = false): Promise<void> {
     if (!api) return setError('当前环境不支持工作台浏览器')
     if (!workspaceId) return setError('请先选择 Agent 工作区，以隔离浏览分区')
     const target = contentRef.current
     if (!target) return
-    await run(() => api.open({ workspaceId, url: address.trim() || undefined, bounds: clippedBounds(target) }))
+    await run(() => api.open({ ...scope, restoreTabs, url: url || undefined, bounds: clippedBounds(target) }))
   }
 
-  async function capture(): Promise<void> {
+  async function capture(mode: 'page' | 'selection' | 'region' = 'page'): Promise<void> {
     if (!session || !api || busy) return
     setBusy(true)
     setError(null)
     try {
-      const result = await api.captureSnapshot(session.sessionId)
+      setSnapshot(null)
+      setExcerpt('')
+      setEvidenceStatus('')
+      setPicking(mode === 'region')
+      const result = await api.captureSnapshot(session.sessionId, mode)
+      setExcerpt(result.excerpt ?? '')
       setSnapshot(result.snapshot)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
+      setPicking(false)
       setBusy(false)
     }
   }
@@ -122,20 +249,29 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     try {
       const result = await api.createEvidence(session.sessionId)
       setEvidence(result.evidence)
-      setSnapshot(result.snapshot)
+      void refresh()
+      // 保存选区不能隐式开启整页问答，也不能继续引用旧选区。
+      if (snapshot && !excerpt) setSnapshot(result.snapshot)
+      else { setSnapshot(null); setExcerpt('') }
       setEvidenceStatus('已保存选区证据，可在同版页面回跳。')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally { setBusy(false) }
   }
 
-  async function locateEvidence(): Promise<void> {
-    if (!session || !evidence || !api || busy) return
+  async function locateEvidence(ref = evidence): Promise<void> {
+    if (!session || !ref || !api || busy) return
     setBusy(true)
     setError(null)
     try {
-      const result = await api.locateEvidence(session.sessionId, evidence.evidenceId)
-      setEvidenceStatus(result.status === 'located' ? '已定位到同版证据。' : '页面已换版，已保留历史证据，未自动命中新内容。')
+      const result = await api.locateEvidence(session.sessionId, ref.evidenceId)
+      if (result.status === 'located') {
+        setEvidenceStatus('已定位到同版证据。')
+      } else {
+        setSnapshot(null)
+        setExcerpt('')
+        setEvidenceStatus('页面已换版，已保留历史证据。请重新读取当前页或选取文字后提问。')
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally { setBusy(false) }
@@ -150,11 +286,16 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
     setBusy(true)
     setError(null)
     try {
-      const agentSessionId = await createAgent({ workspaceId })
+      if (!preview) {
+        const result = await api.preview({ ...sourceSnapshot, channelId, modelId, userMessage: text })
+        setReview({ ...result, key: reviewKey })
+        return
+      }
+      const agentSessionId = await createAgent({ workspaceId, projectId: scope.projectId, shouldOpen: () => mounted.current })
       if (!agentSessionId) throw new Error('无法创建 Agent 会话')
       await window.electronAPI.sendAgentMessage({
         sessionId: agentSessionId, userMessage: text, channelId, modelId, workspaceId, sourceSnapshot,
-        clientQueueId: crypto.randomUUID(),
+        clientQueueId: preview.clientQueueId,
       })
       setQuestion('')
     } catch (cause) {
@@ -183,7 +324,47 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
   }
 
   const activeTab = session?.tabs.find(tab => tab.visible)
+  function visit(url: string) {
+    if (!session) return void open(url)
+    return void run(() => api.createTab(session.sessionId, url))
+  }
+
   return <section aria-label="工作台浏览器" className="overflow-hidden rounded-2xl bg-card shadow-sm ring-1 ring-border/40">
+    <div className="flex flex-wrap items-center gap-3 bg-muted/30 px-3 py-2 text-xs">
+      {session && <>
+        <button aria-label="后退" disabled={busy || !activeTab?.canGoBack} className="disabled:opacity-30" onClick={() => void run(() => api.travel(session.sessionId, 'back'))}>←</button>
+        <button aria-label="前进" disabled={busy || !activeTab?.canGoForward} className="disabled:opacity-30" onClick={() => void run(() => api.travel(session.sessionId, 'forward'))}>→</button>
+        <button disabled={!activeTab || busy} onClick={() => void run(() => api.travel(session.sessionId, 'reload'))}>刷新</button>
+        <button disabled={!activeTab || busy} onClick={() => void api.bookmark(session.sessionId).then(data => { setLibrary(data); setSection('bookmarks') }).catch(cause => setError(String(cause)))}>收藏此页</button>
+      </>}
+      {(['bookmarks', 'history', 'excerpts'] as const).map(k => <button key={k} aria-pressed={section === k} className="aria-pressed:text-primary" onClick={() => { setSection(section === k ? null : k); void refresh() }}>
+        {{ bookmarks: '收藏夹', history: '浏览历史', excerpts: '证据列表' }[k]} {library?.[k].length ?? 0}
+      </button>)}
+      {!session && !!library?.tabs.length && <>
+        <button disabled={busy} className="text-primary" onClick={() => void open('', true)}>恢复上次 {library.tabs.length} 个标签</button>
+        <button onClick={() => void refresh({kind: 'forget-tabs'})}>忘记标签</button>
+      </>}
+      {!session && <button className="ml-auto" onClick={onClose}>关闭浏览</button>}
+    </div>
+    {section && library && <div className="max-h-48 overflow-y-auto px-3 py-2 text-xs">
+      <p className="pb-2 text-muted-foreground">仅保存在本机。重开链接不带查询参数和锚点，可能需要重新筛选。
+        {section === 'history' && <button className="ml-3 text-primary" onClick={() => void refresh({kind:'clear-history'})}>清空历史</button>}
+      </p>
+      {!library[section].length && <p>暂无记录</p>}
+      {section === 'excerpts' ? library.excerpts.map(item => <div key={item.evidence.evidenceId} className="space-y-1 border-t border-border/50 py-2">
+        <p className="whitespace-pre-wrap break-words">{item.quote}</p>
+        <div className="flex flex-wrap gap-3 text-muted-foreground">
+          <button className="max-w-60 truncate text-primary" title={item.url} onClick={() => visit(item.url)}>{item.title} · 打开来源</button>
+          <span>{new Date(item.at).toLocaleString()} · {item.evidence.version.slice(0,8)}</span>
+          <button disabled={!activeTab || busy} onClick={() => void locateEvidence(item.evidence)}>在当前页定位</button>
+          <button onClick={() => void refresh({kind:'remove-evidence',evidenceId:item.evidence.evidenceId})}>移除证据</button>
+        </div>
+      </div>) : library[section].map(item => <div key={item.url} className="flex items-center gap-3 py-1">
+        <button className="min-w-0 flex-1 truncate text-left hover:text-primary" title={item.url} onClick={() => visit(item.url)}>{item.title} · {item.url}</button>
+        {section === 'bookmarks' && <button onClick={() => void refresh({kind:'remove-bookmark',url:item.url})}>取消收藏</button>}
+      </div>)}
+    </div>}
+    {evidenceStatus && <p role="status" className="px-3 py-2 text-xs text-primary">{evidenceStatus}</p>}
     <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-3 py-2">
       <Globe size={16} className="text-primary" aria-hidden />
       <form className="min-w-[12rem] flex-1" onSubmit={event => {
@@ -191,7 +372,7 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
         if (!session) return void open()
         if (address.trim()) void run(() => api!.navigate(session.sessionId, address.trim()))
       }}>
-        <input aria-label="网页地址" value={address} onChange={event => setAddress(event.target.value)}
+        <input aria-label="网页地址" onFocus={() => { editing.current = true }} onBlur={() => { editing.current = false }} value={address} onChange={event => setAddress(event.target.value)}
           placeholder="输入 HTTP 或 HTTPS 地址" className="h-8 w-full rounded-md bg-background px-2 text-xs outline-none ring-1 ring-border focus:ring-ring" />
       </form>
       <button type="button" onClick={() => {
@@ -218,21 +399,31 @@ export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): Rea
           className="px-1.5 text-muted-foreground hover:text-foreground"><X size={12} /></button>
       </div>)}
     </div>}
+    {session && <div className="flex flex-wrap items-center gap-3 px-3 py-1.5 text-xs text-primary">
+      <button disabled={busy || !activeTab} onClick={() => void capture('selection')}>只问选中文字</button>
+      <button disabled={busy || !activeTab} onClick={() => void capture('region')}>框选文字</button>
+      {picking && <span>在页面上拖框选取文字，Esc 取消</span>}
+      <button type="button" onClick={() => void saveEvidence()} disabled={busy || !activeTab}>保存选区证据</button>
+      {evidence && <button type="button" onClick={() => void locateEvidence()} disabled={busy}>回跳证据</button>}
+    </div>}
     {error && <p role="alert" className="bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>}
     {snapshot && <>
       <p role="status" className="bg-primary/5 px-3 py-2 text-xs text-primary">
-        已读取当前页 · {snapshot.coverage === 'complete' ? '完整范围' : '存在缺失'} · {snapshot.snapshotId.slice(0, 8)}
+        {excerpt ? '本轮只发送选中文字' : '已读取当前页'} · {snapshot.coverage === 'complete' ? '完整范围' : snapshot.missingReasons.join('，')} · {snapshot.snapshotId.slice(0, 8)}
+        <button className="ml-3 underline" onClick={() => { setSnapshot(null); setExcerpt('') }}>移除引用</button>
       </p>
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
-        <button type="button" onClick={() => void saveEvidence()} disabled={busy} className="text-primary hover:underline">保存选区证据</button>
-        {evidence && <button type="button" onClick={() => void locateEvidence()} disabled={busy} className="text-primary hover:underline">回跳证据</button>}
-        {evidenceStatus && <span className="text-muted-foreground">{evidenceStatus}</span>}
-      </div>
+      {excerpt && !preview && <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap break-words px-3 py-1 text-sm">{excerpt}</blockquote>}
+      {preview && <div className="space-y-1 border-t border-border/40 bg-muted/30 px-3 py-2 text-xs">
+        <p className="break-words">来源 · {preview.source}　接收方 · {preview.destination}</p>
+        <p>确认后将发送你的问题、以下网页文字和本轮快照标识、版本、时间及范围。</p>
+        <pre aria-label="待发送的网页文字" className="max-h-36 overflow-auto whitespace-pre-wrap break-words font-sans">{preview.text}</pre>
+        <button type="button" disabled={busy} className="text-primary" onClick={() => setReview(null)}>取消发送</button>
+      </div>}
       <form className="flex flex-wrap items-center gap-2 border-t border-border/40 px-3 py-2" onSubmit={event => { event.preventDefault(); void ask() }}>
-        <span className="basis-full text-[11px] text-muted-foreground">本轮只读快照 · {modelId ?? '未选模型'} · {channelId ?? '未选渠道'}</span>
-        <input aria-label="关于当前页的问题" value={question} onChange={event => setQuestion(event.target.value)}
+        <span className="basis-full text-[11px] text-muted-foreground">本轮只读快照 · {modelId ?? '未选模型'} · {channelName ?? channelId ?? '未选渠道'}</span>
+        <input aria-label="关于当前页的问题" disabled={busy} value={question} onChange={event => setQuestion(event.target.value)}
           placeholder="例如：这里怎么算的？" className="h-8 min-w-48 flex-1 rounded-md bg-background px-2 text-xs outline-none ring-1 ring-border focus:ring-ring" />
-        <button type="submit" disabled={busy} className="rounded-md bg-primary px-2.5 py-1.5 text-xs text-primary-foreground disabled:opacity-50">提问当前页</button>
+        <button type="submit" disabled={busy} className="rounded-md bg-primary px-2.5 py-1.5 text-xs text-primary-foreground disabled:opacity-50">{preview ? '确认发送' : '提问当前页'}</button>
       </form>
     </>}
     <div ref={contentRef} aria-label="浏览器内容区域" className="grid h-[560px] min-h-80 place-items-center bg-muted/20 text-sm text-muted-foreground">

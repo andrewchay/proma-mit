@@ -21,6 +21,7 @@ import { RichTextInput } from '../ai-elements/rich-text-input'
 import { AttachmentMenu } from '../ai-elements/AttachmentMenu'
 import { MessageResponse, remarkPreserveBreaks, StreamingIndicator } from '../ai-elements/message'
 import { ownerAttachmentAnchor, OwnerDraftFiles, OwnerMessageFiles, useOwnerConversationFiles } from './OwnerConversationFiles'
+import { hasOwnerMediaReviewFile, OwnerMediaAcceptance } from './OwnerMediaAcceptance'
 import { cn, formatMessageTime } from '../../lib/utils'
 import { OwnerConversationChanges } from './OwnerConversationChanges'
 import { getOwnerConversationChangeEditor, ownerConversationChangeEditorsAtom } from '@/atoms/owner-conversation-change-atoms'
@@ -668,6 +669,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
         })()}
         {message.role === 'user' && (message.kind === 'answer' || message.kind === 'change_decision' || message.teamWorkspaceApproval) && <p className="mb-2 text-xs font-medium text-primary">{message.kind === 'answer' ? '你的已保存答复' : message.kind === 'change_decision' ? '你的变更决定' : '你的资料范围确认'}</p>}
         {message.files?.length ? <OwnerMessageFiles files={message.files} /> : null}
+        {message.role === 'user' && hasOwnerMediaReviewFile(message.files) && <OwnerMediaAcceptance projectId={projectId} messageId={message.id} />}
         <MessageResponse allowLocalFiles={false} resolveLocalFileAction={resolveLocalFileAction} remarkPlugins={ownerMessagePlugins}>{showOwnerFileMention(ownerFacingMessage(message.content))}</MessageResponse>
         {message.teamWorkspaceApproval && <p className="mt-2 text-xs text-muted-foreground">工作区范围已确认。</p>}
         {message.runEvidence && <details className="mt-2 rounded-lg bg-background/70 p-3 text-xs" aria-label="本轮请求证据（只读）">

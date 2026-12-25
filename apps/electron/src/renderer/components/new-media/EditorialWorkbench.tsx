@@ -7,6 +7,8 @@ import type {
 import { channelsAtom } from '@/atoms/chat-atoms'
 import { PLATFORM_LABEL } from './labels'
 import { EditorialVideoOwnerReview } from './EditorialVideoOwnerReview'
+import { EditorialVideoTasks } from './EditorialVideoTasks'
+import { SeedanceBudgetSettings } from './SeedanceBudgetSettings'
 
 const inputClass = 'w-full rounded-lg bg-muted px-3 py-2 text-sm focus-visible:outline focus-visible:outline-ring'
 const button = 'rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-45'
@@ -208,6 +210,11 @@ function VideoChannelSelect({ label, options }: { label: string; options: Editor
   </select>
 }
 
+function ownerAcceptanceLabel(acceptance: EditorialCopy['videoOwnerAcceptance'], pending: string): string {
+  if (!acceptance) return pending
+  return acceptance.verdict === 'approved' ? 'Owner 验收通过' : 'Owner 要求返工'
+}
+
 function HistoricalVideo({ version, reference, busy, onExport }: {
   version: EditorialVideoVersion
   reference: EditorialCopyReference
@@ -221,10 +228,11 @@ function HistoricalVideo({ version, reference, busy, onExport }: {
     version.hasNarration ? '本地配音' : version.hasAudio === undefined ? undefined : version.hasAudio ? '含音轨' : '无音轨',
   ].filter(Boolean).join(' · ')
   return <details className="rounded-lg bg-muted/40 px-3 py-2 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer">{title}</summary>
+    <summary className="cursor-pointer">{title} · {ownerAcceptanceLabel(version.ownerAcceptance, '未验收')}</summary>
     {open && <div className="mt-2 space-y-2">
       <AssetPreview reference={reference} assetId={version.assetId} label={'历史成片 · ' + title} video />
       <p className="break-all text-xs text-muted-foreground">版本 <code>{version.assetId}</code></p>
+      {version.ownerAcceptance?.note && <p className="whitespace-pre-wrap break-words text-xs">{version.ownerAcceptance.note}</p>}
       <div className="flex flex-wrap gap-2">
         <button className={quietButton} disabled={busy} onClick={() => onExport(version.assetId)}>导出此版本</button>
         <EditorialVideoOwnerReview key={reference.fingerprint + ':' + version.assetId} reference={reference} assetId={version.assetId} disabled={busy} />
@@ -255,6 +263,7 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
   const reviewNote = copy.review?.verdict === 'changes-requested' ? copy.review.note : undefined
   const editableReference = publication ? undefined : reference
   const defaultImageSlot = copy.coverAssetId && copy.platform !== 'douyin' ? 'illustration' : 'cover'
+  const supportsFirstFrame = videoOptions.some(option => option.engine === 'seedance' && !!option.channelId && option.operations.includes('frames'))
 
   async function run(label: string, work: () => Promise<unknown>, cancelSeedance = false): Promise<void> {
     setOperation({ busy: true, label, error: '', cancelSeedance })
@@ -291,9 +300,11 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
       subtitle: String(data.get('subtitle') ?? '').trim() || undefined,
     } : undefined
     const seedance = engine === 'seedance'
+    const firstFrame = data.has('firstFrame')
     void run(revision ? '正在重做镜头并合成成片' : '正在生成成片', async () => {
       try {
-        await api.generateVideo(reference, { engine, model, channelId, channelUpdatedAt }, revision)
+        if (firstFrame && (!seedance || !channelId || !option.operations.includes('frames'))) throw new Error('首帧图生请选择支持该功能的方舟渠道')
+        await api.generateVideo(reference, { engine, model, channelId, channelUpdatedAt }, revision, firstFrame || undefined)
       } catch (error) {
         if (seedance) await refresh().catch(() => undefined)
         throw error
@@ -332,6 +343,7 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
         <p className="break-all text-xs text-muted-foreground">版本 <code>{copy.videoAssetId}</code></p>
       </>}
     </div>}
+    {copy.platform === 'douyin' && copy.draftId && <EditorialVideoTasks key={topic.id} topicId={topic.id} currentAssetId={copy.videoAssetId} />}
     {reference && previousVideos.length > 0 && <section className="mt-3 space-y-2">
       <h4 className="text-sm font-medium">历史成片</h4>
       {previousVideos.map(version => <HistoricalVideo
@@ -359,10 +371,13 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
         )
       }}>撤销 Seedance 授权</button>}
       {copy.videoRecovery === 'needs-reconciliation' && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">Seedance 提交结果待对账。请先在供应商后台核对任务。</p>}
-      {copy.videoRecovery === 'resumable' && <p role="status" className="text-sm text-muted-foreground">有已受理的 Seedance 任务。按原渠道和分镜再次操作可查询原任务。</p>}
+      {copy.videoRecovery === 'resumable' && <p role="status" className="text-sm text-muted-foreground">有已受理的 Seedance 任务。用原渠道、分镜和首帧图片（如有）再次操作可恢复原任务。</p>}
       {copy.videoRecovery === 'unavailable' && <p role="status" className="text-sm text-muted-foreground">暂时无法读取 Seedance 恢复记录。</p>}
       {copy.platform === 'douyin' && <form onSubmit={generateVideo} className="flex flex-wrap items-center gap-2">
         <VideoChannelSelect label="视频渠道" options={videoOptions} />
+        {supportsFirstFrame && copy.storyboardShotCount === 1 && <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" name="firstFrame" disabled={operation.busy || productionRunning} />选择本地首帧图片
+        </label>}
         <button className={quietButton} disabled={!videoOptions.length || !copy.hasStoryboard || operation.busy || productionRunning}><Clapperboard size={14} />{copy.videoAssetId ? '重新生成成片' : '生成带字幕的 MP4'}</button>
         {editableReference && copy.hasStoryboard && videoOptions.some(option => option.engine === 'seedance' && !!option.channelId)
           && <button type="button" className={quietButton} disabled={operation.busy || productionRunning} onClick={() => {
@@ -382,11 +397,18 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
           <textarea name="visual" aria-label="镜头的新画面描述" className={inputClass} placeholder="新画面描述（可选）" rows={2} maxLength={1500} />
           <input name="subtitle" aria-label="镜头的新字幕" className={inputClass} placeholder="新字幕（可选）" maxLength={60} />
           <VideoChannelSelect label="单镜头视频渠道" options={videoOptions} />
+          {supportsFirstFrame && <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" name="firstFrame" disabled={operation.busy || productionRunning} />选择本地首帧图片
+          </label>}
           <button className={quietButton} disabled={!videoOptions.length || operation.busy || productionRunning}>重做选中镜头</button>
         </form>
       </details>}
     </div>}
     {reference && copy.videoAssetId && <div className="mt-3 flex flex-wrap gap-2">
+      <p className="w-full text-xs text-muted-foreground">
+        {ownerAcceptanceLabel(copy.videoOwnerAcceptance, '待 Owner 验收')}
+      </p>
+      {copy.videoOwnerAcceptance?.note && <p className="w-full whitespace-pre-wrap break-words text-xs">{copy.videoOwnerAcceptance.note}</p>}
       <button className={quietButton} disabled={operation.busy} onClick={() => void run('正在导出成片', () => api.exportVideo(reference))}>导出 MP4</button>
       <EditorialVideoOwnerReview key={reference.fingerprint + ':' + copy.videoAssetId} reference={reference} assetId={copy.videoAssetId} disabled={operation.busy} />
       {editableReference && <button
@@ -549,6 +571,17 @@ export function EditorialWorkbench({ accounts, openingDirector, onDirector, onHa
     }
   }
 
+  async function createVideoSample(): Promise<void> {
+    setFeedback({ busy: true, message: '正在准备一镜样片', error: '' })
+    try {
+      const topic = await api.createVideoSample()
+      setTopics(current => [topic, ...current])
+      selectTopic(topic.id)
+    } catch (error) {
+      setFeedback({ ...emptyFeedback, error: error instanceof Error ? error.message : '无法创建一镜样片' })
+    }
+  }
+
   function useRecapForNextTopic(): void {
     if (!selected?.recap || !briefInput.current || !titleInput.current) return
     const prior = selected.topic
@@ -563,6 +596,8 @@ export function EditorialWorkbench({ accounts, openingDirector, onDirector, onHa
     <header className="grid gap-4 rounded-2xl bg-background p-5 shadow-sm lg:grid-cols-[1fr_2fr]">
       <div>
         <h2 className="text-2xl font-semibold tracking-tight">选题工作台</h2>
+        <button type="button" className={quietButton + ' mt-3'} disabled={feedback.busy || openingDirector}
+          onClick={() => void createVideoSample()}>创建一镜视频样片</button>
         <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">把一个想法制作成公众号文章、小红书图文和抖音短视频。在同一页审稿，确认后交给对应的发布流程。</p>
       </div>
       <form onSubmit={event => void create(event)} className="grid gap-2">
@@ -595,6 +630,7 @@ export function EditorialWorkbench({ accounts, openingDirector, onDirector, onHa
           {production.errors.map((error, index) => <li key={index}>{error}</li>)}
         </ul>}
       </aside>}
+      {selected?.copies.some(copy => copy.platform === 'douyin') && <SeedanceBudgetSettings options={videoOptions.options} />}
       {selected && <div className="grid items-start gap-3 xl:grid-cols-3">
         {videoOptions.error && selected.copies.some(copy => copy.platform === 'douyin') && <p role="alert" className="text-sm text-destructive">视频渠道读取失败，请重新打开工作台</p>}
         {selected.copies.map(copy => <EditorialCard videoOptions={videoOptions.options} key={selected.topic.id + ':' + copy.platform} topic={selected.topic} copy={copy} accounts={accounts}

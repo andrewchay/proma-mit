@@ -43,7 +43,7 @@ export function EditorialVideoOwnerReview({ reference, assetId, disabled }: {
     if (!state.projectId || state.busy || disabled) return
     update(current => ({ ...current, busy: true, error: '' }))
     try {
-      const file = await window.electronAPI.paa.newMedia.editorial.prepareVideoOwnerReview(reference, assetId)
+      const file = await window.electronAPI.paa.newMedia.editorial.prepareVideoOwnerReview(reference, assetId, state.projectId)
       const project = await projects.getProject(state.projectId)
       if (!mounted.current) return
       if (!isAvailableProject(project) || project.id !== state.projectId) throw new Error('该 Owner 项目已不可用')

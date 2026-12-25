@@ -55,7 +55,7 @@ export const catalog = {
     promptLimit: 2000,
     limits: { first_frame: 1, last_frame: 1, reference_image: 30, reference_video: 10, reference_audio: 10 },
     tailOnly: false,
-    adaptiveFrames: false,
+    adaptiveFrames: true,
   },
   minimax: {
     model: 'MiniMax-H3',

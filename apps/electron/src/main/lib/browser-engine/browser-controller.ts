@@ -12,6 +12,7 @@ import type { BrowserWindow, WebContentsView, NativeImage } from 'electron'
 import type { Snapshot, WorkbenchBrowserBounds } from '@gravitas/shared'
 import { createHash, randomUUID } from 'node:crypto'
 import { withBrowserCdpTimeout, throwIfBrowserOperationAborted, BrowserOperationAbortedError, BROWSER_OBSERVE_TIMEOUT_MS, type CdpCommandFn } from './browser-cdp'
+import { regionPicker } from './browser-region-picker'
 import { assertSafeBrowserUrl } from './browser-policy'
 import { parseBrowserPressAction } from './browser-key-policy'
 import { resolveBrowserObserveMaxElements, prioritizeBrowserObservationCandidates, browserObservationNameLimit, type BrowserAxCandidate } from './browser-observation-policy'
@@ -63,6 +64,7 @@ interface BrowserSession {
   activeTabId: string
   /** 内嵌宿主必须显式指定独立分区；旧 Agent 窗口保持原默认行为。 */
   partition?: string
+  detachHost?: () => void
   embedded: boolean
   bounds?: WorkbenchBrowserBounds
 }
@@ -91,7 +93,9 @@ export class BrowserController {
       embedded: true, bounds: options.bounds,
     }
     this.sessions.set(sessionId, session)
-    hostWindow.once('closed', () => this.sessions.delete(sessionId))
+    const release = () => this.close(sessionId)
+    session.detachHost = () => hostWindow.removeListener?.('closed', release)
+    hostWindow.once('closed', release)
   }
 
   /**
@@ -284,14 +288,34 @@ export class BrowserController {
     const tab = this.createTab(session, !session.embedded)
     session.activeTabId = tab.tabId
     this.hideAllTabsExcept(session, tab.tabId)
-    if (url) void this.loadUrl(session, tab, url, signal)
+    if (url) void this.loadUrl(session, tab, url, signal).catch(() => {
+      tab.state.title = '页面打开失败，请重新加载'
+    })
     this.updateTabState(session)
     return { ...tab.state }
   }
 
   listTabs(sessionId: string): Array<BrowserTabState> {
     const session = this.getOrCreateSession(sessionId)
-    return [...session.tabs.values()].map((tab) => ({ ...tab.state }))
+    return [...session.tabs.values()].map(tab => {
+      const contents = tab.view.webContents
+      return {
+        ...tab.state,
+        loading: contents.isLoading?.() ?? tab.state.loading,
+        canGoBack: contents.navigationHistory?.canGoBack() ?? false,
+        canGoForward: contents.navigationHistory?.canGoForward() ?? false,
+      }
+    })
+  }
+
+  travel(sessionId: string, action: 'back' | 'forward' | 'reload'): void {
+    const session = this.sessions.get(sessionId)
+    if (!session?.embedded) throw new Error('浏览器会话已关闭')
+    const contents = this.getAgentTab(session).view.webContents
+    const history = contents.navigationHistory
+    if (action === 'reload') contents.reload()
+    else if (action === 'back' && history.canGoBack()) history.goBack()
+    else if (action === 'forward' && history.canGoForward()) history.goForward()
   }
 
   async selectTab(sessionId: string, tabId: string, signal?: AbortSignal): Promise<BrowserTabState> {
@@ -309,8 +333,9 @@ export class BrowserController {
     const session = this.getOrCreateSession(sessionId)
     const tab = session.tabs.get(tabId)
     if (!tab) return
+    const wasActive = session.activeTabId === tabId
     this.disposeTab(session, tab)
-    if (!session.activeTabId || session.activeTabId === tabId) {
+    if (wasActive || !session.activeTabId || session.activeTabId === tabId) {
       session.activeTabId = [...session.tabs.keys()][0] ?? ''
       if (session.activeTabId) this.hideAllTabsExcept(session, session.activeTabId)
     }
@@ -545,8 +570,21 @@ export class BrowserController {
     }
   }
 
+  /** 只在用户明确框选时挂载一次性遮罩，不截屏，不读取表单值。 */
+  async selectRegion(sessionId: string): Promise<{tabId: string; quote: string; generation: number}> {
+    const session = this.sessions.get(sessionId)
+    if (!session?.embedded) throw new Error('浏览器会话已关闭')
+    const tab = this.getAgentTab(session)
+    const generation = tab.generation
+    tab.view.webContents.focus()
+    const quote: unknown = await tab.view.webContents.executeJavaScriptInIsolatedWorld(447, [{ code: regionPicker }])
+    if (generation !== tab.generation || session.activeTabId !== tab.tabId) throw new Error('框选时页面已变化')
+    if (typeof quote !== 'string' || !quote) throw new Error('已取消框选或区域内没有可见文字')
+    return { tabId: tab.tabId, quote, generation }
+  }
+
   /** G45：对当前用户标签做双读一致性检查；同页变化最多重采一次。 */
-  async captureSnapshot(sessionId: string, signal?: AbortSignal, includeSelection = false): Promise<{ tabId: string; snapshot: Snapshot; text: string; selection: string }> {
+  async captureSnapshot(sessionId: string, signal?: AbortSignal, includeSelection = false): Promise<{ tabId: string; snapshot: Snapshot; text: string; selection: string; url: string; title: string; generation: number; fullHash: string }> {
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error('浏览器会话已关闭，请重新打开。')
     const tab = this.getAgentTab(session)
@@ -569,7 +607,7 @@ export class BrowserController {
         return {
           tabId: tab.tabId,
           text: second.text,
-          selection: second.selection,
+          generation, selection: second.selection, url: second.url, title: second.title, fullHash: second.fullHash,
           snapshot: {
             snapshotId: randomUUID(),
             sourceId: `workbench:${sessionId}:${tab.tabId}`,
@@ -587,16 +625,19 @@ export class BrowserController {
   }
 
   /** 仅在调用方确认当前版本一致后定位并高亮唯一文本；不触发导航。 */
-  async locateQuote(sessionId: string, tabId: string, quote: string): Promise<void> {
+  async locateQuote(sessionId: string, tabId: string, quote: string, expected: PageFingerprint): Promise<'located' | 'changed'> {
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error('浏览器会话已关闭。')
     const tab = session.tabs.get(tabId)
     if (!tab || session.activeTabId !== tabId) throw new Error('请先切换到证据所属标签。')
-    await this.enqueueTab(tab, async () => {
-      const expression = buildLocateQuoteExpression(quote)
+    return this.enqueueTab(tab, async () => {
+      if (session.activeTabId !== tabId || !session.tabs.has(tabId)) throw new Error('活动标签已变化，请重新定位')
+      const expression = buildLocateQuoteExpression(quote, expected)
       const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true })
       const result = response.result as Record<string, unknown> | undefined
+      if (result?.value === 'changed') return 'changed' as const
       if (result?.value !== true) throw new Error('当前页面无法唯一定位该证据，请保留历史摘录并人工核对。')
+      return 'located' as const
     })
   }
 
@@ -647,6 +688,7 @@ export class BrowserController {
   close(sessionId: string): void {
     const session = this.sessions.get(sessionId)
     if (!session) return
+    session.detachHost?.()
     for (const tab of [...session.tabs.values()]) this.disposeTab(session, tab)
     // 内嵌模式只释放标签视图，绝不能误关承载工作台的宿主窗口。
     if (!session.embedded && !session.hostWindow.isDestroyed()) session.hostWindow.close()
@@ -673,18 +715,24 @@ export function buildSnapshotDomExpression(includeSelection = false): string {
   })()`
 }
 
-/** 生成纯 JavaScript 回跳脚本；跨可见文本节点匹配，并排除隐藏副本。 */
-export function buildLocateQuoteExpression(quote: string): string {
+interface PageFingerprint { url: string; title: string; fullHash: string }
+
+/** 在同一段同步脚本里重新核对页面及筛选状态，再定位可见唯一文本。 */
+export function buildLocateQuoteExpression(quote: string, expected?: PageFingerprint): string {
+  const guard = expected ? `
+    const now = JSON.parse(${buildSnapshotDomExpression()});
+    if (now.url !== ${JSON.stringify(expected.url)} || now.title !== ${JSON.stringify(expected.title)}
+      || now.fullHash !== ${JSON.stringify(expected.fullHash)}) return 'changed';` : ''
   return `(() => {
+    ${guard}
     const needle = ${JSON.stringify(quote)};
     if (!needle) return false;
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const nodes = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const element = node.parentElement;
-      if (!element || element.closest('script,style,[hidden],[aria-hidden="true"]')) continue;
-      const style = window.getComputedStyle(element);
-      if (style.visibility !== 'visible') continue;
+      if (!element || element.closest('script,style,textarea,input,select,[contenteditable],[hidden],[aria-hidden="true"]')) continue;
+      if (!element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
       const visibleRange = document.createRange();
       visibleRange.selectNodeContents(node);
       if (!visibleRange.getClientRects().length) continue;
@@ -705,8 +753,11 @@ export function buildLocateQuoteExpression(quote: string): string {
     if (!startNode || !endNode) return false;
     const range = document.createRange();
     range.setStart(startNode, startOffset); range.setEnd(endNode, endOffset);
+    // 节点串联可能跨过换行或被排除的文字，浏览器实际呈现的范围也必须相同。
+    if (range.toString() !== needle || !document.body.innerText.includes(needle)) return false;
     const selection = window.getSelection(); if (!selection) return false;
     selection.removeAllRanges(); selection.addRange(range);
+    if (selection.toString() !== needle) { selection.removeAllRanges(); return false; }
     startNode.parentElement?.scrollIntoView({ block: 'center' });
     return true;
   })()`

@@ -1,6 +1,6 @@
 {
   "name": "@gravitas/electron",
-  "version": "0.14.151",
+  "version": "0.14.158",
   "description": "Gravitas next gen ai software with general agents - Electron App",
   "license": "BUSL-1.1",
   "main": "dist/main.cjs",
@@ -20,6 +20,7 @@
     "build:main": "esbuild src/main/index.ts --bundle --platform=node --format=cjs --outfile=dist/main.cjs --external:electron --external:original-fs --external:@anthropic-ai/claude-agent-sdk --external:@earendil-works/pi-coding-agent --external:@earendil-works/pi-agent-core --external:@earendil-works/pi-ai --external:playwright-core --external:node-pty --external:better-sqlite3",
     "build:slice": "esbuild scripts/browser-engine-slice.ts --bundle --platform=node --format=cjs --outfile=out/browser-engine-slice.cjs --external:electron",
     "build:slice-web": "esbuild scripts/webbridge-backend-slice.ts --bundle --platform=node --format=cjs --outfile=out/webbridge-backend-slice.cjs --external:electron --external:playwright-core --external:chromium-bidi --external:fsevents",
+    "native:workbench": "esbuild scripts/workbench-native-acceptance.ts --bundle --platform=node --format=cjs --outfile=out/workbench-native-acceptance.cjs --external:electron && bun scripts/run-workbench-native.ts",
     "slice": "bun run build:slice && (electron out/browser-engine-slice.cjs || npx electron out/browser-engine-slice.cjs)",
     "build:tcc-eval": "esbuild scripts/run-tcc-spawn-eval.ts --bundle --platform=node --format=cjs --outfile=out/tcc-spawn-eval.cjs --external:electron --external:@anthropic-ai/claude-agent-sdk --external:@earendil-works/pi-coding-agent --external:@earendil-works/pi-agent-core --external:@earendil-works/pi-ai --external:playwright-core --external:node-pty --external:better-sqlite3",
     "tcc:eval": "bun run build:tcc-eval && (electron out/tcc-spawn-eval.cjs || npx electron out/tcc-spawn-eval.cjs)",

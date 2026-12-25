@@ -10,6 +10,8 @@ export interface WorkbenchBrowserBounds {
 
 export interface WorkbenchBrowserOpenInput {
   workspaceId: string
+  projectId?: string
+  restoreTabs?: boolean
   /** 脱敏账户引用，仅用于分区隔离；不是账号或凭据。 */
   accountRef?: string
   url?: string
@@ -22,6 +24,8 @@ export interface WorkbenchBrowserTab {
   title: string
   loading: boolean
   visible: boolean
+  canGoBack?: boolean
+  canGoForward?: boolean
 }
 
 export interface WorkbenchBrowserSessionState {
@@ -29,9 +33,29 @@ export interface WorkbenchBrowserSessionState {
   tabs: WorkbenchBrowserTab[]
 }
 
+export type WorkbenchCaptureMode = 'page' | 'selection' | 'region'
+
 export interface WorkbenchBrowserSnapshotResult {
+  /** 只有用户主动选取的摘录会返回，用于发送前复核。 */
+  excerpt?: string
   tabId: string
   snapshot: Snapshot
+}
+
+/** 预览仅返回主进程已冻结的本轮正文，不重新访问网页。 */
+export interface WorkbenchPreviewRequest {
+  sessionId: string
+  snapshotId: string
+  channelId: string
+  modelId: string
+  userMessage: string
+}
+
+export interface WorkbenchPreview {
+  clientQueueId: string
+  text: string
+  source: string
+  destination: string
 }
 
 export interface WorkbenchEvidenceCreateResult {
@@ -45,12 +69,44 @@ export interface WorkbenchEvidenceLocateResult {
   evidence: EvidenceRef
 }
 
+export type WorkbenchScope = Pick<WorkbenchBrowserOpenInput, 'workspaceId' | 'projectId' | 'accountRef'>
+
+export interface WorkbenchPage {
+  url: string
+  title: string
+  at: number
+}
+
+export interface WorkbenchExcerpt extends WorkbenchPage {
+  quote: string
+  evidence: EvidenceRef
+}
+
+export interface WorkbenchLibrary {
+  history: WorkbenchPage[]
+  bookmarks: WorkbenchPage[]
+  tabs: WorkbenchPage[]
+  active: number
+  excerpts: WorkbenchExcerpt[]
+}
+
+export type WorkbenchLibraryAction =
+  | { kind: 'clear-history' }
+  | { kind: 'forget-tabs' }
+  | { kind: 'remove-bookmark'; url: string }
+  | { kind: 'remove-evidence'; evidenceId: string }
+
 export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   OPEN: 'workbench-browser:open',
+  LIBRARY: 'workbench-browser:library',
+  SYNC: 'workbench-browser:sync',
+  BOOKMARK: 'workbench-browser:bookmark',
+  TRAVEL: 'workbench-browser:travel',
   NAVIGATE: 'workbench-browser:navigate',
   CREATE_TAB: 'workbench-browser:create-tab',
   SELECT_TAB: 'workbench-browser:select-tab',
   CLOSE_TAB: 'workbench-browser:close-tab',
+  PREVIEW: 'workbench-browser:preview',
   CAPTURE_SNAPSHOT: 'workbench-browser:capture-snapshot',
   CREATE_EVIDENCE: 'workbench-browser:create-evidence',
   LOCATE_EVIDENCE: 'workbench-browser:locate-evidence',

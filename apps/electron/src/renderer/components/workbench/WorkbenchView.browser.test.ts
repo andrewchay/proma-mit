@@ -102,13 +102,14 @@ beforeAll(async () => {
         createTab: async (sessionId,url) => { browserCalls.create.push({sessionId,url}); browserSession.tabs=[{tabId:'tab-1',title:'示例页面',url:'',loading:false,visible:false},{tabId:'tab-2',title:'新标签',url:url || '',loading:false,visible:true}]; return browserSession },
         selectTab: async (sessionId,tabId) => { browserCalls.select.push({sessionId,tabId}); browserSession.tabs.forEach(tab => {tab.visible=tab.tabId===tabId}); return browserSession },
         closeTab: async (sessionId,tabId) => { browserCalls.closeTab.push({sessionId,tabId}); browserSession.tabs=browserSession.tabs.filter(tab => tab.tabId!==tabId); return browserSession },
+        preview: async input => ({clientQueueId:'preview-1',source:'示例页面',destination:'本地 · model-a',text:'本轮已冻结的正文 ' + input.snapshotId}),
         captureSnapshot: async sessionId => { browserCalls.capture.push(sessionId); return {tabId:'tab-1',snapshot:{snapshotId:'snapshot-1',sourceId:'source-1',capturedAt:100,version:'v1',contentDigest:'a'.repeat(64),coverage:'complete',missingReasons:[]}} },
         createEvidence: async () => ({evidence:{evidenceId:'evidence-1',snapshotId:'snapshot-2',locator:{kind:'html',value:'{"quote":"合计 200"}'},quoteDigest:'b'.repeat(64),sourceRoot:'source-1',version:'v2'},snapshot:{snapshotId:'snapshot-2',sourceId:'source-1',capturedAt:200,version:'v2',contentDigest:'b'.repeat(64),coverage:'complete',missingReasons:[]}}),
-        locateEvidence: async () => ({status:'located',evidence:{evidenceId:'evidence-1'}}),
+        locateEvidence: async () => ({status:window.changed ? 'changed' : 'located',evidence:{evidenceId:'evidence-1'}}),
         setBounds: async (sessionId,bounds) => { browserCalls.bounds.push({sessionId,bounds}) },
         close: async sessionId => { browserCalls.close.push(sessionId) },
       },
-      paa:{project, ...(window.capabilityFixture ? {agentEmployees:{
+      paa:{project, projectWorkspace:{listByWorkspace: async () => window.revoked ? [] : [{projectId:'p0'}]}, ...(window.capabilityFixture ? {agentEmployees:{
         listCapabilityApprovals:async()=>capabilityApproval.status==='pending' ? [{...capabilityApproval}] : [],
         resolveCapabilityApproval:async(id,decision,reason)=>{
           capabilityDecisions.push({id,decision,reason})
@@ -307,6 +308,17 @@ browserTest('G46 当前页提问只向 Agent 发送问题与快照引用', async
   await page.getByText('已保存选区证据，可在同版页面回跳。').waitFor()
   await page.getByRole('textbox', { name: '关于当前页的问题' }).fill('这里怎么算的？')
   await page.getByRole('button', { name: '提问当前页' }).click()
+  await page.getByText('本轮已冻结的正文 snapshot-2').waitFor()
+  expect(await page.evaluate<number>('window.fixture.facts().agentQuestions.length')).toBe(0)
+  await page.getByRole('button', { name: '取消发送' }).click()
+  expect(await page.getByRole('button', { name: '确认发送' }).count()).toBe(0)
+  await page.getByRole('button', { name: '提问当前页' }).click()
+  await page.getByRole('button', { name: '确认发送' }).waitFor()
+  await page.getByRole('textbox', { name: '关于当前页的问题' }).fill('问题已变')
+  expect(await page.getByRole('button', { name: '确认发送' }).count()).toBe(0)
+  await page.getByRole('textbox', { name: '关于当前页的问题' }).fill('这里怎么算的？')
+  await page.getByRole('button', { name: '提问当前页' }).click()
+  await page.getByRole('button', { name: '确认发送' }).click()
   await page.waitForFunction('window.fixture.facts().agentQuestions.length === 1')
   const questions = await page.evaluate<AgentSendInput[]>('window.fixture.facts().agentQuestions')
   expect(questions[0]).toMatchObject({
@@ -315,4 +327,49 @@ browserTest('G46 当前页提问只向 Agent 发送问题与快照引用', async
   })
   expect(questions[0]!.runtimeInstruction).toBeUndefined()
   expect(questions[0]!.userMessage).not.toContain('分子')
+}, 20000)
+
+browserTest('G44 返回浏览时保留本次归属和身份，撤销绑定后不恢复旧项目', async () => {
+  await renderWorkbenchFixture(1, 1280)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('打开工作台')
+  await click('浏览网页')
+  const project = page.getByLabel('浏览资料归属')
+  const account = page.getByLabel('浏览身份')
+  await project.selectOption('p0')
+  await account.selectOption('secondary')
+  await click('关闭浏览')
+  await click('浏览网页')
+  expect(await project.inputValue()).toBe('p0')
+  expect(await account.inputValue()).toBe('secondary')
+  await click('启用浏览')
+  await page.getByRole('tab', { name: '示例页面' }).waitFor()
+  const calls = await page.evaluate<BrowserCalls>('window.fixture.facts().browserCalls')
+  expect(calls.open[0]).toMatchObject({workspaceId:'ws', projectId:'p0', accountRef:'secondary'})
+  await click('关闭浏览')
+  await page.evaluate('window.revoked = true')
+  await click('浏览网页')
+  await page.getByText(/原项目绑定不可用/).waitFor()
+  expect(await project.inputValue()).toBe('')
+}, 20000)
+
+browserTest('G47 单独保存证据不打开整页提问，换版后必须重新取材', async () => {
+  await renderWorkbenchFixture(1, 1280)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('打开工作台')
+  await click('浏览网页')
+  await click('启用浏览')
+  await click('保存选区证据')
+  await page.getByText(/已保存选区证据/).waitFor()
+  const submit = page.getByRole('button', { name: '提问当前页' })
+  expect(await submit.count()).toBe(0)
+  await click('读取当前页')
+  await submit.waitFor()
+  await page.evaluate('window.changed = true')
+  await click('回跳证据')
+  await page.getByText(/页面已换版/).waitFor()
+  expect(await submit.count()).toBe(0)
+  await click('读取当前页')
+  await submit.waitFor()
+  expect(await page.getByText(/页面已换版/).count()).toBe(0)
 }, 20000)

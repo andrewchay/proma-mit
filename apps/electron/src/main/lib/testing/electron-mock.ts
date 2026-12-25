@@ -55,6 +55,7 @@ class MockBrowserWindow {
   static getAllWindows = () => []
   static getFocusedWindow = () => null
   static fromId = () => null
+  static fromWebContents = () => null
 }
 
 /** 最小 WebContentsView 桩（多标签容器用） */
