@@ -350,6 +350,12 @@ test('Given普通对话要求修改交付 When Owner选择冻结目录项 Then�
   expect(protocol.resolveProjectOwnerPlanningRequest(c, createHash('sha256').update(JSON.stringify(priorRequest)).digest('hex'))).toEqual(priorRequest)
   const parse = (assessment: typeof feedback) => protocol.parseProjectOwnerPlanningResponse({ ...base, proposal: { ...base.proposal, deliveryFeedbackAssessment: assessment } }, c)
   expect(parse(feedback)).toMatchObject({ proposal: { deliveryFeedbackAssessment: feedback } })
+  const { steps, ...proposalSummary } = base.proposal
+  const displaced = { ...base, proposal: proposalSummary, steps, deliveryFeedbackAssessment: feedback }
+  expect(protocol.parseProjectOwnerPlanningResponse(displaced, c)).toEqual(parse(feedback))
+  expect(() => protocol.parseProjectOwnerPlanningResponse({ ...displaced, deliveryFeedbackAssessment: { ...feedback, artifactHash: '4'.repeat(64) } }, c)).toThrow('冻结交付目录')
+  expect(() => protocol.parseProjectOwnerPlanningResponse({ ...displaced, proposal: { ...proposalSummary, deliveryFeedbackAssessment: feedback } }, c)).toThrow('重复计划字段')
+  expect(() => protocol.parseProjectOwnerPlanningResponse(displaced, context())).toThrow('未知字段')
   expect(() => parse({ ...feedback, artifactHash: '4'.repeat(64) })).toThrow('冻结交付目录')
   expect(() => parse({ ...feedback, changes: [{ ...feedback.changes[0]!, criterion: '不存在的标准' }] })).toThrow('原完成标准')
 })

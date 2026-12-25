@@ -1054,7 +1054,12 @@ export function parseProjectOwnerPlanningResponse(input: unknown, context: Proje
     // 只归一化唯一位置的计划字段和空引用占位。实际引用仍须属于步骤，并匹配冻结源码。
     if (['steps', 'criteriaTrace', 'deliveryFeedbackAssessment'].some(key => Object.hasOwn(response, key) && Object.hasOwn(proposal, key) && !(key === 'steps' && emptyStepsPlaceholder))) throw new Error('Owner规划响应包含重复计划字段')
     const hasDisplacedFeedback = Object.hasOwn(response, 'deliveryFeedbackAssessment')
-    if (hasDisplacedFeedback && (context.conversation?.deliveryFeedbackBindingVersion !== 1 || !context.conversation.deliveryFeedback)) throw new Error('Owner规划响应包含未知字段')
+    const conversation = context.conversation
+    const acceptsFeedback = conversation?.deliveryFeedback
+      ? conversation.deliveryFeedbackBindingVersion === 1
+      : conversation?.deliveredArtifacts?.version === 2
+    // 普通对话也可从冻结交付目录选定成果，移入提案后仍按目录核对准确版本与原标准。
+    if (hasDisplacedFeedback && !acceptsFeedback) throw new Error('Owner规划响应包含未知字段')
     const { sourceReferences, needsReview: _needsReview, stepsNote: _stepsNote, notes: _notes, ...body } = proposal
     if (Object.hasOwn(proposal, 'sourceReferences') && (!Array.isArray(sourceReferences) || sourceReferences.length !== 0)) throw new Error('Owner规划响应包含未知字段')
     const rawSteps = Object.hasOwn(response, 'steps') && !emptyStepsPlaceholder ? steps : body.steps
