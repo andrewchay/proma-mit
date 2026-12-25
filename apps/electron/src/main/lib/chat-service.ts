@@ -12,7 +12,7 @@
  * 纯逻辑（消息转换、SSE 解析、请求构建）已抽象到 @gravitas/core/providers。
  */
 
-import { buildConversationTitlePrompt, cleanConversationTitle } from './conversation-title'
+import { buildConversationTitlePrompt, cleanConversationTitle, fallbackConversationTitle } from './conversation-title'
 import { randomUUID } from 'node:crypto'
 import type { WebContents } from 'electron'
 import { allowsKeylessChannel, CHAT_IPC_CHANNELS } from '@gravitas/shared'
@@ -773,19 +773,20 @@ export function stopAllGenerations(): void {
  * 根据用户消息和助手回复生成标题。
  *
  * @param input 生成标题参数
- * @returns 生成的标题，失败时返回 null
+ * @returns 模型标题或本地回退标题，主题不明时返回 null
  */
 export async function generateTitle(input: GenerateTitleInput): Promise<string | null> {
   const { userMessage, assistantReply, channelId, modelId } = input
   const prompt = buildConversationTitlePrompt(userMessage, assistantReply)
-  if (!prompt) return null
+  const fallback = fallbackConversationTitle(userMessage)
+  if (!prompt) return fallback
 
   // 查找渠道
   const channels = listChannels()
   const channel = channels.find((c) => c.id === channelId)
   if (!channel) {
     console.warn('[标题生成] 渠道不存在:', channelId)
-    return null
+    return fallback
   }
 
   // 解密 API Key
@@ -794,16 +795,16 @@ export async function generateTitle(input: GenerateTitleInput): Promise<string |
     apiKey = decryptApiKey(channelId)
   } catch {
     console.warn('[标题生成] 解密 API Key 失败')
-    return null
+    return fallback
   }
 
   try {
     if (channel.provider === 'openai-codex') {
       const { content } = await streamCodexChat({
         channelId, modelId, history: [], userMessage: prompt,
-        signal: new AbortController().signal, onDelta: () => {},
+        signal: AbortSignal.timeout(15_000), onDelta: () => {},
       })
-      return cleanConversationTitle(content)
+      return cleanConversationTitle(content) ?? fallback
     }
     const adapter = getAdapter(channel.provider)
     const request = adapter.buildTitleRequest({
@@ -818,13 +819,13 @@ export async function generateTitle(input: GenerateTitleInput): Promise<string |
     const title = await fetchTitle(request, adapter, fetchFn)
     if (!title) {
       console.warn('[标题生成] API 返回空标题')
-      return null
+      return fallback
     }
 
-    return cleanConversationTitle(title)
+    return cleanConversationTitle(title) ?? fallback
   } catch (error) {
     console.warn('[标题生成] 请求失败:', error)
-    return null
+    return fallback
   }
 }
 

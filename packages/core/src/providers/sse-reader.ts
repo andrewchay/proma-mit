@@ -335,6 +335,7 @@ export async function fetchTitle(
       method: 'POST',
       headers: request.headers,
       body: request.body,
+      signal: AbortSignal.timeout(15_000),
     })
 
     console.log('[fetchTitle] 收到响应:', {
