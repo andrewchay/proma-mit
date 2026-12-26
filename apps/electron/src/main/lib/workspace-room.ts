@@ -1,0 +1,140 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { RoomAgent, RoomAudience, RoomEvidence, RoomOperation, WorkspaceSession, WorkbenchScope } from '@gravitas/shared'
+import { writeFileAtomic } from '@gravitas/shared/utils/node'
+
+export const roomDigest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
+export const agents: RoomAgent[] = ['analyst', 'reviewer']
+export const roomKey = (scope: WorkbenchScope) => roomDigest([scope.workspaceId, scope.projectId ?? null, scope.accountRef ?? null])
+export function logRoom(room: WorkspaceSession, actor: WorkspaceSession['timeline'][number]['actor'], text: string, ref?: string) {
+  room.timeline.push({ actor, text, ref, at: Date.now() })
+}
+
+function blank(id: string): WorkspaceSession {
+  return { id, revision: 0, goal: '', members: ['user', ...agents], paused: false, focus: [],
+    evidence: [], outdated: [], rounds: [], operations: [], timeline: [] }
+}
+
+function stopPending(room: WorkspaceSession) {
+  for (const round of room.rounds) for (const reply of round.replies) {
+    if (reply.state === 'working') reply.state = 'interrupted'
+  }
+  for (const op of room.operations) {
+    if (op.state === 'pending') op.state = 'cancelled'
+    if (op.state === 'dispatched') op.state = 'unknown'
+  }
+}
+
+/** 单个 Electron 主进程内同步读改写，模型、页面操作均在持久化后异步派发。 */
+export class WorkspaceRoomStore {
+  private opened = new Set<string>()
+  constructor(private readonly directory: string) {}
+
+  private path(id: string) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('协同范围无效')
+    return join(this.directory, id + '.json')
+  }
+
+  private save(room: WorkspaceSession) {
+    room.revision++
+    const body = JSON.stringify(room)
+    if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw new Error('本机协同记录达到容量上限，请先导出成果')
+    writeFileAtomic(this.path(room.id), body)
+    return room
+  }
+
+  read(id: string): WorkspaceSession {
+    let room: WorkspaceSession
+    try {
+      room = JSON.parse(readFileSync(this.path(id), 'utf8'))
+      if (room.id !== id || !Number.isSafeInteger(room.revision)) throw new Error()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取协同记录，已保留原件')
+      room = blank(id)
+    }
+    if (!this.opened.has(id)) {
+      if (room.rounds.some(r => r.replies.some(m => m.state === 'working')) ||
+        room.operations.some(op => op.state === 'pending' || op.state === 'dispatched')) {
+        stopPending(room)
+        logRoom(room, 'system', '重启恢复，未完工作已中断，已派发操作待核对')
+        this.save(room)
+      }
+      this.opened.add(id)
+    }
+    return room
+  }
+
+  change(id: string, revision: number, edit: (r: WorkspaceSession) => void) {
+    const room = this.read(id)
+    if (room.revision !== revision) throw new Error('协同现场已更新，请重新核对')
+    edit(room)
+    return this.save(room)
+  }
+}
+
+export function recipients(audience: RoomAudience): RoomAgent[] {
+  if (audience === 'independent' || audience === 'discussion') return [...agents]
+  if (!agents.includes(audience)) throw new Error('未知协同成员')
+  return [audience]
+}
+
+export function contextFor(room: WorkspaceSession, audience: RoomAudience) {
+  if (audience === 'independent') return []
+  // 只共享已经结束的轮次，私人追问仅交给目标成员。
+  return room.rounds.filter(r => !r.replies.some(m => m.state === 'working') &&
+    (r.audience === audience || r.audience === 'independent' || r.audience === 'discussion') &&
+    r.evidence.every(id => room.focus.includes(id) && !room.outdated.includes(id)))
+    .slice(-4).map(r => ({ question: r.question, answers: r.replies.filter(m => m.state === 'done')
+      .map(m => ({ agent: m.agent, message: m.message, citations: m.citations })) }))
+}
+
+export function beginRound(room: WorkspaceSession, question: string, audience: RoomAudience, destination: string, sources: RoomEvidence[]) {
+  if (room.paused || room.rounds.some(r => r.replies.some(m => m.state === 'working'))) throw new Error('协同已暂停或仍在运行')
+  if (!sources.length || !question.trim() || question.length > 4000) throw new Error('请核对问题和引用')
+  for (const source of sources) {
+    if (!source.text.trim() || !source.version || !source.sourceId) throw new Error('引用无效')
+    for (const previous of room.evidence) {
+      if (previous.sourceId === source.sourceId && previous.version !== source.version && !room.outdated.includes(previous.id)) {
+        room.outdated.push(previous.id)
+        logRoom(room, 'system', '资料换版，相关引用待复核', previous.id)
+      }
+    }
+    if (!room.evidence.some(item => item.id === source.id)) room.evidence.push(source)
+  }
+  room.focus = sources.map(source => source.id)
+  for (const op of room.operations) if (op.state === 'pending') op.state = 'cancelled'
+  const id = randomUUID()
+  const members = recipients(audience)
+  if (!room.goal) room.goal = question
+  room.rounds.push({ id, question, audience, destination, evidence: [...room.focus], at: Date.now(),
+    replies: members.map(agent => ({ agent, state: 'working', citations: [] })) })
+  logRoom(room, 'user', question, id)
+  for (const agent of members) logRoom(room, agent, '开始核对本轮资料', id)
+  return id
+}
+
+export function takeControl(room: WorkspaceSession) {
+  room.paused = true
+  stopPending(room)
+  logRoom(room, 'user', '已接管，未派发操作取消，已派发操作待核对')
+}
+
+export function proposeFilter(room: WorkspaceSession, roundId: string, actor: RoomAgent, target: string, filter: string, value: string) {
+  const round = room.rounds.at(-1)
+  if (room.paused || !target || !filter || !value || round?.id !== roundId ||
+      !round.replies.some(m => m.agent === actor && m.state === 'done')) throw new Error('成员或轮次已失效')
+  if (room.operations.some(op => op.roundId === roundId && op.target === target && op.filter === filter && op.value === value)) return
+  const op: RoomOperation = { id: randomUUID(), actor, roundId, target, filter, value, state: 'pending' }
+  room.operations.push(op)
+  logRoom(room, actor, '申请切换筛选：' + filter + ' → ' + value, op.id)
+}
+
+export function dispatchFilter(room: WorkspaceSession, id: string, target: string) {
+  const op = room.operations.find(item => item.id === id)
+  if (room.paused || !op || op.state !== 'pending' || op.target !== target || op.roundId !== room.rounds.at(-1)?.id) throw new Error('筛选申请已失效')
+  if (room.operations.some(item => item.state === 'unknown' || item.state === 'dispatched')) throw new Error('已有动作执行中或待核对')
+  for (const other of room.operations) if (other.state === 'pending') other.state = 'cancelled'
+  op.state = 'dispatched'
+  logRoom(room, 'user', '已批准，开始切换筛选', id)
+}

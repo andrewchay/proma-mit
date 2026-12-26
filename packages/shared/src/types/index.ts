@@ -139,3 +139,5 @@ export * from './typesafe-judgment'
 // Typed Context Compiler 的可持久化状态、投影与子任务结果契约
 export * from '../context/index'
 export * from './workbench-numbers'
+
+export * from './workspace-room'
