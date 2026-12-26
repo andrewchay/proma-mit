@@ -93,6 +93,20 @@ beforeAll(async () => {
         return path.endsWith('报告.html') ? {resolvedPath:path} : null
       },
       workbenchBrowser: {
+        room: async (id, command) => {
+          const room = window.room ??= { id:'r', revision:0, members:['user','analyst','reviewer'], rounds:[], evidence:[], outdated:[], timeline:[], operations:[] }
+          if (command.kind === 'preview') {
+            window.roomAsk = command.ask
+            return {room:structuredClone(room),preview:{token:'p',destination:'本机模拟',agents:['analyst','reviewer'],prompt:command.ask.question}}
+          }
+          if (command.kind === 'submit' && command.token === 'p') {
+            room.revision++
+            room.evidence = [{id:'e', title:'看板', location:'第 2 行', text:'本月 43/67', version:'v1'}]
+            room.rounds.push({id:'r1',question:window.roomAsk.question,at:10,audience:window.roomAsk.audience,evidence:['e'],
+              replies:['analyst','reviewer'].map((agent,i)=>({agent,state:'done',message:i?'分母存在差异':'指标发生变化',citations:['e'],dissent:!!i}))})
+          }
+          return {room:structuredClone(room)}
+        },
         read: async (_, request) => {
           const file = request.kind === 'file'
           return { label:file?'报告.csv':'网页',kind:request.kind,snapshot:{snapshotId:file?'doc':'web',version:'1234',capturedAt:100,missingReasons:[]},rows:[{location:'第 1 行',text:file?'收入 15 元':'收入 10 元'}] }
@@ -442,3 +456,26 @@ browserTest('用户主动核对日历，保存前日历新增冲突时不写入'
   const facts = await page.evaluate<{conflictAt:number;savedFollowUps:unknown[]}>('window.fixture.facts()')
   expect(facts.savedFollowUps).toMatchObject([{avoidOverlap:true,dueAt:facts.conflictAt + 120000}])
 }, 15000)
+
+browserTest('G63–G66 预览后双人同屏交卷，可展开原文且不跳入独立会话', async () => {
+  await renderWorkbenchFixture(1, 1280)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('打开工作台')
+  await click('浏览网页')
+  await click('启用浏览')
+  await click('读取当前页')
+  await click('双人协同')
+  await page.getByLabel('协同问题').fill('两月指标是否可比')
+  await click('预览协同请求')
+  await page.getByText(/2 次只读调用/).waitFor()
+  expect(await page.getByText('分母存在差异').count()).toBe(0)
+  await click('确认发给成员')
+  await page.getByText('分母存在差异').waitFor()
+  expect(await page.getByText('有异议').count()).toBe(1)
+  await page.getByText(/看板 · 第 2 行/).first().click()
+  await page.getByText('本月 43/67').first().waitFor()
+  await click('收起协同')
+  await click('双人协同')
+  await page.getByText('指标发生变化').waitFor()
+  expect(await page.evaluate<number>('window.fixture.facts().agentQuestions.length')).toBe(0)
+}, 20000)

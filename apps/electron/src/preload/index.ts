@@ -351,6 +351,7 @@ export interface ElectronAPI {
     createTab: (sessionId: string, url?: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     selectTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     closeTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
+    room: (id: string, command: import('@gravitas/shared').RoomCommand) => Promise<import('@gravitas/shared').RoomResult>
     preview: (input: import('@gravitas/shared').WorkbenchPreviewRequest) => Promise<import('@gravitas/shared').WorkbenchPreview>
     captureSnapshot: (sessionId: string, mode?: import('@gravitas/shared').WorkbenchCaptureMode) => Promise<import('@gravitas/shared').WorkbenchBrowserSnapshotResult>
     createEvidence: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchEvidenceCreateResult>
@@ -2622,6 +2623,7 @@ const electronAPI: ElectronAPI = {
     createTab: (sessionId, url) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CREATE_TAB, sessionId, url),
     selectTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SELECT_TAB, sessionId, tabId),
     closeTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CLOSE_TAB, sessionId, tabId),
+    room: (id, command) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.ROOM, id, command),
     preview: input => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.PREVIEW, input),
     captureSnapshot: (sessionId, mode) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CAPTURE_SNAPSHOT, sessionId, mode),
     createEvidence: sessionId => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CREATE_EVIDENCE, sessionId),

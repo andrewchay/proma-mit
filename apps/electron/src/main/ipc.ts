@@ -5139,6 +5139,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   ipcMain.handle(workbenchBrowserChannels.CREATE_TAB, async (event, sessionId, url) => workbenchBrowser.createWorkbenchBrowserTab(event, sessionId, url))
   ipcMain.handle(workbenchBrowserChannels.SELECT_TAB, async (event, sessionId, tabId) => workbenchBrowser.selectWorkbenchBrowserTab(event, sessionId, tabId))
   ipcMain.handle(workbenchBrowserChannels.CLOSE_TAB, async (event, sessionId, tabId) => workbenchBrowser.closeWorkbenchBrowserTab(event, sessionId, tabId))
+  ipcMain.handle(workbenchBrowserChannels.ROOM, (event, id, command) => workbenchBrowser.workspaceRoom(event, id, command))
   ipcMain.handle(workbenchBrowserChannels.PREVIEW, (event, input) => workbenchBrowser.previewWorkbenchSnapshot(event, input))
   ipcMain.handle(workbenchBrowserChannels.CAPTURE_SNAPSHOT, async (event, sessionId, mode) => workbenchBrowser.captureWorkbenchBrowserSnapshot(event, sessionId, mode))
   ipcMain.handle(workbenchBrowserChannels.CREATE_EVIDENCE, async (event, sessionId) => workbenchBrowser.createWorkbenchBrowserEvidence(event, sessionId))

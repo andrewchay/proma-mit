@@ -1,3 +1,4 @@
+import AdmZip from 'adm-zip'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,7 +14,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 let endpoint = 'http://127.0.0.1:1234/v1?private=credential'
 let modelEnabled = true
 let channelVersion = 1
-mock.module('./channel-manager', () => ({ getChannelById: (id: string) => ({ name: id, baseUrl: endpoint, enabled: true, provider: 'openai', updatedAt: channelVersion, models: [{ id: 'model-a', enabled: modelEnabled }] }) }))
+mock.module('./channel-manager', () => ({ decryptApiKey: () => 'local-test', getChannelById: (id: string) => ({ id, name: id, baseUrl: endpoint, enabled: true, provider: 'openai', updatedAt: channelVersion, models: [{ id: 'model-a', enabled: modelEnabled }] }) }))
 let bound = true
 let changedAtHighlight = false
 mock.module('./project-workspace-bindings', () => ({ hasProjectWorkspaceBinding: () => bound }))
@@ -458,3 +459,79 @@ test('连接另一服务期间和失败后，旧资源选择不能继续读取�
     service.closeWorkbenchBrowser(event, sessionId)
   }
 })
+
+test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重开不重发', async () => {
+  const calls: string[] = []
+  let concurrent = 0
+  let peak = 0
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch(request) {
+      const body = await request.json() as { messages: {content: string}[]; tools?: unknown[] }
+      if (body.tools?.length) return new Response(null, {status:400})
+      concurrent++
+      peak = Math.max(peak, concurrent)
+      calls.push(body.messages.at(-1)!.content)
+      const review = body.messages[0]!.content.includes('复核员')
+      await Bun.sleep(70)
+      concurrent--
+      return Response.json({ id: 'mock', created: 1000, model: 'model-a', object: 'chat.completion',
+        choices: [{index:0, finish_reason:'stop', message:{role:'assistant', content:JSON.stringify({
+          message:review ? '分母发生变化' : '上升约 3.8 个百分点', citations:[1,2], dissent:review,
+        })}}], usage:{prompt_tokens:100, completion_tokens:25, total_tokens:125} })
+    },
+  })
+  const event = { sender:{id:702} } as unknown as IpcMainInvokeEvent
+  const options = { workspaceId:'workspace-a', projectId:'trial', bounds:{x:0,y:0,width:600,height:400} }
+  const old = picked
+  try {
+    endpoint = 'http://127.0.0.1:' + server.port + '/v1'
+    const id = (await service.openWorkbenchBrowser(event, options)).sessionId
+    currentText = '无关正文\n十月留存 43/67'
+    const snap = await service.captureWorkbenchBrowserSnapshot(event, id)
+    const web = await service.readWorkbenchSource(event, id, {kind:'webpage', snapshotId:snap.snapshot.snapshotId})
+    picked = join(root, '看板复核.xlsx')
+    const zip = new AdmZip()
+    zip.addFile('xl/workbook.xml',Buffer.from('<workbook xmlns:r="urn:rel"><sheets><sheet name="十一月" r:id="s1"/></sheets></workbook>'))
+    zip.addFile('xl/_rels/workbook.xml.rels',Buffer.from('<Relationships><Relationship Id="s1" Target="a.xml"/></Relationships>'))
+    zip.addFile('xl/a.xml',Buffer.from('<worksheet><sheetData><row><c r="B2" t="inlineStr"><is><t>留存 51/75</t></is></c><c r="C2"><v>987654</v></c></row></sheetData></worksheet>'))
+    zip.writeZip(picked)
+    const book = await service.readWorkbenchSource(event,id,{kind:'file'})
+    const combined = service.compareWorkbenchSources(event,id,[{snapshotId:web!.snapshot.snapshotId,row:1},{snapshotId:book!.snapshot.snapshotId,row:0}])
+    const command = (cmd:import('@gravitas/shared').RoomCommand) => service.workspaceRoom(event,id,cmd)
+    const ask = {snapshotId:combined.snapshot.snapshotId,modelId:'model-a',channelId:'channel-a',question:'复核留存',audience:'independent' as const}
+    const {preview} = await command({kind:'preview', revision:0, ask})
+    expect(calls).toHaveLength(0)
+    expect(preview!.prompt).toContain('十一月!B2')
+    expect(preview!.prompt).toContain('51/75')
+    expect(preview!.prompt).not.toContain('987654')
+    expect(preview!.prompt).not.toContain('无关正文')
+    const send = {kind:'submit' as const,revision:0,token:preview!.token}
+    const first = await command(send)
+    expect(first.room.rounds[0]!.replies).toHaveLength(2)
+    await expect(command(send)).rejects.toThrow()
+    const complete = async () => {
+      for (let n=0;n<100;n++) {
+        const {room} = await command({kind:'read'})
+        if (!room.rounds.at(-1)?.replies.some(m=>m.state==='working')) return room
+        await Bun.sleep(20)
+      }
+      throw new Error('成员未返回')
+    }
+    const result = await complete()
+    expect(peak).toBe(2)
+    expect(calls).toEqual([preview!.prompt,preview!.prompt])
+    expect(result.rounds[0]!.replies.map(m=>m.dissent)).toEqual([false,true])
+    const next = await command({kind:'preview',revision:result.revision,ask:{...ask,audience:'reviewer',question:'解释分母'}})
+    expect(next.preview!.prompt).toContain('上升约')
+    await command({kind:'submit',revision:result.revision,token:next.preview!.token})
+    const final = await complete()
+    expect(final.rounds[1]!.replies.map(m=>m.agent)).toEqual(['reviewer'])
+    service.closeWorkbenchBrowser(event,id)
+    const reopened = await service.openWorkbenchBrowser(event,options)
+    const recovered = await service.workspaceRoom(event,reopened.sessionId,{kind:'read'})
+    expect(recovered.room).toEqual(final)
+    expect(calls).toHaveLength(3)
+    service.closeWorkbenchBrowser(event,reopened.sessionId)
+  } finally { picked=old; server.stop(true) }
+}, 12000)

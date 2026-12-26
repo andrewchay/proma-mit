@@ -53,3 +53,29 @@ export interface WorkspaceSession {
   operations: RoomOperation[]
   timeline: { at: number; actor: 'user' | RoomAgent | 'system'; text: string; ref?: string }[]
 }
+
+export interface RoomAsk {
+  snapshotId: string
+  channelId: string
+  modelId: string
+  question: string
+  audience: RoomAudience
+}
+
+export type RoomCommand =
+  | { kind: 'read' | 'pause' }
+  | { kind: 'resume'; revision: number }
+  | { kind: 'preview'; revision: number; ask: RoomAsk }
+  | { kind: 'submit'; revision: number; token: string }
+
+export interface RoomPreview {
+  token: string
+  destination: string
+  prompt: string
+  agents: RoomAgent[]
+}
+
+export interface RoomResult {
+  room: WorkspaceSession
+  preview?: RoomPreview
+}

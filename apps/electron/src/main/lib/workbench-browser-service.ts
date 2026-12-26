@@ -2,6 +2,11 @@
  * G44 工作台浏览器宿主服务。
  * 只暴露打开、导航、标签与布局操作；不向渲染层开放 CDP、页面脚本或桌面条目。
  */
+import { join } from 'node:path'
+import { getConfigDir } from './config-paths'
+import type { RoomCommand, RoomEvidence } from '@gravitas/shared'
+import { roomDigest, roomKey, WorkspaceRoomStore } from './workspace-room'
+import { RoomService } from './workspace-room-service'
 import { createHash, randomUUID } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { WorkbenchStoryboardInput, WorkbenchReading, WorkbenchReadRequest, WorkbenchPick } from '@gravitas/shared'
@@ -101,7 +106,42 @@ function normalizeBounds(bounds: WorkbenchBrowserBounds): WorkbenchBrowserBounds
   return normalized
 }
 
+let collaboration: RoomService | undefined
+
+export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, command: RoomCommand) {
+  const { roomProvider } = await import('./workspace-room-model')
+  const scope = assertOwner(event, id)
+  collaboration ??= new RoomService(new WorkspaceRoomStore(join(getConfigDir(), 'workspace-rooms')))
+  return collaboration.request({
+    id: roomKey(scope), sessionId: id, provider: roomProvider,
+    sources: snapshotId => roomEvidence(event, id, snapshotId),
+  }, command)
+}
+
+/** 只接受当前主窗口已经选择的版本。连接器材料不能绕过重授权长期保存。 */
+function roomEvidence(event: IpcMainInvokeEvent, id: string, snapshotId: string): RoomEvidence[] {
+  const scope = assertOwner(event, id)
+  const frozen = frozenSnapshots.get(snapshotId)
+  if (!frozen || frozen.browserSessionId !== id || frozen.ownerId !== event.sender.id ||
+      Date.now() - frozen.snapshot.capturedAt > 600_000) throw new Error('当前引用不可用，请重新读取')
+  frozen.checkSources?.()
+  const material = (snapshot: Snapshot, title: string, location: string, text: string): RoomEvidence => {
+    const { version, capturedAt, missingReasons: gaps } = snapshot
+    const sourceId = snapshot.filterDigest ? 'page-' + snapshot.filterDigest : snapshot.sourceId
+    return { id: roomDigest([sourceId, version, location, text]), sourceId, version, title, location, text, capturedAt, gaps }
+  }
+  if (!frozen.picks) return [material(frozen.snapshot, frozen.source, frozen.snapshot.missingReasons.join('，') || '当前页', frozen.text)]
+  return frozen.picks.map(pick => {
+    const entry = scope.readings?.get(pick.snapshotId)
+    const row = entry?.reading.rows[pick.row]
+    if (!entry || !row || entry.link) throw new Error('资料已失效或属于受限连接，请改用本机资料')
+    const { snapshot, label } = entry.reading
+    return material(snapshot, label, row.location, row.text)
+  })
+}
+
 function releaseSession(sessionId: string): void {
+  collaboration?.close(sessionId)
   owners.delete(sessionId)
   const scope = scopes.get(sessionId)
   clearInterval(scope?.watchTimer)

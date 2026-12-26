@@ -1,3 +1,4 @@
+import { WorkspaceRoomPanel } from './WorkspaceRoomPanel'
 import { WorkbenchSources } from './WorkbenchSources'
 import * as React from 'react'
 import { atom, useAtom, useAtomValue } from 'jotai'
@@ -80,6 +81,7 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
   const { createAgent } = useCreateSession()
   const [session, setSession] = useField<WorkbenchBrowserSessionState | null>(null)
   const [snapshot, setSnapshot] = useField<Snapshot | null>(null)
+  const [showRoom, setShowRoom] = useField(false)
   const [showSources, setShowSources] = useField(false)
   const comparing = snapshot?.sourceId.startsWith('comparison-') ?? false
   const [excerpt, setExcerpt] = useField('')
@@ -403,7 +405,9 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
       </div>)}
     </div>}
     {session && <div className="flex flex-wrap items-center gap-3 px-3 py-1.5 text-xs text-primary">
-      <button aria-pressed={showSources} className="rounded-md bg-primary/10 px-2 py-1" onClick={() => setShowSources(!showSources)}>{showSources ? '收起对照' : '资料对照'}</button>
+      <button aria-pressed={showRoom} className="rounded-md bg-primary/10 px-2 py-1 aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+        onClick={() => { setShowRoom(!showRoom); setShowSources(false) }}>{showRoom ? '收起协同' : '双人协同'}</button>
+      <button aria-pressed={showSources} className="rounded-md bg-primary/10 px-2 py-1" onClick={() => { setShowSources(!showSources); setShowRoom(false) }}>{showSources ? '收起对照' : '资料对照'}</button>
       <button disabled={busy || !activeTab} onClick={() => void capture('selection')}>只问选中文字</button>
       <button disabled={busy || !activeTab} onClick={() => void capture('region')}>框选文字</button>
       {picking && <span>在页面上拖框选取文字，Esc 取消</span>}
@@ -411,7 +415,7 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
       {evidence && <button type="button" onClick={() => void locateEvidence()} disabled={busy}>回跳证据</button>}
     </div>}
     {error && <p role="alert" className="bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>}
-    {snapshot && <>
+    {snapshot && !showRoom && <>
       <p role="status" className="bg-primary/5 px-3 py-2 text-xs text-primary">
         {comparing ? '已引用对照摘录' : excerpt ? '本轮只发送选中文字' : '已读取当前页'} · {snapshot.coverage === 'complete' ? '完整范围' : snapshot.missingReasons.join('，')} · {snapshot.snapshotId.slice(0, 8)}
         <button className="ml-3 underline" onClick={() => { setSnapshot(null); setExcerpt('') }}>移除引用</button>
@@ -430,11 +434,15 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
         <button type="submit" disabled={busy} className="rounded-md bg-primary px-2.5 py-1.5 text-xs text-primary-foreground disabled:opacity-50">{preview ? '确认发送' : comparing ? '预览资料提问' : '提问当前页'}</button>
       </form>
     </>}
-    <div className={session && showSources ? 'grid min-w-0 grid-cols-1 gap-1 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,40%)]' : ''}>
+    <div className={session && (showSources || showRoom) ? 'grid min-w-0 grid-cols-1 gap-1 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,40%)]' : ''}>
     <div ref={contentRef} aria-label="浏览器内容区域" className="grid h-[560px] min-h-80 place-items-center bg-muted/20 text-sm text-muted-foreground">
       {!session && <p>浏览在独立内存分区中进行，关闭后释放标签视图。</p>}
       {session && !activeTab && <p>当前没有打开的标签。</p>}
     </div>
+    {session && <div className={showRoom ? 'min-w-0' : 'hidden'}>
+      <WorkspaceRoomPanel key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
+        channelId={channelId} modelId={modelId} />
+    </div>}
     {session && <div className={showSources ? 'min-w-0' : 'hidden'}>
       <WorkbenchSources key={session.sessionId} sessionId={session.sessionId} snapshot={comparing ? null : snapshot} busy={busy}
         onUse={result => { setSnapshot(result.snapshot); setExcerpt(result.text); setReview(null); setError(null) }}

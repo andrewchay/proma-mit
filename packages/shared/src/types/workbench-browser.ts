@@ -115,6 +115,7 @@ export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   CREATE_TAB: 'workbench-browser:create-tab',
   SELECT_TAB: 'workbench-browser:select-tab',
   CLOSE_TAB: 'workbench-browser:close-tab',
+  ROOM: 'workbench-browser:room',
   PREVIEW: 'workbench-browser:preview',
   CAPTURE_SNAPSHOT: 'workbench-browser:capture-snapshot',
   CREATE_EVIDENCE: 'workbench-browser:create-evidence',
