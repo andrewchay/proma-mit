@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto'
 import initSqlJs, { type Database as SqlDatabase, type Statement, type SqlJsStatic } from 'sql.js'
 import { writeFileAtomic } from '@gravitas/shared/utils/node'
 import { getProjectsDir } from './config-paths'
+import { parseCorrection, reviewLimit } from '../../types/learning-review'
 import { join } from 'node:path'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { assertTaskCompletionAllowed, emptyProjectChain } from './project-chain'
@@ -4456,7 +4457,8 @@ export function listAgentEmployeeLearningSamples(agentId: string): import('./pro
 
 export function reviewAgentEmployeeLearningSample(id: string, evidenceSummary: string): import('./project-types').AgentEmployeeLearningSample | null {
   const summary = evidenceSummary.trim()
-  if (!summary || summary.length > 4000) throw new Error('审核摘要不能为空且不能超过 4000 字符')
+  if (!summary || summary.length > reviewLimit) throw new Error(`审核摘要不能为空且不能超过 ${reviewLimit} 字符`)
+  parseCorrection(summary)
   const database = getProjectDb()
   const existing = database.prepare('SELECT * FROM agent_employee_learning_samples WHERE id = ?').get(id) as LearningSampleRow | undefined
   if (!existing) return null

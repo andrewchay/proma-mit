@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeEach, expect, mock, test } from 'bun:test'
+import { afterAll, beforeEach, expect, mock, spyOn, test } from 'bun:test'
 import type { IpcMainInvokeEvent } from 'electron'
 import { buildElectronMock } from './testing/electron-mock'
 import type { AgentSendInput } from '@gravitas/shared'
@@ -415,4 +416,45 @@ test('SQLite 插件卸载后保留历史标记，失效的原文与已预览引�
     service.workbenchData(event, id, 'load')
     expect(() => service.compareWorkbenchSources(event, id, picks)).toThrow('移除')
   } finally { picked = file; service.closeWorkbenchBrowser(event, id) }
+})
+
+test('连接另一服务期间和失败后，旧资源选择不能继续读取，后发请求优先', async () => {
+  const event = { sender: { id: 79 } } as unknown as IpcMainInvokeEvent
+  const { sessionId } = await service.openWorkbenchBrowser(event, { workspaceId: 'workspace-a', bounds: { x: 0, y: 0, width: 500, height: 300 } })
+  const released: string[] = []
+  const reads: string[] = []
+  let resume!: () => void
+  const waiting = new Promise<void>(resolve => { resume = resolve })
+  const connector = await import('./workbench-connector')
+  const connect = spyOn(connector, 'connectResourceList').mockImplementation(async (_, server) => {
+    if (server === 'denied') throw new Error('连接失败')
+    if (server === 'slow') await waiting
+    return {
+      choices: [{ id: randomUUID(), label: '同名资源' }],
+      check: () => {},
+      read: async id => { reads.push(id); throw new Error('实际读取') },
+      release: () => { released.push(server) },
+    }
+  })
+  const list = (server?: string) => service.listWorkbenchResources(event, sessionId, server)
+  const read = (resourceId: string) => service.readWorkbenchSource(event, sessionId, { kind: 'connector', resourceId })
+  try {
+    const old = (await list('old'))[0]!.id
+    const slow = list('slow')
+    await expect(read(old)).rejects.toThrow('请选择')
+    await expect(list('denied')).rejects.toThrow('连接失败')
+    await expect(read(old)).rejects.toThrow('请选择')
+    const fresh = (await list('fresh'))[0]!.id
+    resume()
+    await expect(slow).rejects.toThrow('资源列表已变化')
+    await expect(read(fresh)).rejects.toThrow('实际读取')
+    await list()
+    await expect(read(fresh)).rejects.toThrow('请选择')
+    expect(reads).toEqual([fresh])
+    expect(released).toEqual(['old', 'slow', 'fresh'])
+  } finally {
+    resume()
+    connect.mockRestore()
+    service.closeWorkbenchBrowser(event, sessionId)
+  }
 })

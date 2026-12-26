@@ -25,6 +25,9 @@ test('待审核样本经人工摘要后才能标记为已脱敏', () => {
   const task = createTask(project.id, { title: '任务', description: '', priority: 'medium' })
   const employee = createAgentEmployee({ name: '审核员', role: '测试', description: '', channelId: 'channel' })
   const sample = createAgentEmployeeLearningSample({ agentId: employee.id, executionId: 'review-run', projectId: project.id, taskId: task.id, capabilityVersionIds: [], outcome: 'failed', evidenceSummary: '待处理', privacyStatus: 'pending' })
+  expect(() => reviewAgentEmployeeLearningSample(sample.id, 'x'.repeat(2001))).toThrow('2000')
+  expect(() => reviewAgentEmployeeLearningSample(sample.id, '【纠错评测 v1】[]')).toThrow('完整')
+  expect(listAgentEmployeeLearningSamples(employee.id)[0]?.privacyStatus).toBe('pending')
   expect(reviewAgentEmployeeLearningSample(sample.id, '已移除路径和原始会话，仅保留测试失败结论。')).toEqual(expect.objectContaining({ privacyStatus: 'sanitized', outcome: 'failed' }))
 })
 

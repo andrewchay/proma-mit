@@ -163,3 +163,27 @@ test('不同项目的实际评测输入重复时拒绝启动，包括全角、�
       buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples: rows })).toThrow('重复摘要')
   }
 })
+
+test('纠错评测仅向被测方给出任务，预期与依据只进各自评分标准，留出内容不进 Builder', async () => {
+  const { formatCorrection } = await import('../../../../types/learning-review')
+  const rows = ['甲', '乙', '丙', '丁'].map((id, index) => sample(id, 'sanitized',
+    formatCorrection('原文读取', '任务' + id, '答案' + id, '依据' + id), undefined, index < 2 ? 'p1' : 'p2'))
+  const build = () => buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples: rows })
+  const material = build()
+  for (const row of [...material.train, ...material.heldOut]) {
+    const id = row.id.slice(-1)
+    expect(row.statement).toContain('任务' + id)
+    expect(row.statement).not.toMatch(/答案|依据/)
+    expect(JSON.stringify(row.rubric)).toContain('答案' + id)
+    expect(JSON.stringify(row.rubric)).toContain('依据' + id)
+    if (row.split === 'held_out') expect(material.sanitizedLearningSummary).not.toContain(id)
+  }
+  expect(material.hasCorrections).toBe(true)
+  expect(material.sanitizedLearningSummary).not.toMatch(/答案|依据/)
+  rows[2]!.evidenceSummary = '   任务甲   '
+  expect(build).toThrow('重复摘要')
+  rows[2]!.evidenceSummary = formatCorrection('推断过程', '任务甲', '另一个答案', '另一套依据')
+  expect(build).toThrow('重复摘要')
+  rows[2]!.evidenceSummary = formatCorrection('执行与验收', '任务丙', ' ', '说明')
+  expect(build).toThrow('完整')
+})

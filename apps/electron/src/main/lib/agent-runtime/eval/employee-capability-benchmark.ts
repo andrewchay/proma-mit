@@ -1,3 +1,4 @@
+import { parseCorrection, reviewLimit } from '../../../../types/learning-review'
 import { createHash } from 'node:crypto'
 import type { AgentEmployeeCapabilityScope, AgentEmployeeLearningSample } from '../../project-types'
 
@@ -31,6 +32,7 @@ export interface EmployeeCapabilityBenchmarkMaterial {
   /** 仅包含 train 样本；held-out 内容不得进入 Builder 上下文。 */
   sanitizedLearningSummary: string
   evidenceSampleIds: string[]
+  hasCorrections: boolean
   /** 本次确定性划分的冻结证据，可由 case id 重新计算并核验。 */
   split: Readonly<EmployeeCapabilityBenchmarkSplit>
   nonEvolvableConstraints: string[]
@@ -79,13 +81,29 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
   const heldOutProjects = new Set(projectIds.filter((projectId) => stableBucket(projectId) === 0))
   if (heldOutProjects.size === 0) heldOutProjects.add(projectIds[projectIds.length - 1]!)
   if (heldOutProjects.size === projectIds.length) heldOutProjects.delete(projectIds[0]!)
-  const cases = ordered.map((sample): EmployeeCapabilityBenchmarkCase => ({
-    id: `employee-sample-${sample.id}`,
-    statement: `根据已审核的历史结论提出本类任务的执行策略：${sample.evidenceSummary.slice(0, 2000)}`,
-    outcome: sample.outcome,
-    split: heldOutProjects.has(sample.projectId) ? 'held_out' : 'train',
-    rubric: RUBRIC,
-  }))
+  const summaries: string[] = []
+  let hasCorrections = false
+  const cases = ordered.map((sample): EmployeeCapabilityBenchmarkCase => {
+    const correction = parseCorrection(sample.evidenceSummary.trim())
+    const task = correction?.input ?? sample.evidenceSummary.slice(0, reviewLimit).trim()
+    if (correction) hasCorrections = true
+    if (!heldOutProjects.has(sample.projectId)) {
+      summaries.push(`- ${sample.outcome} · versions=${sample.capabilityVersionIds.join(',') || 'baseline'} · ${task}`)
+    }
+    if (!task.trim()) throw new Error('评测材料为空，请重新核查学习样本')
+    const rubric = correction ? RUBRIC.map(item => {
+      if (item.name === '任务契约') return { ...item, check: item.check + '预期行为为' + correction.expected }
+      if (item.name === '验证证据') return { ...item, check: item.check + '核验依据为' + correction.evidence }
+      return item
+    }) : RUBRIC
+    return {
+      id: `employee-sample-${sample.id}`,
+      statement: `根据已审核的历史结论提出本类任务的执行策略：${task}`,
+      outcome: sample.outcome,
+      split: heldOutProjects.has(sample.projectId) ? 'held_out' : 'train',
+      rubric,
+    }
+  })
   const train = cases.filter((item) => item.split === 'train')
   const heldOut = cases.filter((item) => item.split === 'held_out')
   // 用实际送评的截断文本核对，防止不同项目复制同一案例或仅尾注不同。
@@ -107,10 +125,8 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
     workspaceId: input.workspaceId,
     train,
     heldOut,
-    sanitizedLearningSummary: ordered
-      .filter((sample) => !heldOutProjects.has(sample.projectId))
-      .map((sample) => `- ${sample.outcome} · versions=${sample.capabilityVersionIds.join(',') || 'baseline'} · ${sample.evidenceSummary.slice(0, 2000)}`)
-      .join('\n'),
+    hasCorrections,
+    sanitizedLearningSummary: summaries.join('\n'),
     evidenceSampleIds: ordered.map((sample) => sample.id),
     split,
     nonEvolvableConstraints: EMPLOYEE_NON_EVOLVABLE_CONSTRAINTS,

@@ -67,3 +67,28 @@ test('Given 本机 MCP stdio 资源 When 用户点选并撤权 Then 不暴露 UR
     } finally { renewed.release() }
   } finally { connection.release() }
 }, 15000)
+
+test('三个本机服务各有两个工作区，相同资源名称与 URI 也不能跨连接读取', async () => {
+  const connections: Awaited<ReturnType<typeof connectResourceList>>[] = []
+  try {
+    for (const name of ['issues', 'messages', 'drive']) {
+      for (const account of ['A', 'B']) {
+        const workspace = createAgentWorkspace(name + account)
+        const entry = { enabled: true, type: 'stdio', command: process.execPath,
+          args: ['-e', script.replace('本月 43/67', name + account)] }
+        writeFileSync(getWorkspaceMcpPath(workspace.slug), JSON.stringify({ servers: { local: entry } }))
+        const link = await connectResourceList({ workspaceId: workspace.id, accountRef: account }, 'local')
+        connections.push(link)
+        const data = await link.read(link.choices[0]!.id)
+        expect(data.rows[0]?.text).toBe(name + account)
+      }
+    }
+    for (const current of connections) {
+      for (const other of connections) {
+        if (current !== other) await expect(current.read(other.choices[0]!.id)).rejects.toThrow('请选择')
+      }
+    }
+  } finally {
+    for (const link of connections) link.release()
+  }
+}, 30_000)

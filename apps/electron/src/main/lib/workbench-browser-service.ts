@@ -402,15 +402,18 @@ export function closeWorkbenchBrowser(event: IpcMainInvokeEvent, sessionId: stri
 
 export async function listWorkbenchResources(event: IpcMainInvokeEvent, id: string, server?: string) {
   const scope = assertOwner(event, id)
-  if (server === undefined) return enabledResourceServers(scope.workspaceId)
+  // 刷新列表即撤销上一次选择。已加入对照的摘录仍须通过各自的连接校验。
   const request = randomUUID()
   scope.listing = request
+  const previous = scope.connection
+  scope.connection = undefined
+  releaseUnused(scope, previous)
+  if (server === undefined) return enabledResourceServers(scope.workspaceId)
   const next = await connectResourceList(scope, server)
   try {
     if (assertOwner(event, id) !== scope || request !== scope.listing) throw new Error('资源列表已变化')
-    const previous = scope.connection
+    next.check()
     scope.connection = next
-    releaseUnused(scope, previous)
     return next.choices
   } catch (error) {
     next.release()
