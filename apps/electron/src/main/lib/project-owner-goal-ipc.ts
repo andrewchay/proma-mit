@@ -209,11 +209,12 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
   }))
   ipc.handle(PROJECT_IPC_CHANNELS.SAVE_OWNER_FOLLOW_UP, (_, request) => result(() => {
     assertLocalActorEnabled()
-    const value = requestFields(request, ['projectId', 'taskId', 'id', 'expectedRevision', 'requestId', 'dueAt', 'check', 'filePath', 'rememberTime'])
+    const value = requestFields(request, ['projectId', 'taskId', 'id', 'expectedRevision', 'requestId', 'dueAt', 'check', 'filePath', 'rememberTime', 'avoidOverlap'])
     if (typeof value.requestId !== 'string' || typeof value.dueAt !== 'number' || typeof value.check !== 'string'
       || (value.taskId !== undefined && (typeof value.taskId !== 'string' || !value.taskId.trim() || value.taskId.length > 128))
       || (value.id !== undefined && (typeof value.id !== 'string' || !/^[a-f0-9]{64}$/.test(value.id) || !Number.isSafeInteger(value.expectedRevision)))
       || (value.filePath !== undefined && typeof value.filePath !== 'string')
+      || (value.avoidOverlap !== undefined && typeof value.avoidOverlap !== 'boolean')
       || (value.rememberTime !== undefined && typeof value.rememberTime !== 'boolean')) throw new Error('持续跟进请求无效')
     const { saveOwnerFollowUp } = require('./project-owner-followups') as typeof import('./project-owner-followups')
     return saveOwnerFollowUp(value as unknown as import('@gravitas/shared').SaveOwnerFollowUpRequest)
