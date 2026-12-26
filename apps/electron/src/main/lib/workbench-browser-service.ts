@@ -120,6 +120,18 @@ function resolveRoomEmployee(workspaceId: string, employeeId: string) {
 }
 
 let collaboration: RoomService | undefined
+
+function roomService() {
+  return collaboration ??= new RoomService(new WorkspaceRoomStore(join(getConfigDir(), 'workspace-rooms')))
+}
+
+function sourceIdentity(snapshot: Snapshot) {
+  return snapshot.filterDigest ? 'page-' + snapshot.filterDigest : snapshot.sourceId
+}
+
+function observeRoom(scope: WorkbenchScope, snapshot: Snapshot) {
+  if (scope.projectId) roomService().observe(roomKey(scope), sourceIdentity(snapshot), snapshot.version)
+}
 let controlEpoch = 0
 
 function pageTarget(id: string, page: Awaited<ReturnType<typeof browserController.captureSnapshot>>) {
@@ -130,7 +142,7 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
   const { roomProvider } = await import('./workspace-room-model')
   const scope = assertOwner(event, id)
   if (!scope.projectId) throw new Error('请先选择已绑定的项目再进入协同空间')
-  collaboration ??= new RoomService(new WorkspaceRoomStore(join(getConfigDir(), 'workspace-rooms')))
+  const collaboration = roomService()
   if (command.kind === 'approve') {
     const { manualControl } = await import('./agent-runtime/tool-impls/controlled-interaction')
     const page = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
@@ -138,12 +150,16 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
     const room = collaboration.request({ id:key, sessionId:id, provider:roomProvider, sources:() => [] }, {kind:'read'}).room
     const op = room.operations.find(o => o.id === command.operationId)
     if (!op || manualControl('status')) throw new Error('操作已暂停或申请无效')
+    if (!op.snapshotId) throw new Error('旧操作已过期，请重新申请')
+    const live = () => roomEvidence(event,id,op.snapshotId!).every(s =>
+      room.observed.some(v=>v.sourceId===s.sourceId && v.version===s.version))
+    if (!live()) throw new Error('引用已变化，请重新申请')
     const member = room.bindings[op.actor]
     if (member && roomDigest(member) !== roomDigest(resolveRoomEmployee(scope.workspaceId,member.id))) throw new Error('成员配置已变化，请重新绑定')
     const target = pageTarget(id, page)
     return collaboration.approve(key, command.revision, op.id, target, current =>
       browserController.applyRoomFilter(id, page, op.filter, op.value, () =>
-        current() && (!member || roomDigest(member) === roomDigest(resolveRoomEmployee(scope.workspaceId,member.id))) &&
+        current() && live() && (!member || roomDigest(member) === roomDigest(resolveRoomEmployee(scope.workspaceId,member.id))) &&
         !manualControl('status') && pageTarget(id, page) === target && assertOwner(event, id) === scope))
   }
   return collaboration.request({
@@ -167,9 +183,10 @@ function roomEvidence(event: IpcMainInvokeEvent, id: string, snapshotId: string)
   frozen.checkSources?.()
   const material = (snapshot: Snapshot, title: string, location: string, text: string): RoomEvidence => {
     const { version, capturedAt, missingReasons: gaps } = snapshot
-    const sourceId = snapshot.filterDigest ? 'page-' + snapshot.filterDigest : snapshot.sourceId
+    const sourceId = sourceIdentity(snapshot)
     const filters = frozenSnapshots.get(snapshot.snapshotId)?.labels
-    return { filters, id: roomDigest([sourceId, version, location, text]), sourceId, version, title, location, text, capturedAt, gaps }
+    const allowArchive = !snapshot.sourceId.startsWith('sqlite-')
+    return { allowArchive, filters, id: roomDigest([sourceId, version, location, text]), sourceId, version, title, location, text, capturedAt, gaps }
   }
   if (!frozen.picks) return [material(frozen.snapshot, frozen.source, frozen.snapshot.missingReasons.join('，') || '当前页', frozen.text)]
   return frozen.picks.map(pick => {
@@ -336,7 +353,8 @@ function rememberSnapshot(
   sessionId: string,
   captured: Awaited<ReturnType<typeof browserController.captureSnapshot>>,
 ): FrozenBrowserSnapshot {
-  assertOwner(event, sessionId)
+  const scope = assertOwner(event, sessionId)
+  observeRoom(scope, captured.snapshot)
   const frozen = {
     roomTarget: captured.labels?.length && !captured.login ? pageTarget(sessionId, captured) : undefined,
     labels: captured.login ? undefined : captured.labels,
@@ -568,6 +586,7 @@ export async function readWorkbenchSource(event: IpcMainInvokeEvent, id: string,
     link.check()
   } else throw new Error('请选择已授权的资料来源')
   assertOwner(event, id)
+  if (request.kind === 'file' || request.kind === 'sqlite') observeRoom(scope,reading.snapshot)
   if (verifyId) {
     const original = readings.get(verifyId)?.reading
     if (!original || Date.now() - original.snapshot.capturedAt >= 600_000) throw new Error('原文件已移除或过期')

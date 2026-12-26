@@ -9,11 +9,11 @@ function paragraph(room: WorkspaceSession, edit: RoomEdit) {
   return part
 }
 
-function answer(room: WorkspaceSession, roundId: string, agent: RoomAgent) {
+function answer(room: WorkspaceSession, roundId: string, agent: RoomAgent, allowStale = false) {
   const round = room.rounds.find(r => r.id === roundId)
   const reply = round?.replies.find(m => m.agent === agent)
   if (!round || !reply?.message || reply.state !== 'done' || !reply.citations.length ||
-      reply.citations.some(id => room.outdated.includes(id))) throw new Error('结论未完成或引用已换版')
+      (!allowStale && reply.citations.some(id => room.outdated.includes(id)))) throw new Error('结论未完成或引用已换版')
   return { round, reply }
 }
 
@@ -50,19 +50,22 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   if (ask.edit === undefined) return undefined
   if (!ask.edit || (ask.audience !== 'analyst' && ask.audience !== 'reviewer')) throw new Error('请指定一位成员')
   const part = paragraph(room, ask.edit)
-  const original = answer(room, part.roundId, part.agent).reply
+  const original = answer(room, part.roundId, part.agent, true).reply
   const proposal = ask.edit.draftId ? draft(room, ask.edit) : undefined
   const proposed = proposal?.reply
   const authorId = proposal?.round.contexts?.[0]?.employee?.id
   if (proposed?.agent === ask.audience || (authorId && authorId === room.bindings[ask.audience]?.id)) throw new Error('请另一位成员复核')
   function cite(ids: string[]) {
     return ids.map(id => {
-      const index = sources.findIndex(s => s.id === id)
+      const old = room.evidence.find(s=>s.id===id)
+      const index = sources.findIndex(s => s.id === id || (room.outdated.includes(id) &&
+        s.sourceId === old?.sourceId && s.location === old.location && !room.outdated.includes(s.id)))
       if (index < 0) throw new Error('请重新引用该段落的同版资料')
       return index + 1
     })
   }
   return {
+    originalOutdated: original.citations.some(id => room.outdated.includes(id)),
     instruction: proposed ? '根据原始材料独立复核草稿，明确是否同意采用' : '仅改写指定段落，保留可核对的引用',
     version: ask.edit.version, paragraphId: part.id, original: original.message, references: cite(original.citations),
     draft: proposed?.message, draftReferences: proposed && cite(proposed.citations),
@@ -88,8 +91,15 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
     const edit = review?.edit
     if (!review || !edit?.draftId || room.rounds.findLast(r => r.edit?.draftId === edit.draftId) !== review) throw new Error('缺少最新复核意见')
     const old = paragraph(room, edit)
-    answer(room, old.roundId, old.agent)
+    const original = answer(room, old.roundId, old.agent, true)
     const proposed = draft(room, edit)
+    for (const id of original.reply.citations.filter(id=>room.outdated.includes(id))) {
+      const previous = room.evidence.find(s=>s.id===id)
+      if (!previous || !room.evidence.some(s=>proposed.reply.citations.includes(s.id) &&
+          s.sourceId === previous.sourceId && s.location === previous.location && !room.outdated.includes(s.id))) {
+        throw new Error('改稿未引用已换版位置的最新证据')
+      }
+    }
     const check = answer(room, review.id, review.replies[0]!.agent).reply
     if (!check.approvesEdit || check.dissent || check.agent === proposed.reply.agent ||
         proposed.reply.citations.some(id => !check.citations.includes(id))) throw new Error('尚未通过独立复核或引用不全')

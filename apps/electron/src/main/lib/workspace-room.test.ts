@@ -1,9 +1,10 @@
+import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { RoomService } from './workspace-room-service'
 import { afterAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beginRound, contextFor, dispatchFilter, proposeFilter, roomKey, takeControl, WorkspaceRoomStore } from './workspace-room'
+import { archivedEvidence, observeRevision, selectedEvidence, beginRound, contextFor, dispatchFilter, proposeFilter, roomKey, takeControl, WorkspaceRoomStore } from './workspace-room'
 import type { RoomEvidence } from '@gravitas/shared'
 
 const root = mkdtempSync(join(tmpdir(), 'room-'))
@@ -82,4 +83,44 @@ test('接管时已派发的筛选进入待核对，迟到回执及重复批准�
   const checked = service.request(access,{kind:'reconcile',operationId,revision:paused.room.revision})
   expect(checked.room.operations[0]!.state).toBe('reconciled')
   expect(executions).toBe(1)
+})
+
+test('读取新版仅标记同来源依赖，恢复旧字节不能私自恢复历史决定，受限资料不回传', () => {
+  const room=store.read(key('version'))
+  const a=beginRound(room,'复核','analyst','mock',[{...page,allowArchive:true},sheet])
+  room.rounds[0]!.replies[0]!.state = 'done'
+  proposeFilter(room,a,'analyst','tab','月份','十一月')
+  expect(()=>archivedEvidence(room,a)).toThrow('授权')
+  observeRevision(room,sheet.sourceId,'2')
+  expect(room.outdated).toEqual([sheet.id])
+  expect(room.operations[0]!.state).toBe('cancelled')
+  expect(()=>selectedEvidence(room,sheet)).toThrow('换版')
+  observeRevision(room,sheet.sourceId,'1')
+  expect(selectedEvidence(room,sheet).id).not.toEqual(sheet.id)
+  expect(room.outdated).toEqual([sheet.id])
+})
+
+test('原稿资料换版后只有引用同一位置新版的修订可重新验收，历史不被修改', () => {
+  const room=store.read(key('rework'))
+  const round=beginRound(room,'核对','analyst','mock',[sheet,page])
+  Object.assign(room.rounds[0]!.replies[0]!,{state:'done',citations:[sheet.id],message:'原文'})
+  updateReport(room,{kind:'append',roundId:round,agent:'analyst',revision:0})
+  const edit={paragraphId:room.reports[0]!.paragraphs[0]!.id,version:1}
+  const ask={snapshotId:'test',modelId:'m',channelId:'c',audience:'analyst' as const,question:'修订',edit}
+  observeRevision(room,sheet.sourceId,'2')
+  const next=selectedEvidence(room,{...sheet,version:'2',text:'60/75'})
+  expect(()=>reportTask(room,ask,[page])).toThrow('同版')
+  expect(reportTask(room,ask,[next])?.originalOutdated).toBe(true)
+  const draftId=beginRound(room,ask.question,'analyst','mock',[next])
+  room.rounds[1]!.edit=edit
+  Object.assign(room.rounds[1]!.replies[0]!,{state:'done',citations:[next.id],message:'已更新至 60/75'})
+  recordEdit(room)
+  const reviewId=beginRound(room,'复核','reviewer','mock',[next])
+  room.rounds[2]!.edit={...edit,draftId}
+  Object.assign(room.rounds[2]!.replies[0]!,{state:'done',citations:[next.id],message:'核对一致',approvesEdit:true})
+  recordEdit(room)
+  updateReport(room,{kind:'adopt',revision:0,reviewId})
+  expect(room.reports[1]!.paragraphs[0]!.roundId).toBe(draftId)
+  expect(room.reports[0]!.paragraphs[0]!.roundId).toBe(round)
+  expect(room.outdated).toEqual([sheet.id])
 })

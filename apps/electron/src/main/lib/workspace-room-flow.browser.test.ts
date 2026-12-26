@@ -35,7 +35,7 @@ function testHost(page: Page, cdp: CDPSession, workbook: string) {
     BrowserWindow:{fromWebContents:()=>host},dialog:{showOpenDialog:async()=>({filePaths:[workbook]})}}))
 }
 
-async function mount(page:Page, sessionId:string, snapshot:Snapshot) {
+async function mount(page:Page, sessionId:string, snapshot:Snapshot | null) {
   const bundle = await build({
     stdin:{resolveDir:sourceRoot,loader:'tsx',contents:`
       import React from 'react'
@@ -138,16 +138,36 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await ui.getByText('共同报告 · 第 2 版').waitFor()
     service.closeWorkbenchBrowser(event,id)
     const reopened=await service.openWorkbenchBrowser(event,input)
-    await mount(ui,reopened.sessionId,snapshot)
+    await mount(ui,reopened.sessionId,null)
     await ui.getByText('共同报告 · 第 2 版').waitFor()
     await ui.getByText('查看第 1 版').click()
     expect(await ui.getByLabel('共同报告').innerText()).toContain('表面上升')
     expect(await changes()).toBe(1)
     expect(prompts).toHaveLength(4)
+    await click('引用本轮原始资料')
+    await ui.getByLabel('参与成员').selectOption('reviewer')
+    await ui.getByLabel('协同问题').fill('请再看分母')
+    await send()
+    await ui.getByText('本轮基于历史摘录').waitFor()
+    await ui.getByText('复核同事 · 已交卷').waitFor()
+    expect(prompts).toHaveLength(5)
+    expect(prompts[4]).toContain('用户主动选择的历史摘录')
+    expect(await changes()).toBe(1)
+    expect(await ui.getByRole('button',{name:'批准切换'}).count()).toBe(0)
     const recovered=await service.workspaceRoom(event,reopened.sessionId,{kind:'read'})
     expect(recovered.room.rounds[0]!.contexts?.map(c=>c.employee?.id)).toEqual(members.map(m=>m.id))
     expect(recovered.room.rounds[0]!.contexts?.map(c=>c.channelId)).toEqual(['channel-0','channel-1'])
     expect(JSON.stringify(recovered.room)).not.toContain('私有判断不允许发送')
+    zip.updateFile('xl/a.xml',Buffer.from('<worksheet><sheetData><row><c r="B2" t="inlineStr"><is><t>留存 60/75</t></is></c></row></sheetData></worksheet>'))
+    zip.writeZip(workbook)
+    await service.readWorkbenchSource(event,reopened.sessionId,{kind:'file'})
+    const updated = (await service.workspaceRoom(event,reopened.sessionId,{kind:'read'})).room
+    expect(updated.outdated).toEqual([recovered.room.rounds[0]!.evidence[1]!])
+    expect(updated.reports).toEqual(recovered.room.reports)
+    await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'preview',revision:updated.revision,ask:{
+      archiveRoundId:recovered.room.rounds[0]!.id,snapshotId:'',channelId:'local',modelId:'mock',question:'旧版本',audience:'discussion',
+    }})).rejects.toThrow('换版')
+    expect(prompts).toHaveLength(5)
     service.closeWorkbenchBrowser(event,reopened.sessionId)
     db.closeProjectDb()
   } finally {

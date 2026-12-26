@@ -11,6 +11,8 @@ export interface RoomEvidence {
   capturedAt: number
   gaps: string[]
   filters?: string[]
+  /** 连接器摘录仅限本次授权，缺少标记的旧档案默认不允许重新外发。 */
+  allowArchive?: boolean
 }
 
 export interface RoomReply {
@@ -86,6 +88,7 @@ export interface RoomContextManifest {
 }
 
 export interface RoomRound {
+  archiveRoundId?: string
   contexts?: RoomContextManifest[]
   edit?: RoomEdit
   id: string
@@ -102,6 +105,7 @@ export interface RoomOperation {
   actor: RoomAgent
   roundId: string
   target: string
+  snapshotId?: string
   filter: string
   value: string
   state: 'pending' | 'dispatched' | 'verified' | 'cancelled' | 'unknown' | 'reconciled'
@@ -117,6 +121,7 @@ export interface WorkspaceSession {
   focus: string[]
   evidence: RoomEvidence[]
   outdated: string[]
+  observed: { sourceId: string; version: string; generation: number }[]
   rounds: RoomRound[]
   changes: RoomChange[]
   reports: RoomReport[]
@@ -125,6 +130,7 @@ export interface WorkspaceSession {
 }
 
 export interface RoomAsk {
+  archiveRoundId?: string
   edit?: RoomEdit
   snapshotId: string
   channelId: string

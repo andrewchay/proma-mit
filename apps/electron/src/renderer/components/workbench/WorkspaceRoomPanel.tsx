@@ -36,6 +36,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const [employees, setEmployees] = useRoomField<Pick<AgentEmployeeResult,'id'|'name'|'modelId'>[]>([])
   const [result, setResult] = useRoomField<RoomResult | null>(null)
   const [audience, setAudience] = useRoomField<RoomAudience>('independent')
+  const [historyPick, setHistoryPick] = useRoomField<{roundId:string; frozenId?:string} | undefined>(undefined)
   const [edit, setEdit] = useRoomField<RoomEdit | undefined>(undefined)
   const input = React.useRef<HTMLTextAreaElement>(null)
   const [question, setQuestion] = useRoomField('')
@@ -44,7 +45,9 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const [previewKey, setPreviewKey] = useRoomField('')
   const room = result?.room
   const report = room?.reports?.at(-1)
-  const key = JSON.stringify([edit, question, audience, snapshot?.snapshotId, channelId, modelId])
+  const archive = historyPick?.frozenId === snapshot?.snapshotId && historyPick
+    ? room?.rounds.find(r => r.id === historyPick.roundId) : undefined
+  const key = JSON.stringify([archive?.id, edit, question, audience, snapshot?.snapshotId, channelId, modelId])
   const preview = key === previewKey ? result?.preview : undefined
   const api = window.electronAPI.workbenchBrowser
   const running = room?.rounds.at(-1)?.replies.some(reply => reply.state === 'working')
@@ -122,7 +125,10 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         })}
       </details>
       <div className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
-        <p className="text-muted-foreground">{snapshot ? '共享当前引用 · ' + snapshot.version.slice(0, 10) : '请读取当前页、选中文字，或在资料对照中选择「引用到提问」。'}</p>
+        {archive ? <div className="rounded-md bg-muted p-2">
+          <p>已选历史摘录 · {new Date(archive.at).toLocaleString()} · 本轮不可操作网页</p>
+          <button className={btn} onClick={() => {setHistoryPick(undefined); setPreviewKey('')}}>取消历史引用</button>
+        </div> : <p className="text-muted-foreground">{snapshot ? '共享当前引用 · ' + snapshot.version.slice(0, 10) : '请读取当前页、选中文字，或在资料对照中选择「引用到提问」。'}</p>}
          {edit && <p>报告第 {edit.version} 版 · {edit.draftId ? '独立复核改稿' : '改写所选段落'}
           <button className={btn} onClick={() => {setEdit(undefined); setQuestion(''); setPreviewKey('')}}>取消修订</button>
         </p>}
@@ -143,12 +149,12 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         </>}
         <div className="flex items-center gap-2">
           <button className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40"
-            disabled={busy || running || room.paused || !snapshot || !question.trim()}
+            disabled={busy || running || room.paused || (!snapshot && !archive) || !question.trim()}
             onClick={() => {
               const assigned = audience === 'analyst' || audience === 'reviewer' ? room.bindings?.[audience] : room.bindings?.analyst && room.bindings.reviewer
-              if (!snapshot || (!assigned && (!modelId || !channelId))) return setError('请先选用 Agent 渠道和模型，并读取资料')
+              if ((!snapshot && !archive) || (!assigned && (!modelId || !channelId))) return setError('请先选用 Agent 渠道和模型，并读取资料')
               void act(preview ? {kind:'submit',revision:room.revision,token:preview.token} :
-                {kind:'preview',revision:room.revision,ask:{edit,snapshotId:snapshot.snapshotId,channelId:channelId ?? '',modelId:modelId ?? '',question:question.trim(),audience}})
+                {kind:'preview',revision:room.revision,ask:{edit,archiveRoundId:archive?.id,snapshotId:archive ? '' : snapshot!.snapshotId,channelId:channelId ?? '',modelId:modelId ?? '',question:question.trim(),audience}})
             }}>{preview ? '确认发给成员' : '预览协同请求'}</button>
           {preview && <button className={btn} onClick={() => setPreviewKey('')}>取消</button>}
         </div>
@@ -177,8 +183,11 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             return {text, block:<div key={p.id} className="mt-2 space-y-1 border-t pt-2">
               <p className="text-muted-foreground">第 {i + 1} 段 · {labels[p.agent]}{p.reviewId && ' · 已交叉复核'}</p>
               <p className="whitespace-pre-wrap break-words">{text}</p>
-              {current && !stale && <button className={btn} disabled={busy || running || room.paused}
-                onClick={() => startEdit({paragraphId:p.id,version:version.version},p.agent)}>改写第 {i + 1} 段</button>}
+              {current && <button className={btn} disabled={busy || running || room.paused}
+                onClick={() => {
+                  if (stale) setHistoryPick(undefined)
+                  startEdit({paragraphId:p.id,version:version.version},p.agent)
+                }}>{stale ? '用新版资料改写第' : '改写第'} {i + 1} 段</button>}
             </div>}
           })
           return current ? <div key={version.version}>{sections.map(s => s.block)}
@@ -190,11 +199,19 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
       {[...room.rounds].reverse().map(round => <section key={round.id} className="space-y-2">
         <p className="text-muted-foreground">{labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
         <p className="break-words font-medium">{round.question}</p>
+        {round.archiveRoundId && <p>本轮基于历史摘录</p>}
+        {round.evidence.every(id => !room.outdated.includes(id) && room.evidence.some(e=>e.id===id && e.allowArchive)) &&
+          <button className={btn} disabled={busy || running || room.paused} onClick={() => {
+            setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
+            setPreviewKey('')
+            input.current?.focus()
+          }}>引用本轮原始资料</button>}
         {round.replies.map(m => <div key={m.agent} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
           {round.contexts?.filter(c=>c.agent===m.agent).map(c=><Manifest key={c.agent} context={c}/>)}
           <strong>{labels[m.agent]} · {status[m.state]}</strong>
           {m.dissent && <span className="ml-2 text-amber-600">有异议</span>}
           <p className="whitespace-pre-wrap break-words">{m.message}</p>
+          {m.citations.some(id=>room.outdated.includes(id)) && <span className="text-amber-600">引用已换版，待复核</span>}
           {m.state === 'done' && !m.citations.some(id => room.outdated.includes(id)) && <>
             {!round.edit && !report?.paragraphs.some(p => p.roundId === round.id && p.agent === m.agent) &&
               <button className={btn} disabled={busy || running || room.paused}

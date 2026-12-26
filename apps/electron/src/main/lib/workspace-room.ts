@@ -13,7 +13,7 @@ export function logRoom(room: WorkspaceSession, actor: WorkspaceSession['timelin
 
 function blank(id: string): WorkspaceSession {
   return { id, revision: 0, goal: '', bindings:{}, members: ['user', ...agents], paused: false, focus: [],
-    changes: [], reports: [], evidence: [], outdated: [], rounds: [], operations: [], timeline: [] }
+    changes: [], reports: [], evidence: [], outdated: [], observed: [], rounds: [], operations: [], timeline: [] }
 }
 
 function stopPending(room: WorkspaceSession) {
@@ -53,6 +53,7 @@ export class WorkspaceRoomStore {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取协同记录，已保留原件')
       room = blank(id)
     }
+    room.observed ??= []
     room.bindings ??= {}
     room.changes ??= []
     room.reports ??= []
@@ -93,18 +94,50 @@ export function contextFor(room: WorkspaceSession, audience: RoomAudience) {
       .map(m => ({ agent: m.agent, message: m.message, citations: m.citations.map(id => room.focus.indexOf(id) + 1) })) }))
 }
 
+// 同一来源换版后只撤销引用该版本的判断。即使文件退回早先的字节，也不能自动恢复旧的审阅。
+export function observeRevision(room:WorkspaceSession, sourceId:string, version:string) {
+  const head = room.observed.find(item=>item.sourceId===sourceId)
+  if (head?.version === version) return
+  if (head) { head.version = version; head.generation++ }
+  else room.observed.push({sourceId,version,generation:0})
+  const invalid = room.evidence.filter(previous => previous.sourceId===sourceId &&
+    previous.version!==version && !room.outdated.includes(previous.id))
+  for (const previous of invalid) {
+    room.outdated.push(previous.id)
+    logRoom(room, 'system', previous.title + ' · ' + previous.location + ' 换版，所引结论待复核', previous.id)
+  }
+  for (const op of room.operations) {
+    const round = room.rounds.find(r=>r.id===op.roundId)
+    if (!invalid.some(s=>round?.evidence.includes(s.id))) continue
+    if (op.state === 'pending') op.state = 'cancelled'
+    if (op.state === 'dispatched') op.state = 'unknown'
+  }
+}
+
+export function selectedEvidence(room: WorkspaceSession, source: RoomEvidence) {
+  const head = room.observed.find(v=>v.sourceId === source.sourceId)
+  if (!head) return source
+  if (head.version !== source.version) throw new Error('资料已换版，请重新选择当前版本')
+  return head.generation ? {...source,id:roomDigest([source.id,head.generation])} : source
+}
+
+export function archivedEvidence(room: WorkspaceSession, roundId: string) {
+  const round = room.rounds.find(r=>r.id===roundId)
+  if (!round) throw new Error('找不到原协同轮次')
+  return round.evidence.map(id=>{
+    const item = room.evidence.find(s=>s.id===id)
+    if (!item?.allowArchive || room.outdated.includes(id)) throw new Error('资料已换版或需要重新授权，请重新读取')
+    return item
+  })
+}
+
 export function beginRound(room: WorkspaceSession, question: string, audience: RoomAudience, destination: string, sources: RoomEvidence[]) {
   if (room.operations.some(op => op.state === 'dispatched')) throw new Error('请等待筛选操作完成')
   if (room.paused || room.rounds.some(r => r.replies.some(m => m.state === 'working'))) throw new Error('协同已暂停或仍在运行')
   if (!sources.length || !question.trim() || question.length > 4000) throw new Error('请核对问题和引用')
   for (const source of sources) {
     if (!source.text.trim() || !source.version || !source.sourceId) throw new Error('引用无效')
-    for (const previous of room.evidence) {
-      if (previous.sourceId === source.sourceId && previous.version !== source.version && !room.outdated.includes(previous.id)) {
-        room.outdated.push(previous.id)
-        logRoom(room, 'system', '资料换版，相关引用待复核', previous.id)
-      }
-    }
+    observeRevision(room, source.sourceId, source.version)
     if (!room.evidence.some(item => item.id === source.id)) room.evidence.push(source)
   }
   room.focus = sources.map(source => source.id)
@@ -125,12 +158,12 @@ export function takeControl(room: WorkspaceSession) {
   logRoom(room, 'user', '已接管，未派发操作取消，已派发操作待核对')
 }
 
-export function proposeFilter(room: WorkspaceSession, roundId: string, actor: RoomAgent, target: string, filter: string, value: string) {
+export function proposeFilter(room: WorkspaceSession, roundId: string, actor: RoomAgent, target: string, filter: string, value: string, snapshotId?: string) {
   const round = room.rounds.at(-1)
   if (room.paused || !target || !filter || !value || round?.id !== roundId ||
       !round.replies.some(m => m.agent === actor && m.state === 'done')) throw new Error('成员或轮次已失效')
   if (room.operations.some(op => op.roundId === roundId && op.target === target && op.filter === filter && op.value === value)) return
-  const op: RoomOperation = { id: randomUUID(), actor, roundId, target, filter, value, state: 'pending' }
+  const op: RoomOperation = { id: randomUUID(), actor, roundId, target, snapshotId, filter, value, state: 'pending' }
   room.operations.push(op)
   logRoom(room, actor, '申请切换筛选：' + filter + ' → ' + value, op.id)
 }

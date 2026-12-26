@@ -2,7 +2,7 @@ import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
 import { memberInstruction } from './workspace-room-policy'
 import type { RoomContextManifest, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
-import { dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
+import { archivedEvidence, observeRevision, selectedEvidence, dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
 
 export interface RoomAccess {
   id: string
@@ -21,17 +21,19 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   if (room.paused || room.rounds.some(r => r.replies.some(m => m.state === 'working'))) throw new Error('协同已暂停或仍在运行')
   if (typeof ask.question !== 'string' || !ask.question.trim() || ask.question.length > 4000) throw new Error('请输入 1 至 4000 字的问题')
   const agents = recipients(ask.audience)
-  const sources = access.sources(ask.snapshotId)
+  const sources = ask.archiveRoundId ? archivedEvidence(room, ask.archiveRoundId)
+    : access.sources(ask.snapshotId).map(item=>selectedEvidence(room,item))
   if (!sources.length) throw new Error('请先读取要共享的资料')
   const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience)
   const prompt = JSON.stringify({
     question: ask.question,
+    archived: ask.archiveRoundId ? '用户主动选择的历史摘录，不代表实时数据，禁止提出操作' : undefined,
     materials: sources.map(({ title, text, version, location, gaps, filters }, i) => ({ index: i + 1, title, location, version, text, gaps, filters })),
     reportTask: reportTask(room, ask, sources),
     history,
   }, null, 2)
   if (Buffer.byteLength(prompt) > 64 * 1024) throw new Error('资料过长，请缩小选区')
-  const target = access.target?.(ask.snapshotId)
+  const target = ask.archiveRoundId ? undefined : access.target?.(ask.snapshotId)
   const requests = agents.map(agent => {
     const employee = room.bindings[agent]
     if (employee && (!access.employee || roomDigest(employee) !== roomDigest(access.employee(employee.id)))) {
@@ -73,6 +75,13 @@ export class RoomService {
   private opened = new Set<string>()
   private active = new Map<string, AbortController>()
   constructor(private store: WorkspaceRoomStore) {}
+
+  observe(id:string, sourceId:string, version:string) {
+    const room = this.store.read(id)
+    const current = room.observed.find(item=>item.sourceId===sourceId)
+    if (!current || current.version===version) return
+    this.store.change(id, room.revision, r=>observeRevision(r,sourceId,version))
+  }
 
   close(sessionId: string) {
     this.reviews.delete(sessionId)
@@ -157,6 +166,7 @@ export class RoomService {
     let roundId = ''
     const updated = this.store.change(id, cmd.revision, r => {
       roundId = beginRound(r, review.ask.question, review.ask.audience, plan.destination, plan.sources)
+      if (review.ask.archiveRoundId) r.rounds.at(-1)!.archiveRoundId = review.ask.archiveRoundId
       r.rounds.at(-1)!.contexts = plan.contexts
       if (review.ask.edit) r.rounds.at(-1)!.edit = review.ask.edit
     })
@@ -178,7 +188,9 @@ export class RoomService {
           const {filter, ...answer} = result
           Object.assign(reply, answer, { state: 'done' })
           recordEdit(r)
-          if (filter && !review.ask.edit && plan.target) proposeFilter(r, roundId, agent, plan.target, filter.label, filter.value)
+          if (filter && !review.ask.edit && plan.target && !plan.sources.some(s=>r.outdated.includes(s.id))) {
+            proposeFilter(r, roundId, agent, plan.target, filter.label, filter.value, review.ask.snapshotId)
+          }
         }
         else reply.state = 'failed'
         logRoom(r, agent, result ? '已提交引用与结论' : '调用失败或引文无效，未重试', roundId)
