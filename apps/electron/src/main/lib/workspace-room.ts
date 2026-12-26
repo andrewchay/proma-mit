@@ -90,6 +90,7 @@ export function contextFor(room: WorkspaceSession, audience: RoomAudience) {
 }
 
 export function beginRound(room: WorkspaceSession, question: string, audience: RoomAudience, destination: string, sources: RoomEvidence[]) {
+  if (room.operations.some(op => op.state === 'dispatched')) throw new Error('请等待筛选操作完成')
   if (room.paused || room.rounds.some(r => r.replies.some(m => m.state === 'working'))) throw new Error('协同已暂停或仍在运行')
   if (!sources.length || !question.trim() || question.length > 4000) throw new Error('请核对问题和引用')
   for (const source of sources) {
@@ -132,7 +133,7 @@ export function proposeFilter(room: WorkspaceSession, roundId: string, actor: Ro
 
 export function dispatchFilter(room: WorkspaceSession, id: string, target: string) {
   const op = room.operations.find(item => item.id === id)
-  if (room.paused || !op || op.state !== 'pending' || op.target !== target || op.roundId !== room.rounds.at(-1)?.id) throw new Error('筛选申请已失效')
+  if (room.rounds.at(-1)?.replies.some(m => m.state === 'working') || room.paused || !op || op.state !== 'pending' || op.target !== target || op.roundId !== room.rounds.at(-1)?.id) throw new Error('筛选申请已失效')
   if (room.operations.some(item => item.state === 'unknown' || item.state === 'dispatched')) throw new Error('已有动作执行中或待核对')
   for (const other of room.operations) if (other.state === 'pending') other.state = 'cancelled'
   op.state = 'dispatched'

@@ -62,6 +62,7 @@ interface BrowserSession {
   hostWindow: BrowserWindow
   tabs: Map<string, BrowserTab>
   activeTabId: string
+  viewEpoch?: number
   /** 内嵌宿主必须显式指定独立分区；旧 Agent 窗口保持原默认行为。 */
   partition?: string
   detachHost?: () => void
@@ -275,6 +276,7 @@ export class BrowserController {
   }
 
   private hideAllTabsExcept(session: BrowserSession, targetTabId: string): void {
+    session.viewEpoch = (session.viewEpoch ?? 0) + 1
     for (const tab of session.tabs.values()) {
       tab.view.setVisible(tab.tabId === targetTabId)
     }
@@ -587,14 +589,15 @@ export class BrowserController {
     })
   }
 
-  private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal, includeSelection = false): Promise<{ url: string; title: string; text: string; truncated: boolean; fullLength: number; fullHash: string; selection: string; filters: string; login: boolean }> {
+  private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal, includeSelection = false): Promise<{ url: string; title: string; text: string; truncated: boolean; fullLength: number; fullHash: string; selection: string; filters: string; login: boolean; labels: string[] }> {
     // 固定表达式只读取页面展示信息；全文指纹用于发现前段之外的异步变化，不用于安全校验。
     const expression = buildSnapshotDomExpression(includeSelection)
     const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true }, undefined, signal)
     const result = response.result as Record<string, unknown> | undefined
     if (typeof result?.value !== 'string') throw new Error('当前页面无法读取快照。')
-    const value = JSON.parse(result.value) as { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown; fullLength?: unknown; fullHash?: unknown; selection?: unknown; filters?: unknown; login?: unknown }
+    const value = JSON.parse(result.value) as { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown; fullLength?: unknown; fullHash?: unknown; selection?: unknown; filters?: unknown; login?: unknown; labels?: unknown }
     return {
+      labels: Array.isArray(value.labels) ? value.labels.filter((s): s is string => typeof s === 'string').slice(0, 12) : [],
       url: typeof value.url === 'string' ? value.url : getWebUrl(tab),
       title: typeof value.title === 'string' ? value.title : tab.state.title,
       text: typeof value.text === 'string' ? value.text : '',
@@ -621,19 +624,20 @@ export class BrowserController {
   }
 
   /** G45：对当前用户标签做双读一致性检查；同页变化最多重采一次。 */
-  async captureSnapshot(sessionId: string, signal?: AbortSignal, includeSelection = false): Promise<{ tabId: string; snapshot: Snapshot; text: string; selection: string; url: string; title: string; generation: number; fullHash: string; login: boolean }> {
+  async captureSnapshot(sessionId: string, signal?: AbortSignal, includeSelection = false): Promise<{ tabId: string; snapshot: Snapshot; text: string; selection: string; url: string; title: string; generation: number; fullHash: string; login: boolean; viewEpoch: number; labels: string[] }> {
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error('浏览器会话已关闭，请重新打开。')
     const tab = this.getAgentTab(session)
     return this.enqueueTab(tab, async () => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const generation = tab.generation
+        const viewEpoch = session.viewEpoch ?? 0
         const first = await this.readSnapshotDom(tab, signal, includeSelection)
         const capturedAt = Date.now()
         await new Promise(resolve => setTimeout(resolve, 40))
         const second = await this.readSnapshotDom(tab, signal, includeSelection)
         if (session.activeTabId !== tab.tabId || !session.tabs.has(tab.tabId)) throw new Error('活动标签已变化，请重新读取当前页')
-        const consistent = generation === tab.generation
+        const consistent = generation === tab.generation && viewEpoch === (session.viewEpoch ?? 0) && JSON.stringify(first.labels) === JSON.stringify(second.labels)
           && first.filters === second.filters && first.login === second.login
           && first.url === second.url && first.title === second.title && first.text === second.text
           && first.truncated === second.truncated && first.fullLength === second.fullLength && first.fullHash === second.fullHash
@@ -645,7 +649,7 @@ export class BrowserController {
         return {
           tabId: tab.tabId,
           text: second.text,
-          generation, login: second.login, selection: second.selection, url: second.url, title: second.title, fullHash: second.fullHash,
+          generation, viewEpoch, labels: second.labels, login: second.login, selection: second.selection, url: second.url, title: second.title, fullHash: second.fullHash,
           snapshot: {
             snapshotId: randomUUID(),
             sourceId: `workbench:${sessionId}:${tab.tabId}`,
@@ -659,6 +663,28 @@ export class BrowserController {
         }
       }
       throw new Error('页面仍在变化，请在稳定后重新取样。')
+    })
+  }
+
+  /** 只允许已预览的时间筛选。排队完成后再次检查活动标签、接管及页面版本。 */
+  async applyRoomFilter(sessionId: string, page: Awaited<ReturnType<BrowserController['captureSnapshot']>>,
+    filter: string, value: string, current: () => boolean): Promise<'cancelled' | 'verified' | 'unknown'> {
+    const session = this.sessions.get(sessionId)
+    const tab = session?.tabs.get(page.tabId)
+    if (!session?.embedded || !tab || page.login) return 'cancelled'
+    return this.enqueueTab(tab, async () => {
+      const valid = () => this.sessions.get(sessionId) === session && session.activeTabId === tab.tabId &&
+        tab.generation === page.generation && (session.viewEpoch ?? 0) === page.viewEpoch && current()
+      if (!valid()) return 'cancelled' as const
+      const result: unknown = await tab.view.webContents.executeJavaScriptInIsolatedWorld(447, [
+        { code: buildRoomFilterExpression(page, filter, value) },
+      ])
+      if (result === 'cancelled') return 'cancelled' as const
+      if (result !== 'verified' || !valid()) return 'unknown' as const
+      await new Promise(resolve => setTimeout(resolve, 120))
+      if (!valid()) return 'unknown' as const
+      const after = await this.readSnapshotDom(tab)
+      return valid() && !after.login && after.labels.includes(filter + '：' + value) ? 'verified' as const : 'unknown' as const
     })
   }
 
@@ -750,9 +776,30 @@ export function buildSnapshotDomExpression(includeSelection = false): string {
     let hash = 2166136261;
     for (let index = 0; index < state.length; index += 1) hash = Math.imul(hash ^ state.charCodeAt(index), 16777619) >>> 0;
     return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), selection,
+      labels: [...document.querySelectorAll('select[aria-label]')].filter(el => !el.multiple && !el.disabled && !el.form && el.getClientRects().length)
+        .map(el => [el.getAttribute('aria-label'), el.selectedOptions[0]?.label])
+        .filter(([k,v]) => /^(月份|日期|季度|年份|统计周期|Month|Year|Quarter)$/i.test(k) && v && v.length <= 40)
+        .map(([k,v]) => k + '：' + v),
       filters: JSON.stringify(controls),
       login: [...document.querySelectorAll('input[type=password]')].some(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'),
       truncated: full.length > 16000, fullLength: full.length, fullHash: hash.toString(16) });
+  })()`
+}
+
+export function buildRoomFilterExpression(page: PageFingerprint, filter: string, value: string): string {
+  return `(() => {
+    const now = JSON.parse(${buildSnapshotDomExpression()});
+    const name = ${JSON.stringify(filter)}, next = ${JSON.stringify(value)};
+    if (now.login || now.url !== ${JSON.stringify(page.url)} || now.title !== ${JSON.stringify(page.title)}
+      || now.fullHash !== ${JSON.stringify(page.fullHash)} || !now.labels.some(s => s.startsWith(name + '：'))) return 'cancelled';
+    const matches = [...document.querySelectorAll('select')].filter(s => s.getAttribute('aria-label') === name);
+    const field = matches[0];
+    if (matches.length !== 1 || field.form || field.multiple || field.matches(':disabled') || !field.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return 'cancelled';
+    const options = [...field.options].filter(o => o.label === next && !o.matches(':disabled') && !o.hidden);
+    if (options.length !== 1 || options[0].selected) return 'cancelled';
+    field.selectedIndex = options[0].index;
+    field.dispatchEvent(new Event('change', {bubbles:true}));
+    return field.isConnected && options[0].selected ? 'verified' : 'unknown';
   })()`
 }
 

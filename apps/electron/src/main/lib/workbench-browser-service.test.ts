@@ -31,7 +31,7 @@ const controller = {
   listTabs: () => [{ tabId: 'tab-1', visible: true, url: 'https://example.org/a?token=HIDDEN#private', title: '新闻', loading: false }],
   locateQuote: async (_sessionId: string, _tabId: string, quote: string) => { locateCalls.push(quote); return changedAtHighlight ? 'changed' : 'located' },
   captureSnapshot: async () => ({
-    tabId: 'tab-1',
+    tabId: 'tab-1', generation:1, viewEpoch:1, login:false, labels:['月份：十月'],
     text: currentText, selection, url: 'https://example.org/a?token=HIDDEN#private', title: '新闻',
     snapshot: {
       snapshotId: `snapshot-${++captureSequence}`, sourceId: 'source-1', capturedAt: Date.now(), version: currentText === '分子 43，分母 67' ? 'v1' : 'v2', contentDigest: 'a'.repeat(64),
@@ -477,7 +477,7 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
       concurrent--
       return Response.json({ id: 'mock', created: 1000, model: 'model-a', object: 'chat.completion',
         choices: [{index:0, finish_reason:'stop', message:{role:'assistant', content:JSON.stringify({
-          message:review ? '分母发生变化' : '上升约 3.8 个百分点', citations:[1,2], dissent:review,
+          message:review ? '分母发生变化' : '上升约 3.8 个百分点', citations:[1,2], dissent:review, filter:{label:'月份',value:'十一月'},
         })}}], usage:{prompt_tokens:100, completion_tokens:25, total_tokens:125} })
     },
   })
@@ -520,12 +520,15 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     }
     const result = await complete()
     expect(peak).toBe(2)
+    expect(result.operations).toHaveLength(1)
+    expect(result.operations[0]!.state).toBe('pending')
     expect(calls).toEqual([preview!.prompt,preview!.prompt])
     expect(result.rounds[0]!.replies.map(m=>m.dissent)).toEqual([false,true])
     const next = await command({kind:'preview',revision:result.revision,ask:{...ask,audience:'reviewer',question:'解释分母'}})
     expect(next.preview!.prompt).toContain('上升约')
     await command({kind:'submit',revision:result.revision,token:next.preview!.token})
     const final = await complete()
+    expect(final.operations[0]!.state).toBe('cancelled')
     expect(final.rounds[1]!.replies.map(m=>m.agent)).toEqual(['reviewer'])
     service.closeWorkbenchBrowser(event,id)
     const reopened = await service.openWorkbenchBrowser(event,options)

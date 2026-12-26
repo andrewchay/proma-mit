@@ -10,6 +10,7 @@ export interface RoomEvidence {
   text: string
   capturedAt: number
   gaps: string[]
+  filters?: string[]
 }
 
 export interface RoomReply {
@@ -64,6 +65,7 @@ export interface RoomAsk {
 
 export type RoomCommand =
   | { kind: 'read' | 'pause' }
+  | { kind: 'approve' | 'reject' | 'reconcile'; operationId: string; revision: number }
   | { kind: 'resume'; revision: number }
   | { kind: 'preview'; revision: number; ask: RoomAsk }
   | { kind: 'submit'; revision: number; token: string }

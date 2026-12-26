@@ -37,6 +37,8 @@ interface FrozenBrowserSnapshot {
   snapshot: Snapshot
   text: string
   source: string
+  roomTarget?: string
+  labels?: string[]
   previewDigest?: string
   consumedRequest?: string
   dependencies?: string[]
@@ -107,13 +109,35 @@ function normalizeBounds(bounds: WorkbenchBrowserBounds): WorkbenchBrowserBounds
 }
 
 let collaboration: RoomService | undefined
+let controlEpoch = 0
+
+function pageTarget(id: string, page: Awaited<ReturnType<typeof browserController.captureSnapshot>>) {
+  return roomDigest([id, page.tabId, page.generation, page.viewEpoch, page.snapshot.version, controlEpoch])
+}
 
 export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, command: RoomCommand) {
   const { roomProvider } = await import('./workspace-room-model')
   const scope = assertOwner(event, id)
   collaboration ??= new RoomService(new WorkspaceRoomStore(join(getConfigDir(), 'workspace-rooms')))
+  if (command.kind === 'approve') {
+    const { manualControl } = await import('./agent-runtime/tool-impls/controlled-interaction')
+    const page = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
+    const key = roomKey(assertOwner(event, id))
+    const room = collaboration.request({ id:key, sessionId:id, provider:roomProvider, sources:() => [] }, {kind:'read'}).room
+    const op = room.operations.find(o => o.id === command.operationId)
+    if (!op || manualControl('status')) throw new Error('操作已暂停或申请无效')
+    const target = pageTarget(id, page)
+    return collaboration.approve(key, command.revision, op.id, target, current =>
+      browserController.applyRoomFilter(id, page, op.filter, op.value, () =>
+        current() && !manualControl('status') && pageTarget(id, page) === target && assertOwner(event, id) === scope))
+  }
   return collaboration.request({
     id: roomKey(scope), sessionId: id, provider: roomProvider,
+    target: snapshotId => {
+      const frozen = frozenSnapshots.get(snapshotId)
+      const pages = frozen?.picks?.map(p => frozenSnapshots.get(p.snapshotId)).filter(p => p?.roomTarget)
+      return pages ? pages.length === 1 ? pages[0]?.roomTarget : undefined : frozen?.roomTarget
+    },
     sources: snapshotId => roomEvidence(event, id, snapshotId),
   }, command)
 }
@@ -128,7 +152,8 @@ function roomEvidence(event: IpcMainInvokeEvent, id: string, snapshotId: string)
   const material = (snapshot: Snapshot, title: string, location: string, text: string): RoomEvidence => {
     const { version, capturedAt, missingReasons: gaps } = snapshot
     const sourceId = snapshot.filterDigest ? 'page-' + snapshot.filterDigest : snapshot.sourceId
-    return { id: roomDigest([sourceId, version, location, text]), sourceId, version, title, location, text, capturedAt, gaps }
+    const filters = frozenSnapshots.get(snapshot.snapshotId)?.labels
+    return { filters, id: roomDigest([sourceId, version, location, text]), sourceId, version, title, location, text, capturedAt, gaps }
   }
   if (!frozen.picks) return [material(frozen.snapshot, frozen.source, frozen.snapshot.missingReasons.join('，') || '当前页', frozen.text)]
   return frozen.picks.map(pick => {
@@ -297,6 +322,8 @@ function rememberSnapshot(
 ): FrozenBrowserSnapshot {
   assertOwner(event, sessionId)
   const frozen = {
+    roomTarget: captured.labels?.length && !captured.login ? pageTarget(sessionId, captured) : undefined,
+    labels: captured.login ? undefined : captured.labels,
     source: libraryPage(captured)?.title || '当前页',
     ownerId: event.sender.id, browserSessionId: sessionId, tabId: captured.tabId,
     workspaceId: scopes.get(sessionId)!.workspaceId, projectId: scopes.get(sessionId)!.projectId, snapshot: captured.snapshot, text: captured.text,
@@ -643,7 +670,9 @@ export async function workbenchControl(event: IpcMainInvokeEvent, action: 'take'
   const { getMainWindow } = await import('../main-window')
   const { manualControl } = await import('./agent-runtime/tool-impls/controlled-interaction')
   if (getMainWindow()?.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) throw new Error('仅主窗口可接管操作')
-  return manualControl(action)
+  const paused = manualControl(action)
+  if (action === 'take') { controlEpoch++; collaboration?.pauseAll() }
+  return paused
 }
 
 async function tickWatch(event: IpcMainInvokeEvent, id: string, scope: SessionScope, revision?: string) {

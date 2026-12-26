@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
-import { beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
+import { dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
 
 export interface RoomAccess {
   id: string
   sessionId: string
   sources(snapshotId: string): RoomEvidence[]
+  target?(snapshotId: string): string | undefined
   provider(ask: RoomAsk): {
     destination: string
     fingerprint: string
@@ -22,27 +23,33 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const provider = access.provider(ask)
   const prompt = JSON.stringify({
     question: ask.question,
-    materials: sources.map(({ title, text, version, location, gaps }, i) => ({ index: i + 1, title, location, version, text, gaps })),
+    materials: sources.map(({ title, text, version, location, gaps, filters }, i) => ({ index: i + 1, title, location, version, text, gaps, filters })),
     history: contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience),
   }, null, 2)
   if (Buffer.byteLength(prompt) > 64 * 1024) throw new Error('资料过长，请缩小选区')
-  const digest = roomDigest([access.id, access.sessionId, room.revision, sources, ask, prompt, provider.fingerprint])
-  return { prompt, digest, provider, sources, agents }
+  const target = access.target?.(ask.snapshotId)
+  const digest = roomDigest([target, access.id, access.sessionId, room.revision, sources, ask, prompt, provider.fingerprint])
+  return { prompt, digest, provider, sources, agents, target }
 }
 
 function parseReply(raw: string, sources: RoomEvidence[]) {
   const data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as {
-    message: string; citations: number[]; dissent?: boolean
+    message: string; citations: number[]; dissent?: boolean; filter?: { label: string; value: string }
   }
   if (!data || typeof data.message !== 'string' || !data.message.trim() || data.message.length > 8000 ||
       !Array.isArray(data.citations) || !data.citations.length || data.citations.some(i => !Number.isInteger(i) || !sources[i - 1])) {
     throw new Error('无法核实引文')
   }
-  return { message: data.message, dissent: data.dissent === true, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))] }
+  const f = data.filter
+  const filter = f && typeof f.label === 'string' && typeof f.value === 'string' && f.value.length <= 40 &&
+    !/[\x00-\x1f\u202a-\u202e]/.test(f.value) && f.value.trim() &&
+    sources.some(s => s.filters?.some(label => label.startsWith(f.label + '：'))) ? f : undefined
+  return { filter, message: data.message, dissent: data.dissent === true, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))] }
 }
 
 export class RoomService {
   private reviews = new Map<string, { ask: RoomAsk; digest: string; token: string; expires: number }>()
+  private opened = new Set<string>()
   private active = new Map<string, AbortController>()
   constructor(private store: WorkspaceRoomStore) {}
 
@@ -50,8 +57,31 @@ export class RoomService {
     this.reviews.delete(sessionId)
   }
 
+  async approve(id: string, revision: number, operationId: string, target: string,
+    apply: (current: () => boolean) => Promise<'cancelled' | 'verified' | 'unknown'>): Promise<RoomResult> {
+    this.store.change(id, revision, room => dispatchFilter(room, operationId, target))
+    const current = () => this.store.read(id).operations.some(op => op.id === operationId && op.state === 'dispatched')
+    let state: 'cancelled' | 'unknown' | 'verified' = 'unknown'
+    try { state = await apply(current) } catch { /* 已派发，无可信回执时不重试 */ }
+    const latest = this.store.read(id)
+    if (!current()) return { room: latest }
+    return { room: this.store.change(id, latest.revision, r => {
+      r.operations.find(op => op.id === operationId)!.state = state
+      logRoom(r, 'system', { cancelled:'页面已变化或筛选不可用', verified:'筛选控件已核对，请重新读取指标', unknown:'操作结果未知，请先核对页面' }[state], operationId)
+    }) }
+  }
+
+  pauseAll() {
+    this.reviews.clear()
+    for (const id of this.opened) {
+      this.store.change(id, this.store.read(id).revision, takeControl)
+      this.active.get(id)?.abort()
+    }
+  }
+
   request(access: RoomAccess, cmd: RoomCommand): RoomResult {
     const { id, sessionId } = access
+    this.opened.add(id)
     const room = this.store.read(id)
     if (cmd.kind === 'read') return { room }
     if (cmd.kind === 'pause') {
@@ -61,6 +91,14 @@ export class RoomService {
       return { room: paused }
     }
     if (!('revision' in cmd) || room.revision !== cmd.revision) throw new Error('协同现场已更新，请刷新')
+    if (cmd.kind === 'reject' || cmd.kind === 'reconcile') {
+      return { room: this.store.change(id, room.revision, r => {
+        const op = r.operations.find(item => item.id === cmd.operationId)
+        if (!op || op.state !== (cmd.kind === 'reject' ? 'pending' : 'unknown')) throw new Error('操作状态已变化')
+        op.state = cmd.kind === 'reject' ? 'cancelled' : 'reconciled'
+        logRoom(r, 'user', cmd.kind === 'reject' ? '已拒绝操作' : '已人工核对，不重发', op.id)
+      }) }
+    }
     if (cmd.kind === 'resume') return { room: this.store.change(id, room.revision, r => {
       r.paused = false
       logRoom(r, 'user', '恢复协同，旧轮次不重发')
@@ -94,7 +132,11 @@ export class RoomService {
       if (controller.signal.aborted || current.paused || current.rounds.at(-1)?.id !== roundId) return
       this.store.change(id, current.revision, r => {
         const reply = r.rounds.at(-1)!.replies.find(m => m.agent === agent)!
-        if (result) Object.assign(reply, result, { state: 'done' })
+        if (result) {
+          const {filter, ...answer} = result
+          Object.assign(reply, answer, { state: 'done' })
+          if (filter && plan.target) proposeFilter(r, roundId, agent, plan.target, filter.label, filter.value)
+        }
         else reply.state = 'failed'
         logRoom(r, agent, result ? '已提交引用与结论' : '调用失败或引文无效，未重试', roundId)
       })

@@ -1,3 +1,4 @@
+import { RoomService } from './workspace-room-service'
 import { afterAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -58,4 +59,27 @@ test('两位成员同目标提议合并，换目标拒绝，接管与重启不�
   expect(() => dispatchFilter(restart, op, 't')).toThrow('失效')
   takeControl(a)
   expect(a.operations[0]!.state).toBe('cancelled')
+})
+
+test('接管时已派发的筛选进入待核对，迟到回执及重复批准都不能再次执行', async () => {
+  const id = key('approve')
+  const service = new RoomService(store)
+  const access = { id, sessionId:'tab', sources:()=>[page], provider:()=>{throw Error()} }
+  const room = store.change(id, 0, r => {
+    const round = beginRound(r, '核对', 'analyst', 'mock', [page])
+    r.rounds[0]!.replies[0]!.state = 'done'
+    proposeFilter(r, round, 'analyst', 'target', '月份', '十一月')
+  })
+  const operationId = room.operations[0]!.id
+  let executions = 0
+  const deferred = Promise.withResolvers<'verified'>()
+  const run = () => service.approve(id,room.revision,operationId,'target',() => { executions++; return deferred.promise })
+  const result = run()
+  await expect(run()).rejects.toThrow()
+  const paused = service.request(access,{kind:'pause'})
+  deferred.resolve('verified')
+  expect((await result).room.operations[0]!.state).toBe('unknown')
+  const checked = service.request(access,{kind:'reconcile',operationId,revision:paused.room.revision})
+  expect(checked.room.operations[0]!.state).toBe('reconciled')
+  expect(executions).toBe(1)
 })

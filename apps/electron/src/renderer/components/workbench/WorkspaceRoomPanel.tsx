@@ -4,6 +4,7 @@ import type { RoomAudience, RoomCommand, RoomResult, Snapshot } from '@gravitas/
 
 export const labels = { user: '我', analyst: '分析员', reviewer: '复核员', system: '系统', independent: '独立分析与复核', discussion: '全体讨论' }
 const status = { working: '核对中', interrupted: '已中断', done: '已交卷', failed: '调用失败或引文无效' }
+const operationStatus = { pending: '待批准', dispatched: '已派发', unknown: '结果未知，请核对页面', reconciled: '已人工核对', verified: '已核对控件，请重新读取指标', cancelled: '已取消' }
 const btn = 'rounded-md bg-background px-2 py-1 text-primary shadow-sm disabled:opacity-50'
 export function useRoomField<T>(initial: T) {
   const source = React.useRef(initial)
@@ -99,6 +100,17 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
           {preview && <button className={btn} onClick={() => setPreviewKey('')}>取消</button>}
         </div>
       </div>
+      {[...room.operations].reverse().map(op => <div key={op.id} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
+        <p className="break-words">{labels[op.actor]}申请切换{op.filter}到「<bdi>{op.value}</bdi>」 · {operationStatus[op.state]}</p>
+        {op.state === 'pending' && <>
+          <p>会触发当前网页的筛选事件。仅批准本次操作。</p>
+          <button className={btn} disabled={busy || running || room.paused || room.operations.some(o => o.state === 'unknown')}
+            onClick={() => void act({kind:'approve',operationId:op.id,revision:room.revision})}>批准切换</button>
+          <button className={btn} disabled={busy} onClick={() => void act({kind:'reject',operationId:op.id,revision:room.revision})}>拒绝</button>
+        </>}
+        {op.state === 'unknown' && <button className={btn} disabled={busy}
+          onClick={() => void act({kind:'reconcile',operationId:op.id,revision:room.revision})}>已人工核对，不重发</button>}
+      </div>)}
       {[...room.rounds].reverse().map(round => <section key={round.id} className="space-y-2">
         <p className="text-muted-foreground">{labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
         <p className="break-words font-medium">{round.question}</p>
