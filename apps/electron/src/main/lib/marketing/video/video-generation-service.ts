@@ -30,6 +30,9 @@ export interface VideoGenerationRequest {
   firstFrameImage?: string;
   /** 待延长的视频（用于 video_extend） */
   sourceVideoUrl?: string;
+  /** 只在本地检查。已受理的任务先保存回执，再决定是否继续轮询。 */
+  assertAccess?: () => void;
+  signal?: AbortSignal;
 }
 
 export interface VideoGenerationResult {
@@ -162,7 +165,7 @@ export async function generateVideoWithSeedance(
       return taskId;
     };
     const taskId = submit ? await submit(body, create, body === previousBody ? undefined : previousBody) : await create();
-    const result = await pollSeedanceTask(taskId, config, submit ? model : undefined);
+    const result = await pollSeedanceTask(taskId, config, submit ? model : undefined, request);
 
     return {
       ...result,
@@ -218,10 +221,11 @@ export function buildSeedanceContent(request: VideoGenerationRequest): SeedanceC
   return content;
 }
 
-async function requestSeedanceTask(taskId: string, config: VideoEngineConfig, verifySource: boolean) {
+async function requestSeedanceTask(taskId: string, config: VideoEngineConfig, verifySource: boolean, signal?: AbortSignal) {
+  const timeout = verifySource ? AbortSignal.timeout(30_000) : undefined
   return fetch(`${config.baseUrl}/contents/generations/tasks/${taskId}`, {
     headers: { Authorization: `Bearer ${config.apiKey}` },
-    ...(verifySource ? { redirect: 'error', signal: AbortSignal.timeout(30_000) } as const : {}),
+    ...(timeout ? { redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout } as const : {}),
   })
 }
 
@@ -265,12 +269,14 @@ export async function readSeedanceTaskStatus(taskId: string, config: VideoEngine
  * 轮询 Seedance 视频生成任务
  * @param taskId 任务 ID
  * @param config 引擎配置
+ * @param request 受控作业的权限与取消信号
  * @param maxAttempts 最大轮询次数（默认 60 次，每 5 秒一次，共 300 秒）
  */
 async function pollSeedanceTask(
   taskId: string,
   config: VideoEngineConfig,
   expectedModel?: string,
+  request?: VideoGenerationRequest,
   maxAttempts: number = 60,
 ): Promise<VideoGenerationResult> {
   const pollInterval = 5000; // 5 秒
@@ -278,8 +284,10 @@ async function pollSeedanceTask(
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (!expectedModel || attempt > 0) await new Promise((resolve) => setTimeout(resolve, pollInterval));
 
+    // 放在网络异常重试之外，撤权后不再自动查询。
+    request?.assertAccess?.()
     try {
-      const response = await requestSeedanceTask(taskId, config, Boolean(expectedModel));
+      const response = await requestSeedanceTask(taskId, config, Boolean(expectedModel), request?.signal);
 
       if (!response.ok) {
         console.warn(`Poll attempt ${attempt + 1} failed: ${response.status}`);
@@ -325,6 +333,7 @@ async function pollSeedanceTask(
       // 仍在处理中（queued / running / processing ...），继续轮询
       console.log(`Seedance task ${taskId} status: ${status}, attempt ${attempt + 1}/${maxAttempts}`);
     } catch (error) {
+      request?.assertAccess?.()
       console.warn(`Poll error on attempt ${attempt + 1}:`, error);
     }
   }
@@ -553,16 +562,20 @@ export function recommendEngine(criteria: EngineSelectionCriteria): "seedance" |
  */
 export async function downloadVideo(
   videoUrl: string,
-  outputPath: string
+  outputPath: string,
+  signal?: AbortSignal,
 ): Promise<string> {
-  const response = await fetch(videoUrl);
+  const response = signal
+    ? await fetch(videoUrl, { signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]) })
+    : await fetch(videoUrl);
 
   if (!response.ok) {
     throw new Error(`Failed to download video: ${response.status}`);
   }
 
   const buffer = Buffer.from(await response.arrayBuffer())
-  await writeFile(outputPath, buffer)
+  signal?.throwIfAborted()
+  await writeFile(outputPath, buffer, { signal })
 
   return outputPath;
 }

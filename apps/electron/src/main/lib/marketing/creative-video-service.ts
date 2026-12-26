@@ -145,6 +145,8 @@ export async function runCreativeVideoPipeline(
     engine,
     engineModel: options.engineSelection?.model,
     engineConfig,
+    assertAccess: seedanceJob?.assertAccess,
+    signal: options.editorialSeedanceApproval?.signal,
     seedanceSubmit: seedanceJob ? shotId => editorialSeedanceSubmit(seedanceJob, shotId, engineConfig, approval) : undefined,
     firstFrames: seedanceJob?.firstFrame ? new Map([[seedanceJob.firstFrame.shotId, seedanceJob.firstFrame.dataUrl]]) : undefined,
     // 付费作业只使用工作台选定的本地图，禁止附带调用独立生图服务。

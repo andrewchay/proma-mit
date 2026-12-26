@@ -43,6 +43,7 @@ async function execute(input: unknown, ctx: ToolContext): Promise<ToolResult> {
     assertAccess()
     const assetId = await generateEditorialVideo(reference, selection, undefined, {
       assertAccess,
+      signal: abortSignal,
       isRevoked: () => abortSignal.aborted,
       confirm: async ({ origin, shotCount, additionalFen, committedFen, limitFen }) => {
         assertAccess()

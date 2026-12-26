@@ -5,6 +5,7 @@
  * 验证渲染进程传入畸形参数时在进入服务层之前就被拒绝。
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { EventEmitter } from 'node:events'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -212,6 +213,56 @@ describe('新媒体 IPC 处理器', () => {
   })
 
   const videoTest = Bun.which('ffmpeg') && Bun.which('ffprobe') ? test : test.skip
+  const stages = ['创建', '轮询', '下载'] as const
+  for (const [index, stage] of stages.entries()) {
+    videoTest(`Seedance ${stage}在途撤权后停止制作，保留受理回执供手动对账`, async () => {
+      const { BrowserWindow, dialog } = await import('electron')
+      const { createChannel } = await import('../channel-manager')
+      const ipc = NEW_MEDIA_IPC_CHANNELS
+      const channel = createChannel({
+        name: '撤权-' + stage, provider: 'doubao', baseUrl: 'https://receipt.invalid/api/v3',
+        apiKey: 'fixture-only', models: [], enabled: true,
+      })
+      const options = await invoke(ipc.LIST_EDITORIAL_VIDEO_OPTIONS) as import('@gravitas/shared').EditorialVideoOption[]
+      const selected = options.find(option => option.channelId === channel.id)!
+      await invoke(ipc.SAVE_EDITORIAL_SEEDANCE_BUDGET, selected, { perShotFen: 100, operationLimitFen: 100 })
+      const topic = await invoke(ipc.CREATE_EDITORIAL_VIDEO_SAMPLE) as import('@gravitas/shared').EditorialTopic
+      const view = await invoke(ipc.GET_EDITORIAL_TOPIC, topic.id) as import('@gravitas/shared').EditorialTopicView
+      const reference = { topicId: topic.id, platform: 'douyin', fingerprint: view.copies.find(copy => copy.platform === 'douyin')!.fingerprint }
+      const sender = Object.assign(new EventEmitter(), { id: 101, isDestroyed: () => false })
+      const owner = spyOn(BrowserWindow, 'fromWebContents').mockReturnValue({ isDestroyed: () => false } as import('electron').BrowserWindow)
+      const confirm = spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 1, checkboxChecked: false })
+      const requests: string[] = []
+      let aborted = false
+      const savedFetch = globalThis.fetch
+      globalThis.fetch = Object.assign(async (url: string | URL | Request, init?: RequestInit) => {
+        const action = init?.method === 'POST' ? '创建' : String(url).endsWith('.mp4') ? '下载' : '轮询'
+        requests.push(action)
+        if (action === stage) await handlers.get(ipc.REVOKE_EDITORIAL_SEEDANCE)!({ sender }, reference)
+        if (action === '创建') return Response.json({ id: 'cgt-fixture' })
+        if (action === '下载') {
+          aborted = init?.signal?.aborted === true
+          return new Response(new Uint8Array())
+        }
+        return Response.json({ id: 'cgt-fixture', model: selected.model, status: 'succeeded', video_url: 'https://receipt.invalid/clip.mp4' })
+      }, { preconnect: () => {} }) as typeof fetch
+      try {
+        await expect(handlers.get(ipc.GENERATE_EDITORIAL_VIDEO)!({ sender }, reference, selected)).rejects.toThrow('授权已撤销')
+        expect(requests).toEqual(stages.slice(0, index + 1))
+        if (stage === '下载') expect(aborted).toBe(true)
+        expect(sender.listenerCount('destroyed')).toBe(0)
+        const tasks = await invoke(ipc.LIST_EDITORIAL_VIDEO_TASKS, topic.id) as import('@gravitas/shared').EditorialVideoTask[]
+        expect(tasks).toMatchObject([{ taskId: 'cgt-fixture', estimatedFen: 100, canQuery: true, versions: [] }])
+        expect(await invoke(ipc.QUERY_EDITORIAL_VIDEO_TASK, topic.id, tasks[0]!.id)).toMatchObject({ status: 'succeeded' })
+        expect(requests.filter(action => action === '创建')).toHaveLength(1)
+      } finally {
+        globalThis.fetch = savedFetch
+        owner.mockRestore()
+        confirm.mockRestore()
+      }
+    })
+  }
+
   videoTest('首帧从本机选择并确认，模拟方舟生成可解码的竖屏成片，任务追溯到送出的图片', async () => {
     const { BrowserWindow, dialog, nativeImage } = await import('electron')
     const { createChannel } = await import('../channel-manager')
@@ -246,7 +297,7 @@ describe('新媒体 IPC 处理器', () => {
       if (init?.method === 'POST') return Response.json({ id: 'fixture-frame-task' })
       return Response.json({ id: 'fixture-frame-task', model: selected.model, status: 'succeeded', content: { video_url: 'https://frames.invalid/sample.mp4' } })
     }, { preconnect: () => {} }) as typeof fetch
-    const sender = { id: 1, isDestroyed: () => false }
+    const sender = Object.assign(new EventEmitter(), { id: 1, isDestroyed: () => false })
     const generate = () => handlers.get(GENERATE_EDITORIAL_VIDEO)!({ sender }, input, selected, undefined, true)
     try {
       await generate()

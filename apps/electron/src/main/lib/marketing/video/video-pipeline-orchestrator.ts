@@ -94,6 +94,8 @@ export interface VideoPipelineConfig {
   /** 用户通过渠道目录明确选择的模型。 */
   engineModel?: string
   seedanceSubmit?: (shotId: string) => SeedanceSubmit
+  assertAccess?: () => void
+  signal?: AbortSignal
   /** 引擎凭据配置（渠道优先，未传则使用环境变量兜底） */
   engineConfig?: VideoEngineConfig
   firstFrames?: ReadonlyMap<string, string>
@@ -430,6 +432,8 @@ async function generateSingleShot(
     try {
       const request: VideoGenerationRequest = {
         prompt: shot.videoPrompt,
+        assertAccess: config.assertAccess,
+        signal: config.signal,
         engine: config.engine,
         model: config.engineModel,
         method,
@@ -445,11 +449,13 @@ async function generateSingleShot(
         throw new Error(result.error ?? '生成失败（无产物 URL）')
       }
 
+      config.assertAccess?.()
       // 下载到本地
       shotProgress.status = 'downloading'
       emit()
       const outputPath = join(rawDir, `shot-${shot.shotId}-${Date.now()}.mp4`)
-      await downloadVideo(result.videoUrl, outputPath)
+      await downloadVideo(result.videoUrl, outputPath, config.signal)
+      config.assertAccess?.()
 
       shotProgress.status = 'succeeded'
       shotProgress.outputPath = outputPath

@@ -225,8 +225,12 @@ export async function generateEditorialVideo(
   assertStoryboardEvidence(original.storyboard, original.shotEvidence)
   const sourceHash = editorialHash(original.storyboard)
   if (frame && frame.sourceHash !== sourceHash) throw new Error('选择首帧时分镜已更新，请重新选择')
-  return withMediaJob(copy.draftId, async () => {
+  const assertAccess = () => {
+    if (seedanceApproval?.isRevoked()) throw new SeedanceAuthorizationError('本次授权已撤销，已发送的任务可在任务记录中核对')
     seedanceApproval?.assertAccess?.()
+  }
+  return withMediaJob(copy.draftId, async () => {
+    assertAccess()
     const ffmpeg = await runCommand('ffmpeg', ['-hide_banner', '-filters'], { timeout: 5000 }).catch(() => undefined)
     if (!ffmpeg || !/\boverlay\s+VV/.test(ffmpeg.stdout)) throw new Error('成片需要可用的 FFmpeg 视频工具')
     const root = join(getNewMediaDir(), 'editorial-assets')
@@ -258,7 +262,7 @@ export async function generateEditorialVideo(
         draftId: copy.draftId, fingerprint: input.fingerprint,
         operation: editorialHash([input.fingerprint, sourceHash, revision, ...(frame && frameShot ? [frameShot.shotId, frame.summary.sha256] : [])]),
         firstFrame: frame && frameShot ? { dataUrl: frame.dataUrl, summary: frame.summary, shotId: frameShot.shotId } : undefined,
-        assertAccess: seedanceApproval?.assertAccess,
+        assertAccess,
       }
       const result = await runCreativeVideoPipeline({
         assetsRoot: scratch, storyboard: renderInput, aspectRatio: '9:16', burnSubtitles: false,
@@ -266,7 +270,7 @@ export async function generateEditorialVideo(
         ...(seedanceApproval ? { editorialSeedanceApproval: {
           ...seedanceApproval,
           validateDraft: async () => {
-            seedanceApproval.assertAccess?.()
+            assertAccess()
             await assertEditableVersion(input)
             const latest = await getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId)
             if (!latest || editorialHash(latest.storyboard) !== sourceHash) {
@@ -276,6 +280,7 @@ export async function generateEditorialVideo(
         } } : {}),
         ...(typeof selection === 'string' ? { engine: selection } : { engineSelection: selection }),
       })
+      assertAccess()
       if (!result.success || !result.finalVideoPath || result.rawVideoPaths.length !== renderInput.shots.length) {
         const blockingError = result.shots.find(shot =>
           shot.error === SEEDANCE_RECONCILIATION_REQUIRED || shot.error === SEEDANCE_SOURCE_CHANGED
@@ -309,7 +314,7 @@ export async function generateEditorialVideo(
         throw new Error('成片校验失败，未生成可读取的竖屏视频')
       }
       return await withDirectorDraftLock(copy.draftId, async () => {
-        seedanceApproval?.assertAccess?.()
+        assertAccess()
         await assertEditableVersion(input)
         const [current, draft] = await Promise.all([
           getNewMediaRecord<EditorialStoryboardRecord>('editorial-storyboard', copy.draftId),
@@ -348,7 +353,7 @@ export async function generateEditorialVideo(
           }),
         }
         await saveEditorialVideoFiles({
-          topicId: input.topicId, video, version, previous, current, storyboardRecord, renderedPath, rawPaths,
+          topicId: input.topicId, video, version, previous, current, storyboardRecord, renderedPath, rawPaths, beforeWrite: assertAccess,
         })
         return assetId
       })
@@ -368,6 +373,7 @@ interface SaveEditorialVideoFiles {
   renderedPath: string
   rawPaths?: string[]
   newNarrationPath?: string
+  beforeWrite?: () => void
 }
 
 async function copyVerifiedAsset(source: string, target: string, sha256: string): Promise<void> {
@@ -378,7 +384,7 @@ async function copyVerifiedAsset(source: string, target: string, sha256: string)
 
 /** 调用方持有稿件锁，并已校验当前成稿。先落不可变文件，再事务提交索引。 */
 async function saveEditorialVideoFiles({
-  topicId, video, version, previous, current, storyboardRecord, renderedPath, rawPaths = [], newNarrationPath,
+  topicId, video, version, previous, current, storyboardRecord, renderedPath, rawPaths = [], newNarrationPath, beforeWrite,
 }: SaveEditorialVideoFiles): Promise<void> {
   const { assetId } = video
   const records: Array<{ kind: string; value: { id: string } }> = [
@@ -408,7 +414,7 @@ async function saveEditorialVideoFiles({
   try {
     for (const { source, target, digest } of savedFiles) await copyVerifiedAsset(source, target, digest)
     await rename(renderedPath, output)
-    await putNewMediaRecords(records)
+    await putNewMediaRecords(records, beforeWrite)
   } catch (error) {
     const persisted = await getEditorialVideoVersion(topicId, assetId).catch(() => null)
     if (persisted === undefined) {

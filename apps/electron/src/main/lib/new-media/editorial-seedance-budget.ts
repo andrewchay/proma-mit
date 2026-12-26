@@ -47,6 +47,7 @@ export interface SeedanceApproval {
 }
 
 export interface SeedanceApprovalRequest {
+  signal?: AbortSignal
   confirm: (details: SeedanceApproval) => Promise<boolean>
   isRevoked: () => boolean
   assertAccess?: () => void

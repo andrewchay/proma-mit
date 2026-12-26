@@ -158,17 +158,19 @@ export function registerNewMediaIpcHandlers(): void {
         channelUpdatedAt: channelId ? v.requireFiniteNumber(input.channelUpdatedAt, '视频渠道版本', { min: 0 }) : undefined,
       }
     })()
-    const { generateEditorialVideo } = await import('./editorial-media')
     if (typeof selection === 'string' || selection.engine !== 'seedance' || !selection.channelId) {
       if (withFirstFrame) throw new Error('首帧图生需要已配置的火山方舟渠道')
-      await generateEditorialVideo(reference, selection, revision)
+      await (await import('./editorial-media')).generateEditorialVideo(reference, selection, revision)
       return
     }
     const key = seedanceApprovalKey(event.sender, reference)
     if (seedanceApprovals.has(key)) throw new Error('此稿件正在生成 Seedance 素材')
     const grant = new AbortController()
     seedanceApprovals.set(key, grant)
+    const revoke = () => grant.abort()
+    event.sender.once('destroyed', revoke)
     try {
+      const { generateEditorialVideo } = await import('./editorial-media')
       let firstFrame: Parameters<typeof generateEditorialVideo>[4]
       let firstFrameName: string | undefined
       if (withFirstFrame) {
@@ -197,6 +199,7 @@ export function registerNewMediaIpcHandlers(): void {
         firstFrameName = (await import('node:path')).basename(picked.filePaths[0]!).replace(/[\r\n]/g, ' ').slice(0, 120)
       }
       await generateEditorialVideo(reference, selection, revision, {
+        signal: grant.signal,
         isRevoked: () => grant.signal.aborted || event.sender.isDestroyed(),
         confirm: async ({ channelId, model, origin, shotCount, additionalFen, committedFen, limitFen, firstFrame: frame }) => {
           const owner = BrowserWindow.fromWebContents(event.sender)
@@ -217,6 +220,7 @@ export function registerNewMediaIpcHandlers(): void {
         },
       }, firstFrame)
     } finally {
+      event.sender.removeListener('destroyed', revoke)
       seedanceApprovals.delete(key)
     }
   })
