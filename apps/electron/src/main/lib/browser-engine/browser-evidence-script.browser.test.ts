@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { chromium, type Browser, type Page } from '@playwright/test'
 import { regionPicker } from './browser-region-picker'
-import { buildRoomFilterExpression, buildLocateQuoteExpression, buildSnapshotDomExpression } from './browser-controller'
+import { buildRoomFilterEpochExpression, buildRoomFilterExpression, buildLocateQuoteExpression, buildSnapshotDomExpression } from './browser-controller'
 
 const available = existsSync(chromium.executablePath())
 const browserTest = available ? test : test.skip
@@ -127,13 +127,24 @@ for (const [name, markup] of unavailable) {
 browserTest('已批准同版月份仅切换一次，换页或登录表单不得派发', async () => {
   const select = '<select aria-label="月份"><option>十月</option><option>十一月</option></select>'
   await page.setContent(select + '<p>看板</p>')
-  const capture = async () => JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression()))
+  const capture = async () => ({
+    ...JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression())),
+    filterEpoch:await page.evaluate<string>(buildRoomFilterEpochExpression()),
+  })
   const before = await capture()
   expect(before.labels).toEqual(['月份：十月'])
   const expression = buildRoomFilterExpression(before, '月份', '十一月')
   expect(await page.evaluate<string>(expression)).toBe('verified')
   expect((await capture()).labels).toEqual(['月份：十一月'])
   expect(await page.evaluate<string>(expression)).toBe('cancelled')
+  await page.locator('select').selectOption({label:'十月'})
+  expect((await capture()).fullHash).toBe(before.fullHash)
+  expect(await page.evaluate<string>(expression)).toBe('cancelled')
+  const restored = await capture()
+  await page.locator('select').selectOption({label:'十一月'})
+  await page.locator('select').selectOption({label:'十月'})
+  expect(await page.evaluate<string>(buildRoomFilterExpression(restored,'月份','十一月'))).toBe('cancelled')
+  expect(await page.locator('select').inputValue()).toBe('十月')
   await page.setContent(select + '<p>另一页</p>')
   expect(await page.evaluate<string>(expression)).toBe('cancelled')
   for (const html of ['<form>'+select+'</form>', select+'<input type="password">', select+select]) {

@@ -624,7 +624,16 @@ export class BrowserController {
   }
 
   /** G45：对当前用户标签做双读一致性检查；同页变化最多重采一次。 */
-  async captureSnapshot(sessionId: string, signal?: AbortSignal, includeSelection = false): Promise<{ tabId: string; snapshot: Snapshot; text: string; selection: string; url: string; title: string; generation: number; fullHash: string; login: boolean; viewEpoch: number; labels: string[] }> {
+  // 记录原生筛选控件的变更序号。控件值改回原值时，旧操作申请仍然失效。
+  private async filterEpoch(tab:BrowserTab) {
+    const contents=tab.view.webContents
+    if (!contents.executeJavaScriptInIsolatedWorld) return undefined
+    const epoch:unknown=await contents.executeJavaScriptInIsolatedWorld(447,[{code:buildRoomFilterEpochExpression()}])
+    if (typeof epoch!=='string' || !epoch) throw new Error('无法确认筛选状态，请重新读取')
+    return epoch
+  }
+
+  async captureSnapshot(sessionId: string, signal?: AbortSignal, includeSelection = false): Promise<{ tabId: string; snapshot: Snapshot; text: string; selection: string; url: string; title: string; generation: number; fullHash: string; login: boolean; viewEpoch: number; filterEpoch?: string; labels: string[] }> {
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error('浏览器会话已关闭，请重新打开。')
     const tab = this.getAgentTab(session)
@@ -632,12 +641,14 @@ export class BrowserController {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const generation = tab.generation
         const viewEpoch = session.viewEpoch ?? 0
+        const filterEpoch = session.embedded ? await this.filterEpoch(tab) : undefined
         const first = await this.readSnapshotDom(tab, signal, includeSelection)
         const capturedAt = Date.now()
         await new Promise(resolve => setTimeout(resolve, 40))
         const second = await this.readSnapshotDom(tab, signal, includeSelection)
         if (session.activeTabId !== tab.tabId || !session.tabs.has(tab.tabId)) throw new Error('活动标签已变化，请重新读取当前页')
-        const consistent = generation === tab.generation && viewEpoch === (session.viewEpoch ?? 0) && JSON.stringify(first.labels) === JSON.stringify(second.labels)
+        const unchanged = !filterEpoch || filterEpoch === await this.filterEpoch(tab)
+        const consistent = unchanged && generation === tab.generation && viewEpoch === (session.viewEpoch ?? 0) && JSON.stringify(first.labels) === JSON.stringify(second.labels)
           && first.filters === second.filters && first.login === second.login
           && first.url === second.url && first.title === second.title && first.text === second.text
           && first.truncated === second.truncated && first.fullLength === second.fullLength && first.fullHash === second.fullHash
@@ -649,7 +660,7 @@ export class BrowserController {
         return {
           tabId: tab.tabId,
           text: second.text,
-          generation, viewEpoch, labels: second.labels, login: second.login, selection: second.selection, url: second.url, title: second.title, fullHash: second.fullHash,
+          generation, viewEpoch, filterEpoch, labels: second.labels, login: second.login, selection: second.selection, url: second.url, title: second.title, fullHash: second.fullHash,
           snapshot: {
             snapshotId: randomUUID(),
             sourceId: `workbench:${sessionId}:${tab.tabId}`,
@@ -671,7 +682,7 @@ export class BrowserController {
     filter: string, value: string, current: () => boolean): Promise<'cancelled' | 'verified' | 'unknown'> {
     const session = this.sessions.get(sessionId)
     const tab = session?.tabs.get(page.tabId)
-    if (!session?.embedded || !tab || page.login) return 'cancelled'
+    if (!session?.embedded || !tab || page.login || !page.filterEpoch) return 'cancelled'
     return this.enqueueTab(tab, async () => {
       const valid = () => this.sessions.get(sessionId) === session && session.activeTabId === tab.tabId &&
         tab.generation === page.generation && (session.viewEpoch ?? 0) === page.viewEpoch && current()
@@ -786,10 +797,28 @@ export function buildSnapshotDomExpression(includeSelection = false): string {
   })()`
 }
 
+/** 仅在隔离世界中使用。监听事件，不收集控件值，不与页面脚本共享标记。 */
+export function buildRoomFilterEpochExpression():string {
+  return `(() => {
+    if (!globalThis.__gravitasRoomControls) {
+      const state = {id:${JSON.stringify(randomUUID())},revision:0};
+      const changed = event => {
+        if (event.target?.matches?.('select,input[type="checkbox"],input[type="radio"]')) state.revision++;
+      };
+      window.addEventListener('input',changed,true);
+      window.addEventListener('change',changed,true);
+      globalThis.__gravitasRoomControls=state;
+    }
+    const {id,revision}=globalThis.__gravitasRoomControls;
+    return id + ':' + revision;
+  })()`
+}
+
 export function buildRoomFilterExpression(page: PageFingerprint, filter: string, value: string): string {
   return `(() => {
     const now = JSON.parse(${buildSnapshotDomExpression()});
     const name = ${JSON.stringify(filter)}, next = ${JSON.stringify(value)};
+    if (${JSON.stringify(page.filterEpoch)} !== ${buildRoomFilterEpochExpression()}) return 'cancelled';
     if (now.login || now.url !== ${JSON.stringify(page.url)} || now.title !== ${JSON.stringify(page.title)}
       || now.fullHash !== ${JSON.stringify(page.fullHash)} || !now.labels.some(s => s.startsWith(name + '：'))) return 'cancelled';
     const matches = [...document.querySelectorAll('select')].filter(s => s.getAttribute('aria-label') === name);
@@ -803,7 +832,7 @@ export function buildRoomFilterExpression(page: PageFingerprint, filter: string,
   })()`
 }
 
-interface PageFingerprint { url: string; title: string; fullHash: string }
+interface PageFingerprint { url: string; title: string; fullHash: string; filterEpoch?:string }
 
 /** 在同一段同步脚本里重新核对页面及筛选状态，再定位可见唯一文本。 */
 export function buildLocateQuoteExpression(quote: string, expected?: PageFingerprint): string {

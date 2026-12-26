@@ -140,7 +140,7 @@ function observeRoom(scope: WorkbenchScope, snapshot: Snapshot) {
 let controlEpoch = 0
 
 function pageTarget(id: string, page: Awaited<ReturnType<typeof browserController.captureSnapshot>>) {
-  return roomDigest([id, page.tabId, page.generation, page.viewEpoch, page.snapshot.version, controlEpoch])
+  return roomDigest([id, page.tabId, page.generation, page.viewEpoch, page.filterEpoch, page.snapshot.version, controlEpoch])
 }
 
 export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, command: RoomCommand) {

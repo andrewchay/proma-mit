@@ -176,3 +176,37 @@ test('定向问答按当前员工和模型渠道隔离，临时席位换模型�
   expect(service.request(access,{kind:'preview',revision,ask}).preview!.prompt).toContain('个人结论')
   expect(service.request(access,{kind:'preview',revision,ask:{...ask,modelId:'two'}}).preview!.prompt).not.toContain('个人结论')
 })
+
+for (const phase of ['pending','dispatched','changed'] as const) {
+  test('退出发起页面或撤销现场后不重派 · '+phase, async () => {
+    const id=key('close-'+phase)
+    const service=new RoomService(store)
+    const access={
+      id,sessionId:'s1',sources:()=>[{...page,filters:['月份：十月']}],target:()=> 'old',
+      provider:()=>({fingerprint:'temp',destination:'测试',run:async()=>JSON.stringify({
+        message:'切换筛选',citations:[1],filter:{label:'月份',value:'十一月'},
+      })}),
+    }
+    const ask={question:'下月情况',channelId:'c',modelId:'one',snapshotId:'snap',audience:'analyst' as const}
+    const {preview}=service.request(access,{kind:'preview',revision:0,ask})
+    service.request(access,{kind:'submit',revision:0,token:preview!.token})
+    await Bun.sleep(0)
+    const {room}=service.request({...access,sessionId:'s2'},{kind:'read'})
+    service.close('s2')
+    expect(store.read(id).revision).toBe(room.revision)
+    const op=room.operations[0]!
+    const wait=Promise.withResolvers<'verified'>()
+    let applied=0
+    const apply=()=>{applied++;return wait.promise}
+    const outcome=phase!=='pending' ? service.approve(id,room.revision,op.id,phase==='changed'?'new':'old',apply) : undefined
+    service.close('s1')
+    wait.resolve('verified')
+    await outcome
+    const restored=store.read(id)
+    expect(restored.operations[0]!.state).toBe(phase==='dispatched'?'unknown':'cancelled')
+    await expect(service.approve(id,restored.revision,op.id,'old',apply)).rejects.toThrow()
+    expect(applied).toBe(phase==='dispatched'?1:0)
+    service.pauseAll()
+    expect(store.read(id).revision).toBe(restored.revision)
+  })
+}

@@ -83,7 +83,8 @@ function parseReply(raw: string, sources: RoomEvidence[]) {
 
 export class RoomService {
   private reviews = new Map<string, { ask: RoomAsk; digest: string; token: string; expires: number }>()
-  private opened = new Set<string>()
+  private opened = new Map<string,string>()
+  private initiators = new Map<string,string>()
   private active = new Map<string, AbortController>()
   constructor(private store: WorkspaceRoomStore) {}
 
@@ -96,11 +97,35 @@ export class RoomService {
 
   close(sessionId: string) {
     this.reviews.delete(sessionId)
+    const id=this.opened.get(sessionId)
+    this.opened.delete(sessionId)
+    if (!id || this.initiators.get(id)!==sessionId) return
+    this.initiators.delete(id)
+    this.active.get(id)?.abort()
+    try {
+      const room=this.store.read(id)
+      if (room.rounds.at(-1)?.replies.some(m=>m.state==='working') ||
+        room.operations.some(o=>o.state==='pending' || o.state==='dispatched')) {
+        this.store.change(id, room.revision, takeControl)
+      }
+    } catch {
+      // 不能让一个损坏的协同文件阻止浏览器释放控制权。重启时仍按原记录核对。
+      console.warn('[协同] 关闭现场时记录不可写，请保留原件核对')
+    }
   }
 
   async approve(id: string, revision: number, operationId: string, target: string,
     apply: (current: () => boolean) => Promise<'cancelled' | 'verified' | 'unknown'>): Promise<RoomResult> {
-    this.store.change(id, revision, room => dispatchFilter(room, operationId, target))
+    const saved=this.store.change(id, revision, room => {
+      const op=room.operations.find(item=>item.id===operationId)
+      if (op?.state==='pending' && op.target!==target) {
+        op.state='cancelled'
+        logRoom(room,'system','页面、筛选条件或控制权已变化，请重新申请',operationId)
+        return
+      }
+      dispatchFilter(room, operationId, target)
+    })
+    if (saved.operations.some(op=>op.id===operationId && op.state==='cancelled')) return {room:saved}
     const current = () => this.store.read(id).operations.some(op => op.id === operationId && op.state === 'dispatched')
     let state: 'cancelled' | 'unknown' | 'verified' = 'unknown'
     try { state = await apply(current) } catch { /* 已派发，无可信回执时不重试 */ }
@@ -114,9 +139,13 @@ export class RoomService {
 
   pauseAll() {
     this.reviews.clear()
-    for (const id of this.opened) {
-      this.store.change(id, this.store.read(id).revision, takeControl)
+    for (const id of new Set(this.opened.values())) {
       this.active.get(id)?.abort()
+      try {
+        this.store.change(id, this.store.read(id).revision, takeControl)
+      } catch {
+        console.warn('[协同] 接管时部分记录不可写，请保留原件核对')
+      }
     }
   }
 
@@ -131,7 +160,7 @@ export class RoomService {
 
   private handle(access: RoomAccess, cmd: RoomCommand): RoomResult {
     const { id, sessionId } = access
-    this.opened.add(id)
+    this.opened.set(sessionId,id)
     const room = this.store.read(id)
     if (cmd.kind === 'read') return { room }
     if (cmd.kind === 'pause') {
@@ -217,6 +246,7 @@ export class RoomService {
       if (review.ask.edit) r.rounds.at(-1)!.edit = review.ask.edit
     })
     const controller = new AbortController()
+    this.initiators.set(id,sessionId)
     this.active.set(id, controller)
     // 两份输入先冻结再并发调用，按成员分别落盘，失败不覆盖成功的分支。
     const proposals = new Map<RoomAgent, {label:string; value:string}>()
