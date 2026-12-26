@@ -173,6 +173,39 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
     return roomTasks(projectId,scope.workspaceId)
   }
   let decision: Promise<unknown> | undefined
+  let request:RoomCommand=command
+  let notice:string|undefined
+  if (command.kind==='locate' || command.kind==='exportReport') {
+    const {revision}=command
+    const read=()=>{
+      const room=collaboration.request({
+        id:roomKey(assertOwner(event,id)),sessionId:id,provider:roomProvider,sources:()=>[],
+      },{kind:'read'}).room
+      if (room.revision!==revision) throw new Error('协同现场已变化，请重新核对')
+      return room
+    }
+    if (command.kind==='locate') {
+      const room=read()
+      const ref=room.evidence.find(item=>item.id===command.evidenceId)
+      if (!ref || room.outdated.includes(ref.id) || !ref.sourceId.startsWith('page-') || ref.text.length>1000 ||
+          !room.rounds.some(r=>r.replies.some(m=>m.citations.includes(ref.id)))) {
+        throw new Error('当前引文不可定位，请查看原始摘录')
+      }
+      const page=await browserController.captureSnapshot(id,AbortSignal.timeout(8000))
+      read()
+      if (page.login || sourceIdentity(page.snapshot)!==ref.sourceId) throw new Error('请先切回引用的页面和筛选条件')
+      if (page.snapshot.version!==ref.version) {
+        observeRoom(scope,page.snapshot)
+        throw new Error('页面已换版，未高亮旧引文')
+      }
+      const status=await browserController.locateQuote(id,page.tabId,ref.text,page)
+      notice=status==='located' ? '已在当前页定位原文' : '页面已变化，未定位'
+    } else {
+      const {saveRoomReport}=await import('./workspace-room-delivery')
+      notice=await saveRoomReport(event,command.artifactId,command.version,read)
+    }
+    request={kind:'read'}
+  }
   const result = collaboration.request({
     id: roomKey(scope), sessionId: id, provider: roomProvider,
     checkAccess: () => { assertOwner(event,id) },
@@ -185,11 +218,12 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
       return pages ? pages.length === 1 ? pages[0]?.roomTarget : undefined : frozen?.roomTarget
     },
     sources: snapshotId => roomEvidence(event, id, snapshotId),
-  }, command)
+  }, request)
   if (decision) {
     if (!await decision) throw new Error('项目草稿已变化，请核对项目')
     assertOwner(event,id)
   }
+  if (notice) result.notice=notice
   if (result.room.taskLinks.length) result.projectTasks = result.room.taskLinks.map(tasks().view)
   return result
 }

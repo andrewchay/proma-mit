@@ -1,3 +1,4 @@
+import { renderRoomReport } from './workspace-room-delivery'
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { RoomService } from './workspace-room-service'
 import { afterAll, expect, test } from 'bun:test'
@@ -210,3 +211,18 @@ for (const phase of ['pending','dispatched','changed'] as const) {
     expect(store.read(id).revision).toBe(restored.revision)
   })
 }
+
+test('离线报告绑定成果编号和当前版本，正文与来源仅作文本处理',()=>{
+  const room=store.read(key('export'))
+  const roundId=beginRound(room,'不公开问题','analyst','mock',[{...page,title:'<img src=x>',text:'私有原始摘录'}])
+  Object.assign(room.rounds[0]!.replies[0]!,{state:'done',message:'<script>run()</script> & 结论',citations:[page.id]})
+  updateReport(room,{kind:'append',revision:0,agent:'analyst',roundId})
+  const id=room.reports[0]!.artifactId
+  expect(()=>renderRoomReport(room,'其他报告',1)).toThrow('报告已更新')
+  expect(()=>renderRoomReport(room,id,2)).toThrow('报告已更新')
+  const html=renderRoomReport(room,id,1)
+  expect(html).toContain('&lt;script&gt;run()&lt;/script&gt; &amp; 结论')
+  expect(html).toContain('&lt;img src=x&gt;')
+  expect(html).not.toMatch(/<script|<img|私有原始摘录|不公开问题/)
+  expect(html).toContain("default-src 'none'")
+})

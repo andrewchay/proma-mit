@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { build } from 'esbuild'
@@ -32,7 +32,7 @@ function testHost(page: Page, cdp: CDPSession, workbook: string) {
     }
   }
   mock.module('electron',()=>({...buildElectronMock(),WebContentsView:TestView,
-    BrowserWindow:{fromWebContents:()=>host},dialog:{showOpenDialog:async()=>({filePaths:[workbook]})}}))
+    BrowserWindow:{fromWebContents:()=>host},dialog:{showOpenDialog:async()=>({filePaths:[workbook]}),showSaveDialog:async()=>({filePath:workbook+'.html'})}}))
 }
 
 async function mount(page:Page, sessionId:string, snapshot:Snapshot | null) {
@@ -129,9 +129,16 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     for (const privateText of ['未选保密信息','987654','私有判断不允许发送']) expect(prompts[0]).not.toContain(privateText)
     const changes=()=>dashboard.evaluate<number>('window.changes')
     expect(await changes()).toBe(0)
+    const source = ui.locator('details').filter({has:ui.getByRole('button',{name:'定位网页原文',includeHidden:true})}).first()
+    await source.locator('summary').click()
+    await click('定位网页原文')
+    await source.getByText('已在当前页定位原文').waitFor()
+    expect(await dashboard.evaluate(()=>window.getSelection()?.toString())).toContain('43/67')
     await click('批准切换')
     await ui.getByText(/已核对控件/).waitFor()
     expect(await changes()).toBe(1)
+    await click('定位网页原文')
+    await source.getByText(/请先切回引用的页面/).waitFor()
     for (const title of ['复查统计口径','复核分母']) {
       await click('转为项目待办')
       await ui.getByLabel('项目待办标题').fill(title)
@@ -148,6 +155,11 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await send()
     await click('采用修订')
     await ui.getByText('共同报告 · 第 2 版').waitFor()
+    await click('导出 HTML 报告')
+    await ui.getByText('已保存第 2 版报告').waitFor()
+    const html=readFileSync(workbook+'.html','utf8')
+    for (const visible of ['已交叉复核','口径不同','十一月!B2','月份：十月']) expect(html).toContain(visible)
+    for (const privateText of ['复查统计口径','表面上升','987654','未选保密信息','room-local']) expect(html).not.toContain(privateText)
     service.closeWorkbenchBrowser(event,id)
     const reopened=await service.openWorkbenchBrowser(event,input)
     await mount(ui,reopened.sessionId,null)
@@ -183,6 +195,8 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     const taskId=updated.taskLinks[1]!.taskId
     await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'taskConfirm',taskId,revision:updated.revision})).rejects.toThrow('引用已换版')
     await service.workspaceRoom(event,reopened.sessionId,{kind:'taskReject',taskId,revision:updated.revision})
+    await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'exportReport',revision:updated.revision+1,
+      artifactId:updated.reports.at(-1)!.artifactId,version:2})).rejects.toThrow('引用已换版')
     expect(db.listTasks(project.id,{includeDrafts:true})).toHaveLength(1)
     await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'preview',revision:updated.revision+1,ask:{
       archiveRoundId:recovered.room.rounds[0]!.id,snapshotId:'',channelId:'local',modelId:'mock',question:'旧版本',audience:'discussion',

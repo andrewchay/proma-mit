@@ -166,6 +166,8 @@ export interface RoomAsk {
 }
 
 export type RoomCommand =
+  | { kind:'exportReport'; artifactId:string; version:number; revision:number }
+  | { kind:'locate'; evidenceId:string; revision:number }
   | { kind: 'read' | 'pause' }
   | { kind: 'approve' | 'reject' | 'reconcile'; operationId: string; revision: number }
   | { kind: 'taskDraft'; agent: RoomAgent; roundId: string; revision: number; title: string }
@@ -187,6 +189,7 @@ export interface RoomPreview {
 }
 
 export interface RoomResult {
+  notice?: string
   projectTasks?: RoomTaskView[]
   room: WorkspaceSession
   preview?: RoomPreview

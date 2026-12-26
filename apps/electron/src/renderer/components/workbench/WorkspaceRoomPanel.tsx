@@ -48,6 +48,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const [question, setQuestion] = useRoomField('')
   const [busy, setBusy] = useRoomField(false)
   const [error, setError] = useRoomField('')
+  const [feedback,setFeedback]=useRoomField<{id:string;text:string}|null>(null)
   const [previewKey, setPreviewKey] = useRoomField('')
   const room = result?.room
   const report = room?.reports?.at(-1)
@@ -87,14 +88,21 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
 
   async function act(command: RoomCommand) {
     setBusy(true)
+    setFeedback(null)
     setError('')
+    const receipt=command.kind==='locate'?command.evidenceId:command.kind==='exportReport'?command.artifactId:undefined
     try {
       const next = await api.room(sessionId, command)
       setResult(old => old && old.room.revision > next.room.revision ? old : next)
+      if (receipt && next.notice) setFeedback({id:receipt,text:next.notice})
       setPreviewKey(next.preview ? key : '')
       if (command.kind === 'taskDraft') setTask(undefined)
       if (command.kind === 'submit') { setQuestion(''); setEdit(undefined) }
-    } catch (cause) { setError(String(cause)); setPreviewKey('') }
+    } catch (cause) {
+      if (receipt) setFeedback({id:receipt,text:String(cause)})
+      else setError(String(cause))
+      setPreviewKey('')
+    }
     finally { setBusy(false) }
   }
 
@@ -236,6 +244,10 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           return current ? <div key={version.version}>{sections.map(s => s.block)}
             <button className={btn} onClick={() => void navigator.clipboard.writeText(sections.map(s => s.text).join('\n\n'))
               .then(() => setError('报告已复制'), () => setError('无法访问剪贴板，请手动复制'))}>复制报告</button>
+            <button className={btn} disabled={busy || !report.artifactId} onClick={()=>void act({kind:'exportReport',artifactId:report.artifactId,
+              version:version.version,revision:room.revision})}>导出 HTML 报告</button>
+            <p className="text-muted-foreground">仅包含报告正文、复核状态和来源版本。</p>
+            {feedback && feedback.id===report.artifactId && <p role="status">{feedback.text}</p>}
           </div> : <details key={version.version}><summary>查看第 {version.version} 版</summary>{sections.map(s => s.block)}</details>
         })}
       </section>}
@@ -287,6 +299,9 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             return item && <details key={id}>
               <summary className="cursor-pointer break-words text-primary">{room.outdated.includes(id) && '已换版 · '}{item.title} · {item.location} · {item.version.slice(0, 10)}</summary>
               <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words">{item.text}</p>
+              {item.sourceId?.startsWith('page-') && item.text.length<=1000 && !room.outdated.includes(id) &&
+                <button className={btn} disabled={busy} onClick={()=>void act({kind:'locate',evidenceId:id,revision:room.revision})}>定位网页原文</button>}
+              {feedback && feedback.id===id && <p role="status">{feedback.text}</p>}
             </details>
           })}
         </div>)}

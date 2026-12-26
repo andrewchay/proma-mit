@@ -102,7 +102,7 @@ beforeAll(async () => {
           }
           if (command.kind === 'append') {
             room.revision++
-            room.reports=[{version:1,paragraphs:[{id:'p1',roundId:command.roundId,agent:command.agent}]}]
+            room.reports=[{artifactId:"report-id",version:1,baseVersion:0,paragraphs:[{id:'p1',roundId:command.roundId,agent:command.agent}]}]
           }
           if (command.kind === 'submit' && command.token === 'p') {
             room.revision++
