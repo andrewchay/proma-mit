@@ -51,8 +51,10 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   if (!ask.edit || (ask.audience !== 'analyst' && ask.audience !== 'reviewer')) throw new Error('请指定一位成员')
   const part = paragraph(room, ask.edit)
   const original = answer(room, part.roundId, part.agent).reply
-  const proposed = ask.edit.draftId ? draft(room, ask.edit).reply : undefined
-  if (proposed?.agent === ask.audience) throw new Error('请另一位成员复核')
+  const proposal = ask.edit.draftId ? draft(room, ask.edit) : undefined
+  const proposed = proposal?.reply
+  const authorId = proposal?.round.contexts?.[0]?.employee?.id
+  if (proposed?.agent === ask.audience || (authorId && authorId === room.bindings[ask.audience]?.id)) throw new Error('请另一位成员复核')
   function cite(ids: string[]) {
     return ids.map(id => {
       const index = sources.findIndex(s => s.id === id)

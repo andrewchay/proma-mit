@@ -108,6 +108,17 @@ function normalizeBounds(bounds: WorkbenchBrowserBounds): WorkbenchBrowserBounds
   return normalized
 }
 
+function resolveRoomEmployee(workspaceId: string, employeeId: string) {
+  const store = require('./project-sqlite-store') as typeof import('./project-sqlite-store')
+  const employee = store.getAgentEmployee(employeeId)
+  const allowed = employee?.workspaceIds ?? (employee?.workspaceId ? [employee.workspaceId] : [])
+  if (!employee?.enabled || employee.runtime !== 'ai-sdk' || !employee.modelId ||
+      (allowed.length && !allowed.includes(workspaceId))) throw new Error('员工不可用，请核对工作区权限、AI SDK 和模型设置')
+  const {id,name,role,roleTemplateId,updatedAt,channelId,modelId} = employee
+  const capabilityIds = store.getActiveAgentEmployeeCapabilityVersions(id,workspaceId).map(v => v.id)
+  return {id,name,role,roleTemplateId,updatedAt,channelId,modelId,capabilityIds}
+}
+
 let collaboration: RoomService | undefined
 let controlEpoch = 0
 
@@ -118,6 +129,7 @@ function pageTarget(id: string, page: Awaited<ReturnType<typeof browserControlle
 export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, command: RoomCommand) {
   const { roomProvider } = await import('./workspace-room-model')
   const scope = assertOwner(event, id)
+  if (!scope.projectId) throw new Error('请先选择已绑定的项目再进入协同空间')
   collaboration ??= new RoomService(new WorkspaceRoomStore(join(getConfigDir(), 'workspace-rooms')))
   if (command.kind === 'approve') {
     const { manualControl } = await import('./agent-runtime/tool-impls/controlled-interaction')
@@ -126,13 +138,17 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
     const room = collaboration.request({ id:key, sessionId:id, provider:roomProvider, sources:() => [] }, {kind:'read'}).room
     const op = room.operations.find(o => o.id === command.operationId)
     if (!op || manualControl('status')) throw new Error('操作已暂停或申请无效')
+    const member = room.bindings[op.actor]
+    if (member && roomDigest(member) !== roomDigest(resolveRoomEmployee(scope.workspaceId,member.id))) throw new Error('成员配置已变化，请重新绑定')
     const target = pageTarget(id, page)
     return collaboration.approve(key, command.revision, op.id, target, current =>
       browserController.applyRoomFilter(id, page, op.filter, op.value, () =>
-        current() && !manualControl('status') && pageTarget(id, page) === target && assertOwner(event, id) === scope))
+        current() && (!member || roomDigest(member) === roomDigest(resolveRoomEmployee(scope.workspaceId,member.id))) &&
+        !manualControl('status') && pageTarget(id, page) === target && assertOwner(event, id) === scope))
   }
   return collaboration.request({
     id: roomKey(scope), sessionId: id, provider: roomProvider,
+    employee: employeeId => resolveRoomEmployee(scope.workspaceId, employeeId),
     target: snapshotId => {
       const frozen = frozenSnapshots.get(snapshotId)
       const pages = frozen?.picks?.map(p => frozenSnapshots.get(p.snapshotId)).filter(p => p?.roomTarget)

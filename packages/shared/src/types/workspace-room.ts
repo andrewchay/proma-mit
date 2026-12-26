@@ -59,7 +59,34 @@ export interface RoomReport {
   at: number
 }
 
+export interface RoomEmployee {
+  id: string
+  name: string
+  roleTemplateId?: string
+  role: string
+  channelId: string
+  modelId: string
+  updatedAt: number
+  capabilityIds: string[]
+}
+
+export interface RoomContextManifest {
+  agent: RoomAgent
+  employee?: RoomEmployee
+  destination: string
+  channelId: string
+  modelId: string
+  system: string
+  promptDigest: string
+  evidenceRefs: string[]
+  historyRounds: string[]
+  tools: never[]
+  retrieval: false
+  privateMemory: false
+}
+
 export interface RoomRound {
+  contexts?: RoomContextManifest[]
   edit?: RoomEdit
   id: string
   question: string
@@ -84,6 +111,7 @@ export interface WorkspaceSession {
   id: string
   revision: number
   goal: string
+  bindings: Partial<Record<RoomAgent, RoomEmployee>>
   members: ('user' | RoomAgent)[]
   paused: boolean
   focus: string[]
@@ -108,6 +136,7 @@ export interface RoomAsk {
 export type RoomCommand =
   | { kind: 'read' | 'pause' }
   | { kind: 'approve' | 'reject' | 'reconcile'; operationId: string; revision: number }
+  | { kind: 'bind'; agent: RoomAgent; employeeId: string | null; revision: number }
   | { kind: 'append'; roundId: string; agent: RoomAgent; revision: number }
   | { kind: 'discard'; draftId: string; revision: number }
   | { kind: 'adopt'; reviewId: string; revision: number }
@@ -116,6 +145,7 @@ export type RoomCommand =
   | { kind: 'submit'; revision: number; token: string }
 
 export interface RoomPreview {
+  contexts: RoomContextManifest[]
   token: string
   destination: string
   prompt: string

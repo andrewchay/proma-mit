@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
-import type { RoomAudience, RoomAgent, RoomEdit, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
+import type { AgentEmployeeResult, RoomContextManifest, RoomAudience, RoomAgent, RoomEdit, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
 
 export const labels = { user: '我', analyst: '分析员', reviewer: '复核员', system: '系统', independent: '独立分析与复核', discussion: '全体讨论' }
 const status = { working: '核对中', interrupted: '已中断', done: '已交卷', failed: '调用失败或引文无效' }
@@ -11,7 +11,20 @@ export function useRoomField<T>(initial: T) {
   return useAtom(React.useMemo(() => atom<T>(source.current), []))
 }
 
+function Manifest({context}: {context: RoomContextManifest}) {
+  return <details className="break-words text-muted-foreground">
+    <summary className="cursor-pointer">{context.employee?.name ?? labels[context.agent]} · 上下文清单</summary>
+    <p>{context.destination} · {context.evidenceRefs.length} 份引用 · {context.historyRounds.length} 轮历史</p>
+    <p>无工具、检索或私有记忆。{context.employee && '员工配置 ' + new Date(context.employee.updatedAt).toLocaleString()}</p>
+    <p>系统指令 · {context.system}</p>
+    <p>引用 · {context.evidenceRefs.join('、')}</p>
+    {context.historyRounds.length > 0 && <p>历史 · {context.historyRounds.join('、')}</p>}
+    <p>请求正文摘要值 · {context.promptDigest}</p>
+  </details>
+}
+
 interface Props {
+  workspaceId: string
   active: boolean
   sessionId: string
   snapshot: Snapshot | null
@@ -19,7 +32,8 @@ interface Props {
   modelId?: string | null
 }
 
-export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, modelId }: Props) {
+export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, channelId, modelId }: Props) {
+  const [employees, setEmployees] = useRoomField<Pick<AgentEmployeeResult,'id'|'name'|'modelId'>[]>([])
   const [result, setResult] = useRoomField<RoomResult | null>(null)
   const [audience, setAudience] = useRoomField<RoomAudience>('independent')
   const [edit, setEdit] = useRoomField<RoomEdit | undefined>(undefined)
@@ -37,6 +51,12 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
   React.useEffect(() => {
     if (!active) return
     let live = true
+    void window.electronAPI.paa.agentEmployees?.list().then(items => {
+      if (live) setEmployees(items.filter(item => {
+        const ids = item.workspaceIds ?? (item.workspaceId ? [item.workspaceId] : [])
+        return item.runtime === 'ai-sdk' && item.enabled && item.modelId && (!ids.length || ids.includes(workspaceId))
+      }).map(({id,name,modelId})=>({id,name,modelId})))
+    }).catch(() => { if (live) setError('读取 AI 员工失败，已绑定成员不会自动替换') })
     const read = async () => {
       try {
         const next = await api.room(sessionId, { kind: 'read' })
@@ -48,7 +68,7 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
     void read()
     const timer = setInterval(() => void read(), running ? 600 : 3500)
     return () => { live = false; clearInterval(timer) }
-  }, [active, sessionId, api, running, setError, setResult])
+  }, [active, workspaceId, sessionId, api, running, setError, setResult, setEmployees])
 
   async function act(command: RoomCommand) {
     setBusy(true)
@@ -74,7 +94,7 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
     {error && <p role="alert" className="break-words text-destructive">{error}</p>}
     {room && <>
       <div className="flex items-center gap-2">
-        <strong className="mr-auto text-sm">协同工作空间</strong>
+        <strong className="mr-auto text-sm">项目协同空间</strong>
         <span className="text-muted-foreground">修订 {room.revision}</span>
         <button className={btn} onClick={() => void act(room.paused ? {kind:'resume', revision:room.revision} : {kind:'pause'})}>
           {room.paused ? '恢复协同' : '我来接管'}
@@ -82,8 +102,25 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
       </div>
       <div className="flex flex-wrap gap-2">{room.members.map(member => {
         const reply = room.rounds.at(-1)?.replies.find(m => m.agent === member)
-        return <span key={member} className="rounded-full bg-card px-2 py-1 shadow-sm">{labels[member]} · {room.paused ? '暂停' : reply ? status[reply.state] : '就绪'}</span>
+        return <span key={member} className="rounded-full bg-card px-2 py-1 shadow-sm">{member === 'user' ? '我' : room.bindings?.[member]?.name ?? labels[member]} · {room.paused ? '暂停' : reply ? status[reply.state] : '就绪'}</span>
       })}</div>
+      <details className="space-y-2">
+        <summary className="cursor-pointer">成员设置 · 绑定 AI 员工</summary>
+        <p>仅列出本工作区可用且指定了模型的 AI SDK 员工。按各自渠道只读核对，不载入私人记忆、技能或自定义提示。</p>
+        {(['analyst','reviewer'] as const).map(agent => {
+          const selected = room.bindings?.[agent]
+          return <label key={agent} className="block">{labels[agent]}
+            <select className="w-full rounded-md bg-card p-2" value={selected?.id ?? ''} disabled={busy || running}
+              onChange={e => void act({kind:'bind',revision:room.revision,agent,employeeId:e.target.value || null})}>
+              <option value="">临时只读席位 · 当前模型</option>
+              {selected && !employees.some(e=>e.id===selected.id) && <option value={selected.id}>{selected.name} · 待核对</option>}
+              {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.name} · {employee.modelId}</option>)}
+            </select>
+            {selected && <button className={btn} disabled={busy || running}
+              onClick={() => void act({kind:'bind',revision:room.revision,agent,employeeId:selected.id})}>重新绑定</button>}
+          </label>
+        })}
+      </details>
       <div className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
         <p className="text-muted-foreground">{snapshot ? '共享当前引用 · ' + snapshot.version.slice(0, 10) : '请读取当前页、选中文字，或在资料对照中选择「引用到提问」。'}</p>
          {edit && <p>报告第 {edit.version} 版 · {edit.draftId ? '独立复核改稿' : '改写所选段落'}
@@ -100,6 +137,7 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
           placeholder="请核对这两个指标的统计口径和分母" onChange={e => { setQuestion(e.target.value); setPreviewKey('') }}/>
         {preview && <>
           <p className="break-words">{preview.destination} · {preview.agents.length} 次只读调用</p>
+          {preview.contexts?.map(c => <Manifest key={c.agent} context={c}/>)}
           <pre aria-label="协同发送内容" className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans">{preview.prompt}</pre>
           <p>确认后本机保存本轮资料、引用和结论。各成员分别调用模型，可能产生费用。</p>
         </>}
@@ -107,9 +145,10 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
           <button className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40"
             disabled={busy || running || room.paused || !snapshot || !question.trim()}
             onClick={() => {
-              if (!snapshot || !modelId || !channelId) return setError('请先选用 Agent 渠道和模型，并读取资料')
+              const assigned = audience === 'analyst' || audience === 'reviewer' ? room.bindings?.[audience] : room.bindings?.analyst && room.bindings.reviewer
+              if (!snapshot || (!assigned && (!modelId || !channelId))) return setError('请先选用 Agent 渠道和模型，并读取资料')
               void act(preview ? {kind:'submit',revision:room.revision,token:preview.token} :
-                {kind:'preview',revision:room.revision,ask:{edit,snapshotId:snapshot.snapshotId,channelId,modelId,question:question.trim(),audience}})
+                {kind:'preview',revision:room.revision,ask:{edit,snapshotId:snapshot.snapshotId,channelId:channelId ?? '',modelId:modelId ?? '',question:question.trim(),audience}})
             }}>{preview ? '确认发给成员' : '预览协同请求'}</button>
           {preview && <button className={btn} onClick={() => setPreviewKey('')}>取消</button>}
         </div>
@@ -152,6 +191,7 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
         <p className="text-muted-foreground">{labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
         <p className="break-words font-medium">{round.question}</p>
         {round.replies.map(m => <div key={m.agent} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
+          {round.contexts?.filter(c=>c.agent===m.agent).map(c=><Manifest key={c.agent} context={c}/>)}
           <strong>{labels[m.agent]} · {status[m.state]}</strong>
           {m.dissent && <span className="ml-2 text-amber-600">有异议</span>}
           <p className="whitespace-pre-wrap break-words">{m.message}</p>

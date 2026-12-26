@@ -466,6 +466,7 @@ browserTest('G63–G66 预览后双人同屏交卷，可展开原文且不跳入
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
   await click('打开工作台')
   await click('浏览网页')
+  await page.getByLabel('浏览资料归属').selectOption('p0')
   await click('启用浏览')
   await click('读取当前页')
   await click('双人协同')

@@ -1,11 +1,13 @@
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
-import type { RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
+import { memberInstruction } from './workspace-room-policy'
+import type { RoomContextManifest, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
 import { dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
 
 export interface RoomAccess {
   id: string
   sessionId: string
+  employee?(employeeId: string): RoomEmployee
   sources(snapshotId: string): RoomEvidence[]
   target?(snapshotId: string): string | undefined
   provider(ask: RoomAsk): {
@@ -21,17 +23,34 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const agents = recipients(ask.audience)
   const sources = access.sources(ask.snapshotId)
   if (!sources.length) throw new Error('请先读取要共享的资料')
-  const provider = access.provider(ask)
+  const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience)
   const prompt = JSON.stringify({
     question: ask.question,
     materials: sources.map(({ title, text, version, location, gaps, filters }, i) => ({ index: i + 1, title, location, version, text, gaps, filters })),
     reportTask: reportTask(room, ask, sources),
-    history: ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience),
+    history,
   }, null, 2)
   if (Buffer.byteLength(prompt) > 64 * 1024) throw new Error('资料过长，请缩小选区')
   const target = access.target?.(ask.snapshotId)
-  const digest = roomDigest([target, access.id, access.sessionId, room.revision, sources, ask, prompt, provider.fingerprint])
-  return { prompt, digest, provider, sources, agents, target }
+  const requests = agents.map(agent => {
+    const employee = room.bindings[agent]
+    if (employee && (!access.employee || roomDigest(employee) !== roomDigest(access.employee(employee.id)))) {
+      throw new Error('成员配置已变化，请重新绑定')
+    }
+    const {channelId,modelId} = employee ?? ask
+    const provider = access.provider({...ask,channelId,modelId})
+    const context: RoomContextManifest = {
+      agent, employee, destination:provider.destination, channelId, modelId,
+      system:memberInstruction(agent), promptDigest:roomDigest(prompt),
+      evidenceRefs:sources.map(s=>s.id), historyRounds:history.map(r=>r.roundId),
+      tools:[], retrieval:false, privateMemory:false,
+    }
+    return {agent,provider,context}
+  })
+  const contexts = requests.map(req => req.context)
+  const destination = contexts.map(c => (c.employee?.name ?? (c.agent === 'analyst' ? '分析员' : '复核员')) + ' → ' + c.destination).join(' / ')
+  const digest = roomDigest([target,access.id,access.sessionId,room.revision,sources,ask,prompt,contexts,requests.map(r=>r.provider.fingerprint)])
+  return { prompt, digest, requests, contexts, destination, sources, agents, target }
 }
 
 function parseReply(raw: string, sources: RoomEvidence[]) {
@@ -93,6 +112,22 @@ export class RoomService {
       return { room: paused }
     }
     if (!('revision' in cmd) || room.revision !== cmd.revision) throw new Error('协同现场已更新，请刷新')
+    if (cmd.kind === 'bind') {
+      if (cmd.agent !== 'analyst' && cmd.agent !== 'reviewer') throw new Error('未知成员')
+      if (room.rounds.some(r=>r.replies.some(m=>m.state === 'working')) || room.operations.some(o=>o.state === 'dispatched')) {
+        throw new Error('成员仍在工作，请先接管')
+      }
+      const member = cmd.employeeId === null ? undefined : access.employee?.(cmd.employeeId)
+      if (cmd.employeeId !== null && !member) throw new Error('员工不可用')
+      if (member && room.bindings[cmd.agent === 'analyst' ? 'reviewer' : 'analyst']?.id === member.id) throw new Error('同一员工不能兼任分析与复核')
+      this.reviews.delete(sessionId)
+      return {room:this.store.change(id,cmd.revision,r=>{
+        if (member) r.bindings[cmd.agent] = member
+        else delete r.bindings[cmd.agent]
+        for (const op of r.operations) if (op.state === 'pending') op.state = 'cancelled'
+        logRoom(r,'user',(cmd.agent === 'analyst' ? '分析员' : '复核员') + ' · ' + (member?.name ?? '临时只读席位'))
+      })}
+    }
     if (cmd.kind === 'discard' || cmd.kind === 'append' || cmd.kind === 'adopt') {
       return { room: this.store.change(id, room.revision, r => updateReport(r, cmd)) }
     }
@@ -109,10 +144,10 @@ export class RoomService {
       logRoom(r, 'user', '恢复协同，旧轮次不重发')
     }) }
     if (cmd.kind === 'preview') {
-      const { digest, agents, provider, prompt } = prepare(access, room, cmd.ask)
+      const { digest, agents, contexts, destination, prompt } = prepare(access, room, cmd.ask)
       const token = randomUUID()
       this.reviews.set(sessionId, { token, digest, ask: cmd.ask, expires: Date.now() + 120_000 })
-      return { room, preview: { token, destination: provider.destination, agents, prompt } }
+      return { room, preview: { token, contexts, destination, agents, prompt } }
     }
     const review = this.reviews.get(sessionId)
     if (cmd.kind !== 'submit' || !review || review.token !== cmd.token || review.expires <= Date.now()) throw new Error('请重新预览协同请求')
@@ -121,16 +156,17 @@ export class RoomService {
     if (plan.digest !== review.digest) throw new Error('资料或目标已变化，请重新预览')
     let roundId = ''
     const updated = this.store.change(id, cmd.revision, r => {
-      roundId = beginRound(r, review.ask.question, review.ask.audience, plan.provider.destination, plan.sources)
+      roundId = beginRound(r, review.ask.question, review.ask.audience, plan.destination, plan.sources)
+      r.rounds.at(-1)!.contexts = plan.contexts
       if (review.ask.edit) r.rounds.at(-1)!.edit = review.ask.edit
     })
     const controller = new AbortController()
     this.active.set(id, controller)
     // 两份输入先冻结再并发调用，按成员分别落盘，失败不覆盖成功的分支。
-    void Promise.allSettled(plan.agents.map(async agent => {
+    void Promise.allSettled(plan.requests.map(async ({agent,provider}) => {
       let result: ReturnType<typeof parseReply> | undefined
       try {
-        const answer = await plan.provider.run(agent, plan.prompt, controller.signal)
+        const answer = await provider.run(agent, plan.prompt, controller.signal)
         if (controller.signal.aborted) return
         result = parseReply(answer, plan.sources)
       } catch { /* 不把可能带渠道信息的供应商错误持久化 */ }

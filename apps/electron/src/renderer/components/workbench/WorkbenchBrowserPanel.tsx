@@ -405,7 +405,8 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
       </div>)}
     </div>}
     {session && <div className="flex flex-wrap items-center gap-3 px-3 py-1.5 text-xs text-primary">
-      <button aria-pressed={showRoom} className="rounded-md bg-primary/10 px-2 py-1 aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+      {!scope.projectId && <span className="text-muted-foreground">选择项目后可双人协同</span>}
+      <button disabled={!scope.projectId} aria-pressed={showRoom} className="rounded-md bg-primary/10 px-2 py-1 aria-pressed:bg-primary aria-pressed:text-primary-foreground"
         onClick={() => { setShowRoom(!showRoom); setShowSources(false) }}>{showRoom ? '收起协同' : '双人协同'}</button>
       <button aria-pressed={showSources} className="rounded-md bg-primary/10 px-2 py-1" onClick={() => { setShowSources(!showSources); setShowRoom(false) }}>{showSources ? '收起对照' : '资料对照'}</button>
       <button disabled={busy || !activeTab} onClick={() => void capture('selection')}>只问选中文字</button>
@@ -440,7 +441,7 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
       {session && !activeTab && <p>当前没有打开的标签。</p>}
     </div>
     {session && <div className={showRoom ? 'min-w-0' : 'hidden'}>
-      <WorkspaceRoomPanel key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
+      <WorkspaceRoomPanel workspaceId={workspaceId} key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
         channelId={channelId} modelId={modelId} />
     </div>}
     {session && <div className={showSources ? 'min-w-0' : 'hidden'}>

@@ -12,6 +12,14 @@ const root = mkdtempSync(join(tmpdir(), 'gravitas-browser-'))
 process.env.PROMA_TEST_CONFIG_DIR = root
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 let endpoint = 'http://127.0.0.1:1234/v1?private=credential'
+let employeeVersion = 1234
+mock.module('./project-sqlite-store', () => ({
+  getAgentEmployee:(id:string) => ({
+    id,role:'常驻员工',name:id,runtime:'ai-sdk',updatedAt:employeeVersion,channelId:'channel-'+id,modelId:'model-a',enabled:true,
+    workspaceIds:[id === 'outside' ? 'workspace-b' : 'workspace-a'], systemPrompt:'不可发送的员工自定义提示',
+  }),
+  getActiveAgentEmployeeCapabilityVersions:()=>[{id:'role-v3',content:'不可发送的私人学习记录'}],
+}))
 let modelEnabled = true
 let channelVersion = 1
 mock.module('./channel-manager', () => ({ decryptApiKey: () => 'local-test', getChannelById: (id: string) => ({ id, name: id, baseUrl: endpoint, enabled: true, provider: 'openai', updatedAt: channelVersion, models: [{ id: 'model-a', enabled: modelEnabled }] }) }))
@@ -462,6 +470,7 @@ test('连接另一服务期间和失败后，旧资源选择不能继续读取�
 
 test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重开不重发', async () => {
   const calls: string[] = []
+  const systems: string[] = []
   let concurrent = 0
   let peak = 0
   const server = Bun.serve({
@@ -472,6 +481,7 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
       concurrent++
       peak = Math.max(peak, concurrent)
       calls.push(body.messages.at(-1)!.content)
+      systems.push(body.messages[0]!.content)
       const task = JSON.parse(body.messages.at(-1)!.content).reportTask
       const review = body.messages[0]!.content.includes('复核员')
       await Bun.sleep(70)
@@ -503,13 +513,25 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     const combined = service.compareWorkbenchSources(event,id,[{snapshotId:web!.snapshot.snapshotId,row:1},{snapshotId:book!.snapshot.snapshotId,row:0}])
     const command = (cmd:import('@gravitas/shared').RoomCommand) => service.workspaceRoom(event,id,cmd)
     const ask = {snapshotId:combined.snapshot.snapshotId,modelId:'model-a',channelId:'channel-a',question:'复核留存',audience:'independent' as const}
-    const {preview} = await command({kind:'preview', revision:0, ask})
+    await expect(command({kind:'bind',agent:'analyst',employeeId:'outside',revision:0})).rejects.toThrow('员工不可用')
+    await command({kind:'bind',agent:'analyst',employeeId:'a',revision:0})
+    await expect(command({kind:'bind',agent:'reviewer',employeeId:'a',revision:1})).rejects.toThrow('兼任')
+    await command({kind:'bind',agent:'reviewer',employeeId:'b',revision:1})
+    const stale = await command({kind:'preview',revision:2,ask})
+    employeeVersion++
+    await expect(command({kind:'submit',revision:2,token:stale.preview!.token})).rejects.toThrow('成员配置已变化')
+    employeeVersion--
+    const {preview} = await command({kind:'preview', revision:2, ask})
+    expect(preview!.contexts.map(c=>c.channelId)).toEqual(['channel-a','channel-b'])
+    expect(preview!.contexts.map(c=>c.historyRounds)).toEqual([[],[]])
+    expect(preview!.contexts[0]!.evidenceRefs).toEqual(preview!.contexts[1]!.evidenceRefs)
+    expect(preview!.contexts[0]!.employee!.capabilityIds).toEqual(['role-v3'])
     expect(calls).toHaveLength(0)
     expect(preview!.prompt).toContain('十一月!B2')
     expect(preview!.prompt).toContain('51/75')
     expect(preview!.prompt).not.toContain('987654')
     expect(preview!.prompt).not.toContain('无关正文')
-    const send = {kind:'submit' as const,revision:0,token:preview!.token}
+    const send = {kind:'submit' as const,revision:2,token:preview!.token}
     const first = await command(send)
     expect(first.room.rounds[0]!.replies).toHaveLength(2)
     await expect(command(send)).rejects.toThrow()
@@ -523,6 +545,9 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     }
     const result = await complete()
     expect(peak).toBe(2)
+    expect(systems.sort()).toEqual(preview!.contexts.map(c=>c.system).sort())
+    expect(result.rounds[0]!.contexts).toEqual(preview!.contexts)
+    expect(JSON.stringify([...systems,...calls])).not.toContain('不可发送')
     expect(result.operations).toHaveLength(1)
     expect(result.operations[0]!.state).toBe('pending')
     expect(calls).toEqual([preview!.prompt,preview!.prompt])
@@ -533,6 +558,12 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     const final = await complete()
     expect(final.operations[0]!.state).toBe('cancelled')
     expect(final.rounds[1]!.replies.map(m=>m.agent)).toEqual(['reviewer'])
+    const discussion = await command({kind:'preview',revision:final.revision,ask:{...ask,audience:'discussion'}})
+    expect(discussion.preview!.prompt).not.toContain('解释分母')
+    expect(discussion.preview!.prompt).toContain('分母发生变化')
+    const blind = await command({kind:'preview',revision:final.revision,ask})
+    expect(blind.preview!.prompt).not.toContain('分母发生变化')
+    expect(blind.preview!.prompt).not.toContain('上升约')
     const base = {kind:'append' as const,agent:'analyst' as const,roundId:result.rounds[0]!.id,revision:final.revision}
     const {room:report} = await command(base)
     const edit = {version:1,paragraphId:report.reports[0]!.paragraphs[0]!.id}
