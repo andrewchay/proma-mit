@@ -10,6 +10,32 @@ export function LearningSampleText({ text }: { text: string }) {
   return <>{text}</>
 }
 
+export function LearningCoverage({ samples }: {
+  samples: Array<{ projectId?: string; privacyStatus: string; outcome: string; evidenceSummary: string }>
+}) {
+  const projects = new Set<string>()
+  const categories = new Set<MistakeType>()
+  let reviewed = 0
+  let pending = 0
+  for (const sample of samples) {
+    if (sample.outcome === 'manual_excluded' || !sample.projectId?.trim()) continue
+    if (sample.privacyStatus === 'pending') pending++
+    if (sample.privacyStatus !== 'sanitized' || !sample.evidenceSummary.trim()) continue
+    try {
+      const item = parseCorrection(sample.evidenceSummary.trim())
+      if (item) categories.add(item.category)
+    } catch { continue }
+    projects.add(sample.projectId)
+    reviewed++
+  }
+  const missing = mistakeTypes.filter(type => !categories.has(type))
+  return <div className="mb-2 space-y-1 text-muted-foreground">
+    <p>员工范围 · 已审核 {reviewed} 条，覆盖 {projects.size} 个项目，待审核 {pending} 条。</p>
+    <p>{reviewed < 3 || projects.size < 2 ? '按项目留出至少需要 3 条已审核样本，来自至少 2 个项目。' : '已满足数量门槛，启动时还需按作用域核对重复案例。'}</p>
+    {!!missing.length && <p>尚无已审核的纠错类型 · {missing.join('、')}</p>}
+  </div>
+}
+
 /** 审核的是当前可见的文本。扫描只提示风险，不代替用户核对预期行为。 */
 export function LearningSampleReview({ sample, onSaved }: {
   sample: { id: string; evidenceSummary: string; privacyStatus: string }

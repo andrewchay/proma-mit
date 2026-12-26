@@ -228,6 +228,7 @@ export function readOwnerRunHistory(projectId: string): import('@gravitas/shared
       if (late) entry.lateUsage = { capturedAt: late.capturedAt, inputTokens: late.inputTokens, outputTokens: late.outputTokens }
       if (verified && receipt.requestHash && typeof receipt.modelId === 'string' && receipt.modelId.trim()
         && ['owner_planning', 'owner_execution_assignment'].includes(receipt.purpose)) {
+        entry.trialKey = hash([projectId, receipt.id, receipt.captureHash])
         const key = JSON.stringify([receipt.channelId, receipt.modelId, receipt.carrierId, receipt.runtimeSource])
         const group = routes.get(key) ?? routes.size + 1
         routes.set(key, group)

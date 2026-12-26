@@ -26,6 +26,7 @@ test('只比较同用途的已核验模型记录，缺费、样本不足、同�
   expect(compare([...sample, record(2, 2)])).toContain('复测配置 1')
   expect(compare([...sample, record(2, 2), { ...record(1, 0), recorded: 'failed' }])).not.toContain('复测')
   expect(compare([...sample.slice(0, 3), record(2, 1), record(2, 1), record(2, 1)])).not.toContain('复测')
+  expect(compare([record(1,0.1),record(1,0.2),record(1,0.3),record(2,0.3),record(2,0.2),record(2,0.1)])).not.toContain('复测')
   expect(routeComparison(sample, 'owner_execution_assignment').rows).toHaveLength(0)
 })
 

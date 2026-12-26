@@ -30,7 +30,7 @@ export function routeComparison(entries: Entry[], purpose: Route['purpose']) {
   if (rows.length < 2 || rows.some(row => row.count < 3)) return { rows, note: '至少两组配置各需 3 条回执，当前样本不足。' }
   if (rows.some(row => row.mean === null || !Number.isFinite(row.mean))) return { rows, note: '部分请求费用未知，无法按成本比较。' }
   const candidate = rows.find(row => row.valid > 0 && rows.every(other => other === row ||
-    (row.valid / row.count >= other.valid / other.count && row.mean! < other.mean!)))
+    (row.valid / row.count >= other.valid / other.count && Number(row.mean!.toFixed(6)) < Number(other.mean!.toFixed(6)))))
   return { rows, note: candidate
     ? '可优先复测配置 ' + candidate.group + '，其有效回复比例不低于其他配置，报告均费更低。'
     : '没有兼顾有效回复比例和较低均费的单一配置。' }

@@ -305,6 +305,10 @@ test('历史摘要只读降级，不暴露正文，不恢复旧权限，篡改�
   const history = () => runService.readOwnerRunHistory(f.project.id)
   expect(history()).toMatchObject({ examined: 1, invalid: 0, entries: [{ verified: true, recorded: 'proposed' }] })
   expect(history().entries[0]?.route).toMatchObject({ purpose: 'owner_planning', group: 1 })
+  const trialKey = history().entries[0]?.trialKey
+  expect(trialKey).toMatch(/^[a-f0-9]{64}$/)
+  expect(trialKey).not.toBe(outcome.receiptId)
+  expect(history().entries[0]?.trialKey).toBe(trialKey)
   expect(JSON.stringify(history())).not.toContain(f.channel.id)
   expect(runService.readOwnerRunHistory('other').entries).toHaveLength(0)
   const db = store.getProjectDb()

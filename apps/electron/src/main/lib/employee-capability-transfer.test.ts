@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { approveApproval, createApproval, editApproval, getApproval, listApprovals, listPendingEmployeeCapabilityApprovals, resolveEmployeeCapabilityApproval, setApprovedChangeExecutor } from './approval-service'
 import { runEmployeeCapabilityEvaluation } from './agent-employee-evaluation-service'
-import { readBenchmark, readScoreboard } from './agent-runtime/eval/benchmark-store'
+import { listBenchmarks, readBenchmark, readScoreboard } from './agent-runtime/eval/benchmark-store'
 import * as evalRunner from './agent-runtime/eval/eval-runner'
 import * as judge from './agent-runtime/eval/judge'
 import { createChannel } from './channel-manager'
 import { executeApprovedChange } from './proactive-approved-change-executor'
+import { formatCorrection } from '../../types/learning-review'
 import * as store from './project-sqlite-store'
 
 let configDir: string
@@ -32,7 +33,7 @@ afterAll(() => {
   delete process.env.PROMA_TEST_CONFIG_DIR
 })
 
-function fixture() {
+function fixture(withCorrections = false) {
   const tested = createChannel({ name: '评测', provider: 'openai', baseUrl: 'https://example.invalid/v1', apiKey: 'fixture', enabled: true, models: [{ id: 'tested', name: 'tested', enabled: true }] })
   const scoring = createChannel({ name: '评判', provider: 'openai', baseUrl: 'https://example.invalid/v1', apiKey: 'fixture', enabled: true, models: [{ id: 'judge', name: 'judge', enabled: true }, { id: 'tested', name: 'tested', enabled: true }] })
   const source = store.createAgentEmployee({ name: '来源员工', role: '核对', description: '来源配置', channelId: tested.id })
@@ -46,7 +47,7 @@ function fixture() {
     const task = store.createTask(projectId, { title: '核对任务', description: '' })
     return store.createAgentEmployeeLearningSample({
       agentId, projectId, taskId: task.id, executionId: `qa-${task.id}`,
-      workspaceId: workspace, capabilityVersionIds: [], outcome: 'accepted', privacyStatus: 'sanitized', evidenceSummary: note,
+      workspaceId: workspace, capabilityVersionIds: [], outcome: 'accepted', privacyStatus: 'sanitized', evidenceSummary: withCorrections ? formatCorrection('原文读取', note, '参考答案甲', '私有依据乙') : note,
     })
   }
   seed(source.id, sourceProject.id, '来源样本不得进入目标评测')
@@ -61,16 +62,38 @@ function fixture() {
 function stubModels(candidateScore: number) {
   const prompts: string[] = []
   const statements: string[] = []
+  const rubrics: string[] = []
   const delegate = spyOn(evalRunner, 'buildEvalDelegate').mockReturnValue(async (request) => {
     expect(request.target).toMatchObject({ type: 'employee_capability', scope: 'workspace', workspaceId })
     prompts.push(request.systemPrompt ?? '')
     statements.push(request.task)
     return { text: request.systemPrompt?.includes(sourceMethod) ? 'candidate' : 'baseline' }
   })
-  const scorer = spyOn(judge, 'buildLlmJudgeScoreDelegate').mockReturnValue(async ({ agentOutput }) => agentOutput === 'candidate' ? candidateScore : 60)
+  const scorer = spyOn(judge, 'buildLlmJudgeScoreDelegate').mockReturnValue(async ({ agentOutput, rubric }) => {
+    rubrics.push(JSON.stringify(rubric))
+    return agentOutput === 'candidate' ? candidateScore : 60
+  })
   patches.push(delegate, scorer)
-  return { prompts, statements }
+  return { prompts, statements, rubrics }
 }
+
+test('纠错样本禁止同模型自评，独立评测时仅评分方收到标准和依据', async () => {
+  const f = fixture(true)
+  const initial = listBenchmarks().length
+  const { prompts, statements, rubrics } = stubModels(90)
+  await expect(runEmployeeCapabilityEvaluation({
+    ...f.input, sourceAgentId: undefined, judgeChannelId: f.input.channelId, judgeModelId: f.input.modelId,
+  })).rejects.toThrow('纠错案例')
+  expect(statements).toHaveLength(0)
+  expect(rubrics).toHaveLength(0)
+  expect(listBenchmarks()).toHaveLength(initial)
+  const result = await runEmployeeCapabilityEvaluation(f.input)
+  expect(result.status).toBe('candidate_created')
+  expect(statements.some(task => task.includes('目标项目'))).toBe(true)
+  expect([...prompts, ...statements].join(' ')).not.toMatch(/参考答案甲|私有依据乙/)
+  expect(rubrics.length).toBeGreaterThan(0)
+  expect(rubrics.every(text => text.includes('参考答案甲') && text.includes('私有依据乙'))).toBe(true)
+})
 
 test('目标项目独立评测通过后冻结候选，批准才激活且可以撤回', async () => {
   const f = fixture()

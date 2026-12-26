@@ -261,6 +261,8 @@ export interface OwnerHistorySummary {
   entries: Array<{
     at: number; recorded: string; verified: boolean; stopped: boolean; hasError: boolean; unknownCost: boolean
     lateUsage?: { capturedAt: number; inputTokens: number; outputTokens: number }
+    /** 项目内绑定人工对照的摘要，不作授权，也不随统计导出。 */
+    trialKey?: string
     /** 仅供当前项目本机对照。配置序号只在本次读取内有效，不导出模型与账号。 */
     route?: { group: number; model: string; purpose: 'owner_planning' | 'owner_execution_assignment'; reportedUsd: number | null }
   }>

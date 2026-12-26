@@ -1,3 +1,4 @@
+import { OwnerPairedTrials } from './OwnerPairedTrials'
 import { useMemo } from 'react'
 import { useAtom } from 'jotai'
 import { atomWithStorage, createJSONStorage } from 'jotai/utils'
@@ -74,10 +75,11 @@ export function OwnerRunHistory({ projectId, report, messages }: { projectId: st
       </label>)}
     </details>}
     <ModelComparison report={report} />
+    <OwnerPairedTrials key={projectId} projectId={projectId} entries={report.entries} />
     <p>{report.truncated && '仅列最近 100 条。'}原始结论未通过当前协议 {report.unverified} 条，完整性或身份待核查 {report.invalid} 条，迟到用量 {report.late} 条。历史状态仅供查阅，不恢复授权或自动重试。</p>
     <button type="button" onClick={download} className="text-primary underline">导出历史摘要（无正文、账号和请求编号）</button>
     <ul className="max-h-56 overflow-y-auto">
-      {report.entries.map((row,i) => <li key={i}>{new Date(row.at).toLocaleString()} · {Object.hasOwn(historyLabels, row.recorded) ? historyLabels[row.recorded] : historyLabels.unknown}
+      {report.entries.map((row,i) => <li key={i}>{new Date(row.at).toLocaleString()}{row.trialKey && ' · #' + row.trialKey.slice(0, 10)} · {Object.hasOwn(historyLabels, row.recorded) ? historyLabels[row.recorded] : historyLabels.unknown}
         {!row.verified && ' · 仅原始记录'}{row.hasError && ' · 有错误回执'}{row.unknownCost && ' · 费用未知'}
         {row.lateUsage && <> · 迟到回执 {new Date(row.lateUsage.capturedAt).toLocaleString()} · 输入 {row.lateUsage.inputTokens} / 输出 {row.lateUsage.outputTokens} tokens，保留原结论</>}</li>)}
     </ul>

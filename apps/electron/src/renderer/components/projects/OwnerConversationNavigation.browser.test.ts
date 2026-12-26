@@ -172,7 +172,7 @@ browserTest('项目历史按首次答复记录人工分钟，刷新保留、换�
   const entry = join(directory, 'history.tsx')
   writeFileSync(entry, `
 import {createRoot} from 'react-dom/client'
-import {LearningSampleReview} from ${JSON.stringify(join(renderer,'components/projects/LearningSampleReview.tsx'))}
+import {LearningCoverage,LearningSampleReview} from ${JSON.stringify(join(renderer,'components/projects/LearningSampleReview.tsx'))}
 import {OwnerRunHistory} from ${JSON.stringify(join(renderer,'components/projects/OwnerRunHistory.tsx'))}
 import {OwnerDeliveryAudit} from ${JSON.stringify(join(renderer,'components/projects/OwnerDeliveryAudit.tsx'))}
 const projectId = location.hash || 'project-a'
@@ -186,6 +186,7 @@ const messages=[{...message,role:'assistant',kind:'clarification',id:'ask',creat
 const route={group:1,model:'private-model',purpose:'owner_planning',reportedUsd:null}
 const report={examined:1,truncated:false,invalid:0,unverified:0,late:1,failures:0,entries:[{at:300,recorded:'unknown',verified:true,unknownCost:true,lateUsage:{capturedAt:400,inputTokens:210,outputTokens:14},route}]}
 createRoot(document.getElementById('root')).render(<><OwnerRunHistory projectId={projectId} report={report} messages={messages}/>
+  <LearningCoverage samples={['a','a','b','c'].map((projectId,i)=>({projectId,privacyStatus:i===3?'excluded':i===2?'pending':'sanitized',outcome:'failed',evidenceSummary:'案例'}))}/>
   <LearningSampleReview sample={{id:'sample',privacyStatus:'pending',evidenceSummary:'核对原件后给出行号'}} onSaved={async()=>{}} />
   <OwnerDeliveryAudit report={{attempts:[],reviews:[],linkStatus:'linked'}} decisionCharge={{micros:3000,source:'reserved'}}/></>)
 `)
@@ -211,6 +212,7 @@ createRoot(document.getElementById('root')).render(<><OwnerRunHistory projectId=
   }
   try {
     const input = await open()
+    await page.getByText(/已审核 2 条，覆盖 1 个项目，待审核 1 条/).waitFor()
     const review = page.getByRole('button', { name: '标记可用于评测' })
     const saved = () => page.evaluate(() => (window as unknown as { saved: string[][] }).saved)
     page.once('dialog', dialog => dialog.dismiss())
@@ -244,5 +246,54 @@ createRoot(document.getElementById('root')).render(<><OwnerRunHistory projectId=
     await page.getByText(/执行与纠正记录/).click()
     expect((await download(/导出本版记录/)).decisionCharge).toEqual({ micros: 3000, source: 'reserved' })
     expect(await (await open('#project-b')).inputValue()).toBe('')
+  } finally { await page.close() }
+}, 20_000)
+
+browserTest('人工对照绑定可核验回执，刷新保留，跨项目隔离，导出不含模型、回执或任务原文', async () => {
+  const entry = join(directory, 'paired.tsx')
+  writeFileSync(entry, `
+import { createRoot } from 'react-dom/client'
+import { OwnerPairedTrials } from ${JSON.stringify(join(renderer, 'components/projects/OwnerPairedTrials.tsx'))}
+const entries = [1,2].map(n=>({trialKey:String(n).repeat(64),verified:true,at:n*1000,recorded:'replied',unknownCost:true,
+  route:{model:'private-model',purpose:'owner_planning',reportedUsd:null,group:1}}))
+createRoot(document.getElementById('root')).render(<OwnerPairedTrials projectId={location.hash} entries={entries}/>)
+`)
+  const bundle = join(directory, 'paired.js')
+  await build({ entryPoints: [entry], outfile: bundle, bundle: true, platform: 'browser', jsx: 'automatic',
+    absWorkingDir: root, nodePaths: [join(root, 'node_modules')], define: { 'process.env.NODE_ENV': '"test"' } })
+  const page = await newPage()
+  page.setDefaultTimeout(3500)
+  async function open(id: string, count: number) {
+    await page.goto(pageUrl + '#' + id)
+    await page.reload()
+    await page.addScriptTag({ path: bundle })
+    await page.getByText('人工配对对照 · ' + count + ' 对').click()
+  }
+  try {
+    await open('paired-a', 0)
+    for (const side of ['基线', '候选']) {
+      const field = page.getByRole('group', { name:side })
+      await field.getByLabel(side + '回执').selectOption({ index: 1 })
+      await field.getByLabel('人工分钟').fill(side === '基线' ? '2.5' : '0')
+      await field.getByLabel('干预次数').fill(side === '基线' ? '1' : '0')
+      await field.getByLabel(side + '干预原因').selectOption(side === '基线' ? 'clarify' : 'none')
+      await field.getByLabel(side + '质量判断').selectOption('yes')
+    }
+    await page.getByLabel(/已核对两次/).check()
+    await page.getByText('保存人工对照').click()
+    await page.getByRole('alert').waitFor()
+    await page.getByLabel('候选回执').selectOption({ index: 2 })
+    await page.getByText('保存人工对照').click()
+    await page.getByText(/节省 2.5 分钟/).waitFor()
+    await open('paired-b', 0)
+    await open('paired-a', 1)
+    const next = page.waitForEvent('download')
+    await page.getByText(/导出配对统计/).click()
+    const text = readFileSync(await (await next).path(), 'utf8')
+    expect(text).not.toMatch(/private-model|paired-a|1{64}|2{64}/)
+    expect(JSON.parse(text).groups[0]).toMatchObject({ n: 1, minutesSaved: 2.5, interventionsSaved: 1, beforeUsd: null })
+    page.once('dialog', dialog => dialog.accept())
+    await page.getByText('移除对照').click()
+    await open('paired-a', 0)
   } finally { await page.close() }
 }, 20_000)

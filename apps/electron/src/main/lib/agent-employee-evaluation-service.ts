@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { decideEmployeeEvaluation } from './employee-evaluation-decision'
 import { createBenchmarkForUI, readBenchmark, readScoreboard } from './agent-runtime/eval/benchmark-store'
 import { runImprove } from './agent-runtime/eval/commands'
-import { buildEvalDelegate, resolveEvalChannel, resolveJudgeChannel } from './agent-runtime/eval/eval-runner'
+import { buildEvalDelegate, computeJudgeIndependence, resolveEvalChannel, resolveJudgeChannel } from './agent-runtime/eval/eval-runner'
 import { buildLlmJudgeScoreDelegate, withJudgeBudget } from './agent-runtime/eval/judge'
 import { buildEvalTargetStateGuard } from './agent-runtime/eval/eval-target-state'
 import { runPlainPrompt } from './agent-runtime/eval/builder'
@@ -107,7 +107,11 @@ export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabili
   const inheritedRole = readInheritedRole()
   const runtime = resolveExplicitChannel(input.channelId, input.modelId)
   const judgeRuntime = input.judgeChannelId ? resolveExplicitChannel(input.judgeChannelId, input.judgeModelId ?? '') : undefined
-  if (transfer && (!judgeRuntime || judgeRuntime.modelId.trim().toLowerCase() === runtime.modelId.trim().toLowerCase())) {
+  const independentJudge = judgeRuntime && computeJudgeIndependence(runtime, judgeRuntime)
+  if (material.hasCorrections && judgeRuntime && !independentJudge) {
+    throw new Error('纠错案例的评分依据不能发送给被测模型，请选择另一评判模型或使用本地规则评分')
+  }
+  if (transfer && !independentJudge) {
     throw new Error('迁移评测需要与被测模型标识不同的已启用评判模型')
   }
   const employeeTarget = { type: 'employee_capability' as const, id: input.agentId, scope: input.scope, workspaceId: input.workspaceId }
@@ -154,7 +158,6 @@ export async function runEmployeeCapabilityEvaluation(input: RunEmployeeCapabili
   if (input.judgeChannelId) {
     const resolved = resolveJudgeChannel(stored, channel)
     if (resolved) {
-      if (material.hasCorrections && !resolved.independent) throw new Error('纠错案例的评分依据不能发送给被测模型，请选择另一评判模型或使用本地规则评分')
       scoreDelegate = withJudgeBudget(buildLlmJudgeScoreDelegate(resolved.channel, stored.judgeBudget), stored.judgeBudget)
       judge = { kind: 'llm', provider: resolved.channel.provider, modelId: resolved.channel.modelId, channelId: resolved.channel.channelId, independent: resolved.independent }
     }
