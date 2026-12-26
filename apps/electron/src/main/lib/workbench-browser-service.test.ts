@@ -601,3 +601,88 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     service.closeWorkbenchBrowser(event,reopened.sessionId)
   } finally { picked=old; server.stop(true) }
 }, 12000)
+
+test('G68 同一预览核对 PDF、源码与 SQLite，撤销插件后不能提交，也不能复用受限历史', async()=>{
+  const {Database}=await import('bun:sqlite')
+  const event={sender:{id:821}} as unknown as IpcMainInvokeEvent
+  const {sessionId:id}=await service.openWorkbenchBrowser(event,{
+    projectId:'cross-source',workspaceId:'workspace-a',bounds:{x:0,y:0,width:800,height:600},
+  })
+  const old=picked
+  const prompts:string[]=[]
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request) {
+    const data=await request.json() as {messages:{content:string}[]}
+    prompts.push(data.messages.at(-1)!.content)
+    const content=JSON.stringify({message:'已核对分母',citations:[1,2,3],dissent:false})
+    return Response.json({id:'local',created:1,model:'model-a',object:'chat.completion',
+      choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content}}]})
+  }})
+  endpoint='http://127.0.0.1:'+server.port+'/v1'
+  try {
+    const stream = 'BT /F1 12 Tf 25 150 Td (Report base 75) Tj ET'
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    ]
+    let pdf = '%PDF-1.4\n'
+    const offsets = objects.map((object, index) => {
+      const offset = pdf.length
+      pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
+      return String(offset).padStart(10, '0')
+    })
+    const xref = pdf.length
+    pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.map(offset => `${offset} 00000 n \n`).join('')}`
+    pdf += `trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n${xref}\n%%EOF\n`
+    picked=join(root,'指标说明.pdf')
+    writeFileSync(picked,pdf,'ascii')
+    const doc=await service.readWorkbenchSource(event,id,{kind:'file'})
+    picked=join(root,'分母规则.ts')
+    writeFileSync(picked,"throw new Error('不应执行或泄露')\nexport const base = 75")
+    const code=await service.readWorkbenchSource(event,id,{kind:'file'})
+    picked=join(root,'只读指标.db')
+    const db=new Database(picked)
+    db.exec("CREATE TABLE 指标 (分母 INTEGER); INSERT INTO 指标 VALUES (75),(99887)")
+    db.close()
+    const cmd=(command:import('@gravitas/shared').RoomCommand)=>service.workspaceRoom(event,id,command)
+    const preview=async()=>{
+      service.workbenchData(event,id,'load')
+      const rows=await service.readWorkbenchSource(event,id,{kind:'sqlite',table:'指标'})
+      const {snapshot}=service.compareWorkbenchSources(event,id,[doc,code,rows].map((item,i)=>({
+        snapshotId:item!.snapshot.snapshotId,row:i===1?1:0,
+      })))
+      return (await cmd({kind:'preview',revision:0,ask:{snapshotId:snapshot.snapshotId,channelId:'channel-a',
+        modelId:'model-a',question:'分母一致吗',audience:'independent'}})).preview!
+    }
+    const first=await preview()
+    expect(first.contexts.map(c=>c.evidenceRefs.length)).toEqual([3,3])
+    expect(first.prompt).toContain('第 1 页')
+    expect(first.prompt).toContain('Report base 75')
+    expect(first.prompt).toContain('第 2 行')
+    expect(first.prompt).toContain('export const base = 75')
+    expect(first.prompt).toContain('指标 · 结果第 1 行')
+    expect(first.prompt).not.toMatch(/不应执行或泄露|99887|\/private\/|\/Users\//)
+    service.workbenchData(event,id,'unload')
+    await expect(cmd({kind:'submit',revision:0,token:first.token})).rejects.toThrow('引用不可用')
+    expect(prompts).toHaveLength(0)
+    const second=await preview()
+    await cmd({kind:'submit',revision:0,token:second.token})
+    let {room}=await cmd({kind:'read'})
+    for(let i=0;i<100 && room.rounds[0]!.replies.some(r=>r.state==='working');i++) {
+      await Bun.sleep(10)
+      room=(await cmd({kind:'read'})).room
+    }
+    expect(prompts).toEqual([second.prompt,second.prompt])
+    expect(room.rounds[0]!.replies.map(r=>r.citations.length)).toEqual([3,3])
+    service.workbenchData(event,id,'unload')
+    await expect(cmd({kind:'preview',revision:room.revision,ask:{archiveRoundId:room.rounds[0]!.id,
+      snapshotId:'',channelId:'channel-a',modelId:'model-a',question:'追问',audience:'analyst'}})).rejects.toThrow('重新授权')
+    expect(prompts).toHaveLength(2)
+  } finally {
+    server.stop(true)
+    service.closeWorkbenchBrowser(event,id)
+    picked=old
+  }
+},15000)
