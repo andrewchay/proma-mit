@@ -1,0 +1,158 @@
+import { expect, mock, test } from 'bun:test'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { build } from 'esbuild'
+import { chromium, type CDPSession, type Page } from '@playwright/test'
+import AdmZip from 'adm-zip'
+import type { IpcMainInvokeEvent } from 'electron'
+import type { RoomCommand, Snapshot } from '@gravitas/shared'
+import { buildElectronMock } from './testing/electron-mock'
+
+const browserTest = existsSync(chromium.executablePath()) ? test : test.skip
+const sourceRoot = resolve(import.meta.dir, '../..')
+const noop = () => undefined
+
+/** 只替换 Electron 宿主。读 DOM 和写隔离世界都落在同一张 Chromium 页面。 */
+function testHost(page: Page, cdp: CDPSession, workbook: string) {
+  const host = { isDestroyed:()=>false, once:noop, contentView:{addChildView:noop,removeChildView:noop} }
+  class TestView {
+    setBounds = noop
+    setVisible = noop
+    webContents = {
+      getURL:()=>page.url(),getTitle:()=> '看板',close:noop,on:noop,setWindowOpenHandler:noop,
+      session:{setPermissionCheckHandler:noop,setPermissionRequestHandler:noop,setDevicePermissionHandler:noop,on:noop},
+      debugger:{attach:noop,isAttached:()=>true,sendCommand:cdp.send.bind(cdp)},
+      async executeJavaScriptInIsolatedWorld(_id:number, parts:{code:string}[]) {
+        const {frameTree} = await cdp.send('Page.getFrameTree')
+        const {executionContextId} = await cdp.send('Page.createIsolatedWorld',{frameId:frameTree.frame.id,worldName:'room-test'})
+        const response = await cdp.send('Runtime.evaluate',{expression:parts[0]!.code,contextId:executionContextId,returnByValue:true})
+        return response.result.value
+      },
+    }
+  }
+  mock.module('electron',()=>({...buildElectronMock(),WebContentsView:TestView,
+    BrowserWindow:{fromWebContents:()=>host},dialog:{showOpenDialog:async()=>({filePaths:[workbook]})}}))
+}
+
+async function mount(page:Page, sessionId:string, snapshot:Snapshot) {
+  const bundle = await build({
+    stdin:{resolveDir:sourceRoot,loader:'tsx',contents:`
+      import React from 'react'
+      import {createRoot} from 'react-dom/client'
+      import {WorkspaceRoomPanel} from './renderer/components/workbench/WorkspaceRoomPanel'
+      window.electronAPI={paa:{agentEmployees:{list:window.readEmployees}},workbenchBrowser:{room:window.callRoom}}
+      createRoot(document.getElementById('room')).render(<WorkspaceRoomPanel active workspaceId="ws"
+        channelId="local" modelId="mock" snapshot={${JSON.stringify(snapshot)}} sessionId={${JSON.stringify(sessionId)}} />)
+    `},
+    bundle:true,platform:'browser',write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},
+  })
+  await page.goto('about:blank')
+  await page.setContent('<main id="room"></main>')
+  await page.addScriptTag({content:bundle.outputFiles[0]!.text})
+}
+
+browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉改稿、重开不重派',async()=>{
+  const dir = mkdtempSync(join(tmpdir(),'gravitas-joint-'))
+  process.env.PROMA_TEST_CONFIG_DIR = dir
+  const workbook = join(dir,'统计.xlsx')
+  const zip = new AdmZip()
+  zip.addFile('xl/workbook.xml',Buffer.from('<workbook xmlns:r="urn:rel"><sheets><sheet name="十一月" r:id="s1"/></sheets></workbook>'))
+  zip.addFile('xl/_rels/workbook.xml.rels',Buffer.from('<Relationships><Relationship Id="s1" Target="a.xml"/></Relationships>'))
+  zip.addFile('xl/a.xml',Buffer.from('<worksheet><sheetData><row><c r="B2" t="inlineStr"><is><t>留存 51/75</t></is></c><c r="C2"><v>987654</v></c></row></sheetData></worksheet>'))
+  zip.writeZip(workbook)
+  const prompts:string[] = []
+  const server = Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request) {
+    if (request.method === 'GET') return new Response(`<!doctype html><title>看板</title>
+      <select aria-label="月份"><option>十月</option><option>十一月</option></select>
+      <p>留存 43/67</p><p>未选保密信息</p>
+      <script>window.changes=0;document.querySelector('select').onchange=()=>window.changes++</script>`,
+      {headers:{'content-type':'text/html;charset=utf-8'}})
+    const req = await request.json() as {messages:{content:string}[]}
+    const prompt = req.messages.at(-1)!.content
+    prompts.push(prompt)
+    const reviewer = req.messages[0]!.content.includes('复核员')
+    const task = JSON.parse(prompt).reportTask
+    const message = task ? task.draft ? '复算通过' : '口径不同，需分列 43/67、51/75' : reviewer ? '分母存在差异' : '表面上升 3.8 个百分点'
+    const content = JSON.stringify({message,citations:[1,2],dissent:reviewer && !task,approvesEdit:!!task?.draft,
+      filter:task ? undefined : {label:'月份',value:'十一月'}})
+    return Response.json({id:'local',created:1,model:'mock',object:'chat.completion',choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content}}]})
+  }})
+  const browser=await chromium.launch({headless:true,args:process.platform==='darwin'?['--single-process','--no-zygote']:[]})
+  try {
+    const context = await browser.newContext()
+    const dashboard=await context.newPage()
+    const origin='http://127.0.0.1:'+server.port
+    await dashboard.goto(origin)
+    testHost(dashboard,await context.newCDPSession(dashboard),workbook)
+    mock.module('./agent-workspace-manager',()=>({getAgentWorkspace:()=>({id:'ws'}),getWorkspaceMcpConfig:()=>({servers:{}})}))
+    mock.module('./agent-session-manager',()=>({getAgentSessionMeta:()=>null}))
+    mock.module('./project-workspace-bindings',()=>({hasProjectWorkspaceBinding:()=>true}))
+    mock.module('./channel-manager',()=>({decryptApiKey:()=> 'local',getChannelById:()=>({
+      id:'local',name:'本地模拟',provider:'openai',enabled:true,updatedAt:1,baseUrl:origin+'/v1',models:[{id:'mock',enabled:true}],
+    })}))
+    const db=await import('./project-sqlite-store')
+    await db.initProjectDb()
+    const members=['分析同事','复核同事'].map((name,index)=>db.createAgentEmployee({
+      name,description:'角色样本',role:name,channelId:'channel-'+index,modelId:'mock',runtime:'ai-sdk',
+      workspaceIds:['ws'],systemPrompt:'私有判断不允许发送',
+    }))
+    const service=await import('./workbench-browser-service')
+    const event={sender:{id:94,isDestroyed:()=>false}} as unknown as IpcMainInvokeEvent
+    const input={workspaceId:'ws',projectId:'p',bounds:{x:0,y:0,width:800,height:620}}
+    const {sessionId:id}=await service.openWorkbenchBrowser(event,input)
+    const {snapshot}=await service.captureWorkbenchBrowserSnapshot(event,id)
+    const web=await service.readWorkbenchSource(event,id,{kind:'webpage',snapshotId:snapshot.snapshotId})
+    const sheet=await service.readWorkbenchSource(event,id,{kind:'file'})
+    const combined=service.compareWorkbenchSources(event,id,[{snapshotId:web!.snapshot.snapshotId,
+      row:web!.rows.findIndex(r=>r.text.includes('43/67'))},{snapshotId:sheet!.snapshot.snapshotId,row:0}])
+    const ui=await context.newPage()
+    ui.setDefaultTimeout(4500)
+    await ui.exposeFunction('readEmployees',()=>db.listAgentEmployees())
+    await ui.exposeFunction('callRoom',(sessionId:string,cmd:RoomCommand)=>service.workspaceRoom(event,sessionId,cmd))
+    await mount(ui,id,combined.snapshot)
+    const click=(name:string)=>ui.getByRole('button',{name,exact:true}).first().click()
+    const send=async()=>{await click('预览协同请求');await click('确认发给成员')}
+    await ui.getByText('成员设置 · 绑定 AI 员工').click()
+    for (const [index,member] of members.entries()) {
+      await ui.getByLabel(index===0?'分析员':'复核员',{exact:true}).selectOption(member.id)
+      await ui.getByText(member.name+' · 就绪').waitFor()
+    }
+    await ui.getByLabel('协同问题').fill('分母一致吗？')
+    await send()
+    await ui.getByText('分母存在差异',{exact:true}).waitFor()
+    expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toBe(prompts[1])
+    for (const privateText of ['未选保密信息','987654','私有判断不允许发送']) expect(prompts[0]).not.toContain(privateText)
+    const changes=()=>dashboard.evaluate<number>('window.changes')
+    expect(await changes()).toBe(0)
+    await click('批准切换')
+    await ui.getByText(/已核对控件/).waitFor()
+    expect(await changes()).toBe(1)
+    await click('加入报告')
+    await click('改写第 1 段')
+    await send()
+    await click('请另一位成员复核')
+    await send()
+    await click('采用修订')
+    await ui.getByText('共同报告 · 第 2 版').waitFor()
+    service.closeWorkbenchBrowser(event,id)
+    const reopened=await service.openWorkbenchBrowser(event,input)
+    await mount(ui,reopened.sessionId,snapshot)
+    await ui.getByText('共同报告 · 第 2 版').waitFor()
+    await ui.getByText('查看第 1 版').click()
+    expect(await ui.getByLabel('共同报告').innerText()).toContain('表面上升')
+    expect(await changes()).toBe(1)
+    expect(prompts).toHaveLength(4)
+    const recovered=await service.workspaceRoom(event,reopened.sessionId,{kind:'read'})
+    expect(recovered.room.rounds[0]!.contexts?.map(c=>c.employee?.id)).toEqual(members.map(m=>m.id))
+    expect(recovered.room.rounds[0]!.contexts?.map(c=>c.channelId)).toEqual(['channel-0','channel-1'])
+    expect(JSON.stringify(recovered.room)).not.toContain('私有判断不允许发送')
+    service.closeWorkbenchBrowser(event,reopened.sessionId)
+    db.closeProjectDb()
+  } finally {
+    await browser.close()
+    server.stop(true)
+    rmSync(dir,{recursive:true,force:true})
+  }
+},30000)

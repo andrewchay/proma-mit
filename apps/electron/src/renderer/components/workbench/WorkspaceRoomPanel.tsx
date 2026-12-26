@@ -110,7 +110,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         {(['analyst','reviewer'] as const).map(agent => {
           const selected = room.bindings?.[agent]
           return <label key={agent} className="block">{labels[agent]}
-            <select className="w-full rounded-md bg-card p-2" value={selected?.id ?? ''} disabled={busy || running}
+            <select aria-label={labels[agent]} className="w-full rounded-md bg-card p-2" value={selected?.id ?? ''} disabled={busy || running}
               onChange={e => void act({kind:'bind',revision:room.revision,agent,employeeId:e.target.value || null})}>
               <option value="">临时只读席位 · 当前模型</option>
               {selected && !employees.some(e=>e.id===selected.id) && <option value={selected.id}>{selected.name} · 待核对</option>}
