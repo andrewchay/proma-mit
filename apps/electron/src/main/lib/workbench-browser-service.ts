@@ -108,6 +108,11 @@ function normalizeBounds(bounds: WorkbenchBrowserBounds): WorkbenchBrowserBounds
   return normalized
 }
 
+export function listWorkbenchRooms() {
+  const {roomEntries} = require('./workspace-room-entries') as typeof import('./workspace-room-entries')
+  return roomEntries(join(getConfigDir(),'workspace-rooms'))
+}
+
 function resolveRoomEmployee(workspaceId: string, employeeId: string) {
   const store = require('./project-sqlite-store') as typeof import('./project-sqlite-store')
   const employee = store.getAgentEmployee(employeeId)
@@ -246,7 +251,7 @@ export function syncWorkbench(event: IpcMainInvokeEvent, sessionId: string): Wor
   const key = JSON.stringify(result.tabs)
   if (scope.lastState !== key) {
     const current = result.tabs.find(tab => tab.visible)
-    const visit = current?.url ? current.tabId + ':' + current.url : undefined
+    const visit = current?.url && current.url!=='about:blank' ? current.tabId + ':' + current.url : undefined
     if (visit || !result.tabs.length || scope.lastVisit) saveTabs(scope, result.tabs, !!visit && scope.lastVisit !== visit)
     scope.lastState = key
     scope.lastVisit = visit

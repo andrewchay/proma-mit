@@ -5139,7 +5139,20 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   ipcMain.handle(workbenchBrowserChannels.CREATE_TAB, async (event, sessionId, url) => workbenchBrowser.createWorkbenchBrowserTab(event, sessionId, url))
   ipcMain.handle(workbenchBrowserChannels.SELECT_TAB, async (event, sessionId, tabId) => workbenchBrowser.selectWorkbenchBrowserTab(event, sessionId, tabId))
   ipcMain.handle(workbenchBrowserChannels.CLOSE_TAB, async (event, sessionId, tabId) => workbenchBrowser.closeWorkbenchBrowserTab(event, sessionId, tabId))
-  ipcMain.handle(workbenchBrowserChannels.ROOM, (event, id, command) => workbenchBrowser.workspaceRoom(event, id, command))
+  async function assertRoomWindow(event: import('electron').IpcMainInvokeEvent) {
+    const {getMainWindow}=await import('./main-window')
+    if (getMainWindow()?.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error('仅主窗口可访问项目协同')
+    }
+  }
+  ipcMain.handle(workbenchBrowserChannels.ROOMS, async event => {
+    await assertRoomWindow(event)
+    return workbenchBrowser.listWorkbenchRooms()
+  })
+  ipcMain.handle(workbenchBrowserChannels.ROOM, async (event, id, command) => {
+    await assertRoomWindow(event)
+    return workbenchBrowser.workspaceRoom(event, id, command)
+  })
   ipcMain.handle(workbenchBrowserChannels.PREVIEW, (event, input) => workbenchBrowser.previewWorkbenchSnapshot(event, input))
   ipcMain.handle(workbenchBrowserChannels.CAPTURE_SNAPSHOT, async (event, sessionId, mode) => workbenchBrowser.captureWorkbenchBrowserSnapshot(event, sessionId, mode))
   ipcMain.handle(workbenchBrowserChannels.CREATE_EVIDENCE, async (event, sessionId) => workbenchBrowser.createWorkbenchBrowserEvidence(event, sessionId))

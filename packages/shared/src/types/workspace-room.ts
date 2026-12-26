@@ -1,4 +1,13 @@
 /** 一个项目、工作区与浏览身份下的一份本机协同现场。 */
+export interface RoomEntry {
+  projectId: string
+  workspaceId: string
+  project: string
+  workspace: string
+  accountRef?: 'secondary'
+  updatedAt?: number
+}
+
 export type RoomAgent = 'analyst' | 'reviewer'
 export type RoomAudience = RoomAgent | 'independent' | 'discussion'
 export interface RoomEvidence {

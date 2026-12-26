@@ -1,9 +1,10 @@
+import { WorkspaceRoomLauncher } from './WorkspaceRoomLauncher'
 import { WorkbenchControl } from './WorkbenchControls'
 import { WorkbenchCapabilityApproval } from './WorkbenchCapabilityApproval'
 import { portfolioHints, readCalendarMinutes } from './portfolio'
 import { WorkbenchBrowserPanel, workbenchBrowserOpenAtom } from './WorkbenchBrowserPanel'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
-import type { OwnerScheduledFollowUp, ProactiveApproval } from '@gravitas/shared'
+import type { RoomEntry, OwnerScheduledFollowUp, ProactiveApproval } from '@gravitas/shared'
 import { useEffect, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
@@ -33,6 +34,7 @@ import {
 
 const pendingOptions = [['all', '全部'], ['decision', '待答复'], ['acceptance', '待验收'], ['approval', '待审批']] as const
 const recentOptions = [['all', '全部'], ['conversation', '对话'], ['file', '文件']] as const
+const activeRoomEntryAtom = atom<RoomEntry | null>(null)
 const pendingFilterAtom = atom<'all' | PendingWorkbenchItem['category']>('all')
 const recentFilterAtom = atom<'all' | RecentWorkbenchItem['category']>('all')
 const projectRefreshVersionAtom = atom(0)
@@ -132,6 +134,7 @@ export function WorkbenchView(): React.ReactElement {
   const previews = useAtomValue(previewFileMapAtom)
   const [pendingFilter, setPendingFilter] = useAtom(pendingFilterAtom)
   const [recentFilter, setRecentFilter] = useAtom(recentFilterAtom)
+  const [roomEntry,setRoomEntry] = useAtom(activeRoomEntryAtom)
   const [browserOpen, setBrowserOpen] = useAtom(workbenchBrowserOpenAtom)
   const setView = useSetAtom(activeViewAtom)
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
@@ -233,9 +236,11 @@ export function WorkbenchView(): React.ReactElement {
           <h1 id="workbench-title" className="text-3xl font-semibold tracking-tight">工作台</h1>
           <p className="mt-1 text-sm text-muted-foreground">查看待处理事项、最近工作和项目下一步。</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-muted-foreground">{date.format(new Date())}</span>
           <WorkbenchControl />
+          {!browserOpen && <WorkspaceRoomLauncher onStart={entry=>{setRoomEntry(entry);setBrowserOpen(true)}}
+            onProjects={()=>setView('projects')}/>}
           <button type="button" aria-label="浏览网页" onClick={() => setBrowserOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-primary hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
             <Globe size={14} aria-hidden />浏览
@@ -248,7 +253,7 @@ export function WorkbenchView(): React.ReactElement {
       </header>
       {capabilityApproval && <WorkbenchCapabilityApproval key={capabilityApproval.id} approval={capabilityApproval}
         onClose={() => setCapabilityApproval(null)} onResolved={() => void loadCapabilityApprovals()} />}
-      {browserOpen && <WorkbenchBrowserPanel onClose={() => setBrowserOpen(false)} />}
+      {browserOpen && <WorkbenchBrowserPanel entry={roomEntry} onClose={() => {setRoomEntry(null);setBrowserOpen(false)}} />}
       {errors.length > 0 && <p role="status" className="rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive">
         部分来源读取失败（{errors.join('、')}），已显示可用记录。
       </p>}

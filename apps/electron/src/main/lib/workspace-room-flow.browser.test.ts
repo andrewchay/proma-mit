@@ -85,9 +85,9 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     const origin='http://127.0.0.1:'+server.port
     await dashboard.goto(origin)
     testHost(dashboard,await context.newCDPSession(dashboard),workbook)
-    mock.module('./agent-workspace-manager',()=>({getAgentWorkspace:()=>({id:'ws'}),getWorkspaceMcpConfig:()=>({servers:{}})}))
+    mock.module('./agent-workspace-manager',()=>({listAgentWorkspaces:()=>[{id:"ws",name:"协作环境"}],getAgentWorkspace:()=>({id:'ws'}),getWorkspaceMcpConfig:()=>({servers:{}})}))
     mock.module('./agent-session-manager',()=>({getAgentSessionMeta:()=>null}))
-    mock.module('./project-workspace-bindings',()=>({hasProjectWorkspaceBinding:()=>true}))
+    const binding=await import('./project-workspace-bindings')
     mock.module('./channel-manager',()=>({decryptApiKey:()=> 'local',getChannelById:()=>({
       id:'local',name:'本地模拟',provider:'openai',enabled:true,updatedAt:1,baseUrl:origin+'/v1',models:[{id:'mock',enabled:true}],
     })}))
@@ -100,6 +100,8 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     const service=await import('./workbench-browser-service')
     const event={sender:{id:94,isDestroyed:()=>false}} as unknown as IpcMainInvokeEvent
     const project=db.createProject({title:'隔离协同项目',description:'看板与指标'})
+    binding.bindWorkspaceToProject(project.id,'ws')
+    expect(service.listWorkbenchRooms()).toEqual([expect.objectContaining({projectId:project.id,workspaceId:'ws',updatedAt:undefined})])
     const input={workspaceId:'ws',projectId:project.id,bounds:{x:0,y:0,width:800,height:620}}
     const {sessionId:id}=await service.openWorkbenchBrowser(event,input)
     const {snapshot}=await service.captureWorkbenchBrowserSnapshot(event,id)
@@ -187,6 +189,10 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     }})).rejects.toThrow('换版')
     expect(prompts).toHaveLength(5)
     service.closeWorkbenchBrowser(event,reopened.sessionId)
+    expect(service.listWorkbenchRooms()[0]?.updatedAt).toBeGreaterThan(0)
+    binding.unbindWorkspaceFromProject(project.id,'ws')
+    expect(service.listWorkbenchRooms()).toEqual([])
+    await expect(service.openWorkbenchBrowser(event,input)).rejects.toThrow('绑定不可用')
     db.closeProjectDb()
   } finally {
     await browser.close()

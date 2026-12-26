@@ -3,7 +3,7 @@ import { WorkbenchSources } from './WorkbenchSources'
 import * as React from 'react'
 import { atom, useAtom, useAtomValue } from 'jotai'
 import { Globe, Loader2, Plus, X } from 'lucide-react'
-import type { WorkbenchPreview, WorkbenchLibrary, WorkbenchLibraryAction, WorkbenchScope, EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserSessionState } from '@gravitas/shared'
+import type { RoomEntry, WorkbenchPreview, WorkbenchLibrary, WorkbenchLibraryAction, WorkbenchScope, EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserSessionState } from '@gravitas/shared'
 import { agentChannelIdAtom, agentModelIdAtom, currentAgentWorkspaceIdAtom } from '../../atoms/agent-atoms'
 import { channelsAtom } from '../../atoms/chat-atoms'
 import { useCreateSession } from '../../hooks/useCreateSession'
@@ -30,10 +30,23 @@ function clippedBounds(element: HTMLElement): WorkbenchBrowserBounds {
   }
 }
 
-export function WorkbenchBrowserPanel({ onClose }: { onClose: () => void }): React.ReactElement {
+export function WorkbenchBrowserPanel({ onClose, entry }: { onClose: () => void; entry?:RoomEntry|null }): React.ReactElement {
   const workspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
+  if (entry) return <RoomBrowser entry={entry} onClose={onClose}/>
   if (!workspaceId) return <p>请先选择 Agent 工作区，以隔离浏览分区。<button onClick={onClose}>关闭浏览</button></p>
   return <ScopedBrowser key={workspaceId} workspaceId={workspaceId} onClose={onClose} />
+}
+
+function RoomBrowser({entry,onClose}:{entry:RoomEntry;onClose:()=>void}) {
+  const {projectId,workspaceId,accountRef} = entry
+  const scope = React.useMemo(()=>({projectId,workspaceId,accountRef}),[projectId,workspaceId,accountRef])
+  return <div className="space-y-2">
+    <div className="flex items-center justify-between gap-2 text-xs">
+      <p className="truncate"><strong>{entry.project}</strong> · {entry.workspace} · {accountRef ? '第二身份' : '默认身份'}</p>
+      <button className="shrink-0 text-primary" onClick={onClose}>退出协同</button>
+    </div>
+    <BrowserContent scope={scope} onClose={onClose} startRoom/>
+  </div>
 }
 
 function ScopedBrowser({ workspaceId, onClose }: { workspaceId: string; onClose: () => void }) {
@@ -73,7 +86,7 @@ function ScopedBrowser({ workspaceId, onClose }: { workspaceId: string; onClose:
   </div>
 }
 
-function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: () => void }) {
+function BrowserContent({ scope, onClose, startRoom=false }: { scope: WorkbenchScope; onClose: () => void; startRoom?:boolean }) {
   const api = window.electronAPI?.workbenchBrowser
   const { workspaceId } = scope
   const channelId = useAtomValue(agentChannelIdAtom)
@@ -81,12 +94,13 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
   const { createAgent } = useCreateSession()
   const [session, setSession] = useField<WorkbenchBrowserSessionState | null>(null)
   const [snapshot, setSnapshot] = useField<Snapshot | null>(null)
-  const [showRoom, setShowRoom] = useField(false)
+  const [showRoom, setShowRoom] = useField(startRoom)
   const [showSources, setShowSources] = useField(false)
   const comparing = snapshot?.sourceId.startsWith('comparison-') ?? false
   const [excerpt, setExcerpt] = useField('')
   const [picking, setPicking] = useField(false)
-  const channelName = useAtomValue(channelsAtom).find(item => item.id === channelId)?.name
+  const channels = useAtomValue(channelsAtom)
+  const channelName = channels.find(item => item.id === channelId)?.name
   const [evidence, setEvidence] = useField<EvidenceRef | null>(null)
   const [evidenceStatus, setEvidenceStatus] = useField('')
   const [question, setQuestion] = useField('')
@@ -121,6 +135,22 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
     void refresh()
     return () => { mounted.current = false }
   }, [refresh])
+
+  // 仅用户点击项目入口后创建空白承载页。启动时不自动访问任何历史 URL。
+  React.useEffect(()=>{
+    if (!startRoom || !api || !scope.projectId) return
+    let live=true
+    const timer=setTimeout(()=>{
+      if (!contentRef.current || sessionRef.current) return
+      setBusy(true)
+      void api.open({...scope,bounds:clippedBounds(contentRef.current)}).then(result=>{
+        if (!live) {void api.close(result.sessionId).catch(()=>undefined);return}
+        sessionRef.current=result
+        setSession(result)
+      }).catch(cause=>{if(live)setError(String(cause))}).finally(()=>{if(live)setBusy(false)})
+    },0)
+    return ()=>{live=false;clearTimeout(timer)}
+  },[api,scope,startRoom,setSession,setBusy,setError])
 
   const sessionId = session?.sessionId
   React.useEffect(() => {
@@ -224,7 +254,12 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
     if (!workspaceId) return setError('请先选择 Agent 工作区，以隔离浏览分区')
     const target = contentRef.current
     if (!target) return
-    await run(() => api.open({ ...scope, restoreTabs, url: url || undefined, bounds: clippedBounds(target) }))
+    await run(async () => {
+      const previous = sessionRef.current
+      const opened = await api.open({ ...scope, restoreTabs, url: url || undefined, bounds: clippedBounds(target) })
+      if (previous && previous.sessionId!==opened.sessionId) await api.close(previous.sessionId).catch(()=>undefined)
+      return opened
+    })
   }
 
   async function capture(mode: 'page' | 'selection' | 'region' = 'page'): Promise<void> {
@@ -345,7 +380,7 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
       {(['bookmarks', 'history', 'excerpts'] as const).map(k => <button key={k} aria-pressed={section === k} className="aria-pressed:text-primary" onClick={() => { setSection(section === k ? null : k); void refresh() }}>
         {{ bookmarks: '收藏夹', history: '浏览历史', excerpts: '证据列表' }[k]} {library?.[k].length ?? 0}
       </button>)}
-      {!session && !!library?.tabs.length && <>
+      {(!session || (startRoom && session.tabs.length===1 && session.tabs.every(t=>!t.url || t.url==='about:blank'))) && !!library?.tabs.length && <>
         <button disabled={busy} className="text-primary" onClick={() => void open('', true)}>恢复上次 {library.tabs.length} 个标签</button>
         <button onClick={() => void refresh({kind: 'forget-tabs'})}>忘记标签</button>
       </>}
@@ -442,7 +477,10 @@ function BrowserContent({ scope, onClose }: { scope: WorkbenchScope; onClose: ()
     </div>
     {session && <div className={showRoom ? 'min-w-0' : 'hidden'}>
       <WorkspaceRoomPanel workspaceId={workspaceId} key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
-        channelId={channelId} modelId={modelId} />
+        channelId={channelId} modelId={modelId}
+        choices={channels.filter(c=>c.enabled).flatMap(c=>c.models.filter(m=>m.enabled).map(m=>({
+          channelId:c.id,modelId:m.id,label:c.name+' · '+m.id,
+        })))} />
     </div>}
     {session && <div className={showSources ? 'min-w-0' : 'hidden'}>
       <WorkbenchSources key={session.sessionId} sessionId={session.sessionId} snapshot={comparing ? null : snapshot} busy={busy}

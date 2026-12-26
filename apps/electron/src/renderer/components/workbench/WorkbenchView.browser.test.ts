@@ -37,7 +37,7 @@ beforeAll(async () => {
     import { activeViewAtom } from '${renderer}/atoms/active-view'
     import { appModeAtom } from '${renderer}/atoms/app-mode'
     import { agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom, agentChannelIdAtom, agentModelIdAtom } from '${renderer}/atoms/agent-atoms'
-    import { conversationsAtom, currentConversationIdAtom } from '${renderer}/atoms/chat-atoms'
+    import { channelsAtom, conversationsAtom, currentConversationIdAtom } from '${renderer}/atoms/chat-atoms'
     import { ownerConversationNavigationAtom } from '${renderer}/atoms/project-owner-management-atoms'
     import { previewFileMapAtom } from '${renderer}/atoms/preview-atoms'
 
@@ -93,6 +93,7 @@ beforeAll(async () => {
         return path.endsWith('报告.html') ? {resolvedPath:path} : null
       },
       workbenchBrowser: {
+        rooms:async()=>window.revoked?[]:[{projectId:'p0',workspaceId:'ws-other',project:'联测项目',workspace:'协作环境',accountRef:'secondary',updatedAt:10}],
         room: async (id, command) => {
           const room = window.room ??= { id:'r', revision:0, members:['user','analyst','reviewer'], rounds:[], evidence:[], outdated:[], timeline:[], operations:[] }
           if (command.kind === 'preview') {
@@ -156,6 +157,7 @@ beforeAll(async () => {
     }
     store.set(agentSessionsAtom,[{id:'agent-1',title:'报告会话',workspaceId:'ws',updatedAt:300,createdAt:1}])
     store.set(currentAgentWorkspaceIdAtom,'ws')
+    store.set(channelsAtom,[{enabled:true,id:'local',name:'本地渠道',models:[{id:'room-local',enabled:true}]}])
     store.set(agentChannelIdAtom,'channel-a')
     store.set(agentModelIdAtom,'model-a')
     store.set(conversationsAtom,[{id:'chat-1',title:'原聊天',updatedAt:250,createdAt:1}])
@@ -489,3 +491,22 @@ browserTest('G63–G66 预览后双人同屏交卷，可展开原文且不跳入
   expect(await page.evaluate<string>('window.roomAsk.edit.paragraphId')).toBe('p1')
   expect(await page.evaluate<number>('window.fixture.facts().agentQuestions.length')).toBe(0)
 }, 20000)
+
+browserTest('G63 从工作台恢复上次项目和身份，空白承载页不访问历史网址或发起提问', async () => {
+  await renderWorkbenchFixture(1,1280)
+  const click = (name: string) => page.getByRole('button', { name, exact:true }).click()
+  await click('打开工作台')
+  await click('继续协同')
+  await page.getByLabel('协同问题').waitFor()
+  const calls = await page.evaluate<BrowserCalls>('window.fixture.facts().browserCalls')
+  expect(calls.open).toHaveLength(1)
+  expect(calls.open[0]).toMatchObject({workspaceId:'ws-other',projectId:'p0',accountRef:'secondary'})
+  expect(calls.open[0]).not.toHaveProperty('url')
+  expect(calls.open[0]).not.toHaveProperty('restoreTabs')
+  expect(calls.navigate).toEqual([])
+  expect(await page.evaluate('window.roomAsk')).toBeUndefined()
+  await page.getByLabel('临时席位模型').selectOption({label:'本地渠道 · room-local'})
+  await click('退出协同')
+  await click('项目协同')
+  await page.getByRole('region',{name:'选择协同项目'}).getByRole('button',{name:/联测项目.*协作环境.*第二身份/}).waitFor()
+})

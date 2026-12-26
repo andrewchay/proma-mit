@@ -30,9 +30,14 @@ interface Props {
   snapshot: Snapshot | null
   channelId?: string | null
   modelId?: string | null
+  choices?: {channelId:string;modelId:string;label:string}[]
 }
 
-export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, channelId, modelId }: Props) {
+export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, channelId:currentChannel, modelId:currentModel, choices=[] }: Props) {
+  const [picked,setPicked] = useRoomField('')
+  const selected = choices.find(c=>JSON.stringify([c.channelId,c.modelId])===picked)
+  const channelId = picked ? selected?.channelId : currentChannel
+  const modelId = picked ? selected?.modelId : currentModel
   const [employees, setEmployees] = useRoomField<Pick<AgentEmployeeResult,'id'|'name'|'modelId'>[]>([])
   const [result, setResult] = useRoomField<RoomResult | null>(null)
   const [audience, setAudience] = useRoomField<RoomAudience>('independent')
@@ -123,7 +128,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           return <label key={agent} className="block">{labels[agent]}
             <select aria-label={labels[agent]} className="w-full rounded-md bg-card p-2" value={selected?.id ?? ''} disabled={busy || running}
               onChange={e => void act({kind:'bind',revision:room.revision,agent,employeeId:e.target.value || null})}>
-              <option value="">临时只读席位 · 当前模型</option>
+              <option value="">临时只读席位</option>
               {selected && !employees.some(e=>e.id===selected.id) && <option value={selected.id}>{selected.name} · 待核对</option>}
               {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.name} · {employee.modelId}</option>)}
             </select>
@@ -132,6 +137,18 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           </label>
         })}
       </details>
+      {(!room.bindings?.analyst || !room.bindings?.reviewer) && <label className="block">
+        临时席位模型
+        <select className="mt-1 w-full rounded-md bg-muted px-2 py-1.5" value={picked} aria-label="临时席位模型"
+          onChange={event=>{ setPicked(event.target.value); setPreviewKey('') }}>
+          <option value="">{currentChannel && currentModel ? '沿用当前模型 · '+currentModel : '请选择模型或绑定两名员工'}</option>
+          {picked && !selected && <option value={picked} disabled>模型不可用，请重新选择</option>}
+          {choices.map(c=>{
+            const id=JSON.stringify([c.channelId,c.modelId])
+            return <option key={id} value={id}>{c.label}</option>
+          })}
+        </select>
+      </label>}
       <div className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
         {archive ? <div className="rounded-md bg-muted p-2">
           <p>已选历史摘录 · {new Date(archive.at).toLocaleString()} · 本轮不可操作网页</p>
@@ -160,7 +177,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             disabled={busy || running || room.paused || (!snapshot && !archive) || !question.trim()}
             onClick={() => {
               const assigned = audience === 'analyst' || audience === 'reviewer' ? room.bindings?.[audience] : room.bindings?.analyst && room.bindings.reviewer
-              if ((!snapshot && !archive) || (!assigned && (!modelId || !channelId))) return setError('请先选用 Agent 渠道和模型，并读取资料')
+              if ((!snapshot && !archive) || (!assigned && (!modelId || !channelId))) return setError('请先读取资料，并选择临时席位模型或绑定 AI 员工')
               void act(preview ? {kind:'submit',revision:room.revision,token:preview.token} :
                 {kind:'preview',revision:room.revision,ask:{edit,archiveRoundId:archive?.id,snapshotId:archive ? '' : snapshot!.snapshotId,channelId:channelId ?? '',modelId:modelId ?? '',question:question.trim(),audience}})
             }}>{preview ? '确认发给成员' : '预览协同请求'}</button>
