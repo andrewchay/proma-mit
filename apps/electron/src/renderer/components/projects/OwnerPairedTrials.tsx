@@ -1,3 +1,4 @@
+import { useOwnerAudit } from '../../atoms/owner-manual-audit'
 import { useMemo, type FormEvent } from 'react'
 import { atom, useAtom } from 'jotai'
 import type { OwnerHistorySummary } from '@gravitas/shared'
@@ -36,38 +37,20 @@ function observation(data: FormData, side: string): Observation {
     reason: data.get(side + 'reason') as Observation['reason'], passed: data.get(side + 'passed') === 'yes', missed: data.has(side + 'missed') }
 }
 
-function load(key: string) {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
-    if (Array.isArray(raw)) return raw as Trial[]
-  } catch { /* 读取失败时不允许覆盖原记录。 */ }
-  return null
-}
-
 export function OwnerPairedTrials({ projectId, entries }: { projectId: string; entries: Entries }) {
-  const key = 'owner-trials:v1:' + projectId
-  const [records, setRecords] = useAtom(useMemo(() => atom(load(key)), [key]))
+  const { snapshot, save: persist, saving, error: storageError, warning } = useOwnerAudit(projectId, 'trials')
   const [error, setError] = useAtom(useMemo(() => atom(''), []))
-  if (!records) return <p role="alert">本机配对记录无法读取，已停止写入。</p>
-  const { groups, included, excluded, used } = compareTrials(entries, records)
+  const records = snapshot?.data
+  if (!records) return storageError ? <p role="alert">{storageError}</p> : <p>正在读取人工配对…</p>
+  const { groups, included, excluded } = compareTrials(entries, records)
+  const used = new Set(records.flatMap(pair => [pair.before.key, pair.after.key]))
   const available = entries.filter(eligibleRun).filter(row => !used.has(row.trialKey))
   const byKey = new Map(entries.map(row => [row.trialKey, row]))
-  function persist(next: Trial[]) {
-    try {
-      if (JSON.stringify(load(key)) !== JSON.stringify(records)) {
-        setError('本机记录已变化，请刷新后再操作。')
-        return false
-      }
-      localStorage.setItem(key, JSON.stringify(next))
-    } catch { setError('配对记录未保存，请检查本机存储。'); return false }
-    setRecords(next)
-    setError('')
-    return true
-  }
-  function save(e: FormEvent<HTMLFormElement>) {
+  async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    if (!records) return
-    const data = new FormData(e.currentTarget)
+    if (!records || saving) return
+    const form = e.currentTarget
+    const data = new FormData(form)
     const pair: Trial = { kind: data.get('kind') as Trial['kind'], series: Number(data.get('series')), matched: true,
       before: observation(data, '基线'), after: observation(data, '候选') }
     const next = [...records, pair]
@@ -75,7 +58,8 @@ export function OwnerPairedTrials({ projectId, entries }: { projectId: string; e
       setError('请选两条同用途的不同回执。比较模型需不同配置，其他对照需同一配置。请核对干预次数和原因，失败或停止的回执不能标记通过。')
       return
     }
-    if (persist(next)) e.currentTarget.reset()
+    setError('')
+    if (await persist(next)) form.reset()
   }
   function download() {
     const link = document.createElement('a')
@@ -87,7 +71,8 @@ export function OwnerPairedTrials({ projectId, entries }: { projectId: string; e
   }
   return <details className="space-y-2">
     <summary className="cursor-pointer">人工配对对照 · {included.size} 对</summary>
-    <p>人工核对同一任务的两次运行，只在本机记录。每条回执仅用一次。时间填实际操作分钟，未干预填 0。费用为单次运行报告金额，非供应商账单。不会自动切换或扩大授权。</p>
+    {warning && <p role="status">{warning}</p>}
+    <p>人工核对同一任务的两次运行，保存在本机项目数据库。每条回执仅用一次。时间填实际操作分钟，未干预填 0。费用为单次运行报告金额，非供应商账单。不会自动切换或扩大授权。</p>
     {groups.map((g,i) => <div key={i} className="rounded border p-2">
       <b>{kinds[g.kind]} · 第 {g.series} 组 · {g.purpose === 'owner_planning' ? '规划与沟通' : '派工'} · 配置 {g.from} → {g.to} · {g.n} 对</b>
       <p>通过 {g.beforePass} → {g.afterPass}，退化 {g.regressions}，候选漏报 {g.missed}。{g.interventionsSaved < 0 ? '增加干预' : '减少干预'} {Math.abs(g.interventionsSaved)} 次，{g.minutesSaved < 0 ? '增加' : '节省'} {Math.abs(g.minutesSaved).toFixed(1)} 分钟。</p>
@@ -100,8 +85,8 @@ export function OwnerPairedTrials({ projectId, entries }: { projectId: string; e
         <b>{kinds[pair.kind]} · 第 {pair.series} 组</b>
         {[pair.before, pair.after].map((o,j) => <p key={j}>{j ? '候选' : '基线'} · {runLabel(byKey.get(o.key)!)} · {o.minutes} 分钟 · {reasons[o.reason]} {o.count} 次 · {o.passed ? '通过' : '未通过'}{o.missed && ' · 漏报'}</p>)}
       </> : '该对照未计入统计。'}
-      <button type="button" className="text-primary" onClick={() => {
-        if (confirm('仅移除本机人工对照，保留两次运行的原始回执？')) persist(records.filter((_,n) => n !== i))
+      <button type="button" className="text-primary" disabled={saving} onClick={() => {
+        if (confirm('仅移除本机人工对照，保留两次运行的原始回执？')) void persist(records.filter((_,n) => n !== i))
       }}>移除对照</button>
     </div>)}
     {available.length < 2 ? <p>需要至少两条尚未配对的已核验运行回执。</p> : <form onSubmit={save} className="space-y-2">
@@ -111,8 +96,8 @@ export function OwnerPairedTrials({ projectId, entries }: { projectId: string; e
       <ObservationInputs available={available} side="基线" />
       <ObservationInputs available={available} side="候选" />
       <label className="block"><input type="checkbox" required name="matched" /> 已核对两次任务输入、验收标准和干预记录可比</label>
-      <button className="text-primary" type="submit">保存人工对照</button>
+      <button className="text-primary" type="submit" disabled={saving}>保存人工对照</button>
     </form>}
-    {error && <p role="alert">{error}</p>}
+    {(error || storageError) && <p role="alert">{error || storageError}</p>}
   </details>
 }

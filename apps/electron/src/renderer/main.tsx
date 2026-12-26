@@ -11,6 +11,7 @@ import { streamingAtom } from './atoms/chat-atoms'
 import ReactDOM from 'react-dom/client'
 import { useSetAtom, useAtomValue, useStore } from 'jotai'
 import App from './App'
+import { migrateOwnerAudit } from './atoms/owner-manual-audit'
 import {
   themeModeAtom,
   themeStyleAtom,
@@ -899,6 +900,7 @@ if (isQuickTaskWindow) {
   })
 } else {
   // ===== 主窗口：完整渲染 =====
+  void migrateOwnerAudit(window.electronAPI.paa.project)
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <ThemeInitializer />

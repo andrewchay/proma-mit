@@ -250,6 +250,8 @@ export const PROJECT_IPC_CHANNELS = {
   SAVE_OWNER_MANAGER_PROFILE: 'project:save-owner-manager-profile',
   DELETE_OWNER_MANAGER_PROFILE: 'project:delete-owner-manager-profile',
   GET_OWNER_WORKBENCH: 'project:get-owner-workbench',
+  GET_OWNER_AUDIT: 'project:get-owner-audit',
+  SAVE_OWNER_AUDIT: 'project:save-owner-audit',
   GET_OWNER_MANAGEMENT: 'project:get-owner-management',
   LIST_OWNER_PUBLICATIONS: 'project:list-owner-publications',
   LIST_OWNER_REWORK_REPLAYS: 'project:list-owner-rework-replays',
