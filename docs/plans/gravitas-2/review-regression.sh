@@ -12,6 +12,9 @@ suites=(
   apps/electron/src/main/lib/project-owner-management-execution.test.ts
   apps/electron/src/main/lib/project-owner-management-changes.test.ts
   apps/electron/src/main/lib/project-owner-management-delegation.test.ts
+  apps/electron/src/main/lib/project-owner-management-assignment.test.ts
+  apps/electron/src/renderer/components/projects/ProjectOwnerJourney.integration.browser.test.ts
+  apps/electron/src/renderer/components/projects/ProjectOwnerRealCaseJourney.integration.browser.test.ts
   apps/electron/src/main/lib/project-owner-publication.test.ts
   apps/electron/src/main/lib/project-owner-late-completion-evidence.test.ts
   apps/electron/src/main/lib/project-owner-task-evidence.test.ts

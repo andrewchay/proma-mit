@@ -11,7 +11,7 @@ import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { confirmProjectOwnerPlanDraftForOwner, getCurrentBoundRevisionRetrySource, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, matchesCurrentBoundRevisionRetry, ownerPlanNeedsDeliveryScopeConfirmation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
 import { getOwnerRuntimeBinding, ownerConfigurationReason, prepareOwnerPlanning, resolveOwnerRuntimeBindingFromDefaults, OWNER_BOUND_REVISION_RETRY_PREFIX, OWNER_INITIAL_PLAN_RETRY_PREFIX, OWNER_QUALITY_RETRY_PREFIX, ownerInitialPlanRetryRequestId } from './project-owner-runtime-binding'
 import { onOwnerManagementChanged, onOwnerManagementWake, type OwnerManagementChanged } from './project-owner-management-events'
-import { ownerObservationNeedsReconciliation, appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManagementMessage, getOwnerManager, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentRecheck, recordOwnerManagementRenewalRecheck, recordStaleOwnerManagementTrace } from './project-owner-management-store'
+import { hasOwnerAssignmentResponse, ownerObservationNeedsReconciliation, appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManagementMessage, getOwnerManager, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentRecheck, recordOwnerManagementRenewalRecheck, recordStaleOwnerManagementTrace } from './project-owner-management-store'
 import * as store from './project-sqlite-store'
 import { nextOwnerExecutionObservationDeadline, scanOwnerExecutionObservations } from './project-owner-management-execution'
 import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
@@ -465,8 +465,7 @@ function recoverMissingProposedPlanAssignment(projectId: string): void {
       continue
     }
     if (recovery.consumed_at === null) continue
-    const response = store.getProjectDb().prepare('SELECT 1 FROM project_owner_management_messages WHERE project_id = ? AND event_id = ? LIMIT 1').get(projectId, recovery.id)
-    if (!response) appendOwnerManagementMessage({ projectId, eventId: `assignment-recheck-incomplete:${recovery.id}`, ...(taskId ? { taskId } : {}), role: 'assistant', kind: 'attention', content: '我已暂停：这份待审方案没有生成可核对的团队安排结果。原方案和授权记录仍保留；为避免重复请求，我没有自动重试。请在这里告诉我是否调整结果范围或项目可用团队。' })
+    if (!hasOwnerAssignmentResponse(projectId, taskId, recovery.id)) appendOwnerManagementMessage({ projectId, eventId: `assignment-recheck-incomplete:${recovery.id}`, ...(taskId ? { taskId } : {}), role: 'assistant', kind: 'attention', content: '我已暂停：这份待审方案没有生成可核对的团队安排结果。原方案和授权记录仍保留；为避免重复请求，我没有自动重试。请在这里告诉我是否调整结果范围或项目可用团队。' })
   }
 }
 
@@ -543,11 +542,7 @@ function recoverConfirmedPlanRenewalAssignment(projectId: string): void {
     if (queued.consumed_at === null) continue
     // 续期可能沿用待启动任务，或按原执行 ID 回放结论，两者都没有新的补排消息。
     if (assignments.some(run => run.sourceStatus === 'current' && (!run.executions.length || run.outcomes.length))) continue
-    // 能力不足按当前方案及授权去重，任务级对话另带 task-owner 后缀。
-    const responded = store.getProjectDb().prepare(`SELECT 1 FROM project_owner_management_messages
-      WHERE project_id = ? AND (event_id IN (?, ?) OR event_id GLOB ?) LIMIT 1`)
-      .get(projectId, queued.id, `${queued.id}:task-owner`, `owner-capability:${projectId}:${taskId ?? 'project'}:${plan.revision}:*:${view.delegation.id}*`)
-    if (responded) continue
+    if (hasOwnerAssignmentResponse(projectId, taskId, queued.id)) continue
     appendOwnerManagementMessage({ projectId, eventId: `renewal-recheck-incomplete:${queued.id}`, ...(taskId ? { taskId } : {}), role: 'assistant', kind: 'attention', content: '续期后我尝试恢复团队安排，但这份已确认方案没有生成可核对的安排结果。原方案和授权仍保留；为避免重复请求，我没有自动重试。请在这里告诉我是否调整结果范围或项目可用团队。' })
   }
 }

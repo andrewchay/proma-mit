@@ -11,10 +11,11 @@ import { applyOwnerClarificationAnswers, type AnswerOwnerManagementQuestionReque
 import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt, readOwnerRunHistory } from './project-owner-planning-run-service'
 import { OWNER_OBSERVATION_NO_REPLY } from './project-owner-planning-protocol'
 import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
-import { appendOwnerManagementMessage, appendOwnerManagementTrace, recordOwnerManagementAnswer, getOwnerManager, getOwnerManagementMessage, getOwnerManagementView } from './project-owner-management-store'
+import { appendOwnerManagementMessage, appendOwnerManagementTrace, findOwnerWorkspaceSuggestion, recordOwnerManagementAnswer, getOwnerManager, getOwnerManagementMessage, getOwnerManagementView } from './project-owner-management-store'
 import { getProjectOwnerGoalDraft, saveProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { assertLocalActorEnabled, getProjectOwnerPlanDraft, ownerPlanNeedsDeliveryScopeConfirmation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
 import { getOwnerManagementDelegation, readOwnerDecisionCharge, readOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
+import { getOwnerTeamWorkspaceProposal } from './project-owner-team-workspace-access'
 import * as store from './project-sqlite-store'
 
 interface PayloadRow { payload: string; integrity_hash: string }
@@ -128,6 +129,20 @@ export function getOwnerManagementConversation(projectId: string, detail?: 'summ
   const { history: reviewHistory, reworkReports, historicalPolicyReplay } = detail === 'notification' ? { history: [], reworkReports: [], historicalPolicyReplay: undefined }
     : readOwnerReviewHistory(projectId, detail === 'summary' ? 'summary' : 'full', taskId)
   const view = getOwnerManagementView(projectId, detail === 'summary' || detail === 'notification' ? detail : 'full', messageId, taskId)
+  const historyWarnings: string[] = []
+  // 长对话仍需保留可确认的原建议。范围变化、授权失效或已纳入项目的工作区不能重新置顶。
+  if (view.olderMessagesAvailable && view.manager?.status === 'active'
+    && !view.messages.some(m => m.taskId === taskId && m.teamWorkspaceProposal)) {
+    try {
+      const previous = findOwnerWorkspaceSuggestion(projectId, taskId)
+      if (previous?.teamWorkspaceProposal) {
+        const current = getOwnerTeamWorkspaceProposal(projectId, taskId)
+        if (current?.scopeFingerprint === previous.teamWorkspaceProposal.scopeFingerprint) view.messages.unshift(previous)
+      }
+    } catch {
+      historyWarnings.push('无法核对更早的团队工作区建议，请检查当前方案和工作区范围。')
+    }
+  }
   const deliveryMessages = detail === 'notification' ? [] : detail === 'summary'
     ? [...new Map(view.messages.filter(message => message.kind === 'delivery').map(message => [message.taskId, message])).values()]
     : view.messages
@@ -154,7 +169,6 @@ export function getOwnerManagementConversation(projectId: string, detail?: 'summ
     : view.manager ? listOwnerScheduledFollowUps(projectId, taskId) : undefined
   const messageIds = new Set(view.messages.map(message => message.id))
   const messages = [...[...checkpoints, ...sourcePrompts, ...toolPrompts].filter(message => !messageIds.has(message.id)), ...view.messages]
-  const historyWarnings: string[] = []
   const questions = listOwnerManagementQuestions(projectId, historyWarnings)
   const waitingForFile = questions.some(question => !question.taskId && question.state === 'open')
     ? (require('./project-owner-awaited-file') as typeof import('./project-owner-awaited-file')).readOwnerAwaitedFileWait(projectId, questions)

@@ -1,7 +1,7 @@
 import { supportsOwnerExecutionKind, supportsOwnerMixedTeam } from '@gravitas/shared'
 /** 将Owner方案接入现有团队；成果反馈形成的新方案须经用户确认后才启动。 */
 import { createHash, randomUUID } from 'node:crypto'
-import type { OwnerExecutionPreparationInput, OwnerManagementEvent } from '@gravitas/shared'
+import type { OwnerExecutionPreparationInput, OwnerManagementEvent, OwnerTeamWorkspaceProposal } from '@gravitas/shared'
 import { getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
 import { getOwnerRuntimeBinding } from './project-owner-runtime-binding'
 import { getCurrentOwnerExecutionAssignmentContext } from './project-owner-execution-assignment-context-service'
@@ -11,7 +11,7 @@ import { getOwnerExecutionPreparation } from './project-owner-execution-preparat
 import { getOwnerManagementClaim, getOwnerManagementDelegation } from './project-owner-management-delegation'
 import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt, recoverLegacyOwnerAssignmentProposal } from './project-owner-planning-run-service'
 import { readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
-import { appendOwnerManagementMessage, appendOwnerManagementTrace, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentProtocolRetry } from './project-owner-management-store'
+import { appendOwnerManagementMessage, appendOwnerManagementTrace, findOwnerWorkspaceSuggestion, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentProtocolRetry } from './project-owner-management-store'
 import { getPilotPolicy } from './project-pilot-policy'
 import { getOwnerTeamWorkspaceProposal } from './project-owner-team-workspace-access'
 import { ensureOwnerDefaultTeam } from './project-owner-default-team'
@@ -100,11 +100,29 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
   const context = getProjectOwnerPlanningContext(event.projectId, event.taskId)
   const requestKey = createHash('sha256').update(event.id).digest('hex').slice(0, 32)
   const input = { requestId: `management-assignment:${requestKey}`, expectedBindingRevision: binding.revision, expectedGoalRevision: context.goal.revision, expectedPlanRevision: plan.revision, expectedPlanFingerprint: plan.planFingerprint, expectedContextFingerprint: context.fingerprint }
-  const messageEventId = (kind: 'capability' | 'assignment', fingerprint = '') => event.kind === 'team_changed'
-    ? `team-${kind}:${event.projectId}:${event.taskId ?? 'project'}:${plan.revision}${fingerprint ? `:${fingerprint}` : ''}`
-    : kind === 'capability' ? `owner-capability:${event.projectId}:${event.taskId ?? 'project'}:${plan.revision}:${fingerprint}${event.kind === 'delegation_confirmed' ? `:${event.sourceId}` : ''}`
-    : event.id
-  const trace = (phase: 'assignment_preparation' | 'assignment_run', state: 'started' | 'queued' | 'completed' | 'failed' | 'blocked', detailCode: 'team_check' | 'provider_pending' | 'result_ready' | 'decision_required', suffix: string) => appendOwnerManagementTrace({ eventId: `owner-trace:${phase}:${messageEventId('assignment', suffix)}:${state}`, projectId: event.projectId, ...(event.taskId ? { taskId: event.taskId } : {}), phase, state, createdAt: Date.now(), detailCode })
+  const subject = `${event.projectId}:${event.taskId ?? 'project'}:${plan.revision}`
+  const assignmentEventId = (fingerprint: string) => event.kind === 'team_changed'
+    ? `team-assignment:${subject}:${fingerprint}` : event.id
+  const trace = (phase: 'assignment_preparation' | 'assignment_run', state: 'started' | 'queued' | 'completed' | 'failed' | 'blocked', detailCode: 'team_check' | 'provider_pending' | 'result_ready' | 'decision_required', suffix: string) => appendOwnerManagementTrace({ eventId: `owner-trace:${phase}:${assignmentEventId(suffix)}:${state}`, projectId: event.projectId, ...(event.taskId ? { taskId: event.taskId } : {}), phase, state, createdAt: Date.now(), detailCode })
+  const reportCapability = (reason: string, content: string, proposal?: OwnerTeamWorkspaceProposal) => {
+    trace('assignment_preparation', 'blocked', 'team_check', reason)
+    // 范围指纹已绑定方案、授权、工作区和团队。兼容旧消息的不同事件前缀及授权后缀，保留原确认入口。
+    let fingerprint: string
+    if (proposal) {
+      const prior = findOwnerWorkspaceSuggestion(event.projectId, event.taskId, proposal.scopeFingerprint)
+      if (prior?.teamWorkspaceProposal?.workspaceId === proposal.workspaceId) return
+      fingerprint = `workspace:${proposal.scopeFingerprint}`
+    } else {
+      // 无候选时，规划上下文不含授权。换一次授权要重新说明缺员，同一次授权的复查则复用原提示。
+      const grant = view ?? getOwnerManagementDelegation(event.projectId, event.taskId)
+      fingerprint = `${reason}:${input.expectedContextFingerprint}`
+      if (grant.state === 'active' && grant.delegation) fingerprint += `:${grant.delegation.id}`
+    }
+    appendOwnerManagementMessage({
+      ...assignmentConversationEvent(event, `owner-capability:${subject}:${fingerprint}`),
+      role: 'assistant', kind: 'attention', content, ...(proposal ? { teamWorkspaceProposal: proposal } : {}),
+    })
+  }
   trace('assignment_preparation', 'started', 'team_check', String(plan.revision))
   let source: ReturnType<typeof getCurrentOwnerExecutionAssignmentContext>
   try { source = getCurrentOwnerExecutionAssignmentContext({ projectId: event.projectId, ...(event.taskId ? { taskId: event.taskId } : {}) }, input) }
@@ -125,10 +143,7 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
       ? `为推进当前方案，我建议将“${teamWorkspaceProposal.workspaceName}”工作区纳入本项目资料范围；其中的资料、技能和配置会用于后续工作。确认后我会继续安排团队。`
       : genericNextStep
     const actionableMessage = message.replace(genericNextStep, nextStep)
-    trace('assignment_preparation', 'blocked', 'team_check', cause instanceof OwnerExecutionAssignmentCapabilityError ? cause.reason : reason)
-    const capabilityReason = cause instanceof OwnerExecutionAssignmentCapabilityError ? cause.reason : reason
-    const capabilityFingerprint = `${capabilityReason}:${teamWorkspaceProposal?.scopeFingerprint ?? input.expectedContextFingerprint}`
-    appendOwnerManagementMessage({ ...assignmentConversationEvent(event, messageEventId('capability', capabilityFingerprint)), role: 'assistant', kind: 'attention', content: actionableMessage, ...(teamWorkspaceProposal ? { teamWorkspaceProposal } : {}) })
+    reportCapability(cause instanceof OwnerExecutionAssignmentCapabilityError ? cause.reason : reason, actionableMessage, teamWorkspaceProposal)
     return
   }
   trace('assignment_preparation', 'completed', 'team_check', source.context.contextFingerprint)
@@ -178,13 +193,12 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
       && (source.context.teamContractVersion === 3 ? supportsOwnerMixedTeam([employee, reviewer]) : employee.channelId === reviewer.channelId && employee.modelId === reviewer.modelId && employee.runtime === reviewer.runtime)))
   }))
   if (!completeTeam) {
-    trace('assignment_preparation', 'blocked', 'team_check', 'team-contract-incomplete')
     const prefix = plan.state === 'proposed' ? '目标和方案已保留，方案仍待你确认；' : '目标和已确认方案已保留；'
     const teamWorkspaceProposal = getOwnerTeamWorkspaceProposal(event.projectId, event.taskId) ?? undefined
     const nextStep = teamWorkspaceProposal
       ? `为推进当前方案，我建议将“${teamWorkspaceProposal.workspaceName}”工作区纳入本项目资料范围；其中的资料、技能和配置会用于后续工作。确认后我会继续安排团队。`
       : '我暂时找不到可承担这项工作的合格团队，所以工作尚未开始；扩大项目资料范围也不能解决当前团队配置问题。目标和方案已保留。我会在团队配置发生变化时自动重新核对；如需调整交付目标或验收标准，会先回来和你商量。'
-    appendOwnerManagementMessage({ ...assignmentConversationEvent(event, messageEventId('capability', 'team-contract-incomplete')), role: 'assistant', kind: 'attention', content: `当前团队不足以覆盖方案需要的执行岗位和独立检查，因此这部分工作还没有派工。${prefix}${nextStep}`, ...(teamWorkspaceProposal ? { teamWorkspaceProposal } : {}) })
+    reportCapability('team-contract-incomplete', `当前团队不足以覆盖方案需要的执行岗位和独立检查，因此这部分工作还没有派工。${prefix}${nextStep}`, teamWorkspaceProposal)
     return
   }
   // 只复用同一已确认方案和完整候选快照，人工旧入口也不能导致重复准备。
@@ -203,12 +217,12 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
       projectOwnerManagementAssignmentResult({ id: `assignment-replay:${previousOutcome.executionId}`, projectId: event.projectId, kind: 'assignment_result', ...(event.taskId ? { taskId: event.taskId } : {}), sourceRevision: plan.revision, sourceId: previousOutcome.executionId, createdAt: Date.now(), consumedAt: null })
       return
     }
-    appendOwnerManagementMessage({ ...assignmentConversationEvent(event, messageEventId('assignment', `existing-terminal:${existing.planning_task_id}`)), role: 'assistant', kind: 'attention', planningTaskId: existing.planning_task_id, content: '我找到此前为当前方案准备的人员安排，但它已结束且没有可展示的安排结论。我没有重复发送请求；需要先核对原运行记录，再决定是否重新安排。' })
+    appendOwnerManagementMessage({ ...assignmentConversationEvent(event, assignmentEventId(`existing-terminal:${existing.planning_task_id}`)), role: 'assistant', kind: 'attention', planningTaskId: existing.planning_task_id, content: '我找到此前为当前方案准备的人员安排，但它已结束且没有可展示的安排结论。我没有重复发送请求；需要先核对原运行记录，再决定是否重新安排。' })
     return
   }
   const planningTaskId = prepareOwnerExecutionAssignment({ projectId: event.projectId, ...(event.taskId ? { taskId: event.taskId } : {}) }, input).planningTaskId
   trace('assignment_run', 'queued', 'provider_pending', source.context.contextFingerprint)
-  appendOwnerManagementMessage({ ...assignmentConversationEvent(event, messageEventId('assignment', source.context.contextFingerprint)), role: 'assistant', kind: 'management_progress', planningTaskId, content: plan.state === 'proposed' ? '我正在依据已授权的项目目标和预算准备团队安排；完成后会继续执行和独立检查。如遇到范围外事项，我会回来与你商量。' : '我正在依据已确认方案和项目授权推进团队安排；完成后会继续执行和独立检查。如遇到范围外事项，我会回来与你商量。' })
+  appendOwnerManagementMessage({ ...assignmentConversationEvent(event, assignmentEventId(source.context.contextFingerprint)), role: 'assistant', kind: 'management_progress', planningTaskId, content: plan.state === 'proposed' ? '我正在依据已授权的项目目标和预算准备团队安排；完成后会继续执行和独立检查。如遇到范围外事项，我会回来与你商量。' : '我正在依据已确认方案和项目授权推进团队安排；完成后会继续执行和独立检查。如遇到范围外事项，我会回来与你商量。' })
 }
 
 export function projectOwnerManagementAssignmentResult(event: OwnerManagementEvent): void {

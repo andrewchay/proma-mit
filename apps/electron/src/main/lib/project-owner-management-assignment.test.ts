@@ -25,7 +25,7 @@ const { resolveOwnerPlanningSession } = await import('./project-owner-planning-s
 const { claimOwnerPlanningProviderRequest } = await import('./project-owner-planning-provider')
 const { getOwnerManagementConversation } = await import('./project-owner-management-questions')
 const { reconcileOwnerManagement, startOwnerManagementLoop: startManagementLoop } = await import('./project-owner-management-loop')
-const { appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManager, getOwnerManagementView, listPendingOwnerManagementEvents, setOwnerManagerStatus } = await import('./project-owner-management-store')
+const { appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManager, getOwnerManagementView, listPendingOwnerManagementEvents, setOwnerManagerStatus } = await import('./project-owner-management-store')
 const { onOwnerManagementChanged } = await import('./project-owner-management-events')
 const delegation = await import('./project-owner-management-delegation')
 const ipcHandlers = new Map<string, (event: unknown, request: unknown) => unknown>()
@@ -577,7 +577,10 @@ test('Given 缺少独立评审员且历史含撤销提示 When 重新授权后�
   const second = authorize(f)
   const before = calls.length
   check(second.id)
-  expect(getOwnerManagementConversation(f.project.id).messages.at(-1)?.content).toContain('当前团队不足以同时完成执行和独立检查')
+  const messages = getOwnerManagementConversation(f.project.id).messages
+  expect(messages.at(-1)?.content).toContain('当前团队不足以同时完成执行和独立检查')
+  prepareOwnerManagementAssignment({ id: 'reauthorized:team', projectId: f.project.id, kind: 'team_changed', sourceId: 'team', sourceRevision: 1, createdAt: Date.now(), consumedAt: null })
+  expect(getOwnerManagementConversation(f.project.id).messages).toHaveLength(messages.length)
   expect(calls.length).toBe(before)
   delegation.revokeOwnerManagementDelegation(f.project.id, second.id)
 })
@@ -771,6 +774,86 @@ test('Given可降级的Pi研发员工位于未授权Git工作区 When默认建�
     if (f.reviewer) employees.deleteAgentEmployee(f.reviewer.id)
   }
 }, 60_000)
+
+test('Given 旧版已保存团队建议 When 续期补排只标为消费却没有响应 Then 旧建议不能掩盖本次缺失结果', async () => {
+  const f = fixture('missing-reviewer')
+  const shared = fixture('complete', false, false, false, true)
+  const grant = authorize(f)
+  try {
+    const plan = confirm(f)
+    for (const event of listPendingOwnerManagementEvents(f.project.id)) consumeOwnerManagementEvent(event)
+    const proposal = teamAccess.getOwnerTeamWorkspaceProposal(f.project.id)!
+    const prior = appendOwnerManagementMessage({
+      projectId: f.project.id, role: 'assistant', kind: 'attention', content: '旧版团队范围建议', teamWorkspaceProposal: proposal,
+      eventId: `owner-capability:${f.project.id}:project:${plan.revision}:missing-reviewer:${proposal.scopeFingerprint}:${grant.id}`,
+    })
+    const { prepareOwnerManagementAssignment } = await import('./project-owner-management-assignment')
+    prepareOwnerManagementAssignment({ ...f.subject, kind: 'plan_confirmed', sourceRevision: plan.revision, id: randomUUID(), consumedAt: null, createdAt: Date.now() })
+    reconcileOwnerManagement(f.project.id)
+    const renewal = listPendingOwnerManagementEvents(f.project.id).find(e => e.sourceId === `delegation-renewal:${grant.id}`)!
+    consumeOwnerManagementEvent(renewal)
+    // 其他任务的消息或用户输入都不能代替 Owner 对这次补排的回应。
+    appendOwnerManagementMessage({ projectId: f.project.id, taskId: randomUUID(), eventId: renewal.id, role: 'assistant', kind: 'attention', content: '其他任务' })
+    appendOwnerManagementMessage({ projectId: f.project.id, eventId: renewal.id, role: 'user', kind: 'conversation', content: '继续' })
+    reconcileOwnerManagement(f.project.id)
+    reconcileOwnerManagement(f.project.id)
+    const messages = getOwnerManagementConversation(f.project.id).messages
+    expect(messages.filter(m => m.teamWorkspaceProposal).map(m => m.id)).toEqual([prior.id])
+    expect(messages.filter(m => m.eventId === `renewal-recheck-incomplete:${renewal.id}`)).toHaveLength(1)
+  } finally {
+    delegation.revokeOwnerManagementDelegation(f.project.id, grant.id)
+    employees.deleteAgentEmployee(shared.executor.id)
+    employees.deleteAgentEmployee(shared.reviewer!.id)
+  }
+})
+
+for (const taskScoped of [false, true]) {
+  test(`Given ${taskScoped ? '任务' : '项目'}需扩大团队范围 When 方案确认、团队变动和续期补排重叠 Then 同一范围只建议一次，重新授权后旧建议失效`, async () => {
+    const f = fixture('missing-reviewer', taskScoped)
+    const shared = fixture('complete', false, false, false, true)
+    const { prepareOwnerManagementAssignment } = await import('./project-owner-management-assignment')
+    const messages = () => getOwnerManagementConversation(f.project.id, 'history', undefined, f.taskId).messages
+    const suggestions = () => messages().filter(item => item.teamWorkspaceProposal)
+    let grant = authorize(f)
+    try {
+      const plan = confirm(f)
+      for (const event of listPendingOwnerManagementEvents(f.project.id)) consumeOwnerManagementEvent(event)
+      const trigger = { ...f.subject, sourceRevision: plan.revision, createdAt: Date.now(), consumedAt: null }
+      prepareOwnerManagementAssignment({ ...trigger, id: randomUUID(), kind: 'plan_confirmed' })
+      const first = suggestions()[0]!
+      expect(first.teamWorkspaceProposal?.workspaceId).toBe(shared.teamWorkspace.id)
+      const visible = () => getOwnerManagementConversation(f.project.id, 'summary', undefined, f.taskId).messages
+        .filter(m => m.teamWorkspaceProposal).map(m => m.id)
+      for (let i = 0; i < 25; i++) {
+        appendOwnerManagementMessage({ ...f.subject, role: 'assistant', kind: 'management_progress', eventId: randomUUID(), content: '项目进展' })
+      }
+      expect(visible()).toEqual([first.id])
+      prepareOwnerManagementAssignment({ ...trigger, id: randomUUID(), kind: 'team_changed' })
+      reconcileOwnerManagement(f.project.id)
+      expect(listPendingOwnerManagementEvents(f.project.id).some(e => e.sourceId === `delegation-renewal:${grant.id}`)).toBe(true)
+      for (let i = 0; i < 3; i++) reconcileOwnerManagement(f.project.id)
+      expect(suggestions().map(m => m.id)).toEqual([first.id])
+      expect(messages().some(m => m.eventId.startsWith('renewal-recheck-incomplete:'))).toBe(false)
+      expect(listOwnerExecutionAssignmentRuns(f.subject)).toHaveLength(0)
+
+      delegation.revokeOwnerManagementDelegation(f.project.id, grant.id)
+      grant = authorize(f)
+      expect(visible()).toEqual([])
+      for (let i = 0; i < 3; i++) reconcileOwnerManagement(f.project.id)
+      const proposals = suggestions()
+      expect(proposals).toHaveLength(2)
+      expect(proposals[1]!.teamWorkspaceProposal?.scopeFingerprint).not.toBe(first.teamWorkspaceProposal!.scopeFingerprint)
+      expect(() => teamAccess.confirmOwnerTeamWorkspaceAccess({
+        ...f.subject, messageId: first.id, workspaceId: shared.teamWorkspace.id, scopeFingerprint: first.teamWorkspaceProposal!.scopeFingerprint,
+      })).toThrow('已变化')
+      expect(messages().some(m => m.eventId.startsWith('renewal-recheck-incomplete:'))).toBe(false)
+    } finally {
+      delegation.revokeOwnerManagementDelegation(f.project.id, grant.id)
+      employees.deleteAgentEmployee(shared.executor.id)
+      employees.deleteAgentEmployee(shared.reviewer!.id)
+    }
+  })
+}
 
 test('Given 项目工作区已有业务员工但缺独立评审 When 存在含合格员工的未占用工作区 Then 建议纳入资料范围且不另建默认团队', async () => {
   const f = fixture('missing-reviewer')

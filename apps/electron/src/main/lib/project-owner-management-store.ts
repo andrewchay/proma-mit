@@ -275,6 +275,34 @@ export function listPendingOwnerManagementEvents(projectId: string): OwnerManage
 export function consumeOwnerManagementEvent(event: OwnerManagementEvent): void {
   store.getProjectDb().prepare('UPDATE project_owner_management_events SET consumed_at = ? WHERE id = ? AND project_id = ? AND consumed_at IS NULL').run(Date.now(), event.id, event.projectId)
 }
+
+export function findOwnerWorkspaceSuggestion(projectId: string, taskId?: string, scopeFingerprint?: string): OwnerManagementMessage | null {
+  const row = store.getProjectDb().prepare(`SELECT id FROM project_owner_management_messages
+    WHERE project_id = ? AND json_extract(payload, '$.taskId') IS ?
+      AND json_type(payload, '$.teamWorkspaceProposal') = 'object'
+      AND (? IS NULL OR json_extract(payload, '$.teamWorkspaceProposal.scopeFingerprint') = ?)
+    ORDER BY rowid DESC LIMIT 1`).get(projectId, taskId ?? null, scopeFingerprint ?? null, scopeFingerprint ?? null) as { id: string } | undefined
+  return row ? getOwnerManagementMessage(projectId, row.id) : null
+}
+
+/** 补排消息可复用先前的工作区建议；本次是否受阻由同事务写入的事件记录判定。 */
+export function hasOwnerAssignmentResponse(projectId: string, taskId: string | undefined, eventId: string): boolean {
+  const db = store.getProjectDb()
+  const responses = db.prepare('SELECT id FROM project_owner_management_messages WHERE project_id = ? AND event_id IN (?, ?)')
+    .all(projectId, eventId, `${eventId}:task-owner`) as { id: string }[]
+  for (const { id } of responses) {
+    const message = getOwnerManagementMessage(projectId, id)
+    if (message?.role === 'assistant' && message.taskId === taskId) return true
+  }
+  const id = digest({ projectId, eventId: `owner-trace:assignment_preparation:${eventId}:blocked` })
+  const row = db.prepare('SELECT payload, integrity_hash FROM project_owner_management_traces WHERE project_id = ? AND id = ?')
+    .get(projectId, id) as PayloadRow | undefined
+  if (!row) return false
+  const entry = parseTraceEntry(read<unknown>(row))
+  return entry.eventId === id && entry.projectId === projectId && entry.taskId === taskId
+    && entry.phase === 'assignment_preparation' && entry.state === 'blocked' && entry.detailCode === 'team_check'
+}
+
 export function appendOwnerManagementTrace(input: OwnerManagementTraceEntry): OwnerManagementTraceEntry {
   project(input.projectId)
   const keys = Object.keys(input)
