@@ -1747,6 +1747,7 @@ export interface NewMediaContentDraft {
   platformCopies: Partial<Record<NewMediaPlatform, { title: string; body: string; hashtags: string[] }>>
   /** 抖音拍摄脚本与发布文案分别保存。 */
   douyinScript?: string
+  douyinRevision?: string
   /** 公众号正文图片清单；正文里以 nm-img:N 占位，同步时替换为平台 URL。 */
   bodyImages?: WechatBodyImage[]
   createdAt: number
@@ -2008,6 +2009,7 @@ export interface DouyinDraftInput {
 }
 
 export interface DouyinPublicationPlanInput {
+  draftRevision?: string
   draftId: string
   accountId: string
   scheduledAt?: number
@@ -2022,6 +2024,10 @@ export interface DouyinMetricsInput {
 }
 
 export interface DouyinPublication {
+  /** 旧版已登记记录只读保留，未登记计划须重新核对。 */
+  draftRevision?: string
+  accountUpdatedAt?: number
+  planDigest?: string
   /** 使用草稿 ID，避免对同一草稿重复创建发布记录。 */
   id: string
   accountId: string

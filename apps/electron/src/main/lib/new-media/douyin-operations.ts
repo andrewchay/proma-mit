@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto'
-import type { DouyinDraftInput, DouyinMetricsInput, DouyinPublication, DouyinPublicationPlanInput, NewMediaContentDraft } from '@gravitas/shared'
+import { createHash, randomUUID } from 'node:crypto'
+import type { NewMediaConnectedAccount, DouyinDraftInput, DouyinMetricsInput, DouyinPublication, DouyinPublicationPlanInput, NewMediaContentDraft } from '@gravitas/shared'
 import { getDirectorPlan } from './director-workflow'
 import { withDirectorDraftLock } from './director-draft-lock'
+import { withWechatAccountLock } from './wechat-account-lock'
 import { getNewMediaAccount } from './new-media-account-service'
 import { appendNewMediaAudit, createNewMediaAuditEntry } from './new-media-audit'
 import { requireFutureTimestamp, requireRichText, requireString, requireStringArray } from './new-media-ipc-validation'
@@ -38,6 +39,7 @@ export async function saveDouyinDraft(input: DouyinDraftInput, director?: { plan
       sourceText: caption,
       platformCopies: { ...existing?.platformCopies, douyin: { title, body: caption, hashtags } },
       douyinScript: script,
+      douyinRevision: randomUUID(),
       createdAt: existing?.createdAt ?? Date.now(),
     }, director?.beforeWrite)
   })
@@ -51,22 +53,34 @@ export async function listDouyinPublications(): Promise<DouyinPublication[]> {
   return listNewMediaRecords(PUBLICATION_KIND)
 }
 
+function planDigest(draft: NewMediaContentDraft, account: NewMediaConnectedAccount, scheduledAt?: number) {
+  const copy = draft.platformCopies.douyin!
+  return createHash('sha256').update(JSON.stringify([
+    draft.id, draft.douyinRevision, copy.title, copy.body, copy.hashtags, draft.douyinScript, draft.directorPlanId,
+    account.id, account.updatedAt, account.displayName, account.douyinHandle, account.externalAccountId, scheduledAt,
+  ])).digest('hex')
+}
+
 export async function planDouyinPublication(input: DouyinPublicationPlanInput): Promise<DouyinPublication> {
-  return withDirectorDraftLock(input.draftId, async () => {
-    await requireDouyinDraft(input.draftId)
+  return withWechatAccountLock(input.accountId, () => withDirectorDraftLock(input.draftId, async () => {
+    const draft = await requireDouyinDraft(input.draftId)
     const previous = await getPublication(input.draftId)
     if (previous?.reported) throw new Error('作品已登记发布')
     const scheduledAt = input.scheduledAt === undefined ? undefined : requireFutureTimestamp(input.scheduledAt, '计划发布时间')
     const account = await getNewMediaAccount(input.accountId)
     if (account?.platform !== 'douyin') throw new Error('请选择已登记的抖音账号')
+    if (draft.douyinRevision !== input.draftRevision) throw new Error('草稿版本已变化，请刷新后重新核对')
     return putNewMediaRecord<DouyinPublication>(PUBLICATION_KIND, {
       id: input.draftId,
+      draftRevision: draft.douyinRevision,
+      accountUpdatedAt: account.updatedAt,
+      planDigest: planDigest(draft, account, scheduledAt),
       accountId: account.id,
       accountName: account.douyinHandle ? `${account.displayName}（${account.douyinHandle}）` : account.displayName,
       scheduledAt,
       metrics: [],
     })
-  })
+  }))
 }
 
 function normalizeWorkUrl(value: unknown): string {
@@ -83,9 +97,9 @@ function normalizeWorkUrl(value: unknown): string {
   throw new Error('请输入抖音视频作品链接或 v.douyin.com 分享短链')
 }
 
-export async function recordDouyinPublication(draftId: string, accountId: string, workUrl: unknown): Promise<DouyinPublication> {
+export async function recordDouyinPublication(draftId: string, accountId: string, workUrl: unknown, expectedDigest: unknown): Promise<DouyinPublication> {
   const url = normalizeWorkUrl(workUrl)
-  return withDirectorDraftLock(draftId, async () => {
+  return withWechatAccountLock(accountId, () => withDirectorDraftLock(draftId, async () => {
     const publication = await getPublication(draftId)
     if (!publication) throw new Error('请先选择拟发布的抖音账号')
     if (publication.accountId !== accountId) throw new Error('发布计划的账号已变更，请刷新后核对发布账号')
@@ -93,6 +107,11 @@ export async function recordDouyinPublication(draftId: string, accountId: string
     if (publication.reported) throw new Error('该草稿已经登记了作品链接')
     const account = await getNewMediaAccount(publication.accountId)
     if (account?.platform !== 'douyin') throw new Error('原计划账号已移除，请重新选择拟发布账号')
+    const draft = await requireDouyinDraft(draftId)
+    if (!publication.planDigest || publication.planDigest !== expectedDigest ||
+      publication.planDigest !== planDigest(draft, account, publication.scheduledAt)) {
+      throw new Error('草稿、账号或计划版本已变化，请核对并重新保存发布计划')
+    }
     const recorded: DouyinPublication = {
       ...publication,
       accountName: account.douyinHandle ? `${account.displayName}（${account.douyinHandle}）` : account.displayName,
@@ -101,11 +120,11 @@ export async function recordDouyinPublication(draftId: string, accountId: string
     const audit = await createNewMediaAuditEntry({
       domain: 'handoff', event: 'user_confirmed_published', actor: 'local-user', subjectId: draftId,
       detail: '用户在抖音发布后手动登记了作品链接。',
-      metadata: { platform: 'douyin', accountId },
+      metadata: { platform: 'douyin', accountId, planDigest: publication.planDigest },
     })
     await appendNewMediaAudit(audit, [{ kind: PUBLICATION_KIND, value: recorded }])
     return recorded
-  })
+  }))
 }
 
 export async function recordDouyinMetrics(input: DouyinMetricsInput): Promise<DouyinPublication> {

@@ -138,8 +138,12 @@ function DouyinWorkCard({ draft, publication, accounts, revision, onPublication,
   const accountName = !reported && plannedAccount
     ? [plannedAccount.displayName, plannedAccount.douyinHandle].filter(Boolean).join(' · ')
     : publication?.accountName
+  const stalePlan = publication && !reported && (!publication.planDigest || publication.draftRevision !== draft.douyinRevision
+    || publication.accountUpdatedAt !== plannedAccount?.updatedAt
+    || publication.accountName !== (plannedAccount?.douyinHandle ? `${plannedAccount.displayName}（${plannedAccount.douyinHandle}）` : plannedAccount?.displayName))
   let status = '草稿'
   if (reported) status = '已登记发布'
+  else if (stalePlan) status = '计划待复核'
   else if (publication) status = '待发布'
 
   async function run(action: () => Promise<void>, success = ''): Promise<void> {
@@ -160,14 +164,15 @@ function DouyinWorkCard({ draft, publication, accounts, revision, onPublication,
     const accountId = String(values.get('account') ?? '')
     const when = String(values.get('when') ?? '')
     void run(async () => onPublication(await api.planPublication({
-      draftId: draft.id, accountId, scheduledAt: when ? new Date(when).getTime() : undefined,
+      draftId: draft.id, draftRevision: draft.douyinRevision, accountId, scheduledAt: when ? new Date(when).getTime() : undefined,
     })), '已保存本地发布计划。')
   }
   function submitPublication(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault()
-    if (!publication) return
+    const digest = publication?.planDigest
+    if (!digest || stalePlan) return
     const url = String(new FormData(event.currentTarget).get('url') ?? '')
-    void run(async () => onPublication(await api.recordPublication(draft.id, publication.accountId, url)), '已登记作品链接。')
+    void run(async () => onPublication(await api.recordPublication(draft.id, publication.accountId, url, digest)), '已登记作品链接。')
   }
   function submitMetrics(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault()
@@ -226,7 +231,8 @@ function DouyinWorkCard({ draft, publication, accounts, revision, onPublication,
       <button className={primaryButton} disabled={busy}>保存发布计划</button>
     </form>}
 
-    {publication && !reported && plannedAccount && <div className="mt-4 rounded-xl bg-muted/40 p-3">
+    {stalePlan && <p role="status" className="mt-2 text-sm">请核对当前文案、脚本和账号，重新保存计划后再登记作品。</p>}
+    {publication && !reported && !stalePlan && plannedAccount && <div key={publication.planDigest} className="mt-4 rounded-xl bg-muted/40 p-3">
       <p className="text-sm text-muted-foreground">在创作者中心核对账号、上传视频并发布，然后在这里登记作品链接。</p>
       <button type="button" className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline" onClick={() => void run(() => window.electronAPI.openExternal(DOUYIN_CREATOR_CENTER_URL))}>前往创作者中心<ArrowUpRight size={14} /></button>
       <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={submitPublication}>

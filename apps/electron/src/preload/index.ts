@@ -2380,7 +2380,7 @@ export interface ElectronAPI {
         saveDraft: (input: import('@gravitas/shared').DouyinDraftInput) => Promise<import('@gravitas/shared').NewMediaContentDraft>
         listPublications: () => Promise<import('@gravitas/shared').DouyinPublication[]>
         planPublication: (input: import('@gravitas/shared').DouyinPublicationPlanInput) => Promise<import('@gravitas/shared').DouyinPublication>
-        recordPublication: (draftId: string, accountId: string, url: string) => Promise<import('@gravitas/shared').DouyinPublication>
+        recordPublication: (draftId: string, accountId: string, url: string, digest: string) => Promise<import('@gravitas/shared').DouyinPublication>
         recordMetrics: (input: import('@gravitas/shared').DouyinMetricsInput) => Promise<import('@gravitas/shared').DouyinPublication>
         exportCover: (draftId: string, assetId: string) => Promise<boolean>
       }
@@ -5435,7 +5435,7 @@ const electronAPI: ElectronAPI = {
         saveDraft: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.SAVE_DOUYIN_DRAFT, input),
         listPublications: () => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.LIST_DOUYIN_PUBLICATIONS),
         planPublication: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.PLAN_DOUYIN_PUBLICATION, input),
-        recordPublication: (draftId, accountId, url) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_PUBLICATION, draftId, accountId, url),
+        recordPublication: (draftId, accountId, url, digest) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_PUBLICATION, draftId, accountId, url, digest),
         recordMetrics: (input) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_METRICS, input),
         exportCover: (draftId, assetId) => ipcRenderer.invoke(NEW_MEDIA_IPC_CHANNELS.EXPORT_DOUYIN_COVER, draftId, assetId),
       },

@@ -398,13 +398,14 @@ export function registerNewMediaIpcHandlers(): void {
     const plan = v.assertPlainObject(input, '抖音发布计划')
     return (await import('./douyin-operations')).planDouyinPublication({
       draftId: v.requireId(plan.draftId, 'draftId'),
+      draftRevision: v.optionalId(plan.draftRevision, 'draftRevision'),
       accountId: v.requireId(plan.accountId, 'accountId'),
       scheduledAt: plan.scheduledAt === undefined ? undefined : v.requireFutureTimestamp(plan.scheduledAt, '计划发布时间'),
     })
   })
-  handle(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_PUBLICATION, async (_: unknown, draftId: unknown, accountId: unknown, url: unknown) => {
+  handle(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_PUBLICATION, async (_: unknown, draftId: unknown, accountId: unknown, url: unknown, digest: unknown) => {
     const { requireId } = await nmValidation()
-    return (await import('./douyin-operations')).recordDouyinPublication(requireId(draftId, 'draftId'), requireId(accountId, 'accountId'), url)
+    return (await import('./douyin-operations')).recordDouyinPublication(requireId(draftId, 'draftId'), requireId(accountId, 'accountId'), url, digest)
   })
   handle(NEW_MEDIA_IPC_CHANNELS.RECORD_DOUYIN_METRICS, async (_: unknown, input: unknown) => {
     const v = await nmValidation()

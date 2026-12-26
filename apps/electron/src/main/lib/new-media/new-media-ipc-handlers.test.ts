@@ -355,6 +355,26 @@ describe('新媒体 IPC 处理器', () => {
     })).rejects.toThrow('new_media:invalid_enum:成片验收结论')
   })
 
+  test('手动登记绑定到准确文案、脚本与账号，改稿、换号和旧窗口均须重新核对', async () => {
+    const c = NEW_MEDIA_IPC_CHANNELS
+    const account = await invoke(c.CREATE_ACCOUNT, { platform: 'douyin', displayName: '测试工作室', douyinHandle: 'synthetic_1' }) as { id: string }
+    const input = { title: '本地样本', script: '开场', caption: '说明', hashtags: [] }
+    const draft = await invoke(c.SAVE_DOUYIN_DRAFT, input) as { id: string; douyinRevision: string }
+    const plan = (draftRevision: string) => invoke(c.PLAN_DOUYIN_PUBLICATION, { draftId: draft.id, accountId: account.id, draftRevision }) as Promise<{ planDigest: string }>
+    const record = (digest?: string) => invoke(c.RECORD_DOUYIN_PUBLICATION, draft.id, account.id, 'https://www.douyin.com/video/777', digest)
+    const first = await plan(draft.douyinRevision)
+    await expect(record()).rejects.toThrow('版本已变化')
+    const edited = await invoke(c.SAVE_DOUYIN_DRAFT, { ...input, draftId: draft.id, script: '新版开场' }) as { douyinRevision: string }
+    await expect(record(first.planDigest)).rejects.toThrow('版本已变化')
+    await expect(plan(draft.douyinRevision)).rejects.toThrow('草稿版本')
+    const second = await plan(edited.douyinRevision)
+    await expect(record(first.planDigest)).rejects.toThrow('版本已变化')
+    await invoke(c.UPDATE_DOUYIN_ACCOUNT, account.id, { displayName: '测试工作室', douyinHandle: 'synthetic_2' })
+    await expect(record(second.planDigest)).rejects.toThrow('版本已变化')
+    const latest = await plan(edited.douyinRevision)
+    await expect(record(latest.planDigest)).resolves.toMatchObject({ id: draft.id, planDigest: latest.planDigest })
+  })
+
   test('抖音账号可编排、登记发布并保留数据历史，通用外发不会接管抖音交接', async () => {
     const channel = NEW_MEDIA_IPC_CHANNELS
     await expect(invoke(channel.GET_ADAPTER_INFO, 'douyin')).resolves.toMatchObject({
@@ -366,23 +386,26 @@ describe('新媒体 IPC 处理器', () => {
     })
     const input = { title: '选题', script: '0-3s：开场\n4-10s：演示', caption: '发布配文', hashtags: ['运营', '#运营'] }
     const draft = await invoke(channel.SAVE_DOUYIN_DRAFT, input) as { id: string }
-    await expect(invoke(channel.SAVE_DOUYIN_DRAFT, { ...input, draftId: draft.id, title: '修改后的选题' })).resolves.toMatchObject({
+    const edited = await invoke(channel.SAVE_DOUYIN_DRAFT, { ...input, draftId: draft.id, title: '修改后的选题' }) as { douyinRevision: string }
+    expect(edited).toMatchObject({
       id: draft.id, douyinScript: input.script, platformCopies: { douyin: { title: '修改后的选题', body: '发布配文', hashtags: ['#运营'] } },
     })
 
-    const plan = { draftId: draft.id, accountId: account.id, scheduledAt: Date.now() + 60_000 }
+    const plan = { draftId: draft.id, draftRevision: edited.douyinRevision, accountId: account.id, scheduledAt: Date.now() + 60_000 }
     await expect(invoke(channel.PLAN_DOUYIN_PUBLICATION, { ...plan, accountId: 'account-a' })).rejects.toThrow('抖音账号')
     await expect(invoke(channel.PLAN_DOUYIN_PUBLICATION, { ...plan, scheduledAt: Date.now() - 100 })).rejects.toThrow('计划发布时间')
     await expect(invoke(channel.SCHEDULE_PUBLICATION, { ...plan, platform: 'douyin' })).rejects.toThrow('new_media:invalid_enum:平台')
     await expect(invoke(channel.REQUEST_CONTROLLED_ACTION, { kind: 'publish', platform: 'douyin', targetId: draft.id, summary: '发布' })).rejects.toThrow('new_media:invalid_enum:平台')
-    await expect(invoke(channel.PLAN_DOUYIN_PUBLICATION, plan)).resolves.toMatchObject({ id: draft.id, accountName: '工作室（studio_2）', metrics: [] })
+    const planned = await invoke(channel.PLAN_DOUYIN_PUBLICATION, plan) as { planDigest: string }
+    expect(planned).toMatchObject({ id: draft.id, accountName: '工作室（studio_2）', metrics: [] })
+    expect(planned.planDigest).toHaveLength(64)
     expect(await invoke(channel.LIST_PUBLICATION_JOBS)).toEqual([])
     const counts = { draftId: draft.id, views: 13, likes: 2, comments: 0, shares: 1 }
     await expect(invoke(channel.RECORD_DOUYIN_METRICS, counts)).rejects.toThrow('先登记')
     await expect(invoke(channel.RECORD_DOUYIN_PUBLICATION, draft.id, account.id, 'https://www.douyin.com.example.com/video/123')).rejects.toThrow('作品链接')
     const reportedUrl = 'https://www.douyin.com/video/123'
     await expect(invoke(channel.RECORD_DOUYIN_PUBLICATION, draft.id, 'another-account', reportedUrl)).rejects.toThrow('账号已变更')
-    await expect(invoke(channel.RECORD_DOUYIN_PUBLICATION, draft.id, account.id, `${reportedUrl}?tracking=sample`)).resolves.toMatchObject({ reported: { url: reportedUrl } })
+    await expect(invoke(channel.RECORD_DOUYIN_PUBLICATION, draft.id, account.id, `${reportedUrl}?tracking=sample`, planned.planDigest)).resolves.toMatchObject({ reported: { url: reportedUrl } })
     await expect(invoke(channel.RECORD_DOUYIN_PUBLICATION, draft.id, account.id, reportedUrl)).resolves.toMatchObject({ reported: { url: reportedUrl } })
     await expect(invoke(channel.PLAN_DOUYIN_PUBLICATION, plan)).rejects.toThrow('已登记发布')
     await expect(invoke(channel.SAVE_DOUYIN_DRAFT, { ...input, draftId: draft.id })).rejects.toThrow('已登记发布')
@@ -393,7 +416,8 @@ describe('新媒体 IPC 处理器', () => {
       invoke(channel.RECORD_DOUYIN_METRICS, { ...counts, views: 20 }),
     ])
     closeNewMediaDb()
-    await expect(invoke(channel.LIST_DOUYIN_PUBLICATIONS)).resolves.toEqual([
+    const publications = await invoke(channel.LIST_DOUYIN_PUBLICATIONS) as { id: string }[]
+    expect(publications.filter(item => item.id === draft.id)).toEqual([
       expect.objectContaining({
         id: draft.id, reported: expect.objectContaining({ url: reportedUrl }),
         metrics: [expect.objectContaining({ views: 13 }), expect.objectContaining({ views: 20 })],
