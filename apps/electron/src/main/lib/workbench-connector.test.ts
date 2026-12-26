@@ -57,5 +57,13 @@ test('Given 本机 MCP stdio 资源 When 用户点选并撤权 Then 不暴露 UR
     writeFileSync(path, '{"servers":{}}')
     expect(connection.check).toThrow('授权已变化')
     await expect(connection.read(connection.choices[0]!.id)).rejects.toThrow('授权已变化')
+    writeFileSync(path, JSON.stringify({ servers: { local: entry, other: { ...entry, enabled: false } } }))
+    expect(connection.check).toThrow('授权已变化')
+    const renewed = await connectResourceList(scope, 'local')
+    try {
+      await expect(renewed.read(connection.choices[0]!.id)).rejects.toThrow('请选择')
+      expect((await renewed.read(renewed.choices[0]!.id)).rows[0]?.text).toBe('本月 43/67')
+      expect(connection.check).toThrow('授权已变化')
+    } finally { renewed.release() }
   } finally { connection.release() }
 }, 15000)

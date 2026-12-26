@@ -8,6 +8,35 @@ type ImpactStep = Pick<ProjectOwnerPlanStep, 'key' | 'title' | 'dependencies' | 
 type GoalFiles = ProjectOwnerPlanSources['goalFiles']
 const goalFilePrefix = '\0goal-file:'
 
+function includeDownstream(steps: ImpactStep[], keys: Set<string>) {
+  let before = -1
+  while (before !== keys.size) {
+    before = keys.size
+    for (const step of steps) if (step.dependencies.some(key => keys.has(key))) keys.add(step.key)
+  }
+}
+
+/** 仅提示可能漏登的路径，不把文字匹配当成读取回执或失效依据。 */
+export function untrackedSources(steps: ProjectOwnerPlanStep[], sources: Pick<ProjectOwnerPlanSources, 'code' | 'goalFiles'>) {
+  const paths = new Set([...(sources.code?.files ?? []).map(file => file.path),
+    ...(sources.goalFiles ?? []).map(file => file.filename)])
+  const unknown = new Set<string>()
+  const warnings = []
+  for (const step of steps) {
+    const declared = new Set([...(step.sourceReferences ?? []).map(ref => ref.path),
+      ...(step.goalFileReferences ?? []).map(ref => ref.filename)])
+    const content = [step.title, step.outcome, ...step.acceptanceCriteria].join(' ')
+    const mentions = [...paths].filter(path => path && !declared.has(path) && content.includes(path))
+    if (mentions.length || (!declared.size && !step.dependencies.length)) {
+      unknown.add(step.key)
+      warnings.push({ key: step.key, title: step.title, mentions })
+    }
+  }
+  const direct = new Set(unknown)
+  includeDownstream(steps, unknown)
+  return { warnings, unknown, downstream: steps.filter(step => unknown.has(step.key) && !direct.has(step.key)).map(step => step.title) }
+}
+
 /** 只沿已登记的依赖传播；多个步骤引用同一文件时不增加独立来源数。 */
 function impactsWithKeys(steps: ImpactStep[], frozen?: SourceSnapshot, current?: SourceSnapshot, currentGoalFiles?: GoalFiles) {
   const groups = new Map<string, { keys: Set<string>; hashes: Set<string> }>()
@@ -38,14 +67,10 @@ function impactsWithKeys(steps: ImpactStep[], frozen?: SourceSnapshot, current?:
       for (const key of refs.keys) affected.add(key)
     }
     const referenced = new Set(affected)
-    while (true) {
-      const before = affected.size
-      for (const step of steps) if (step.dependencies.some(key => affected.has(key))) affected.add(step.key)
-      if (before === affected.size) break
-    }
+    includeDownstream(steps, affected)
     return { path, status, aliases, affected, original: [...group.hashes].sort(), current: hash,
       shared: steps.filter(step => referenced.has(step.key) && !group.keys.has(step.key)).map(step => step.title),
-      unrelated: steps.filter(step => !affected.has(step.key)).map(step => step.title),
+      unrelated: steps.filter(step => !affected.has(step.key) && (step.sourceReferences?.length || step.goalFileReferences?.length)).map(step => step.title),
       direct: steps.filter(step => group.keys.has(step.key)).map(step => step.title),
       downstream: steps.filter(step => affected.has(step.key) && !referenced.has(step.key)).map(step => step.title) }
   })

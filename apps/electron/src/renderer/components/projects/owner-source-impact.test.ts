@@ -11,7 +11,7 @@ const steps = [
 const snapshot = { workspaceId: 'ws', rootFingerprint: 'root', files: [file] }
 test('Given 两条结论共享错误来源 When 来源换版 Then 指出共同来源及下游，不影响独立步骤', () => {
   const result = sourceImpact(steps, snapshot, { ...snapshot, files: [{ ...file, sha256: 'new' }] })
-  expect(result).toEqual([{ aliases: [], shared: [], unrelated: ['无关'], path: 'cost.ts', status: '已换版', direct: ['结论一','结论二'], downstream: ['总表'] }])
+  expect(result).toEqual([{ aliases: [], shared: [], unrelated: [], path: 'cost.ts', status: '已换版', direct: ['结论一','结论二'], downstream: ['总表'] }])
   expect(sourceImpact(steps, snapshot, snapshot)[0]?.status).toBe('版本一致')
 })
 test('Given 无匹配或工作区换绑 When 对比 Then 即使同名同摘要也不能当作原来源', () => {
@@ -24,7 +24,7 @@ test('同摘要异路径共享证据，副本的下游也需复核，其他步�
   const copy = { ...file, path: 'backup.ts' }
   const result = sourceImpact([...steps, { key: 'copy', title: '副本分析', dependencies: [], sourceReferences: [copy] },
     { key: 'report', title: '副本汇报', dependencies: ['copy'] }], snapshot, snapshot)
-  expect(result[0]).toMatchObject({ aliases: ['backup.ts'], downstream: ['总表','副本汇报'], unrelated: ['无关'], shared: ['副本分析'] })
+  expect(result[0]).toMatchObject({ aliases: ['backup.ts'], downstream: ['总表','副本汇报'], unrelated: [], shared: ['副本分析'] })
   expect(result[1]?.status).toBe('待核对')
 })
 
@@ -58,7 +58,18 @@ test('同摘要附件副本不算独立来源，移除或换版会标记其下�
   const current = [{ ...attachment, messageId: 'm', bytes: 1, complete: true, excerpts: [{ line: 1, text: '新值' }], sha256: 'new' }]
   const result = sourceImpact(graph, snapshot, snapshot, current)
   expect(result.find(row => row.path === '目标附件 · ledger.csv')).toMatchObject({
-    status: '已换版', aliases: ['cost.ts'], shared: ['结论一', '结论二'], downstream: ['总表', '附件汇总'], unrelated: ['无关'],
+    status: '已换版', aliases: ['cost.ts'], shared: ['结论一', '结论二'], downstream: ['总表', '附件汇总'], unrelated: [],
   })
   expect(sourceImpact(graph, snapshot, snapshot)[1]?.status).toBe('待核对')
+})
+
+test('未登记的附件提及与未知根节点提示复核，传递到下游但不自动作废独立证据', async () => {
+  const { untrackedSources, invalidatedSteps } = await import('../../../types/owner-source-impact')
+  const graph = steps.map(step => ({ ...step, roleKey: 'user', acceptanceCriteria: [], outcome: step.key === 'a' ? '核对 fee.csv' : '' }))
+  const goalFiles = [{ filename: 'fee.csv', messageId: 'm', sha256: 'abc', bytes: 1, complete: true, excerpts: [] }]
+  const gaps = untrackedSources(graph, { goalFiles })
+  expect(gaps.warnings.map(w => [w.key, w.mentions])).toEqual([['a', ['fee.csv']], ['other', []]])
+  expect(gaps.downstream).toEqual(['总表'])
+  expect(gaps.unknown.has('b')).toBeFalse()
+  expect(invalidatedSteps(graph, snapshot, snapshot).size).toBe(0)
 })

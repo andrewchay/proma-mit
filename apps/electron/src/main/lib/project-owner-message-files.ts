@@ -147,6 +147,13 @@ export function ownerTextEvidence(filename: string, source: string): Pick<OwnerM
   ].filter(item => item.text.trim()), complete: false }
 }
 
+async function pdfExcerpts(bytes: Buffer) {
+  const { readPdfEvidence } = await import('./workbench-pdf-evidence')
+  const { rows, gaps } = await readPdfEvidence(bytes)
+  if (!rows.length) return ''
+  return [[...gaps].join('，'), ...rows.map(row => '【' + row.location + '】' + row.text)].join('\n')
+}
+
 export async function prepareOwnerMessageFiles(conversationId: string, rootPath: string | undefined, inputs: OwnerMessageFileInput[], paths: string[]): Promise<OwnerMessageFile[]> {
   if (inputs.length + paths.length > OWNER_MESSAGE_FILE_LIMIT) throw new Error(`每条消息最多引用 ${OWNER_MESSAGE_FILE_LIMIT} 个文件`)
   const candidates = [...inputs.map(input => ({ filename: input.filename, bytes: Buffer.from(input.data, 'base64') })), ...paths.map(path => readReferencedFile(rootPath, path))]
@@ -169,7 +176,7 @@ export async function prepareOwnerMessageFiles(conversationId: string, rootPath:
       if (!isSupportedDocumentExtension(extension) && !TEXT.has(extension) && !isImageAttachment(mediaType)) throw new Error(`Owner 暂不支持读取附件 ${filename} 的文件格式`)
       const { attachment } = saveAttachment({ conversationId, filename, mediaType, data: bytes.toString('base64') })
       savedPaths.push(attachment.localPath)
-      const content = isImageAttachment(mediaType) ? '' : OFFICE.has(extension)
+      const content = isImageAttachment(mediaType) ? '' : extension === '.pdf' ? await pdfExcerpts(bytes) : OFFICE.has(extension)
         ? await extractTextFromAttachment(attachment.localPath) : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       result.push({ attachment, filename, sha256, bytes: bytes.length, ...ownerTextEvidence(filename, content) })
     }

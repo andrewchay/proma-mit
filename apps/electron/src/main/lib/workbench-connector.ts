@@ -1,7 +1,8 @@
+import { statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { WorkbenchReading, WorkbenchResource, WorkbenchScope } from '@gravitas/shared'
 import { getAgentWorkspace, getWorkspaceMcpConfig } from './agent-workspace-manager'
-import { getAgentWorkspacePath } from './config-paths'
+import { getAgentWorkspacePath, getWorkspaceMcpPath } from './config-paths'
 import { acquireMcpClientManager } from './agent-runtime/mcp-client-cache'
 import { listMcpResourcesForServer, registerMcpResourceSource, readMcpResourceSource, forgetMcpResourceSource } from './mcp-resource-source-service'
 import { digest, readingRows } from './workbench-file-source'
@@ -18,19 +19,25 @@ export function enabledResourceServers(workspaceId: string): WorkbenchResource[]
     .map(([id]) => ({ id, label: id }))
 }
 
+// 配置撤销后即使逐字恢复，也必须重新选择资源，不能复活旧快照。
+function resourceRevision(slug: string, config: unknown) {
+  const stat = statSync(getWorkspaceMcpPath(slug), { bigint: true })
+  return digest(JSON.stringify([config, String(stat.ino), String(stat.ctimeNs)]))
+}
+
 /** 仅为用户点选的一台服务租用连接。URI、配置和连接身份不跨 IPC。 */
 export async function connectResourceList(scope: WorkbenchScope, server: string) {
   const { slug, servers } = settings(scope.workspaceId)
   const config = Object.hasOwn(servers, server) && servers[server]
   if (!config || !config.enabled) throw new Error('连接器尚未启用')
-  const revision = digest(JSON.stringify(config))
-  const { manager, release } = await acquireMcpClientManager(slug, { [server]: config }, getAgentWorkspacePath(slug), {})
+  const revision = resourceRevision(slug, config)
+  const { manager, release } = await acquireMcpClientManager(slug, { [server]: config }, getAgentWorkspacePath(slug), { leaseRevision: revision })
   try {
     const identity = manager.getConnectionIdentity(server)
     const check = () => {
       const current = settings(scope.workspaceId)
       const active = current.servers[server]
-      if (current.slug !== slug || !active?.enabled || digest(JSON.stringify(active)) !== revision
+      if (current.slug !== slug || !active?.enabled || resourceRevision(slug, active) !== revision
         || !identity || manager.hasClosedConnection || manager.getConnectionIdentity(server) !== identity) {
         throw new Error('连接或授权已变化，请刷新资源列表')
       }

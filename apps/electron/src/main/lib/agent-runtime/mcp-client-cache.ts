@@ -71,12 +71,13 @@ export async function acquireMcpClientManager(
   configs: Record<string, McpServerEntry>,
   cwd: string,
   options: {
+    leaseRevision?: string
     onMcpAuthRequired?: (payload: McpAuthRequiredPayload) => void
   },
 ): Promise<{ manager: McpClientManager; release: () => void }> {
   // Pi 按服务并行租用，工作目录或服务集合不同的连接不能相互替换。
-  const key = JSON.stringify([workspaceSlug, cwd, Object.keys(configs).sort()])
-  const configsHash = hashConfigs(configs)
+  const key = JSON.stringify([workspaceSlug, cwd, Object.keys(configs).sort(), options.leaseRevision !== undefined])
+  const configsHash = JSON.stringify([hashConfigs(configs), options.leaseRevision])
   const existing = cache.get(key)
 
   if (existing && existing.configsHash === configsHash && !existing.manager.hasClosedConnection) {

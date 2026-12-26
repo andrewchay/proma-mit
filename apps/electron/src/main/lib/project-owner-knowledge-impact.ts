@@ -9,6 +9,7 @@ interface KnowledgeReceipt {
   documentId: string
   contentHash: string
   stepKey: string
+  incomplete?: boolean
 }
 type Step = Pick<ProjectOwnerPlanStep, 'key' | 'dependencies'>
 type SourceChange = { path: string; original: string[]; current?: string }
@@ -24,12 +25,13 @@ export function knowledgeVersionChanges(receipts: readonly KnowledgeReceipt[], s
     references.set(receipt.contentHash, stepsForVersion)
     const id = ownerExecutionHash([receipt.sourceId, receipt.documentId])
     const document = documents.get(id) ?? { receipt, hashes: new Set<string>() }
+    if (receipt.incomplete) document.receipt = receipt
     document.hashes.add(receipt.contentHash)
     documents.set(id, document)
   }
   const affected = new Map<string, SourceChange[]>()
   for (const [id, { receipt, hashes }] of documents) {
-    const current = readCurrent(receipt)
+    const current = receipt.incomplete ? undefined : readCurrent(receipt)
     if (current && hashes.size === 1 && hashes.has(current)) continue
     const keys = new Set([...hashes].flatMap(hash => [...(references.get(hash) ?? [])]))
     let before = 0
@@ -52,15 +54,24 @@ export function readOwnerKnowledgeImpact(projectId: string, items: ReadonlyArray
   const receipts = items.flatMap(item => {
     const binding = item.reviewBinding
     if (!binding) return []
-    const rows = db.prepare(`SELECT DISTINCT r.source_id AS sourceId, r.document_id AS documentId, r.content_hash AS contentHash
+    // 字符范围均为空的是许可记录。已有正文范围但缺版本的回执必须单独复核。
+    const rows = db.prepare(`SELECT r.id, r.source_id AS sourceId, r.document_id AS documentId, r.content_hash AS contentHash,
+      r.char_start AS start, r.char_end AS end
       FROM project_owner_execution_commands c
       JOIN agent_executions e ON e.id=c.execution_id AND e.owner_command_id=c.id AND e.project_id=c.project_id AND e.status='completed'
       JOIN project_owner_execution_gate_sessions g ON g.execution_id=e.id AND g.session_id=e.session_id AND g.provider_admitted_at IS NOT NULL
       JOIN project_owner_execution_knowledge_reads r ON r.session_id=g.session_id AND r.execution_id=g.execution_id
         AND r.revalidation_id=g.revalidation_id AND r.read_at<=e.completed_at
-      WHERE c.project_id=? AND c.id IN (?,?) AND r.document_id IS NOT NULL AND r.content_hash IS NOT NULL AND r.char_end>r.char_start`)
-      .all(projectId, binding.executorCommandId, binding.reviewerCommandId) as Omit<KnowledgeReceipt, 'stepKey'>[]
-    return rows.filter(row => /^[a-f0-9]{64}$/.test(row.contentHash)).map(row => ({ ...row, stepKey: item.stepKey }))
+      WHERE c.project_id=? AND c.id IN (?,?) AND (r.char_start IS NOT NULL OR r.char_end IS NOT NULL)`)
+      .all(projectId, binding.executorCommandId, binding.reviewerCommandId) as Array<{
+        id: string; sourceId: string; documentId: string | null; contentHash: string | null; start: number | null; end: number | null
+      }>
+    return rows.map(row => {
+      const hash = row.contentHash && /^[a-f0-9]{64}$/.test(row.contentHash) ? row.contentHash : undefined
+      const incomplete = !hash || !row.documentId || row.start == null || row.end == null || row.start < 0 || row.end <= row.start
+      const missing = 'unknown:' + ownerExecutionHash([row.id])
+      return { stepKey: item.stepKey, sourceId: row.sourceId, documentId: row.documentId || missing, contentHash: hash ?? missing, incomplete }
+    })
   })
   if (!receipts.length) return new Map<string, SourceChange[]>()
   const handle = getStoreHandle()

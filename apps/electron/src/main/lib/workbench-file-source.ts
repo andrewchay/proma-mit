@@ -3,9 +3,10 @@ import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { encodeFileEvidenceLocator, type FileEvidenceLocator, type WorkbenchReading } from '@gravitas/shared'
+import { readPdfEvidence } from './workbench-pdf-evidence'
 import { readOfficeEvidence } from './file-preview-service'
 
-export const readingFormats = ['txt', 'md', 'csv', 'pdf', 'xlsx', 'docx', 'pptx']
+export const readingFormats = ['txt', 'md', 'csv', 'pdf', 'xlsx', 'docx', 'pptx', 'vtt', 'srt']
 const maxBytes = 12 * 1024 * 1024
 export const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 
@@ -20,7 +21,11 @@ export function readingRows() {
     }
     const text = raw.trim()
     if (!text) return true
-    const excerpt = text.slice(0, Math.min(4000, 200_000 - size))
+    const excerpt = text.slice(0, Math.min(4000, 200_000 - size)).replace(/[\uD800-\uDBFF]$/, '')
+    if (!excerpt) {
+      gaps.add('达到读取上限，未包含后续内容')
+      return false
+    }
     if (text.length > excerpt.length) gaps.add('部分长段落已截断')
     size += excerpt.length
     rows.push({ location, text: excerpt, locator: coordinate && encodeFileEvidenceLocator(coordinate) })
@@ -34,6 +39,34 @@ export function readingRows() {
     }
   }
   return { rows, gaps, add, lines }
+}
+
+function timestamp(value: string) {
+  const match = /^(?:(\d{2,6}):)?([0-5]\d):([0-5]\d)[,.](\d{3})$/.exec(value)
+  if (!match) return NaN
+  return ((Number(match[1] ?? 0) * 60 + Number(match[2])) * 60 + Number(match[3])) * 1000 + Number(match[4])
+}
+
+function readTimedText(text: string, result: ReturnType<typeof readingRows>) {
+  result.gaps.add('仅定位字幕时间段，未核验音视频内容与时长')
+  const blocks = text.replace(/\r\n?/g, '\n').trim().split(/\n[ \t]*\n+/, 10_001)
+  if (blocks.length > 10_000) result.gaps.add('仅检查前 10000 个字幕块')
+  for (const block of blocks.slice(0, 10_000)) {
+    if (/^(WEBVTT|NOTE|STYLE|REGION)(?:\s|$)/.test(block)) continue
+    // 可选的标识行之后必须只有一条时间轴。设置参数不参与定位。
+    const [first = '', second = ''] = block.split('\n', 2)
+    const timing = first.includes('-->') ? first : second
+    const offset = timing === first ? 0 : first.length + 1
+    const caption = block.slice(offset + timing.length + 1)
+    const [start = '', arrow, end = ''] = timing.trim().split(/[ \t]+/, 3)
+    const startMs = timestamp(start)
+    const endMs = timestamp(end)
+    if (arrow !== '-->' || block.indexOf('-->') !== block.lastIndexOf('-->') || !(startMs < endMs) || !caption.trim()) {
+      result.gaps.add('部分字幕缺少有效时间或文字，已跳过')
+      continue
+    }
+    if (!result.add(start + ' --> ' + end, caption, { kind: 'media', startMs, endMs })) break
+  }
 }
 
 export async function readPickedFile(path: string): Promise<WorkbenchReading> {
@@ -57,21 +90,11 @@ export async function readPickedFile(path: string): Promise<WorkbenchReading> {
   } finally { await handle.close() }
 
   if (ext === '.pdf') {
-    const parse = (await import('pdf-parse/lib/pdf-parse.js')).default
-    let page = 0
-    const doc = await parse(Uint8Array.from(bytes), {
-      max: 100,
-      pagerender: async item => {
-        const current = item.pageNumber
-        page++
-        const text = (await item.getTextContent()).items.map(part => part.str).join(' ')
-        if (!text.trim()) result.gaps.add('部分页没有文字层，未做 OCR')
-        result.add(`第 ${current} 页`, text, { kind: 'pdf', page: current })
-        return ''
-      },
-    })
-    if (doc.numpages > page) result.gaps.add('未读取所有 PDF 页面')
-    result.gaps.add('仅提取 PDF 文字层')
+    const pdf = await readPdfEvidence(bytes)
+    for (const gap of pdf.gaps) result.gaps.add(gap)
+    for (const row of pdf.rows) {
+      if (!result.add(row.location, row.text, row.coordinate)) break
+    }
   } else if (['.xlsx', '.docx', '.pptx'].includes(ext)) {
     for (const row of readOfficeEvidence(bytes, ext)) {
       if (!result.add(row.location, row.text, row.coordinate)) break
@@ -80,9 +103,10 @@ export async function readPickedFile(path: string): Promise<WorkbenchReading> {
   } else {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     if (text.includes('\0')) throw new Error('请选择 UTF-8 文本文件')
-    result.lines(text, ext)
+    if (ext === '.srt' || ext === '.vtt') readTimedText(text, result)
+    else result.lines(text, ext)
   }
-  if (!result.rows.length) throw new Error('没有可读文字，扫描页需先做 OCR')
+  if (!result.rows.length) throw new Error(ext === '.pdf' ? '没有可读文字，' + [...result.gaps].slice(0, 2).join('，') : '没有可读文字或有效时间段')
   const version = digest(bytes)
   return {
     label: basename(path), kind: 'file', rows: result.rows,
