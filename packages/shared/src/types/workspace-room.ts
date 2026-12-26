@@ -19,9 +19,48 @@ export interface RoomReply {
   message?: string
   citations: string[]
   dissent?: boolean
+  approvesEdit?: boolean
+}
+
+export interface RoomEdit {
+  version: number
+  paragraphId: string
+  /** 复核时绑定已交卷的改稿轮次。 */
+  draftId?: string
+}
+
+export interface RoomParagraph {
+  id: string
+  roundId: string
+  agent: RoomAgent
+  reviewId?: string
+}
+
+export interface RoomDecision {
+  actor: 'user' | RoomAgent
+  decision: 'approved' | 'rejected' | 'accepted'
+  at: number
+  reviewId?: string
+}
+export interface RoomChange {
+  artifactId: string
+  baseVersion: number
+  draftId: string
+  changeSet: { paragraphId: string; replacementRoundId: string }
+  evidenceRefs: string[]
+  reviewDecisions: RoomDecision[]
+}
+
+export interface RoomReport {
+  artifactId: string
+  baseVersion: number
+  version: number
+  paragraphs: RoomParagraph[]
+  at: number
 }
 
 export interface RoomRound {
+  edit?: RoomEdit
   id: string
   question: string
   audience: RoomAudience
@@ -51,11 +90,14 @@ export interface WorkspaceSession {
   evidence: RoomEvidence[]
   outdated: string[]
   rounds: RoomRound[]
+  changes: RoomChange[]
+  reports: RoomReport[]
   operations: RoomOperation[]
   timeline: { at: number; actor: 'user' | RoomAgent | 'system'; text: string; ref?: string }[]
 }
 
 export interface RoomAsk {
+  edit?: RoomEdit
   snapshotId: string
   channelId: string
   modelId: string
@@ -66,6 +108,9 @@ export interface RoomAsk {
 export type RoomCommand =
   | { kind: 'read' | 'pause' }
   | { kind: 'approve' | 'reject' | 'reconcile'; operationId: string; revision: number }
+  | { kind: 'append'; roundId: string; agent: RoomAgent; revision: number }
+  | { kind: 'discard'; draftId: string; revision: number }
+  | { kind: 'adopt'; reviewId: string; revision: number }
   | { kind: 'resume'; revision: number }
   | { kind: 'preview'; revision: number; ask: RoomAsk }
   | { kind: 'submit'; revision: number; token: string }

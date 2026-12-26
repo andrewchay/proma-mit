@@ -472,12 +472,15 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
       concurrent++
       peak = Math.max(peak, concurrent)
       calls.push(body.messages.at(-1)!.content)
+      const task = JSON.parse(body.messages.at(-1)!.content).reportTask
       const review = body.messages[0]!.content.includes('复核员')
       await Bun.sleep(70)
       concurrent--
       return Response.json({ id: 'mock', created: 1000, model: 'model-a', object: 'chat.completion',
         choices: [{index:0, finish_reason:'stop', message:{role:'assistant', content:JSON.stringify({
-          message:review ? '分母发生变化' : '上升约 3.8 个百分点', citations:[1,2], dissent:review, filter:{label:'月份',value:'十一月'},
+          message:task ? task.draft ? '确认分母不同，修订可用' : '43/67 和 51/75 的分母不同' :
+            review ? '分母发生变化' : '上升约 3.8 个百分点',
+          citations:[1,2], dissent:review && !task, approvesEdit:!!task?.draft, filter:{label:'月份',value:'十一月'},
         })}}], usage:{prompt_tokens:100, completion_tokens:25, total_tokens:125} })
     },
   })
@@ -530,11 +533,40 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     const final = await complete()
     expect(final.operations[0]!.state).toBe('cancelled')
     expect(final.rounds[1]!.replies.map(m=>m.agent)).toEqual(['reviewer'])
+    const base = {kind:'append' as const,agent:'analyst' as const,roundId:result.rounds[0]!.id,revision:final.revision}
+    const {room:report} = await command(base)
+    const edit = {version:1,paragraphId:report.reports[0]!.paragraphs[0]!.id}
+    const rewrite = await command({kind:'preview',revision:report.revision,ask:{...ask,edit,audience:'analyst',question:'改写'}})
+    expect(rewrite.preview!.prompt).not.toContain('解释分母')
+    await command({kind:'submit',revision:report.revision,token:rewrite.preview!.token})
+    const drafted = await complete()
+    const review = {...edit,draftId:drafted.rounds.at(-1)!.id}
+    await expect(command({kind:'preview',revision:drafted.revision,ask:{...ask,edit:review,audience:'analyst'}})).rejects.toThrow('另一位')
+    const check = await command({kind:'preview',revision:drafted.revision,ask:{...ask,edit:review,audience:'reviewer'}})
+    expect(check.preview!.prompt).toContain('43/67 和 51/75 的分母不同')
+    await command({kind:'submit',revision:drafted.revision,token:check.preview!.token})
+    const reviewed = await complete()
+    const adopt = {kind:'adopt' as const,revision:reviewed.revision,reviewId:reviewed.rounds.at(-1)!.id}
+    const {updateReport} = await import('./workspace-room-report')
+    const rejected = structuredClone(reviewed)
+    updateReport(rejected,{kind:'discard',draftId:review.draftId,revision:rejected.revision})
+    expect(rejected.reports).toHaveLength(1)
+    expect(() => updateReport(rejected,adopt)).toThrow('已处理')
+    const disagreed = structuredClone(reviewed)
+    disagreed.rounds.at(-1)!.replies[0]!.dissent = true
+    expect(() => updateReport(disagreed,adopt)).toThrow('独立复核')
+    const {room:adopted} = await command(adopt)
+    expect(adopted.changes[0]!.reviewDecisions.map(item=>item.decision)).toEqual(['approved','accepted'])
+    expect(adopted.changes[0]!.artifactId).toBe(adopted.reports[1]!.artifactId)
+    expect(adopted.changes[0]!.evidenceRefs).toHaveLength(2)
+    expect(adopted.reports[0]).toEqual(report.reports[0]!)
+    expect(adopted.reports[1]!.paragraphs[0]?.roundId).toBe(review.draftId)
+    await expect(command({...adopt, revision:adopted.revision})).rejects.toThrow('版本已变化')
     service.closeWorkbenchBrowser(event,id)
     const reopened = await service.openWorkbenchBrowser(event,options)
     const recovered = await service.workspaceRoom(event,reopened.sessionId,{kind:'read'})
-    expect(recovered.room).toEqual(final)
-    expect(calls).toHaveLength(3)
+    expect(recovered.room).toEqual(adopted)
+    expect(calls).toHaveLength(5)
     service.closeWorkbenchBrowser(event,reopened.sessionId)
   } finally { picked=old; server.stop(true) }
 }, 12000)

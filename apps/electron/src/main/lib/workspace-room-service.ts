@@ -1,3 +1,4 @@
+import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
 import type { RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
 import { dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
@@ -24,7 +25,8 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const prompt = JSON.stringify({
     question: ask.question,
     materials: sources.map(({ title, text, version, location, gaps, filters }, i) => ({ index: i + 1, title, location, version, text, gaps, filters })),
-    history: contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience),
+    reportTask: reportTask(room, ask, sources),
+    history: ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience),
   }, null, 2)
   if (Buffer.byteLength(prompt) > 64 * 1024) throw new Error('资料过长，请缩小选区')
   const target = access.target?.(ask.snapshotId)
@@ -34,7 +36,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
 
 function parseReply(raw: string, sources: RoomEvidence[]) {
   const data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as {
-    message: string; citations: number[]; dissent?: boolean; filter?: { label: string; value: string }
+    message: string; citations: number[]; dissent?: boolean; approvesEdit?: boolean; filter?: { label: string; value: string }
   }
   if (!data || typeof data.message !== 'string' || !data.message.trim() || data.message.length > 8000 ||
       !Array.isArray(data.citations) || !data.citations.length || data.citations.some(i => !Number.isInteger(i) || !sources[i - 1])) {
@@ -44,7 +46,7 @@ function parseReply(raw: string, sources: RoomEvidence[]) {
   const filter = f && typeof f.label === 'string' && typeof f.value === 'string' && f.value.length <= 40 &&
     !/[\x00-\x1f\u202a-\u202e]/.test(f.value) && f.value.trim() &&
     sources.some(s => s.filters?.some(label => label.startsWith(f.label + '：'))) ? f : undefined
-  return { filter, message: data.message, dissent: data.dissent === true, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))] }
+  return { filter, approvesEdit: data.approvesEdit === true && data.dissent === false, message: data.message, dissent: data.dissent === true, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))] }
 }
 
 export class RoomService {
@@ -91,6 +93,9 @@ export class RoomService {
       return { room: paused }
     }
     if (!('revision' in cmd) || room.revision !== cmd.revision) throw new Error('协同现场已更新，请刷新')
+    if (cmd.kind === 'discard' || cmd.kind === 'append' || cmd.kind === 'adopt') {
+      return { room: this.store.change(id, room.revision, r => updateReport(r, cmd)) }
+    }
     if (cmd.kind === 'reject' || cmd.kind === 'reconcile') {
       return { room: this.store.change(id, room.revision, r => {
         const op = r.operations.find(item => item.id === cmd.operationId)
@@ -117,6 +122,7 @@ export class RoomService {
     let roundId = ''
     const updated = this.store.change(id, cmd.revision, r => {
       roundId = beginRound(r, review.ask.question, review.ask.audience, plan.provider.destination, plan.sources)
+      if (review.ask.edit) r.rounds.at(-1)!.edit = review.ask.edit
     })
     const controller = new AbortController()
     this.active.set(id, controller)
@@ -135,7 +141,8 @@ export class RoomService {
         if (result) {
           const {filter, ...answer} = result
           Object.assign(reply, answer, { state: 'done' })
-          if (filter && plan.target) proposeFilter(r, roundId, agent, plan.target, filter.label, filter.value)
+          recordEdit(r)
+          if (filter && !review.ask.edit && plan.target) proposeFilter(r, roundId, agent, plan.target, filter.label, filter.value)
         }
         else reply.state = 'failed'
         logRoom(r, agent, result ? '已提交引用与结论' : '调用失败或引文无效，未重试', roundId)

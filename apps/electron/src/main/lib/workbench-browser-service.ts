@@ -512,7 +512,7 @@ export async function readWorkbenchSource(event: IpcMainInvokeEvent, id: string,
     const host = BrowserWindow.fromWebContents(event.sender)
     if (!host) throw new Error('无法确认选择文件的窗口')
     const result = await dialog.showOpenDialog(host, {
-      title: '选择要在本机读取的资料', properties: ['openFile'], filters: [{ name: '文字与办公文档', extensions: readingFormats }],
+      title: '选择要在本机读取的资料', properties: ['openFile'], filters: [{ name: '文字、源码与办公文档', extensions: readingFormats }],
     })
     if (result.canceled || !result.filePaths[0]) return null
     assertOwner(event, id)

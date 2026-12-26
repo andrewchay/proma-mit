@@ -1,0 +1,103 @@
+import { randomUUID } from 'node:crypto'
+import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, WorkspaceSession } from '@gravitas/shared'
+import { logRoom } from './workspace-room'
+
+function paragraph(room: WorkspaceSession, edit: RoomEdit) {
+  const report = room.reports.at(-1)
+  const part = report?.paragraphs.find(p => p.id === edit.paragraphId)
+  if (!part || report?.version !== edit.version) throw new Error('报告版本已变化，请重新选择段落')
+  return part
+}
+
+function answer(room: WorkspaceSession, roundId: string, agent: RoomAgent) {
+  const round = room.rounds.find(r => r.id === roundId)
+  const reply = round?.replies.find(m => m.agent === agent)
+  if (!round || !reply?.message || reply.state !== 'done' || !reply.citations.length ||
+      reply.citations.some(id => room.outdated.includes(id))) throw new Error('结论未完成或引用已换版')
+  return { round, reply }
+}
+
+function openChange(room: WorkspaceSession, draftId?: string) {
+  const change = room.changes.find(c => c.draftId === draftId)
+  if (!change || change.reviewDecisions.some(d => d.actor === 'user')) throw new Error('改稿已处理或失效')
+  return change
+}
+
+export function recordEdit(room: WorkspaceSession) {
+  const round = room.rounds.at(-1)!
+  const edit = round.edit
+  const reply = round.replies[0]!
+  if (!edit || reply.state !== 'done') return
+  if (!edit.draftId) {
+    room.changes.push({artifactId:room.reports.at(-1)!.artifactId, baseVersion:edit.version, draftId:round.id,
+      changeSet:{paragraphId:edit.paragraphId,replacementRoundId:round.id}, evidenceRefs:[...reply.citations],reviewDecisions:[]})
+  } else {
+    const change = openChange(room, edit.draftId)
+    reply.approvesEdit = !!reply.approvesEdit && !reply.dissent && change.evidenceRefs.every(id => reply.citations.includes(id))
+    change.reviewDecisions.push({actor:reply.agent,at:Date.now(),reviewId:round.id,decision:reply.approvesEdit ? 'approved' : 'rejected'})
+  }
+}
+
+function draft(room: WorkspaceSession, edit: RoomEdit) {
+  openChange(room,edit.draftId)
+  const round = room.rounds.find(r => r.id === edit.draftId)
+  if (!round?.edit || round.edit.draftId || round.edit.version !== edit.version ||
+      round.edit.paragraphId !== edit.paragraphId || round.replies.length !== 1) throw new Error('改稿与原段落不匹配')
+  return answer(room, round.id, round.replies[0]!.agent)
+}
+
+export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEvidence[]) {
+  if (ask.edit === undefined) return undefined
+  if (!ask.edit || (ask.audience !== 'analyst' && ask.audience !== 'reviewer')) throw new Error('请指定一位成员')
+  const part = paragraph(room, ask.edit)
+  const original = answer(room, part.roundId, part.agent).reply
+  const proposed = ask.edit.draftId ? draft(room, ask.edit).reply : undefined
+  if (proposed?.agent === ask.audience) throw new Error('请另一位成员复核')
+  function cite(ids: string[]) {
+    return ids.map(id => {
+      const index = sources.findIndex(s => s.id === id)
+      if (index < 0) throw new Error('请重新引用该段落的同版资料')
+      return index + 1
+    })
+  }
+  return {
+    instruction: proposed ? '根据原始材料独立复核草稿，明确是否同意采用' : '仅改写指定段落，保留可核对的引用',
+    version: ask.edit.version, paragraphId: part.id, original: original.message, references: cite(original.citations),
+    draft: proposed?.message, draftReferences: proposed && cite(proposed.citations),
+  }
+}
+
+export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {kind:'append' | 'adopt' | 'discard'}>) {
+  const current = room.reports.at(-1)
+  let parts: RoomParagraph[] = [...(current?.paragraphs ?? [])]
+  if (room.paused || room.rounds.some(r => r.replies.some(m => m.state === 'working'))) throw new Error('请先完成本轮协同')
+  if (cmd.kind === 'discard') {
+    const change = openChange(room,cmd.draftId)
+    change.reviewDecisions.push({actor:'user',decision:'rejected',at:Date.now()})
+    logRoom(room,'user','已拒绝改稿，原文不变',cmd.draftId)
+    return
+  }
+  if (cmd.kind === 'append') {
+    const { round } = answer(room, cmd.roundId, cmd.agent)
+    if (round.edit || parts.some(p => p.roundId === cmd.roundId && p.agent === cmd.agent)) throw new Error('该结论已引用或需复核')
+    parts.push({ id:randomUUID(), roundId:cmd.roundId, agent:cmd.agent })
+  } else {
+    const review = room.rounds.find(r => r.id === cmd.reviewId)
+    const edit = review?.edit
+    if (!review || !edit?.draftId || room.rounds.findLast(r => r.edit?.draftId === edit.draftId) !== review) throw new Error('缺少最新复核意见')
+    const old = paragraph(room, edit)
+    answer(room, old.roundId, old.agent)
+    const proposed = draft(room, edit)
+    const check = answer(room, review.id, review.replies[0]!.agent).reply
+    if (!check.approvesEdit || check.dissent || check.agent === proposed.reply.agent ||
+        proposed.reply.citations.some(id => !check.citations.includes(id))) throw new Error('尚未通过独立复核或引用不全')
+    openChange(room, edit.draftId).reviewDecisions.push({actor:'user',decision:'accepted',at:Date.now(),reviewId:review.id})
+    parts = parts.map(p => p.id === old.id ? {
+      id:p.id, agent:proposed.reply.agent, roundId:proposed.round.id, reviewId:review.id,
+    } : p)
+  }
+  const version = (current?.version ?? 0) + 1
+  room.reports.push({artifactId:current?.artifactId ?? randomUUID(), baseVersion:version - 1, version, paragraphs:parts, at:Date.now()})
+  logRoom(room, 'user', (cmd.kind === 'append' ? '加入报告' : '采用已复核修订') + ' · 第 ' + version + ' 版',
+    cmd.kind === 'adopt' ? cmd.reviewId : cmd.roundId)
+}

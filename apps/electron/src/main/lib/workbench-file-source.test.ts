@@ -117,3 +117,11 @@ test('大量字幕块明确提示读取上限，截断不拆分表情字符', as
   expect(result.snapshot.missingReasons).toContain('仅检查前 10000 个字幕块')
   expect(result.snapshot.missingReasons).toContain('部分长段落已截断')
 })
+
+test('源码按原始行号只读，保留空行偏移且不执行内容', async () => {
+  const path = join(root, 'check.ts')
+  writeFileSync(path, '\n\nthrow new Error("不可执行")')
+  const result = await readPickedFile(path)
+  expect(result.rows[0]?.location).toBe('第 3 行')
+  expect(result.rows[0]?.text).toContain('throw new Error')
+})

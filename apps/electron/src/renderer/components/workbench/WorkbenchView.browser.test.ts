@@ -99,6 +99,10 @@ beforeAll(async () => {
             window.roomAsk = command.ask
             return {room:structuredClone(room),preview:{token:'p',destination:'本机模拟',agents:['analyst','reviewer'],prompt:command.ask.question}}
           }
+          if (command.kind === 'append') {
+            room.revision++
+            room.reports=[{version:1,paragraphs:[{id:'p1',roundId:command.roundId,agent:command.agent}]}]
+          }
           if (command.kind === 'submit' && command.token === 'p') {
             room.revision++
             room.evidence = [{id:'e', title:'看板', location:'第 2 行', text:'本月 43/67', version:'v1'}]
@@ -477,5 +481,10 @@ browserTest('G63–G66 预览后双人同屏交卷，可展开原文且不跳入
   await click('收起协同')
   await click('双人协同')
   await page.getByText('指标发生变化').waitFor()
+  await page.getByRole('button',{name:'加入报告'}).first().click()
+  await click('改写第 1 段')
+  expect(await page.getByLabel('参与成员').inputValue()).toBe('analyst')
+  await click('预览协同请求')
+  expect(await page.evaluate<string>('window.roomAsk.edit.paragraphId')).toBe('p1')
   expect(await page.evaluate<number>('window.fixture.facts().agentQuestions.length')).toBe(0)
 }, 20000)

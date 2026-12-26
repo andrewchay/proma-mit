@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
-import type { RoomAudience, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
+import type { RoomAudience, RoomAgent, RoomEdit, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
 
 export const labels = { user: '我', analyst: '分析员', reviewer: '复核员', system: '系统', independent: '独立分析与复核', discussion: '全体讨论' }
 const status = { working: '核对中', interrupted: '已中断', done: '已交卷', failed: '调用失败或引文无效' }
@@ -22,12 +22,15 @@ interface Props {
 export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, modelId }: Props) {
   const [result, setResult] = useRoomField<RoomResult | null>(null)
   const [audience, setAudience] = useRoomField<RoomAudience>('independent')
+  const [edit, setEdit] = useRoomField<RoomEdit | undefined>(undefined)
+  const input = React.useRef<HTMLTextAreaElement>(null)
   const [question, setQuestion] = useRoomField('')
   const [busy, setBusy] = useRoomField(false)
   const [error, setError] = useRoomField('')
   const [previewKey, setPreviewKey] = useRoomField('')
   const room = result?.room
-  const key = JSON.stringify([question, audience, snapshot?.snapshotId, channelId, modelId])
+  const report = room?.reports?.at(-1)
+  const key = JSON.stringify([edit, question, audience, snapshot?.snapshotId, channelId, modelId])
   const preview = key === previewKey ? result?.preview : undefined
   const api = window.electronAPI.workbenchBrowser
   const running = room?.rounds.at(-1)?.replies.some(reply => reply.state === 'working')
@@ -54,9 +57,17 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
       const next = await api.room(sessionId, command)
       setResult(old => old && old.room.revision > next.room.revision ? old : next)
       setPreviewKey(next.preview ? key : '')
-      if (command.kind === 'submit') setQuestion('')
+      if (command.kind === 'submit') { setQuestion(''); setEdit(undefined) }
     } catch (cause) { setError(String(cause)); setPreviewKey('') }
     finally { setBusy(false) }
+  }
+
+  function startEdit(task: RoomEdit, agent: RoomAgent) {
+    setEdit(task)
+    setAudience(agent)
+    setPreviewKey('')
+    setQuestion(task.draftId ? '请独立核对修订与全部引用，明确能否采用。' : '请改写这段，补上统计口径与计算依据。')
+    input.current?.focus()
   }
 
   return <aside aria-label="双人协同" className="h-[560px] space-y-3 overflow-auto bg-muted/35 p-3 text-xs">
@@ -75,14 +86,17 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
       })}</div>
       <div className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
         <p className="text-muted-foreground">{snapshot ? '共享当前引用 · ' + snapshot.version.slice(0, 10) : '请读取当前页、选中文字，或在资料对照中选择「引用到提问」。'}</p>
-        <select aria-label="参与成员" className="w-full rounded-md bg-muted px-2 py-1.5" value={audience}
+         {edit && <p>报告第 {edit.version} 版 · {edit.draftId ? '独立复核改稿' : '改写所选段落'}
+          <button className={btn} onClick={() => {setEdit(undefined); setQuestion(''); setPreviewKey('')}}>取消修订</button>
+        </p>}
+        <select disabled={!!edit?.draftId} aria-label="参与成员"  className="w-full rounded-md bg-muted px-2 py-1.5" value={audience}
           onChange={e => { setAudience(e.target.value as RoomAudience); setPreviewKey('') }}>
-          <option value="independent">分析员 + 复核员 · 独立交卷</option>
-          <option value="discussion">全体讨论 · 共享本版已发表结论</option>
+          {!edit && <><option value="independent">分析员 + 复核员 · 独立交卷</option>
+          <option value="discussion">全体讨论 · 共享本版已发表结论</option></>}
           <option value="analyst">只问分析员</option>
           <option value="reviewer">只问复核员</option>
         </select>
-        <textarea aria-label="协同问题" rows={2} className="w-full resize-y rounded-md bg-muted/50 p-2" value={question} maxLength={4000}
+        <textarea ref={input} aria-label="协同问题" rows={2} className="w-full resize-y rounded-md bg-muted/50 p-2" value={question} maxLength={4000}
           placeholder="请核对这两个指标的统计口径和分母" onChange={e => { setQuestion(e.target.value); setPreviewKey('') }}/>
         {preview && <>
           <p className="break-words">{preview.destination} · {preview.agents.length} 次只读调用</p>
@@ -95,7 +109,7 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
             onClick={() => {
               if (!snapshot || !modelId || !channelId) return setError('请先选用 Agent 渠道和模型，并读取资料')
               void act(preview ? {kind:'submit',revision:room.revision,token:preview.token} :
-                {kind:'preview',revision:room.revision,ask:{snapshotId:snapshot.snapshotId,channelId,modelId,question:question.trim(),audience}})
+                {kind:'preview',revision:room.revision,ask:{edit,snapshotId:snapshot.snapshotId,channelId,modelId,question:question.trim(),audience}})
             }}>{preview ? '确认发给成员' : '预览协同请求'}</button>
           {preview && <button className={btn} onClick={() => setPreviewKey('')}>取消</button>}
         </div>
@@ -111,6 +125,29 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
         {op.state === 'unknown' && <button className={btn} disabled={busy}
           onClick={() => void act({kind:'reconcile',operationId:op.id,revision:room.revision})}>已人工核对，不重发</button>}
       </div>)}
+      {report && <section aria-label="共同报告" className="space-y-2 rounded-xl bg-card p-3">
+        <strong>共同报告 · 第 {report.version} 版</strong>
+        {[...room.reports].reverse().map(version => {
+          const current = version === report
+          const sections = version.paragraphs.map((p, i) => {
+            const response = room.rounds.find(r => r.id === p.roundId)?.replies.find(m => m.agent === p.agent)
+            const refs = response?.citations.map(id => room.evidence.find(s => s.id === id))
+            const stale = !response || response.citations.some(id => room.outdated.includes(id))
+            const text = (stale ? '【引用换版，待复核】' : '') + (response?.message ?? '') + '\n' +
+              (refs ?? []).map(s => s && s.title + ' · ' + s.location + ' · ' + s.version.slice(0, 10)).join('，')
+            return {text, block:<div key={p.id} className="mt-2 space-y-1 border-t pt-2">
+              <p className="text-muted-foreground">第 {i + 1} 段 · {labels[p.agent]}{p.reviewId && ' · 已交叉复核'}</p>
+              <p className="whitespace-pre-wrap break-words">{text}</p>
+              {current && !stale && <button className={btn} disabled={busy || running || room.paused}
+                onClick={() => startEdit({paragraphId:p.id,version:version.version},p.agent)}>改写第 {i + 1} 段</button>}
+            </div>}
+          })
+          return current ? <div key={version.version}>{sections.map(s => s.block)}
+            <button className={btn} onClick={() => void navigator.clipboard.writeText(sections.map(s => s.text).join('\n\n'))
+              .then(() => setError('报告已复制'), () => setError('无法访问剪贴板，请手动复制'))}>复制报告</button>
+          </div> : <details key={version.version}><summary>查看第 {version.version} 版</summary>{sections.map(s => s.block)}</details>
+        })}
+      </section>}
       {[...room.rounds].reverse().map(round => <section key={round.id} className="space-y-2">
         <p className="text-muted-foreground">{labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
         <p className="break-words font-medium">{round.question}</p>
@@ -118,6 +155,20 @@ export function WorkspaceRoomPanel({ active, sessionId, snapshot, channelId, mod
           <strong>{labels[m.agent]} · {status[m.state]}</strong>
           {m.dissent && <span className="ml-2 text-amber-600">有异议</span>}
           <p className="whitespace-pre-wrap break-words">{m.message}</p>
+          {m.state === 'done' && !m.citations.some(id => room.outdated.includes(id)) && <>
+            {!round.edit && !report?.paragraphs.some(p => p.roundId === round.id && p.agent === m.agent) &&
+              <button className={btn} disabled={busy || running || room.paused}
+                onClick={() => void act({kind:'append',revision:room.revision,roundId:round.id,agent:m.agent})}>加入报告</button>}
+            {round.edit && round.edit.version === report?.version && !room.changes?.find(c => c.draftId === (round.edit?.draftId ?? round.id))?.reviewDecisions.some(d => d.actor === 'user') && (!round.edit.draftId ?
+              <><button className={btn} disabled={busy || running || room.paused}
+                onClick={() => void act({kind:'discard',revision:room.revision,draftId:round.id})}>拒绝改稿</button>
+              <button className={btn} disabled={busy || running || room.paused}
+                onClick={() => startEdit({...round.edit!,draftId:round.id},m.agent === 'analyst' ? 'reviewer' : 'analyst')}>请另一位成员复核</button></> :
+              m.approvesEdit && !m.dissent ?
+                <button className={btn} disabled={busy || running || room.paused}
+                  onClick={() => void act({kind:'adopt',revision:room.revision,reviewId:round.id})}>采用修订</button> :
+                <span>未通过独立复核</span>)}
+          </>}
           {m.citations.map(id => {
             const item = room.evidence.find(s => s.id === id)
             return item && <details key={id}>

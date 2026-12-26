@@ -6,7 +6,7 @@ import { encodeFileEvidenceLocator, type FileEvidenceLocator, type WorkbenchRead
 import { readPdfEvidence } from './workbench-pdf-evidence'
 import { readOfficeEvidence } from './file-preview-service'
 
-export const readingFormats = ['txt', 'md', 'csv', 'pdf', 'xlsx', 'docx', 'pptx', 'vtt', 'srt']
+export const readingFormats = ['txt', 'md', 'csv', 'pdf', 'xlsx', 'docx', 'pptx', 'vtt', 'srt', 'ts', 'tsx', 'js', 'jsx', 'py', 'sql', 'r', 'go', 'rs', 'java']
 const maxBytes = 12 * 1024 * 1024
 export const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 

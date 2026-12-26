@@ -13,7 +13,7 @@ export function logRoom(room: WorkspaceSession, actor: WorkspaceSession['timelin
 
 function blank(id: string): WorkspaceSession {
   return { id, revision: 0, goal: '', members: ['user', ...agents], paused: false, focus: [],
-    evidence: [], outdated: [], rounds: [], operations: [], timeline: [] }
+    changes: [], reports: [], evidence: [], outdated: [], rounds: [], operations: [], timeline: [] }
 }
 
 function stopPending(room: WorkspaceSession) {
@@ -53,6 +53,8 @@ export class WorkspaceRoomStore {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取协同记录，已保留原件')
       room = blank(id)
     }
+    room.changes ??= []
+    room.reports ??= []
     if (!this.opened.has(id)) {
       if (room.rounds.some(r => r.replies.some(m => m.state === 'working')) ||
         room.operations.some(op => op.state === 'pending' || op.state === 'dispatched')) {
@@ -82,11 +84,11 @@ export function recipients(audience: RoomAudience): RoomAgent[] {
 export function contextFor(room: WorkspaceSession, audience: RoomAudience) {
   if (audience === 'independent') return []
   // 只共享已经结束的轮次，私人追问仅交给目标成员。
-  return room.rounds.filter(r => !r.replies.some(m => m.state === 'working') &&
+  return room.rounds.filter(r => !r.edit && !r.replies.some(m => m.state === 'working') &&
     (r.audience === audience || r.audience === 'independent' || r.audience === 'discussion') &&
     r.evidence.every(id => room.focus.includes(id) && !room.outdated.includes(id)))
     .slice(-4).map(r => ({ question: r.question, answers: r.replies.filter(m => m.state === 'done')
-      .map(m => ({ agent: m.agent, message: m.message, citations: m.citations })) }))
+      .map(m => ({ agent: m.agent, message: m.message, citations: m.citations.map(id => room.focus.indexOf(id) + 1) })) }))
 }
 
 export function beginRound(room: WorkspaceSession, question: string, audience: RoomAudience, destination: string, sources: RoomEvidence[]) {
