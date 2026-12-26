@@ -131,14 +131,17 @@ async function executeComputerUseFrontmostWindowUnchecked(_input: unknown, ctx: 
   return readDuringAgentControl(ctx, async () => result(computerUseService.getFrontmostWindow()))
 }
 async function executeComputerUseDisplaysUnchecked(_input: unknown, _ctx: ToolContext): Promise<ToolResult> { return result(computerUseService.getDisplays()) }
-async function executeComputerUseRequestPermissionsUnchecked(_input: unknown, _ctx: ToolContext): Promise<ToolResult> { return result(await computerUseService.requestPermissions()) }
+async function executeComputerUseRequestPermissionsUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
+  return readDuringAgentControl(ctx, async () => result(await computerUseService.requestPermissions()))
+}
 
 async function executeComputerUseScreenshotUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const fallbackError = requireComputerFallback(ctx)
   if (fallbackError) return fallbackError
   return readDuringAgentControl(ctx, async (id, valid) => {
+    const before = desktopTarget()
     const screenshot = await computerUseService.screenshot(readString(input, 'display_id'))
-    if (!valid() || requireComputerFallback(ctx)) return error('接管或授权状态已变化，已丢弃截图。')
+    if (!valid() || requireComputerFallback(ctx) || before !== desktopTarget()) return error('焦点、接管或授权状态已变化，已丢弃截图。')
     recordAudit(id, 'screenshot', { displayId: screenshot.displayId, width: screenshot.width, height: screenshot.height })
     return { toolCallId: '', content: JSON.stringify({ width: screenshot.width, height: screenshot.height, displayId: screenshot.displayId, scaleFactor: screenshot.scaleFactor, coordinateScale: screenshot.coordinateScale, message: '截图已附加。后续使用截图像素坐标时，必须将 coordinateScale 原样作为 coordinate_scale 传给操作工具。' }), imageData: [{ mediaType: screenshot.mediaType, data: screenshot.data }] }
   })

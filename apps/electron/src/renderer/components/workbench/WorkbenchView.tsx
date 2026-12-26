@@ -1,3 +1,4 @@
+import { WorkbenchControl } from './WorkbenchControls'
 import { WorkbenchCapabilityApproval } from './WorkbenchCapabilityApproval'
 import { portfolioHints } from './portfolio'
 import { WorkbenchBrowserPanel, workbenchBrowserOpenAtom } from './WorkbenchBrowserPanel'
@@ -227,6 +228,7 @@ export function WorkbenchView(): React.ReactElement {
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-muted-foreground">{date.format(new Date())}</span>
+          <WorkbenchControl />
           <button type="button" aria-label="浏览网页" onClick={() => setBrowserOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-primary hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
             <Globe size={14} aria-hidden />浏览

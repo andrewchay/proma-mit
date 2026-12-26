@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { WorkbenchStoryboardInput, WorkbenchReading, WorkbenchReadRequest, WorkbenchPick } from '@gravitas/shared'
 import { buildWorkbenchComparison, readingKey, type LocalReading, type ResourceLink } from './workbench-comparison'
+import { changeWatch, checkWatch } from './workbench-watch'
 import { readPickedFile, readingFormats, readingRows } from './workbench-file-source'
 import { connectResourceList, enabledResourceServers } from './workbench-connector'
 import { getChannelById } from './channel-manager'
@@ -43,6 +44,9 @@ type SessionScope = WorkbenchScope & {
   readings?: Map<string, LocalReading>
   connection?: ResourceLink
   listing?: string
+  dataPlugin?: AbortController
+  dataHistory?: import('@gravitas/shared').WorkbenchDataStatus['history']
+  watchTimer?: NodeJS.Timeout
   detach?: () => void; lastState?: string; lastVisit?: string }
 
 function checkScope(scope: WorkbenchScope): void {
@@ -100,6 +104,8 @@ function normalizeBounds(bounds: WorkbenchBrowserBounds): WorkbenchBrowserBounds
 function releaseSession(sessionId: string): void {
   owners.delete(sessionId)
   const scope = scopes.get(sessionId)
+  clearInterval(scope?.watchTimer)
+  scope?.dataPlugin?.abort()
   const links = new Set([scope?.connection])
   for (const item of scope?.readings?.values() ?? []) {
     clearTimeout(item.expiry)
@@ -169,6 +175,16 @@ export async function openWorkbenchBrowser(
     detach: () => hostWindow.removeListener?.('closed', release),
   })
   hostWindow.once('closed', release)
+  if (input.projectId) {
+    const scope = scopes.get(sessionId)!
+    const timer = setInterval(() => {
+      // 只在用户仍打开这个工作台时复查。关闭或解绑时旧结果作废。
+      if (event.sender.isDestroyed() || scopes.get(sessionId) !== scope) return clearInterval(timer)
+      void tickWatch(event, sessionId, scope).catch(() => {})
+    }, 15_000)
+    timer.unref()
+    scope.watchTimer = timer
+  }
   try {
     if (input.restoreTabs) {
       const saved = readLibrary(input)
@@ -418,7 +434,8 @@ export async function readWorkbenchSource(event: IpcMainInvokeEvent, id: string,
     if (!parsed.rows.length) throw new Error('当前页没有可引用文字')
     const gaps = [...new Set([...item.snapshot.missingReasons, ...parsed.gaps])]
     reading = { kind: 'webpage', label: item.source, rows: parsed.rows, snapshot: {
-      ...item.snapshot, missingReasons: gaps, coverage: gaps.length ? 'partial' : 'complete',
+      ...item.snapshot, sourceId: item.snapshot.filterDigest ? 'page-' + item.snapshot.filterDigest : item.snapshot.sourceId,
+      missingReasons: gaps, coverage: gaps.length ? 'partial' : 'complete',
     } }
   } else if (request.kind === 'file') {
     const { BrowserWindow, dialog } = require('electron') as typeof import('electron')
@@ -433,6 +450,31 @@ export async function readWorkbenchSource(event: IpcMainInvokeEvent, id: string,
       if (error instanceof Error && /^(请选择|没有可读文字|Office 解压|文件已变化)/.test(error.message)) throw error
       throw new Error('文件无法读取，请检查格式、权限及文件完整性')
     }
+  } else if (request.kind === 'sqlite') {
+    const plugin = scope.dataPlugin
+    if (!plugin) throw new Error('请先启用 SQLite 只读插件')
+    const check = () => {
+      if (assertOwner(event, id) !== scope || plugin.signal.aborted || scope.dataPlugin !== plugin) throw new Error('插件已卸载，原引用仅供历史查看')
+    }
+    const { BrowserWindow, dialog } = require('electron') as typeof import('electron')
+    const host = BrowserWindow.fromWebContents(event.sender)
+    if (!host) throw new Error('请选择当前窗口')
+    const { readLocalTable, sqliteReader } = await import('./workbench-data')
+    check()
+    const picked = await dialog.showOpenDialog(host, {
+      title: '选择 SQLite 静态副本', properties: ['openFile'], filters: [{ name: 'SQLite', extensions: [...sqliteReader.objects] }],
+    })
+    check()
+    if (picked.canceled || !picked.filePaths[0]) return null
+    try { reading = await readLocalTable(picked.filePaths[0], request, plugin.signal) }
+    catch (error) {
+      check()
+      if (error instanceof Error && !('code' in error)) throw error
+      throw new Error('无法读取该数据库副本')
+    }
+    check()
+    // 只传递已冻结的摘录。切换到 Agent 会关闭浏览器并终止工作线程，
+    // 显式卸载则由 dropReading 同步撤销所有依赖快照。
   } else if (request.kind === 'connector' && scope.connection) {
     link = scope.connection
     reading = await link.read(request.resourceId)
@@ -455,6 +497,10 @@ export async function readWorkbenchSource(event: IpcMainInvokeEvent, id: string,
   const snapshotId = reading.snapshot.snapshotId
   const expiry = setTimeout(() => dropReading(scope, id, snapshotId), ttl)
   expiry.unref()
+  if (request.kind === 'sqlite') {
+    const { capturedAt, version } = reading.snapshot
+    scope.dataHistory = [{ snapshotId, capturedAt, label: reading.label, version }, ...(scope.dataHistory ?? [])].slice(0, 12)
+  }
   readings.set(snapshotId, { reading, link, expiry })
   return reading
 }
@@ -535,4 +581,68 @@ export async function workbenchVideoImpact(event: IpcMainInvokeEvent, id: string
   const result = await findVideoImpacts(file, scope)
   if (read() !== file) throw new Error('资料已变化，请重新核对')
   return result
+}
+
+export function workbenchData(event: IpcMainInvokeEvent, id: string, action: 'load' | 'unload' | 'status') {
+  const scope = assertOwner(event, id)
+  if (action === 'load') scope.dataPlugin ??= new AbortController()
+  else if (action === 'unload') {
+    scope.dataPlugin?.abort()
+    scope.dataPlugin = undefined
+    for (const [key, item] of scope.readings ?? []) {
+      if (item.reading.snapshot.sourceId.startsWith('sqlite-')) dropReading(scope, id, key)
+    }
+  } else if (action !== 'status') throw new Error('未知插件操作')
+  return { enabled: !!scope.dataPlugin, history: scope.dataHistory ?? [] }
+}
+
+export async function workbenchControl(event: IpcMainInvokeEvent, action: 'take' | 'return' | 'status') {
+  const { getMainWindow } = await import('../main-window')
+  const { manualControl } = await import('./agent-runtime/tool-impls/controlled-interaction')
+  if (getMainWindow()?.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) throw new Error('仅主窗口可接管操作')
+  return manualControl(action)
+}
+
+async function tickWatch(event: IpcMainInvokeEvent, id: string, scope: SessionScope, revision?: string) {
+  return checkWatch({
+    scope,
+    valid: () => assertOwner(event, id) === scope,
+    capture: async () => {
+      const page = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
+      if (page.login || !page.snapshot.filterDigest) throw new Error('登录或筛选状态不可用')
+      const parsed = readingRows()
+      parsed.lines(page.text)
+      if (parsed.gaps.size) throw new Error('网页内容不完整')
+      return {
+        kind: 'webpage', label: '跟进页面', rows: parsed.rows,
+        snapshot: { ...page.snapshot, sourceId: 'page-' + page.snapshot.filterDigest },
+      }
+    },
+    impacts: async page => (await import('./new-media/editorial-evidence')).findVideoImpacts(page, scope),
+    notify: body => {
+      const { getSettings } = require('./settings-service') as typeof import('./settings-service')
+      if (getSettings().notificationsEnabled === false) return
+      const { sendSystemNotification } = require('./system-notification-service') as typeof import('./system-notification-service')
+      sendSystemNotification({ title: 'Owner · 工作台跟进', body, force: true })
+    },
+  }, revision)
+}
+
+export async function workbenchWatch(event: IpcMainInvokeEvent, id: string, action: import('@gravitas/shared').WorkbenchWatchAction) {
+  const scope = assertOwner(event, id)
+  if (action.kind === 'check') {
+    if (typeof action.revision !== 'string' || !action.revision) throw new Error('跟进版本无效')
+    return tickWatch(event, id, scope, action.revision)
+  }
+  if (action.kind === 'start') {
+    const page = scope.readings?.get(action.snapshotId)?.reading
+    const original = frozenSnapshots.get(action.snapshotId)
+    if (!page || !original || original.browserSessionId !== id || page.kind !== 'webpage') throw new Error('请选取当前页的指标行')
+    const current = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
+    if (assertOwner(event, id) !== scope || scope.readings?.get(action.snapshotId)?.reading !== page ||
+      current.login || current.tabId !== original.tabId || current.snapshot.version !== page.snapshot.version ||
+      current.snapshot.filterDigest !== page.snapshot.filterDigest) throw new Error('页面或筛选已变化，请重新读取')
+    return changeWatch(scope, action, page)
+  }
+  return changeWatch(scope, action)
 }

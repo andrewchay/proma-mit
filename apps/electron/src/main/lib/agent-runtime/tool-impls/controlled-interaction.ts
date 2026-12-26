@@ -1,3 +1,7 @@
+import { readFileSync, unlinkSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeFileAtomic } from '@gravitas/shared/utils/node'
+import { getConfigDir } from '../../config-paths'
 import type { ToolResult } from '@gravitas/core'
 import type { InteractionCheck } from '../../web-automation-backend'
 import type { ToolContext } from '../types'
@@ -9,6 +13,24 @@ const active = new Map<string, { route: 'desktop' | 'web'; stop: AbortController
 const paused = new Set<string>()
 let takeover = false
 let epoch = 0
+let manual = false
+
+// 接管跨所有会话和重启生效。交还仅解除全局暂停，不能清掉未知结果或会话级拒绝。
+export function manualControl(action: 'status' | 'take' | 'return'): boolean {
+  const path = join(getConfigDir(), 'manual-control.lock')
+  if (action === 'take') {
+    manual = true
+    epoch++
+    for (const entry of active.values()) entry.stop.abort()
+    writeFileAtomic(path, 'paused')
+  } else if (action === 'return') {
+    try { unlinkSync(path) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
+    manual = false
+    epoch++
+  } else if (action !== 'status') throw new Error('未知接管请求')
+  if (manual) return true
+  try { readFileSync(path); return true } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT' }
+}
 
 export function stopWebInteraction(sessionId: string): void {
   const entry = active.get(sessionId)
@@ -20,7 +42,7 @@ function captureReadGuard(ctx: ToolContext): () => boolean {
   const { sessionId, boundSession, abortSignal } = ctx
   const initialEpoch = epoch
   return () => {
-    if (takeover || paused.has(sessionId) || epoch !== initialEpoch || abortSignal?.aborted
+    if (takeover || manualControl('status') || paused.has(sessionId) || epoch !== initialEpoch || abortSignal?.aborted
       || ctx.sessionId !== sessionId || ctx.boundSession !== boundSession || ctx.abortSignal !== abortSignal) return false
     try { return requireBoundSessionId(boundSession, ctx) === sessionId } catch { return false }
   }
@@ -35,14 +57,15 @@ export async function readDuringAgentControl(ctx: ToolContext, read: (sessionId:
 
 /** 交接开始时立即使所有等待派发的旧动作失效。取消后同会话要再次取得用户的明确答复。 */
 export async function withUserTakeover(ctx: ToolContext, ask: () => Promise<boolean>): Promise<boolean> {
-  if (takeover || ctx.abortSignal?.aborted) return false
+  if (takeover || manualControl('status') || ctx.abortSignal?.aborted) return false
   const { sessionId, boundSession, abortSignal } = ctx
   takeover = true
   epoch++
   for (const entry of active.values()) entry.stop.abort()
   paused.add(sessionId)
   try {
-    if (!await ask() || abortSignal?.aborted || ctx.abortSignal !== abortSignal || ctx.sessionId !== sessionId || ctx.boundSession !== boundSession) return false
+    const awaitingEpoch = epoch
+    if (!await ask() || epoch !== awaitingEpoch || manualControl('status') || abortSignal?.aborted || ctx.abortSignal !== abortSignal || ctx.sessionId !== sessionId || ctx.boundSession !== boundSession) return false
     try { requireBoundSessionId(boundSession, ctx) } catch { return false }
     paused.delete(sessionId)
     return true
@@ -103,7 +126,9 @@ export async function runControlledInteraction(input: Interaction): Promise<Tool
     }
     try {
       const response = await input.run(stillCurrent)
-      if (!current()) throw new Error('派发后发生接管、取消或撤权，需核对实际结果')
+      if (!current() || (route === 'desktop' && !stillCurrent())) {
+        throw new Error('派发后目标焦点变化、接管或撤权，需核对实际结果')
+      }
       await finishTrackedAction(tracked, true)
       input.audit(sessionId, { ...detail, ...response.detail, outcome: 'applied' })
       return response.result

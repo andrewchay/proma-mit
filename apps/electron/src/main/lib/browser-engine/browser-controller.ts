@@ -587,18 +587,20 @@ export class BrowserController {
     })
   }
 
-  private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal, includeSelection = false): Promise<{ url: string; title: string; text: string; truncated: boolean; fullLength: number; fullHash: string; selection: string }> {
+  private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal, includeSelection = false): Promise<{ url: string; title: string; text: string; truncated: boolean; fullLength: number; fullHash: string; selection: string; filters: string; login: boolean }> {
     // 固定表达式只读取页面展示信息；全文指纹用于发现前段之外的异步变化，不用于安全校验。
     const expression = buildSnapshotDomExpression(includeSelection)
     const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true }, undefined, signal)
     const result = response.result as Record<string, unknown> | undefined
     if (typeof result?.value !== 'string') throw new Error('当前页面无法读取快照。')
-    const value = JSON.parse(result.value) as { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown; fullLength?: unknown; fullHash?: unknown; selection?: unknown }
+    const value = JSON.parse(result.value) as { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown; fullLength?: unknown; fullHash?: unknown; selection?: unknown; filters?: unknown; login?: unknown }
     return {
       url: typeof value.url === 'string' ? value.url : getWebUrl(tab),
       title: typeof value.title === 'string' ? value.title : tab.state.title,
       text: typeof value.text === 'string' ? value.text : '',
       truncated: value.truncated === true,
+      filters: typeof value.filters === 'string' ? value.filters : '',
+      login: value.login === true,
       selection: typeof value.selection === 'string' ? value.selection : '',
       fullLength: typeof value.fullLength === 'number' ? value.fullLength : 0,
       fullHash: typeof value.fullHash === 'string' ? value.fullHash : '',
@@ -619,7 +621,7 @@ export class BrowserController {
   }
 
   /** G45：对当前用户标签做双读一致性检查；同页变化最多重采一次。 */
-  async captureSnapshot(sessionId: string, signal?: AbortSignal, includeSelection = false): Promise<{ tabId: string; snapshot: Snapshot; text: string; selection: string; url: string; title: string; generation: number; fullHash: string }> {
+  async captureSnapshot(sessionId: string, signal?: AbortSignal, includeSelection = false): Promise<{ tabId: string; snapshot: Snapshot; text: string; selection: string; url: string; title: string; generation: number; fullHash: string; login: boolean }> {
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error('浏览器会话已关闭，请重新打开。')
     const tab = this.getAgentTab(session)
@@ -632,6 +634,7 @@ export class BrowserController {
         const second = await this.readSnapshotDom(tab, signal, includeSelection)
         if (session.activeTabId !== tab.tabId || !session.tabs.has(tab.tabId)) throw new Error('活动标签已变化，请重新读取当前页')
         const consistent = generation === tab.generation
+          && first.filters === second.filters && first.login === second.login
           && first.url === second.url && first.title === second.title && first.text === second.text
           && first.truncated === second.truncated && first.fullLength === second.fullLength && first.fullHash === second.fullHash
         if (includeSelection && (!consistent || first.selection !== second.selection)) throw new Error('页面或选区已变化，请重新选择证据')
@@ -642,13 +645,13 @@ export class BrowserController {
         return {
           tabId: tab.tabId,
           text: second.text,
-          generation, selection: second.selection, url: second.url, title: second.title, fullHash: second.fullHash,
+          generation, login: second.login, selection: second.selection, url: second.url, title: second.title, fullHash: second.fullHash,
           snapshot: {
             snapshotId: randomUUID(),
             sourceId: `workbench:${sessionId}:${tab.tabId}`,
             capturedAt,
             version,
-            filterDigest: createHash('sha256').update(second.url).digest('hex'),
+            filterDigest: createHash('sha256').update(JSON.stringify([second.url, second.filters])).digest('hex'),
             contentDigest,
             coverage: second.truncated ? 'partial' : 'complete',
             missingReasons: second.truncated ? ['正文超过 16000 字符，本次仅保留前段'] : [],
@@ -746,7 +749,10 @@ export function buildSnapshotDomExpression(includeSelection = false): string {
     const state = full + '\\n' + JSON.stringify(controls);
     let hash = 2166136261;
     for (let index = 0; index < state.length; index += 1) hash = Math.imul(hash ^ state.charCodeAt(index), 16777619) >>> 0;
-    return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), selection, truncated: full.length > 16000, fullLength: full.length, fullHash: hash.toString(16) });
+    return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), selection,
+      filters: JSON.stringify(controls),
+      login: [...document.querySelectorAll('input[type=password]')].some(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'),
+      truncated: full.length > 16000, fullLength: full.length, fullHash: hash.toString(16) });
   })()`
 }
 

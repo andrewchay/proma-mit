@@ -50,7 +50,7 @@ function scopedSource(scope: WorkbenchScope, sourceId: string) {
 
 /** 用户主动与本机已归档的版本对照。只读定位，不把新内容当成已批准的重做指令。 */
 export async function findVideoImpacts(file: WorkbenchReading, scope: WorkbenchScope): Promise<WorkbenchVideoImpact[]> {
-  if (file.kind !== 'file') throw new Error('目前只支持同路径文件版本核对')
+  if (file.kind !== 'file' && file.kind !== 'webpage') throw new Error('仅支持文件和网页版本核对')
   const source = scopedSource(scope, file.snapshot.sourceId)
   const positions = new Map(file.rows.map(row => [row.location, row.text]))
   const versions = await listNewMediaRecords<EditorialVideoVersionRecord>(VIDEO_VERSION_KIND)

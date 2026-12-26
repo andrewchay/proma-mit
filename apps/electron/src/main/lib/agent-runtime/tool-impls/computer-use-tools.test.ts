@@ -20,6 +20,7 @@ const {
   createComputerUseKeyComboToolDefinition,
   createComputerUseRequestTakeoverToolDefinition,
   executeComputerUseCapabilitiesTool,
+  executeComputerUseRequestPermissionsTool,
   executeComputerUseScreenshotTool,
   executeComputerUseClickTool,
   executeComputerUseTypeTool,
@@ -196,6 +197,58 @@ describe('G52 桌面接管和焦点', () => {
   const point = { x: 12, y: 12 }
   const request = { reason: '合成接管', instruction: '请确认' }
   const answer = (choice: string) => ({ behavior: 'allow', answers: { '完成敏感操作后继续吗？': choice } })
+
+  test('桌面操作在途切窗后迟到成功仍需对账，人工接管时禁止跨会话操作', async () => {
+    const { manualControl } = await import('./controlled-interaction')
+    const { listPendingUnknownActions } = await import('../unknown-action-store')
+    const ctx = cuCtx('g52-post-focus')
+    const click = spyOn(computerUseService, 'click').mockImplementation(async () => {
+      title = '焦点变化'
+      return '迟到成功'
+    })
+    try {
+      expect((await executeComputerUseClickTool(point, ctx)).content).toContain('结果未知')
+      expect(await listPendingUnknownActions(ctx.sessionId)).toHaveLength(1)
+      expect(manualControl('take')).toBe(true)
+      expect((await executeComputerUseRequestPermissionsTool({}, cuCtx('user-taking'))).isError).toBe(true)
+      expect((await executeComputerUseClickTool(point, cuCtx('user-taking'))).isError).toBe(true)
+      expect(click).toHaveBeenCalledTimes(1)
+      expect(manualControl('return')).toBe(false)
+      expect((await executeComputerUseClickTool({ x: 2, y: 2 }, ctx)).isError).toBe(true)
+      expect(click).toHaveBeenCalledTimes(1)
+    } finally { manualControl('return'); click.mockRestore(); title = '测试窗口' }
+  })
+
+  test('全局接管打断在途点击，交还并重启后仍拦截跨工具重试', async () => {
+    const { manualControl } = await import('./controlled-interaction')
+    const { __resetUnknownActionCacheForTest, listPendingUnknownActions } = await import('../unknown-action-store')
+    const { executeWebBridgeNewTabTool } = await import('./web-bridge-tools')
+    const ctx = cuCtx('g52-manual-flight')
+    let release!: () => void
+    const receipt = new Promise<void>(resolve => { release = resolve })
+    let entered!: () => void
+    const dispatched = new Promise<void>(resolve => { entered = resolve })
+    const click = spyOn(computerUseService, 'click').mockImplementation(async () => {
+      entered()
+      await receipt
+      return '迟到成功'
+    })
+    const shot = spyOn(computerUseService, 'screenshot')
+    try {
+      const pending = executeComputerUseClickTool(point, ctx)
+      await Promise.race([dispatched, pending.then(() => { throw new Error('点击未派发') })])
+      expect(manualControl('take')).toBe(true)
+      expect((await executeComputerUseScreenshotTool({}, cuCtx('g52-secondary'))).isError).toBe(true)
+      expect(shot).not.toHaveBeenCalled()
+      expect(manualControl('return')).toBe(false)
+      release()
+      expect((await pending).content).toContain('结果未知')
+      __resetUnknownActionCacheForTest()
+      expect(await listPendingUnknownActions(ctx.sessionId)).toHaveLength(1)
+      expect((await executeWebBridgeNewTabTool({}, cuCtx(ctx.sessionId))).content).toContain('拒绝执行')
+      expect(click).toHaveBeenCalledTimes(1)
+    } finally { release(); manualControl('return'); click.mockRestore(); shot.mockRestore() }
+  })
 
   test('Given 登记时切窗 When 点击 Then 不派发且不遗留未知动作', async () => {
     const { listPendingUnknownActions } = await import('../unknown-action-store')

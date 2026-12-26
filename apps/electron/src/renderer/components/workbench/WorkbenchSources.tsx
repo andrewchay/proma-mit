@@ -1,3 +1,4 @@
+import { PageWatch } from './WorkbenchControls'
 import { WorkbenchStoryboard } from './WorkbenchStoryboard'
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
@@ -66,6 +67,7 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
   const [pending, setPending] = useLocal(false)
   const [servers, setServers] = useLocal<WorkbenchResource[] | null>(null)
   const [resources, setResources] = useLocal<WorkbenchResource[] | null>(null)
+  const [data, setData] = useLocal<import('@gravitas/shared').WorkbenchDataStatus | null>(null)
   const [server, setServer] = useLocal('')
   const [resource, setResource] = useLocal('')
   const selected = items.filter(item => item.included)
@@ -97,7 +99,40 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
           setServer(''); setResource(''); setResources(null)
           setServers(servers ? null : await api.resources(sessionId))
         })}>MCP 资源</button>
+        <button type="button" className="text-primary" onClick={() => void run(async () => {
+          setData(data ? null : await api.data(sessionId, 'status'))
+        })}>只读数据库</button>
       </div>
+      {data && <div className="space-y-2 rounded-lg bg-card p-2">
+        <p>SQLite 只读插件 · v1 · 本机独立线程，仅读取手动选取的静态副本。卸载后本窗口保留引用名称和版本，不能再发送。</p>
+        <button type="button" className="text-primary" onClick={() => void run(async () => {
+          const next = await api.data(sessionId, data.enabled ? 'unload' : 'load')
+          setData(next)
+          if (!next.enabled) replace(items.filter(item => !item.document.snapshot.sourceId.startsWith('sqlite-')))
+        })}>{data.enabled ? '卸载并撤销引用' : '启用只读插件'}</button>
+        {data.enabled && <form className="space-y-2" onSubmit={event => {
+          event.preventDefault()
+          const values = new FormData(event.currentTarget)
+          const table = String(values.get('table')).trim()
+          const column = String(values.get('column')).trim()
+          const value = String(values.get('value'))
+          void run(async () => {
+            if (!column && value) throw new Error('请指定筛选列')
+            add(await api.read(sessionId, { kind: 'sqlite', table, ...(column ? { column, value } : {}) }))
+            setData(await api.data(sessionId, 'status'))
+          })
+        }}>
+          <input aria-label="数据表名" name="table" placeholder="数据表名" required maxLength={64} className={selectStyle} />
+          <div className="flex gap-2">
+            <input aria-label="筛选列" name="column" placeholder="精确筛选列（可选）" maxLength={64} className={selectStyle} />
+            <input aria-label="筛选值" name="value" placeholder="等于" maxLength={256} className={selectStyle} />
+          </div>
+          <button className="text-primary" type="submit">选择副本并查询 · 最多 100 行 / 3 秒</button>
+        </form>}
+        {data.history.map(item => <p key={item.snapshotId} className="break-all text-muted-foreground">历史 · {item.label} · {item.version.slice(0, 10)} · {new Date(item.capturedAt).toLocaleTimeString()}</p>)}
+      </div>}
+      <PageWatch id={sessionId} targets={selected.filter(item => item.document.kind === 'webpage' && item.document.snapshot.coverage === 'complete')
+        .map(item => ({ snapshotId: item.snapshotId, row: item.row, label: item.document.rows[item.row]!.text.slice(0, 80) }))} />
       {servers && <div className="space-y-2 rounded-lg bg-card p-2">
         {servers.length === 0 ? <p>当前工作区没有启用的 MCP 服务。</p> : <>
           <p>使用工作区已配置的服务账号，独立于浏览器登录。仅读取你选择的文字资源。</p>

@@ -37,7 +37,7 @@ const controller = {
     },
   }),
 }
-const picked = join(root, '对照.csv')
+let picked = join(root, '对照.csv')
 mock.module('electron', () => ({ ...buildElectronMock(), BrowserWindow: { fromWebContents: () => hostWindow },
   dialog: { showOpenDialog: async () => ({ filePaths: [picked] }) },
 }))
@@ -384,4 +384,35 @@ test('Given 仅勾选部分原文 When 保存本机分镜 Then 拒绝伪造、�
   service.closeWorkbenchBrowser(event, sessionId)
   const { closeNewMediaDb } = await import('./new-media/new-media-sqlite-store')
   closeNewMediaDb()
+})
+
+test('SQLite 插件卸载后保留历史标记，失效的原文与已预览引用不能再用', async () => {
+  const { Database } = await import('bun:sqlite')
+  const path = join(root, '财务.db')
+  const database = new Database(path)
+  database.exec("CREATE TABLE 指标 (名称 TEXT, 值 TEXT); INSERT INTO 指标 VALUES ('留存','68%')")
+  database.close()
+  const event = { sender: { id: 109 } } as unknown as IpcMainInvokeEvent
+  const { sessionId: id } = await service.openWorkbenchBrowser(event, {
+    workspaceId: 'workspace-a', bounds: { x: 0, y: 0, width: 800, height: 600 },
+  })
+  const query = { kind: 'sqlite' as const, table: '指标' }
+  const file = picked
+  picked = path
+  try {
+    await expect(service.readWorkbenchSource(event, id, query)).rejects.toThrow('启用')
+    service.workbenchData(event, id, 'load')
+    const doc = await service.readWorkbenchSource(event, id, query)
+    const picks = [{ snapshotId: doc!.snapshot.snapshotId, row: 0 }]
+    const combined = service.compareWorkbenchSources(event, id, picks)
+    const preview = { sessionId: id, snapshotId: combined.snapshot.snapshotId, channelId: 'channel', modelId: 'model-a', userMessage: '留存' }
+    expect(service.previewWorkbenchSnapshot(event, preview).text).toContain('68%')
+    const status = service.workbenchData(event, id, 'unload')
+    expect(status.enabled).toBe(false)
+    expect(status.history[0]?.label).toContain('财务.db')
+    expect(JSON.stringify(status.history)).not.toContain('68%')
+    expect(() => service.previewWorkbenchSnapshot(event, preview)).toThrow('无权')
+    service.workbenchData(event, id, 'load')
+    expect(() => service.compareWorkbenchSources(event, id, picks)).toThrow('移除')
+  } finally { picked = file; service.closeWorkbenchBrowser(event, id) }
 })

@@ -97,6 +97,9 @@ export type WorkbenchLibraryAction =
   | { kind: 'remove-evidence'; evidenceId: string }
 
 export const WORKBENCH_BROWSER_IPC_CHANNELS = {
+  DATA: 'workbench-browser:data',
+  WATCH: 'workbench-browser:watch',
+  CONTROL: 'workbench-browser:control',
   READ: 'workbench-browser:read',
   COMPARE: 'workbench-browser:compare',
   STORYBOARD: 'workbench-browser:storyboard',
@@ -159,3 +162,30 @@ export type WorkbenchReadRequest =
   | { kind: 'file'; verifySnapshotId?: string }
   | { kind: 'webpage'; snapshotId: string }
   | { kind: 'connector'; resourceId: string }
+  | { kind: 'sqlite'; table: string; column?: string; value?: string }
+
+export interface WorkbenchDataStatus {
+  enabled: boolean
+  history: Array<{ snapshotId: string; label: string; capturedAt: number; version: string }>
+}
+
+export type WorkbenchWatchAction =
+  | { kind: 'start'; snapshotId: string; row: number; minutes: number; until: number }
+  | { kind: 'edit'; revision: string; minutes: number; until: number }
+  | { kind: 'pause' | 'resume' | 'cancel' | 'check'; revision: string }
+  | { kind: 'status' }
+
+export interface WorkbenchWatch {
+  revision: string
+  state: 'active' | 'paused' | 'expired'
+  minutes: number
+  until: number
+  next: number
+  lastSuccess: number
+  lastAttempt?: number
+  problem?: string
+  lastChange?: number
+  changes: number
+  location: string
+  impacts: WorkbenchVideoImpact[]
+}
