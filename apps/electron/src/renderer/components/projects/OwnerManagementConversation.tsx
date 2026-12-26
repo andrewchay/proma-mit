@@ -199,22 +199,26 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const [selectedDelivery, setSelectedDelivery] = useState<{ messageId: string; stepKey: string; artifactHash: string } | null>(null)
   const detailedValidation = useMemo(() => atom<import('@gravitas/shared').OwnerDeliveryValidationRecord[]>([]), [projectId, taskId])
   const [historicalValidations, setHistoricalValidations] = useAtom(detailedValidation)
-  const [decisionCharge, setDecisionCharge] = useAtom(useMemo(() => atom<import('@gravitas/shared').OwnerManagementView['decisionCharge']>(undefined), [projectId, selectedDelivery]))
+  const [chargeResult, setChargeResult] = useAtom(useMemo(() => atom<{
+    projectId: string; reference: typeof selectedDelivery; charge: import('@gravitas/shared').OwnerManagementView['decisionCharge']
+  } | null>(null), []))
+  const decisionCharge = chargeResult?.projectId === projectId && chargeResult.reference === selectedDelivery ? chargeResult.charge : undefined
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 同版本验证记录变化时也要重新读取费用和评审。
   useEffect(() => {
     if (!selectedDelivery) return
     let current = true
     const unavailable = () => [{ ...selectedDelivery, checkedAt: Date.now(), unavailable: true, validations: [] }]
     setHistoricalValidations(unavailable())
-    setDecisionCharge(undefined)
+    setChargeResult(null)
     void window.electronAPI.paa.project.getOwnerManagement({ projectId, detail: 'delivery', deliveryReference: selectedDelivery })
       .then(result => {
         if (!current) return
         setHistoricalValidations(result.ok ? result.value.deliveryValidations ?? [] : unavailable())
-        if (result.ok) setDecisionCharge(result.value.decisionCharge)
+        if (result.ok) setChargeResult({ projectId, reference: selectedDelivery, charge: result.value.decisionCharge })
       })
       .catch(() => { if (current) setHistoricalValidations(unavailable()) })
     return () => { current = false }
-  }, [projectId, selectedDelivery, editor.view?.deliveryValidations, setHistoricalValidations, setDecisionCharge])
+  }, [projectId, selectedDelivery, editor.view?.deliveryValidations, setHistoricalValidations, setChargeResult])
   useEffect(() => setSelectedDelivery(null), [projectId, taskId])
   useEffect(() => { if (selectedDelivery && artifactWorkspaceRef.current) { artifactWorkspaceRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); artifactWorkspaceRef.current.focus({ preventScroll: true }) } }, [selectedDelivery])
   const [retakeStatus, setRetakeStatus] = useState('')
@@ -893,7 +897,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           </details>}
           {history.loading && <p role="status" className="text-xs text-muted-foreground">正在读取历史…</p>}
           {history.error && <button type="button" className="text-xs text-primary underline" onClick={loadHistory}>历史读取失败，重试</button>}
-          {history.view?.runHistory && <OwnerRunHistory report={history.view.runHistory} messages={history.view.messages} />}
+          {history.view?.runHistory && <OwnerRunHistory projectId={projectId} report={history.view.runHistory} messages={history.view.messages} />}
           <OwnerReworkReviewPanel reports={reworkReports} />
           <OwnerReworkReplayPanel projectId={projectId} taskId={taskId} observations={reworkReports} historical={history.view?.historicalPolicyReplay ?? editor.view?.historicalPolicyReplay} />
           {(reviewHistory.length > 0 || savedGoal) && <details data-owner-review-history className="mt-3 rounded-xl bg-muted/40 p-4">

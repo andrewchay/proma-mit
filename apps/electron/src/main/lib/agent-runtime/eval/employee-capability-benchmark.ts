@@ -88,6 +88,12 @@ export function buildEmployeeCapabilityBenchmarkMaterial(input: {
   }))
   const train = cases.filter((item) => item.split === 'train')
   const heldOut = cases.filter((item) => item.split === 'held_out')
+  // 用实际送评的截断文本核对，防止不同项目复制同一案例或仅尾注不同。
+  const normalized = (row: EmployeeCapabilityBenchmarkCase) => row.statement.normalize('NFKC').replace(/\s+/gu, ' ').trim()
+  const trainingInputs = new Set(train.map(normalized))
+  if (heldOut.some(row => trainingInputs.has(normalized(row)))) {
+    throw new Error('开发集与留出集存在重复摘要，请在能力版本与学习样本中核对并排除重复案例')
+  }
   const trainCaseIds = Object.freeze(train.map((item) => item.id))
   const heldOutCaseIds = Object.freeze(heldOut.map((item) => item.id))
   const split = Object.freeze({

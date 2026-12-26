@@ -120,7 +120,7 @@ test('Given 样本只属于一个项目或缺少项目身份 When 构建评测 T
 })
 
 test('Given 审计中的十个合成项目 When 统一划分算法 Then 留出项目与完整审批线一致', () => {
-  const samples = Array.from({ length: 10 }, (_, index) => sample(`sample-${index}`, 'sanitized', '内容', undefined, `p${index}`))
+  const samples = Array.from({ length: 10 }, (_, index) => sample(`sample-${index}`, 'sanitized', `内容${index}`, undefined, `p${index}`))
   const material = buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples })
   const heldOutProjects = new Set(material.heldOut.map(item => item.id.replace('employee-sample-sample-', 'p')))
   expect([...heldOutProjects].sort()).toEqual(['p5', 'p8', 'p9'])
@@ -154,4 +154,12 @@ test('员工能力 StateGuard 只改内存，restore 后生产 active 版本不�
   expect(getActiveAgentEmployeeCapabilityVersions(employee.id)[0]?.id).toBe(production.id)
   await guard.restore()
   expect(guard.currentContent()).toBe('生产能力')
+})
+
+test('不同项目的实际评测输入重复时拒绝启动，包括全角、空白和截断后相同的案例', () => {
+  for (const [a, b] of [['核对 Ａ', '核对  A'], ['x'.repeat(2000) + '甲', 'x'.repeat(2000) + '乙']] as const) {
+    const samples = [sample('1','sanitized', a), sample('2','sanitized','其他资料'), sample('3','sanitized', b, undefined, 'project-b')]
+    for (const rows of [samples, [...samples].reverse()]) expect(() =>
+      buildEmployeeCapabilityBenchmarkMaterial({ agentId: 'employee', scope: 'role', samples: rows })).toThrow('重复摘要')
+  }
 })

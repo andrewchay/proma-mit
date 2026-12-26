@@ -206,6 +206,7 @@ export function readOwnerRunHistory(projectId: string): import('@gravitas/shared
   const result: import('@gravitas/shared').OwnerHistorySummary = {
     examined: Math.min(rows.length, 100), truncated: rows.length > 100, invalid: 0, unverified: 0, late: 0, failures: 0, entries: [],
   }
+  const routes = new Map<string, number>()
   for (const row of rows.slice(0, 100)) {
     try {
       const receipt = getOwnerPlanningRunReceipt(row.receipt_id)
@@ -221,8 +222,18 @@ export function readOwnerRunHistory(projectId: string): import('@gravitas/shared
       if (late) result.late++
       if (!verified) result.unverified++
       if (value.state === 'failed') result.failures++
-      result.entries.push({ at: receipt.capturedAt, recorded: value.state, verified, stopped: receipt.stopped === true,
-        hasError: Boolean(receipt.error), unknownCost: receipt.cost?.source !== 'runtime_reported' })
+      const reportedUsd = receipt.cost?.source === 'runtime_reported' && finite(receipt.cost.usd) ? receipt.cost.usd : null
+      const entry: (typeof result.entries)[number] = { at: receipt.capturedAt, recorded: value.state, verified,
+        stopped: receipt.stopped === true, hasError: Boolean(receipt.error), unknownCost: reportedUsd === null }
+      if (late) entry.lateUsage = { capturedAt: late.capturedAt, inputTokens: late.inputTokens, outputTokens: late.outputTokens }
+      if (verified && receipt.requestHash && typeof receipt.modelId === 'string' && receipt.modelId.trim()
+        && ['owner_planning', 'owner_execution_assignment'].includes(receipt.purpose)) {
+        const key = JSON.stringify([receipt.channelId, receipt.modelId, receipt.carrierId, receipt.runtimeSource])
+        const group = routes.get(key) ?? routes.size + 1
+        routes.set(key, group)
+        entry.route = { group, model: receipt.modelId, purpose: receipt.purpose, reportedUsd }
+      }
+      result.entries.push(entry)
     } catch { result.invalid++ }
   }
   return result

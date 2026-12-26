@@ -258,7 +258,12 @@ export interface OwnerHistorySummary {
   unverified: number
   late: number
   failures: number
-  entries: Array<{ at: number; recorded: string; verified: boolean; stopped: boolean; hasError: boolean; unknownCost: boolean }>
+  entries: Array<{
+    at: number; recorded: string; verified: boolean; stopped: boolean; hasError: boolean; unknownCost: boolean
+    lateUsage?: { capturedAt: number; inputTokens: number; outputTokens: number }
+    /** 仅供当前项目本机对照。配置序号只在本次读取内有效，不导出模型与账号。 */
+    route?: { group: number; model: string; purpose: 'owner_planning' | 'owner_execution_assignment'; reportedUsd: number | null }
+  }>
 }
 
 export interface OwnerManagementView {

@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -166,3 +166,73 @@ createRoot(document.getElementById('root')).render(<ProjectView/>);
     throw new Error(`${String(error)}\n${await page.locator('body').innerText()}`, { cause: error })
   } finally { await page.close() }
 }, 30000)
+
+
+browserTest('项目历史按首次答复记录人工分钟，刷新保留、换项目隔离，两个导出不含原文', async () => {
+  const entry = join(directory, 'history.tsx')
+  writeFileSync(entry, `
+import {createRoot} from 'react-dom/client'
+import {LearningSampleReview} from ${JSON.stringify(join(renderer,'components/projects/LearningSampleReview.tsx'))}
+import {OwnerRunHistory} from ${JSON.stringify(join(renderer,'components/projects/OwnerRunHistory.tsx'))}
+import {OwnerDeliveryAudit} from ${JSON.stringify(join(renderer,'components/projects/OwnerDeliveryAudit.tsx'))}
+const projectId = location.hash || 'project-a'
+window.saved=[]
+window.electronAPI={paa:{agentEmployees:{
+  scanSampleContent:async text=>text.includes('触发错误')?Promise.reject(new Error('扫描失败')):[],
+  reviewLearningSample:async (id,text)=>{window.saved.push([id,text]);return {id}},
+}}}
+const message={projectId,conversationId:'private-conversation',questionId:'private-question',content:'隐私正文'}
+const messages=[{...message,role:'assistant',kind:'clarification',id:'ask',createdAt:100},{...message,role:'user',kind:'answer',id:'private-answer',createdAt:200}]
+const route={group:1,model:'private-model',purpose:'owner_planning',reportedUsd:null}
+const report={examined:1,truncated:false,invalid:0,unverified:0,late:1,failures:0,entries:[{at:300,recorded:'unknown',verified:true,unknownCost:true,lateUsage:{capturedAt:400,inputTokens:210,outputTokens:14},route}]}
+createRoot(document.getElementById('root')).render(<><OwnerRunHistory projectId={projectId} report={report} messages={messages}/>
+  <LearningSampleReview sample={{id:'sample',privacyStatus:'pending',evidenceSummary:'核对原件后给出行号'}} onSaved={async()=>{}} />
+  <OwnerDeliveryAudit report={{attempts:[],reviews:[],linkStatus:'linked'}} decisionCharge={{micros:3000,source:'reserved'}}/></>)
+`)
+  const bundle = join(directory, 'history.js')
+  await build({ entryPoints: [entry], outfile: bundle, bundle: true, platform: 'browser', jsx: 'automatic',
+    absWorkingDir: root, nodePaths: [join(root, 'node_modules')], define: { 'process.env.NODE_ENV': '"test"' } })
+  const page = await newPage()
+  page.setDefaultTimeout(4000)
+  async function open(project = '') {
+    await page.goto(pageUrl + project)
+    await page.reload()
+    await page.addScriptTag({ path: bundle })
+    await page.getByText(/Owner 历史回执/).click()
+    await page.getByText(/人工用时 ·/).click()
+    return page.getByRole('spinbutton')
+  }
+  async function download(name: RegExp) {
+    const next = page.waitForEvent('download')
+    await page.getByRole('button', { name }).click()
+    const text = readFileSync(await (await next).path(), 'utf8')
+    expect(text).not.toMatch(/private-|隐私正文/)
+    return JSON.parse(text)
+  }
+  try {
+    const input = await open()
+    const review = page.getByRole('button', { name: '标记可用于评测' })
+    const saved = () => page.evaluate(() => (window as unknown as { saved: string[][] }).saved)
+    page.once('dialog', dialog => dialog.dismiss())
+    await review.click()
+    expect(await saved()).toEqual([])
+    page.once('dialog', dialog => dialog.accept())
+    await review.click()
+    expect(await saved()).toEqual([['sample', '核对原件后给出行号']])
+    await page.getByRole('textbox').fill('触发错误')
+    await review.click()
+    await page.getByRole('alert').filter({ hasText: '扫描失败' }).waitFor()
+    expect(await saved()).toHaveLength(1)
+    await input.fill('2.5')
+    await input.blur()
+    await page.getByText(/已填合计 2.5/).waitFor()
+    expect(await (await open()).inputValue()).toBe('2.5')
+    await page.getByText(/输入 210/).waitFor()
+    await page.getByText('本项目模型记录').click()
+    await page.getByText(/当前样本不足/).waitFor()
+    expect((await download(/导出历史摘要/)).effort).toEqual({ measured: 1, totalMinutes: 2.5 })
+    await page.getByText(/执行与纠正记录/).click()
+    expect((await download(/导出本版记录/)).decisionCharge).toEqual({ micros: 3000, source: 'reserved' })
+    expect(await (await open('#project-b')).inputValue()).toBe('')
+  } finally { await page.close() }
+}, 20_000)

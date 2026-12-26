@@ -59,8 +59,11 @@ export function OwnerReworkReplayPanel({ projectId, taskId, observations, histor
     {policyReplay?.compared ? <section aria-label="历史交付规则对照" className="mt-2 space-y-1">
       <p>以 {policyReplay.compared} 份已核验的项目回执重放两套验收规则，判定分歧 {policyReplay.disagreements} 项，证据不足 {policyReplay.excluded} 项。</p>
       <p>只看评审结论预计误收 {policyReplay.baseline.unsafeAccepts} 项；加入逐项核对后预计误收 {policyReplay.candidate.unsafeAccepts} 项，可能多暂缓 {Math.max(0, policyReplay.candidate.heldAccepted - policyReplay.baseline.heldAccepted)} 项。</p>
-      <p className="text-muted-foreground">对照只使用已归档的回执，模型、费用和用时的变化没有实测。</p>
-    </section> : <p className="mt-2 text-muted-foreground">暂无可用于策略对照的历史交付回执。</p>}
+      <p>{policyReplay.candidate.unsafeAccepts > policyReplay.baseline.unsafeAccepts || policyReplay.candidate.heldAccepted > policyReplay.baseline.heldAccepted
+        ? '候选规则有退化，保留当前策略并复核分歧。'
+        : policyReplay.disagreements === 0 ? '本次判定一致，没有证据支持更换策略。' : '候选规则可继续人工复核，暂不扩大授权。'}</p>
+      <p className="text-muted-foreground">只重放已归档回执。排除项不计入效果，未测量模型、费用和人工用时的变化。</p>
+    </section> : <p className="mt-2 text-muted-foreground">暂无可用于策略对照的历史交付回执。{policyReplay?.excluded ? '证据不足 ' + policyReplay.excluded + ' 项。' : ''}</p>}
     <div className="mt-2 flex gap-3">
       <button type="button" disabled={view.busy} onClick={() => void update(() => api.runOwnerReworkReplay({ projectId }))} className="rounded border px-2 py-1 text-primary">运行合成样例</button>
       <button type="button" disabled={view.busy} onClick={() => void update()} className="text-primary underline">刷新</button>
