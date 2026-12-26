@@ -2779,10 +2779,10 @@ export function deleteExecutionSubTask(id: string): boolean {
 
 // ===== 任务草稿模式 =====
 
-export function createTaskDraft(projectId: string, input: CreateTaskInput): Task {
+/** 关联协同记录时由主进程预留草稿主键，普通创建仍生成新主键。 */
+export function createTaskDraft(projectId: string, input: CreateTaskInput, id: string = randomUUID()): Task {
   if (input.parentId) assertNoOwnerBusinessTask(input.parentId)
   const database = getProjectDb()
-  const id = randomUUID()
   const timestamp = now()
   const sortOrder = -timestamp
   database.prepare(

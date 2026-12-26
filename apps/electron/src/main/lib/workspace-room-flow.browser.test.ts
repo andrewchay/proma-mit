@@ -99,7 +99,8 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     }))
     const service=await import('./workbench-browser-service')
     const event={sender:{id:94,isDestroyed:()=>false}} as unknown as IpcMainInvokeEvent
-    const input={workspaceId:'ws',projectId:'p',bounds:{x:0,y:0,width:800,height:620}}
+    const project=db.createProject({title:'隔离协同项目',description:'看板与指标'})
+    const input={workspaceId:'ws',projectId:project.id,bounds:{x:0,y:0,width:800,height:620}}
     const {sessionId:id}=await service.openWorkbenchBrowser(event,input)
     const {snapshot}=await service.captureWorkbenchBrowserSnapshot(event,id)
     const web=await service.readWorkbenchSource(event,id,{kind:'webpage',snapshotId:snapshot.snapshotId})
@@ -129,6 +130,15 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await click('批准切换')
     await ui.getByText(/已核对控件/).waitFor()
     expect(await changes()).toBe(1)
+    for (const title of ['复查统计口径','复核分母']) {
+      await click('转为项目待办')
+      await ui.getByLabel('项目待办标题').fill(title)
+      await click('保存项目草稿')
+      await ui.getByText(title+' · 项目草稿').waitFor()
+    }
+    expect(db.listTasks(project.id)).toHaveLength(0)
+    expect(db.listTasks(project.id,{includeDrafts:true})).toHaveLength(2)
+    expect(JSON.stringify(db.listTasks(project.id,{includeDrafts:true}))).not.toContain('43/67')
     await click('加入报告')
     await click('改写第 1 段')
     await send()
@@ -144,6 +154,10 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     expect(await ui.getByLabel('共同报告').innerText()).toContain('表面上升')
     expect(await changes()).toBe(1)
     expect(prompts).toHaveLength(4)
+    await click('确认加入项目待办')
+    await ui.getByText('复查统计口径 · 已加入项目').waitFor()
+    expect(db.listTasks(project.id)).toHaveLength(1)
+    expect(db.listTasks(project.id,{includeDrafts:true})).toHaveLength(2)
     await click('引用本轮原始资料')
     await ui.getByLabel('参与成员').selectOption('reviewer')
     await ui.getByLabel('协同问题').fill('请再看分母')
@@ -164,7 +178,11 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     const updated = (await service.workspaceRoom(event,reopened.sessionId,{kind:'read'})).room
     expect(updated.outdated).toEqual([recovered.room.rounds[0]!.evidence[1]!])
     expect(updated.reports).toEqual(recovered.room.reports)
-    await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'preview',revision:updated.revision,ask:{
+    const taskId=updated.taskLinks[1]!.taskId
+    await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'taskConfirm',taskId,revision:updated.revision})).rejects.toThrow('引用已换版')
+    await service.workspaceRoom(event,reopened.sessionId,{kind:'taskReject',taskId,revision:updated.revision})
+    expect(db.listTasks(project.id,{includeDrafts:true})).toHaveLength(1)
+    await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'preview',revision:updated.revision+1,ask:{
       archiveRoundId:recovered.room.rounds[0]!.id,snapshotId:'',channelId:'local',modelId:'mock',question:'旧版本',audience:'discussion',
     }})).rejects.toThrow('换版')
     expect(prompts).toHaveLength(5)

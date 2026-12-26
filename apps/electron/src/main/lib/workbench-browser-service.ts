@@ -162,8 +162,16 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
         current() && live() && (!member || roomDigest(member) === roomDigest(resolveRoomEmployee(scope.workspaceId,member.id))) &&
         !manualControl('status') && pageTarget(id, page) === target && assertOwner(event, id) === scope))
   }
-  return collaboration.request({
+  const projectId = scope.projectId
+  const tasks = () => {
+    const {roomTasks} = require('./workspace-room-tasks') as typeof import('./workspace-room-tasks')
+    return roomTasks(projectId,scope.workspaceId)
+  }
+  let decision: Promise<unknown> | undefined
+  const result = collaboration.request({
     id: roomKey(scope), sessionId: id, provider: roomProvider,
+    taskDraft: link => tasks().create(link),
+    taskDecide: (link, confirm) => { decision = tasks().decide(link,confirm) },
     employee: employeeId => resolveRoomEmployee(scope.workspaceId, employeeId),
     target: snapshotId => {
       const frozen = frozenSnapshots.get(snapshotId)
@@ -172,6 +180,12 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
     },
     sources: snapshotId => roomEvidence(event, id, snapshotId),
   }, command)
+  if (decision) {
+    if (!await decision) throw new Error('项目草稿已变化，请核对项目')
+    assertOwner(event,id)
+  }
+  if (result.room.taskLinks.length) result.projectTasks = result.room.taskLinks.map(tasks().view)
+  return result
 }
 
 /** 只接受当前主窗口已经选择的版本。连接器材料不能绕过重授权长期保存。 */

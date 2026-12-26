@@ -13,7 +13,7 @@ export function logRoom(room: WorkspaceSession, actor: WorkspaceSession['timelin
 
 function blank(id: string): WorkspaceSession {
   return { id, revision: 0, goal: '', bindings:{}, members: ['user', ...agents], paused: false, focus: [],
-    changes: [], reports: [], evidence: [], outdated: [], observed: [], rounds: [], operations: [], timeline: [] }
+    changes: [], taskLinks: [], reports: [], evidence: [], outdated: [], observed: [], rounds: [], operations: [], timeline: [] }
 }
 
 function stopPending(room: WorkspaceSession) {
@@ -53,6 +53,7 @@ export class WorkspaceRoomStore {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取协同记录，已保留原件')
       room = blank(id)
     }
+    room.taskLinks ??= []
     room.observed ??= []
     room.bindings ??= {}
     room.changes ??= []

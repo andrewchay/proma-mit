@@ -36,6 +36,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const [employees, setEmployees] = useRoomField<Pick<AgentEmployeeResult,'id'|'name'|'modelId'>[]>([])
   const [result, setResult] = useRoomField<RoomResult | null>(null)
   const [audience, setAudience] = useRoomField<RoomAudience>('independent')
+  const [task, setTask] = useRoomField<{agent:RoomAgent; roundId:string; title:string} | undefined>(undefined)
   const [historyPick, setHistoryPick] = useRoomField<{roundId:string; frozenId?:string} | undefined>(undefined)
   const [edit, setEdit] = useRoomField<RoomEdit | undefined>(undefined)
   const input = React.useRef<HTMLTextAreaElement>(null)
@@ -63,7 +64,13 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
     const read = async () => {
       try {
         const next = await api.room(sessionId, { kind: 'read' })
-        if (live) setResult(old => !old || old.room.revision < next.room.revision ? next : old)
+        if (live) setResult(old => {
+          if (!old || old.room.revision < next.room.revision) return next
+          if (old.room.revision === next.room.revision && JSON.stringify(old.projectTasks) !== JSON.stringify(next.projectTasks)) {
+            return {...old,projectTasks:next.projectTasks}
+          }
+          return old
+        })
       } catch (cause) {
         if (live) { setError(String(cause)); setResult(null) }
       }
@@ -80,6 +87,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
       const next = await api.room(sessionId, command)
       setResult(old => old && old.room.revision > next.room.revision ? old : next)
       setPreviewKey(next.preview ? key : '')
+      if (command.kind === 'taskDraft') setTask(undefined)
       if (command.kind === 'submit') { setQuestion(''); setEdit(undefined) }
     } catch (cause) { setError(String(cause)); setPreviewKey('') }
     finally { setBusy(false) }
@@ -159,6 +167,24 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           {preview && <button className={btn} onClick={() => setPreviewKey('')}>取消</button>}
         </div>
       </div>
+      {!!room.taskLinks?.length && <section aria-label="协同待办" className="space-y-2 rounded-xl bg-card p-3">
+        <strong>项目待办 · {room.taskLinks.length}</strong>
+        {room.taskLinks.map(link=>{
+          const item = result?.projectTasks?.find(t=>t.taskId===link.taskId)
+          const stale = link.evidenceRefs.some(ref=>room.outdated.includes(ref))
+          return <div key={link.taskId} className="space-y-1">
+            <p className="break-words">{item?.title ?? link.title} · {item ?
+              {draft:'项目草稿',changed:'草稿已修改，请核对项目',confirmed:'已加入项目',missing:'已移除或未写入，未重建'}[item.status] : '读取中'}</p>
+            {stale && <p className="text-amber-600">待办引用换版，请复核项目中的任务</p>}
+            {item?.status==='draft' && <>
+              <button className={btn} disabled={busy || stale || room.paused} onClick={() =>
+                void act({kind:'taskConfirm',taskId:link.taskId,revision:room.revision})}>确认加入项目待办</button>
+              <button className={btn} disabled={busy || room.paused} onClick={() =>
+                void act({kind:'taskReject',taskId:link.taskId,revision:room.revision})}>放弃项目草稿</button>
+            </>}
+          </div>
+        })}
+      </section>}
       {[...room.operations].reverse().map(op => <div key={op.id} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
         <p className="break-words">{labels[op.actor]}申请切换{op.filter}到「<bdi>{op.value}</bdi>」 · {operationStatus[op.state]}</p>
         {op.state === 'pending' && <>
@@ -213,6 +239,17 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           <p className="whitespace-pre-wrap break-words">{m.message}</p>
           {m.citations.some(id=>room.outdated.includes(id)) && <span className="text-amber-600">引用已换版，待复核</span>}
           {m.state === 'done' && !m.citations.some(id => room.outdated.includes(id)) && <>
+            {!round.edit && !room.taskLinks?.some(l=>l.roundId===round.id && l.agent===m.agent) &&
+              (task?.roundId===round.id && task.agent===m.agent ?
+                <div className="space-y-1">
+                  <input aria-label="项目待办标题" maxLength={120} className="w-full rounded-md bg-muted p-2" value={task.title}
+                    onChange={e=>setTask({...task,title:e.target.value})}/>
+                  <p>仅保存标题、角色和引用编号。确认加入项目前不会派发。</p>
+                  <button className={btn} disabled={busy || room.paused || !task.title.trim()}
+                    onClick={()=>void act({kind:'taskDraft',...task,revision:room.revision})}>保存项目草稿</button>
+                  <button className={btn} onClick={()=>setTask(undefined)}>取消</button>
+                </div> :
+                <button className={btn} disabled={busy || running || room.paused} onClick={()=>setTask({agent:m.agent,roundId:round.id,title:''})}>转为项目待办</button>)}
             {!round.edit && !report?.paragraphs.some(p => p.roundId === round.id && p.agent === m.agent) &&
               <button className={btn} disabled={busy || running || room.paused}
                 onClick={() => void act({kind:'append',revision:room.revision,roundId:round.id,agent:m.agent})}>加入报告</button>}

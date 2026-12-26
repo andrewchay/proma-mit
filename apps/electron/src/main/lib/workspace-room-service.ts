@@ -1,12 +1,14 @@
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
 import { memberInstruction } from './workspace-room-policy'
-import type { RoomContextManifest, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
+import type { RoomContextManifest, RoomTaskLink, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
 import { archivedEvidence, observeRevision, selectedEvidence, dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
 
 export interface RoomAccess {
   id: string
   sessionId: string
+  taskDraft?(link:RoomTaskLink):void
+  taskDecide?(link:RoomTaskLink, confirm:boolean):void
   employee?(employeeId: string): RoomEmployee
   sources(snapshotId: string): RoomEvidence[]
   target?(snapshotId: string): string | undefined
@@ -121,6 +123,32 @@ export class RoomService {
       return { room: paused }
     }
     if (!('revision' in cmd) || room.revision !== cmd.revision) throw new Error('协同现场已更新，请刷新')
+    if (cmd.kind === 'taskDraft') {
+      const {agent,roundId} = cmd
+      const round = room.rounds.find(item=>item.id===roundId)
+      const reply = round?.replies.find(m=>m.agent===agent)
+      if (!access.taskDraft || room.paused || round?.edit || reply?.state!=='done' || !reply.citations.length ||
+          reply.citations.some(ref=>room.outdated.includes(ref))) throw new Error('请先复核当前引用')
+      if (typeof cmd.title!=='string' || !cmd.title.trim() || cmd.title.length>120) throw new Error('请输入 1 至 120 字的项目待办')
+      if (room.taskLinks.some(l=>l.roundId===roundId && l.agent===agent)) throw new Error('此结论已有项目待办记录')
+      const link = {agent,roundId,taskId:randomUUID(),title:cmd.title.trim(),evidenceRefs:[...reply.citations]}
+      // 先落盘预留任务 ID。中断后只按该 ID 查询项目，绝不自动补发。
+      const saved = this.store.change(id,cmd.revision,r=>{
+        r.taskLinks.push(link)
+        logRoom(r,'user','申请保存项目草稿 · '+link.title,link.taskId)
+      })
+      access.taskDraft(link)
+      return {room:saved}
+    }
+    if (cmd.kind === 'taskConfirm' || cmd.kind === 'taskReject') {
+      const link = room.taskLinks.find(l=>l.taskId===cmd.taskId)
+      const confirm = cmd.kind === 'taskConfirm'
+      if (room.paused || !link || !access.taskDecide) throw new Error('草稿不可用')
+      if (confirm && link.evidenceRefs.some(ref=>room.outdated.includes(ref))) throw new Error('引用已换版，请重新核对')
+      const saved = this.store.change(id,cmd.revision,r=>logRoom(r,'user',confirm ? '确认加入项目待办' : '放弃项目草稿',link.taskId))
+      access.taskDecide(link,confirm)
+      return {room:saved}
+    }
     if (cmd.kind === 'bind') {
       if (cmd.agent !== 'analyst' && cmd.agent !== 'reviewer') throw new Error('未知成员')
       if (room.rounds.some(r=>r.replies.some(m=>m.state === 'working')) || room.operations.some(o=>o.state === 'dispatched')) {

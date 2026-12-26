@@ -111,7 +111,22 @@ export interface RoomOperation {
   state: 'pending' | 'dispatched' | 'verified' | 'cancelled' | 'unknown' | 'reconciled'
 }
 
+/** 任务状态和正文以项目 tasks 表为准，这里仅保留来源与关联。 */
+export interface RoomTaskLink {
+  taskId: string
+  roundId: string
+  agent: RoomAgent
+  evidenceRefs: string[]
+  title: string
+}
+export interface RoomTaskView {
+  taskId: string
+  status: 'draft' | 'confirmed' | 'changed' | 'missing'
+  title: string
+}
+
 export interface WorkspaceSession {
+  taskLinks: RoomTaskLink[]
   id: string
   revision: number
   goal: string
@@ -142,6 +157,8 @@ export interface RoomAsk {
 export type RoomCommand =
   | { kind: 'read' | 'pause' }
   | { kind: 'approve' | 'reject' | 'reconcile'; operationId: string; revision: number }
+  | { kind: 'taskDraft'; agent: RoomAgent; roundId: string; revision: number; title: string }
+  | { kind: 'taskConfirm' | 'taskReject'; taskId: string; revision: number }
   | { kind: 'bind'; agent: RoomAgent; employeeId: string | null; revision: number }
   | { kind: 'append'; roundId: string; agent: RoomAgent; revision: number }
   | { kind: 'discard'; draftId: string; revision: number }
@@ -159,6 +176,7 @@ export interface RoomPreview {
 }
 
 export interface RoomResult {
+  projectTasks?: RoomTaskView[]
   room: WorkspaceSession
   preview?: RoomPreview
 }
