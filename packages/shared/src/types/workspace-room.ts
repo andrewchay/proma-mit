@@ -88,6 +88,8 @@ export interface RoomContextManifest {
   channelId: string
   modelId: string
   system: string
+  /** 同一席位换渠道或换模型后不得带入此前的定向对话。 */
+  providerFingerprint?: string
   promptDigest: string
   evidenceRefs: string[]
   historyRounds: string[]

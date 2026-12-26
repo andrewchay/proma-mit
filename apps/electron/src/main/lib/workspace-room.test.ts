@@ -124,3 +124,55 @@ test('原稿资料换版后只有引用同一位置新版的修订可重新验�
   expect(room.reports[0]!.paragraphs[0]!.roundId).toBe(round)
   expect(room.outdated).toEqual([sheet.id])
 })
+
+test('盲审一方先交卷、另一方被撤权时不公开结论，禁止带入报告、动作、待办与讨论', async () => {
+  const id=key('partial')
+  const service=new RoomService(store)
+  const delayed=Promise.withResolvers<string>()
+  let revoked=false
+  const access={
+    id, sessionId:'session', sources:()=>[{...page,filters:['月份：十月']}],
+    checkAccess:()=>{if(revoked)throw new Error('已解绑')},
+    target:()=> '目标网页', taskDraft:()=>{throw new Error('不应保存')},
+    provider:()=>({fingerprint:'temp',destination:'测试',run:async (agent:string)=>agent==='analyst'
+      ? JSON.stringify({message:'保密判断',citations:[1],filter:{label:'月份',value:'十一月'}}) : delayed.promise}),
+  }
+  const ask={question:'复核',channelId:'c',modelId:'m',snapshotId:'snap',audience:'independent' as const}
+  const {preview}=service.request(access,{kind:'preview',revision:0,ask})
+  service.request(access,{kind:'submit',revision:0,token:preview!.token})
+  await Bun.sleep(0)
+  const read=()=>service.request(access,{kind:'read'}).room
+  expect(store.read(id).rounds[0]!.replies[0]!.message).toBe('保密判断')
+  expect(JSON.stringify(read())).not.toContain('保密判断')
+  expect(read().operations).toHaveLength(0)
+  revoked=true
+  delayed.resolve(JSON.stringify({message:'迟到结论',citations:[1]}))
+  await Bun.sleep(0)
+  revoked=false
+  const {rounds,revision}=read()
+  expect(rounds[0]!.replies.map(m=>m.state)).toEqual(['done','failed'])
+  expect(JSON.stringify(store.read(id))).not.toContain('迟到结论')
+  expect(JSON.stringify(read())).not.toContain('保密判断')
+  expect(read().operations).toHaveLength(0)
+  const msg={revision,roundId:rounds[0]!.id,agent:'analyst' as const}
+  expect(()=>service.request(access,{...msg,kind:'append'})).toThrow('结论未完成')
+  expect(()=>service.request(access,{...msg,kind:'taskDraft',title:'待办'})).toThrow('复核当前引用')
+  expect(()=>service.request(access,{kind:'preview',revision,ask:{...ask,audience:'discussion'}})).toThrow('独立交卷')
+  expect(service.request(access,{kind:'preview',revision,ask}).preview?.prompt).not.toContain('保密判断')
+})
+
+test('定向问答按当前员工和模型渠道隔离，临时席位换模型时不继承旧私聊', async () => {
+  const service=new RoomService(store)
+  const access={
+    id:key('private'),sessionId:'session',sources:()=>[page],
+    provider:({modelId}:{modelId:string})=>({fingerprint:modelId,destination:'测试',
+      run:async()=>JSON.stringify({message:'个人结论',citations:[1]})}),
+  }
+  const ask={question:'复核',channelId:'c',modelId:'one',snapshotId:'snap',audience:'reviewer' as const}
+  const {preview}=service.request(access,{kind:'preview',revision:0,ask})
+  service.request(access,{kind:'submit',revision:0,token:preview!.token})
+  await Bun.sleep(0)
+  const revision=service.request(access,{kind:'read'}).room.revision
+  expect(service.request(access,{kind:'preview',revision,ask}).preview!.prompt).toContain('个人结论')
+  expect(service.request(access,{kind:'preview',revision,ask:{...ask,modelId:'two'}}).preview!.prompt).not.toContain('个人结论')
+})

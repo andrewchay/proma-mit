@@ -249,6 +249,8 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             setPreviewKey('')
             input.current?.focus()
           }}>引用本轮原始资料</button>}
+        {round.audience==='independent' && round.replies.some(m=>m.state!=='done') &&
+          <p className="text-muted-foreground">两位成员交卷后再公开结果。若有中断，请重新预览并发起独立复核。</p>}
         {round.replies.map(m => <div key={m.agent} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
           {round.contexts?.filter(c=>c.agent===m.agent).map(c=><Manifest key={c.agent} context={c}/>)}
           <strong>{labels[m.agent]} · {status[m.state]}</strong>

@@ -175,6 +175,7 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
   let decision: Promise<unknown> | undefined
   const result = collaboration.request({
     id: roomKey(scope), sessionId: id, provider: roomProvider,
+    checkAccess: () => { assertOwner(event,id) },
     taskDraft: link => tasks().create(link),
     taskDecide: (link, confirm) => { decision = tasks().decide(link,confirm) },
     employee: employeeId => resolveRoomEmployee(scope.workspaceId, employeeId),

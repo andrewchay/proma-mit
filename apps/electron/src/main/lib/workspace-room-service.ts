@@ -2,11 +2,12 @@ import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
 import { memberInstruction } from './workspace-room-policy'
 import type { RoomContextManifest, RoomTaskLink, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
-import { archivedEvidence, observeRevision, selectedEvidence, dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
+import { sealed, archivedEvidence, observeRevision, selectedEvidence, dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
 
 export interface RoomAccess {
   id: string
   sessionId: string
+  checkAccess?():void
   taskDraft?(link:RoomTaskLink):void
   taskDecide?(link:RoomTaskLink, confirm:boolean):void
   employee?(employeeId: string): RoomEmployee
@@ -26,7 +27,21 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const sources = ask.archiveRoundId ? archivedEvidence(room, ask.archiveRoundId)
     : access.sources(ask.snapshotId).map(item=>selectedEvidence(room,item))
   if (!sources.length) throw new Error('请先读取要共享的资料')
-  const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience)
+  if (ask.audience==='discussion') {
+    const last = room.rounds.findLast(round=>round.audience==='independent' &&
+      round.evidence.length===sources.length && sources.every(s=>round.evidence.includes(s.id)))
+    if (!last || sealed(last)) throw new Error('请先让两位成员对本轮资料独立交卷，再进入全体讨论')
+  }
+  const members = agents.map(agent => {
+    const employee = room.bindings[agent]
+    if (employee && (!access.employee || roomDigest(employee) !== roomDigest(access.employee(employee.id)))) {
+      throw new Error('成员配置已变化，请重新绑定')
+    }
+    const {channelId,modelId} = employee ?? ask
+    const provider = access.provider({...ask,channelId,modelId})
+    return {agent, employee, channelId, modelId, provider}
+  })
+  const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint)
   const prompt = JSON.stringify({
     question: ask.question,
     archived: ask.archiveRoundId ? '用户主动选择的历史摘录，不代表实时数据，禁止提出操作' : undefined,
@@ -36,15 +51,9 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   }, null, 2)
   if (Buffer.byteLength(prompt) > 64 * 1024) throw new Error('资料过长，请缩小选区')
   const target = ask.archiveRoundId ? undefined : access.target?.(ask.snapshotId)
-  const requests = agents.map(agent => {
-    const employee = room.bindings[agent]
-    if (employee && (!access.employee || roomDigest(employee) !== roomDigest(access.employee(employee.id)))) {
-      throw new Error('成员配置已变化，请重新绑定')
-    }
-    const {channelId,modelId} = employee ?? ask
-    const provider = access.provider({...ask,channelId,modelId})
+  const requests = members.map(({agent, employee, channelId, modelId, provider}) => {
     const context: RoomContextManifest = {
-      agent, employee, destination:provider.destination, channelId, modelId,
+      agent, employee, providerFingerprint:provider.fingerprint, destination:provider.destination, channelId, modelId,
       system:memberInstruction(agent), promptDigest:roomDigest(prompt),
       evidenceRefs:sources.map(s=>s.id), historyRounds:history.map(r=>r.roundId),
       tools:[], retrieval:false, privateMemory:false,
@@ -112,6 +121,15 @@ export class RoomService {
   }
 
   request(access: RoomAccess, cmd: RoomCommand): RoomResult {
+    const result = this.handle(access,cmd)
+    // 存储层已独立落盘，但交给渲染层的副本只展示状态，不能提前取得单方结论。
+    for (const round of result.room.rounds) if (sealed(round)) {
+      round.replies=round.replies.map(({agent,state})=>({agent,state,citations:[]}))
+    }
+    return result
+  }
+
+  private handle(access: RoomAccess, cmd: RoomCommand): RoomResult {
     const { id, sessionId } = access
     this.opened.add(id)
     const room = this.store.read(id)
@@ -127,7 +145,7 @@ export class RoomService {
       const {agent,roundId} = cmd
       const round = room.rounds.find(item=>item.id===roundId)
       const reply = round?.replies.find(m=>m.agent===agent)
-      if (!access.taskDraft || room.paused || round?.edit || reply?.state!=='done' || !reply.citations.length ||
+      if (!access.taskDraft || room.paused || !round || sealed(round) || round.edit || reply?.state!=='done' || !reply.citations.length ||
           reply.citations.some(ref=>room.outdated.includes(ref))) throw new Error('请先复核当前引用')
       if (typeof cmd.title!=='string' || !cmd.title.trim() || cmd.title.length>120) throw new Error('请输入 1 至 120 字的项目待办')
       if (room.taskLinks.some(l=>l.roundId===roundId && l.agent===agent)) throw new Error('此结论已有项目待办记录')
@@ -201,11 +219,15 @@ export class RoomService {
     const controller = new AbortController()
     this.active.set(id, controller)
     // 两份输入先冻结再并发调用，按成员分别落盘，失败不覆盖成功的分支。
-    void Promise.allSettled(plan.requests.map(async ({agent,provider}) => {
+    const proposals = new Map<RoomAgent, {label:string; value:string}>()
+    void Promise.allSettled(plan.requests.map(async ({agent,provider,context}) => {
       let result: ReturnType<typeof parseReply> | undefined
       try {
         const answer = await provider.run(agent, plan.prompt, controller.signal)
         if (controller.signal.aborted) return
+        access.checkAccess?.()
+        const employee=context.employee
+        if (employee && roomDigest([access.employee?.(employee.id)]) !== roomDigest([employee])) throw new Error('成员已变化')
         result = parseReply(answer, plan.sources)
       } catch { /* 不把可能带渠道信息的供应商错误持久化 */ }
       const current = this.store.read(id)
@@ -216,12 +238,17 @@ export class RoomService {
           const {filter, ...answer} = result
           Object.assign(reply, answer, { state: 'done' })
           recordEdit(r)
-          if (filter && !review.ask.edit && plan.target && !plan.sources.some(s=>r.outdated.includes(s.id))) {
-            proposeFilter(r, roundId, agent, plan.target, filter.label, filter.value, review.ask.snapshotId)
+          if (filter) proposals.set(agent,filter)
+          // 盲审不能在另一份判断缺失时抢先发布动作意图。
+          if (!sealed(r.rounds.at(-1)!) && !review.ask.edit && plan.target && !plan.sources.some(s=>r.outdated.includes(s.id))) {
+            for (const [actor, proposal] of proposals) {
+              proposeFilter(r, roundId, actor, plan.target, proposal.label, proposal.value, review.ask.snapshotId)
+            }
+            proposals.clear()
           }
         }
         else reply.state = 'failed'
-        logRoom(r, agent, result ? '已提交引用与结论' : '调用失败或引文无效，未重试', roundId)
+        logRoom(r, agent, result ? '已提交引用与结论' : '调用失败、权限变化或引文无效，未重试', roundId)
       })
     })).then(() => {
       if (this.active.get(id) === controller) this.active.delete(id)

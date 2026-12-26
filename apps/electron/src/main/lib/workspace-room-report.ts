@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, WorkspaceSession } from '@gravitas/shared'
-import { logRoom } from './workspace-room'
+import { sealed, logRoom } from './workspace-room'
 
 function paragraph(room: WorkspaceSession, edit: RoomEdit) {
   const report = room.reports.at(-1)
@@ -12,7 +12,7 @@ function paragraph(room: WorkspaceSession, edit: RoomEdit) {
 function answer(room: WorkspaceSession, roundId: string, agent: RoomAgent, allowStale = false) {
   const round = room.rounds.find(r => r.id === roundId)
   const reply = round?.replies.find(m => m.agent === agent)
-  if (!round || !reply?.message || reply.state !== 'done' || !reply.citations.length ||
+  if (!round || sealed(round) || !reply?.message || reply.state !== 'done' || !reply.citations.length ||
       (!allowStale && reply.citations.some(id => room.outdated.includes(id)))) throw new Error('结论未完成或引用已换版')
   return { round, reply }
 }

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { RoomAgent, RoomAudience, RoomEvidence, RoomOperation, WorkspaceSession, WorkbenchScope } from '@gravitas/shared'
+import type { RoomRound, RoomAgent, RoomAudience, RoomEvidence, RoomOperation, WorkspaceSession, WorkbenchScope } from '@gravitas/shared'
 import { writeFileAtomic } from '@gravitas/shared/utils/node'
 
 export const roomDigest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
@@ -84,12 +84,18 @@ export function recipients(audience: RoomAudience): RoomAgent[] {
   return [audience]
 }
 
-export function contextFor(room: WorkspaceSession, audience: RoomAudience) {
+export function sealed(round:RoomRound) {
+  return round.audience==='independent' && !agents.every(agent=>
+    round.replies.some(m=>m.agent===agent && m.state==='done'))
+}
+
+export function contextFor(room: WorkspaceSession, audience: RoomAudience, providerFingerprint?:string) {
   if (audience === 'independent') return []
   // 只共享已经结束的轮次，私人追问仅交给目标成员。
   return room.rounds.filter(r => !r.edit && r.replies.every(m => m.state === 'done') &&
     (r.audience === 'independent' || r.audience === 'discussion' ||
-      (r.audience === audience && r.contexts?.[0]?.employee?.id === room.bindings[audience]?.id)) &&
+      (r.audience === audience && !!providerFingerprint && r.contexts?.[0]?.providerFingerprint===providerFingerprint &&
+        roomDigest([r.contexts[0].employee]) === roomDigest([room.bindings[audience]]))) &&
     r.evidence.every(id => room.focus.includes(id) && !room.outdated.includes(id)))
     .slice(-4).map(r => ({ roundId:r.id, question: r.question, answers: r.replies.filter(m => m.state === 'done')
       .map(m => ({ agent: m.agent, message: m.message, citations: m.citations.map(id => room.focus.indexOf(id) + 1) })) }))
@@ -171,7 +177,8 @@ export function proposeFilter(room: WorkspaceSession, roundId: string, actor: Ro
 
 export function dispatchFilter(room: WorkspaceSession, id: string, target: string) {
   const op = room.operations.find(item => item.id === id)
-  if (room.rounds.at(-1)?.replies.some(m => m.state === 'working') || room.paused || !op || op.state !== 'pending' || op.target !== target || op.roundId !== room.rounds.at(-1)?.id) throw new Error('筛选申请已失效')
+  const latest = room.rounds.at(-1)
+  if (!latest || sealed(latest) || latest.replies.some(m => m.state === 'working') || room.paused || !op || op.state !== 'pending' || op.target !== target || op.roundId !== room.rounds.at(-1)?.id) throw new Error('筛选申请已失效')
   if (room.operations.some(item => item.state === 'unknown' || item.state === 'dispatched')) throw new Error('已有动作执行中或待核对')
   for (const other of room.operations) if (other.state === 'pending') other.state = 'cancelled'
   op.state = 'dispatched'
