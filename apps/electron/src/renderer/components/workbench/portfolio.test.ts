@@ -64,3 +64,16 @@ test('例行检查与自动重试冲突时标明来源，建议时间避开其�
   rows[0]!.snapshot!.runs = [{ id: 'run', taskId: 'task', title: '执行', state: 'running', updatedAt: 1 }]
   expect(portfolioHints(rows, 1)[0]?.sources[0]?.suggestedAt).toBeUndefined()
 })
+
+test('改期建议错开其他建议、日历与授权截止，单独一个项目也会提示忙闲', () => {
+  const rows: ProjectViewModel[] = [1, 2, 3].map(n => ({
+    project: { id: String(n), title: '跟进', status: 'active', description: '', createdAt: 1, updatedAt: 1 },
+    status: 'waiting', objective: '', updatedAt: 1, errors: [], decisions: [],
+    snapshot: { projectId: String(n), decisions: [], planChanges: [], errors: [],
+      followUp: { state: 'scheduled', id: 'f'+n, dueAt: 60000, check: '测试', revision: 1, authorizationUntil: 300000 } },
+  }))
+  const busy = new Set([1, 2])
+  expect(portfolioHints(rows, 1, busy)[0]?.sources.map(s => s.suggestedAt)).toEqual([180000, 240000, undefined])
+  expect(portfolioHints(rows.slice(0, 1), 1, busy)[0]?.title).toContain('系统日历冲突')
+  expect(portfolioHints(rows.slice(0, 1), 1)).toHaveLength(0)
+})

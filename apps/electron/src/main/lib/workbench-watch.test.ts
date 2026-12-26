@@ -5,9 +5,14 @@ import { join } from 'node:path'
 import type { WorkbenchReading } from '@gravitas/shared'
 
 const root = mkdtempSync(join(tmpdir(), 'g55-'))
+const previous = process.env.PROMA_TEST_CONFIG_DIR
 process.env.PROMA_TEST_CONFIG_DIR = root
 const { changeWatch, checkWatch } = await import('./workbench-watch')
-afterAll(() => rmSync(root, { recursive: true, force: true }))
+afterAll(() => {
+  if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
+  else process.env.PROMA_TEST_CONFIG_DIR = previous
+  rmSync(root, { recursive: true, force: true })
+})
 
 function page(rate: number, filter = 'jan'): WorkbenchReading {
   return {
@@ -92,4 +97,49 @@ test('到期、撤权、重复指标和未绑定项目均不能推进', async ()
     expect((await checkWatch(m))?.state).toBe('expired')
     expect(() => changeWatch(m.scope, { kind: 'resume', revision: first.revision })).toThrow('到期')
   } finally { Date.now = clock }
+})
+
+test('指标只变更数字格式时不提醒，真正变化后才更新影响范围', async () => {
+  const m = monitor('format')
+  const first = changeWatch(m.scope, start(), page(1000))!
+  const formatted = page(1000)
+  formatted.rows[0]!.text = '留存 +1,000.00%'
+  m.capture = async () => formatted
+  const notices: string[] = []
+  m.notify = body => notices.push(body)
+  const same = (await checkWatch(m, first.revision))!
+  expect(same.changes).toBe(0)
+  expect(same.problem).toBeUndefined()
+  expect(notices).toHaveLength(0)
+  m.capture = async () => page(1001)
+  expect((await checkWatch(m, same.revision))!.changes).toBe(1)
+  expect(notices).toHaveLength(1)
+})
+
+test('影响分析异常不误报登录失效，不吞掉下轮变化', async () => {
+  const m = monitor('impact')
+  const first = changeWatch(m.scope, start(), page(64))!
+  const failed = (await checkWatch({ ...m, impacts: async () => { throw new Error('读取失败') } }, first.revision))!
+  expect(failed.problem).toContain('成片')
+  expect(failed.lastSuccess).toBe(first.lastSuccess)
+  expect(failed.changes).toBe(0)
+  expect((await checkWatch(m, failed.revision))!.changes).toBe(1)
+})
+
+test('核对成片期间撤权时丢弃结果，不改写基线或发送提醒', async () => {
+  const m = monitor('revoked')
+  const first = changeWatch(m.scope, start(), page(64))!
+  const notices: string[] = []
+  m.notify = body => notices.push(body)
+  let allowed = true
+  const result = await checkWatch({
+    ...m, valid: () => allowed,
+    impacts: async () => {
+      allowed = false
+      return m.impacts()
+    },
+  }, first.revision)
+  expect(result).toBeNull()
+  expect(notices).toHaveLength(0)
+  expect(changeWatch(m.scope, { kind: 'status' })).toEqual(first)
 })

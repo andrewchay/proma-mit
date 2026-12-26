@@ -196,8 +196,40 @@ export function isUnsentOwnerPlanningConfigurationFailure(executionId: string, r
     } catch { return false }
   })
 }
+// 仅供项目历史页读取。原始记录通过身份和摘要检查后也不授予任何执行、验收或重试权限。
+export function readOwnerRunHistory(projectId: string): import('@gravitas/shared').OwnerHistorySummary {
+  const rows = store.getProjectDb().prepare(`SELECT o.execution_id,o.receipt_id,CAST(o.payload AS TEXT) AS payload,e.entity_id,e.session_id
+    FROM project_owner_planning_run_outcomes o JOIN agent_executions e ON e.id=o.execution_id
+    WHERE e.project_id=? ORDER BY o.rowid DESC LIMIT 101`).all(projectId) as Array<{
+      execution_id: string; receipt_id: string; payload: string; entity_id: string; session_id: string
+    }>
+  const result: import('@gravitas/shared').OwnerHistorySummary = {
+    examined: Math.min(rows.length, 100), truncated: rows.length > 100, invalid: 0, unverified: 0, late: 0, failures: 0, entries: [],
+  }
+  for (const row of rows.slice(0, 100)) {
+    try {
+      const receipt = getOwnerPlanningRunReceipt(row.receipt_id)
+      const { integrityHash, ...value } = JSON.parse(row.payload)
+      if (!receipt || receipt.projectId !== projectId || receipt.executionId !== row.execution_id ||
+        receipt.sessionId !== row.session_id || receipt.planningTaskId !== row.entity_id ||
+        value.executionId !== row.execution_id || value.receiptId !== row.receipt_id || hash(value) !== integrityHash ||
+        !['proposed', 'needs_clarification', 'replied', 'stale', 'failed', 'unknown', 'stopped'].includes(value.state)
+        || !Number.isSafeInteger(receipt.capturedAt)) throw new Error('原始结论不可信')
+      let verified = false
+      try { verified = readStoredOwnerPlanningRunOutcome(row.execution_id)?.state === value.state } catch { /* 旧协议仅作历史展示。 */ }
+      const late = readLateOwnerPlanningUsage(receipt)
+      if (late) result.late++
+      if (!verified) result.unverified++
+      if (value.state === 'failed') result.failures++
+      result.entries.push({ at: receipt.capturedAt, recorded: value.state, verified, stopped: receipt.stopped === true,
+        hasError: Boolean(receipt.error), unknownCost: receipt.cost?.source !== 'runtime_reported' })
+    } catch { result.invalid++ }
+  }
+  return result
+}
+
 function readStoredOwnerPlanningRunOutcome(executionId: string): OwnerPlanningRunOutcome | null {
-  const row = store.getProjectDb().prepare('SELECT receipt_id, payload FROM project_owner_planning_run_outcomes WHERE execution_id = ?').get(executionId) as { receipt_id: string; payload: string } | undefined
+  const row = store.getProjectDb().prepare('SELECT receipt_id, CAST(payload AS TEXT) AS payload FROM project_owner_planning_run_outcomes WHERE execution_id = ?').get(executionId) as { receipt_id: string; payload: string } | undefined
   if (!row) return null
   try {
     const parsed = JSON.parse(row.payload) as OwnerPlanningRunOutcome & { integrityHash: string }

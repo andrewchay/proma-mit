@@ -33,3 +33,13 @@ test('只允许普通表，条件作为值传入，超时和卸载均停止', as
   await expect(readLocalTable(path, query, signal, 1)).rejects.toThrow('超时')
   await expect(readLocalTable(path, query, AbortSignal.abort())).rejects.toThrow()
 })
+
+test('精确筛选不继承表的忽略大小写规则，长整数不丢精度', async () => {
+  const copy = join(root, '精确.db')
+  const db = new Database(copy)
+  db.exec(`CREATE TABLE 项目 (代码 TEXT COLLATE NOCASE, 编号 INTEGER);
+    INSERT INTO 项目 VALUES ('ABC', 9007199254740993), ('abc', 2);`)
+  db.close()
+  const result = await readLocalTable(copy, { ...query, table: '项目', column: '代码', value: 'ABC' }, signal)
+  expect(result.rows.map(row => row.text)).toEqual(['代码=ABC · 编号=9007199254740993'])
+})

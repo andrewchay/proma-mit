@@ -33,14 +33,19 @@ var outputEvents: [[String: Any]] = []
 var outputError: String?
 
 func readCalendars() {
-    // 获取所有日历
-    let calendars = eventStore.calendars(for: .event)
-    
     // 创建谓词
     let predicate = eventStore.predicateForEvents(withStart: startDate, end: endDate, calendars: nil)
     let events = eventStore.events(matching: predicate)
     
     for event in events {
+        // 项目改期只需要忙闲区间，不把日程正文传出 EventKit。
+        if args.dropFirst(3).first == "busy" {
+            if event.availability != .free && event.status != .canceled && event.endDate > event.startDate {
+                outputEvents.append(["startTime": isoFormatter.string(from: event.startDate),
+                                     "endTime": isoFormatter.string(from: event.endDate)])
+            }
+            continue
+        }
         var dict: [String: Any] = [
             "id": event.calendarItemIdentifier,
             "title": event.title ?? "(无标题)",

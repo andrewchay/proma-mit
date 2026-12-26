@@ -7,7 +7,7 @@ interface HintGroup {
 }
 
 /** 仅汇总主窗口已经加载且授权可见的项目。名称相同只是核对线索。 */
-export function portfolioHints(rows: readonly ProjectViewModel[], now: number) {
+export function portfolioHints(rows: readonly ProjectViewModel[], now: number, busy: ReadonlySet<number> = new Set()) {
   const groups = new Map<string, HintGroup>()
   const occupied = new Set<number>()
   function add(title: string, row: ProjectViewModel, detail: string, options: {
@@ -53,21 +53,45 @@ export function portfolioHints(rows: readonly ProjectViewModel[], now: number) {
     addTimedCheck(row, snapshot.retryAt, '系统自动重试')
     if (follow && !follow.waitsForExecution) addTimedCheck(row, follow.dueAt, follow.check, follow)
   }
-  return [...groups].filter(([, group]) => group.sources.size > 1).map(([key, { title, sources, minute }]) => {
-    // 每个项目单独估算，仅供选择其中一项；不改变任何计划或预算。
-    let next = minute
-    if (next !== undefined) while (occupied.has(next)) next++
-    return { key, title, sources: [...sources.values()].map(({ row, basis, followUpAt, taskId }) => {
+  return [...groups].filter(([, group]) => group.sources.size > 1 || (group.minute !== undefined && busy.has(group.minute))).map(([key, { title, sources, minute }]) => {
+    const calendarConflict = minute !== undefined && busy.has(minute)
+    return { key, title: calendarConflict ? title.replace('同一分钟安排检查', '与系统日历冲突') : title, sources: [...sources.values()].map(({ row, basis, followUpAt, taskId }) => {
       const snapshot = row.snapshot!
       const mayDefer = followUpAt !== undefined && row.status === 'waiting' && !row.blocker && !row.decisions.length
         && !snapshot.decisions.length && !snapshot.followUp?.filePath && !snapshot.waitingForFile && !snapshot.retryAt
         && !snapshot.followUp?.wake && !snapshot.runs?.some(run => run.state === 'running' || run.state === 'queued')
         && !snapshot.tasks?.some(task => task.state === 'open' && (task.blocker || task.hasDependencies || task.parentId))
-      const delayMinutes = mayDefer && next !== undefined && minute !== undefined ? next - minute : undefined
-      const suggestedAt = followUpAt !== undefined && delayMinutes !== undefined ? followUpAt + delayMinutes * 60000 : undefined
+      let suggestedAt: number | undefined
+      if (mayDefer && minute !== undefined) {
+        let next = minute + 1
+        const end = Math.min(now + 7 * 86400000, (snapshot.followUp?.authorizationUntil ?? Infinity) - 1)
+        while (next * 60000 <= end && (occupied.has(next) || busy.has(next))) next++
+        const candidate = followUpAt + (next - minute) * 60000
+        if (candidate <= end) {
+          suggestedAt = candidate
+          occupied.add(next)
+        }
+      }
+      const delayMinutes = suggestedAt !== undefined && followUpAt !== undefined ? (suggestedAt - followUpAt) / 60000 : undefined
       const reschedule = suggestedAt !== undefined && suggestedAt <= now + 7 * 24 * 60 * 60_000 && snapshot.followUp?.revision !== undefined
         ? { projectId: row.project.id, followUp: snapshot.followUp, suggestedAt } : undefined
-      return { id: row.project.id, taskId, title: row.project.title, basis: [...basis].join('、'), mayDefer, delayMinutes, suggestedAt, reschedule }
+      return { id: row.project.id, taskId, title: row.project.title, basis: [...basis].join('、'), mayDefer: suggestedAt !== undefined, delayMinutes, suggestedAt, reschedule }
     }) }
   })
+}
+
+
+export async function readCalendarMinutes(now = Date.now()) {
+  const data = await window.electronAPI.paa.calendarSync.readSystemCalendar({ daysBack: 0, daysForward: 8, busyOnly: true }) as
+    { success: boolean; events: Array<{ startTime: string; endTime: string }> }
+  if (!data?.success || !Array.isArray(data.events)) throw new Error('系统日历不可用，请检查权限或关闭日历核对')
+  const minutes = new Set<number>()
+  for (const event of data.events) {
+    const start = Date.parse(event.startTime)
+    const end = Date.parse(event.endTime)
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw new Error('日历时间无效，请重新读取')
+    const until = Math.min(end, now + 7 * 86400000 + 1)
+    for (let i = Math.floor(Math.max(now, start) / 60000); i * 60000 < until; i++) minutes.add(i)
+  }
+  return minutes
 }

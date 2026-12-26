@@ -117,7 +117,11 @@ beforeAll(async () => {
         setBounds: async (sessionId,bounds) => { browserCalls.bounds.push({sessionId,bounds}) },
         close: async sessionId => { browserCalls.close.push(sessionId) },
       },
-      paa:{project, projectWorkspace:{listByWorkspace: async () => window.revoked ? [] : [{projectId:'p0'}]}, ...(window.capabilityFixture ? {agentEmployees:{
+      paa:{project, calendarSync:{readSystemCalendar:async options => {
+        if(!options.busyOnly)throw Error('只读忙闲')
+        const end=conflictAt+(window.newConflict ? 180000 : 120000)
+        return {success:true,events:[{startTime:new Date(conflictAt).toISOString(),endTime:new Date(end).toISOString()}]}
+      }}, projectWorkspace:{listByWorkspace: async () => window.revoked ? [] : [{projectId:'p0'}]}, ...(window.capabilityFixture ? {agentEmployees:{
         listCapabilityApprovals:async()=>capabilityApproval.status==='pending' ? [{...capabilityApproval}] : [],
         resolveCapabilityApproval:async(id,decision,reason)=>{
           capabilityDecisions.push({id,decision,reason})
@@ -419,3 +423,22 @@ browserTest('G49 分栏勾选网页与文件，预览后移除一份立即撤掉
   await page.getByRole('button', { name: '确认发送' }).waitFor({ state: 'detached' })
   expect(await page.evaluate<number>('window.fixture.facts().agentQuestions.length')).toBe(0)
 }, 20000)
+
+browserTest('用户主动核对日历，保存前日历新增冲突时不写入', async () => {
+  await renderWorkbenchFixture(2, 1280, true)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click()
+  await click('打开工作台')
+  await click('用 Mac 系统日历核对改期')
+  await page.getByText('跨项目安排核对 · 1 条线索').click()
+  await page.getByText(/与系统日历冲突/).first().waitFor()
+  await click('审核改期')
+  await page.evaluate('window.newConflict=true')
+  await click('保存跟进')
+  await page.getByText(/系统日历此时已有安排/).waitFor()
+  expect(await page.evaluate<number>('window.fixture.facts().savedFollowUps.length')).toBe(0)
+  await page.evaluate('window.newConflict=false')
+  await click('保存跟进')
+  await page.getByRole('form', { name: '持续跟进' }).waitFor({ state: 'detached' })
+  const facts = await page.evaluate<{conflictAt:number;savedFollowUps:unknown[]}>('window.fixture.facts()')
+  expect(facts.savedFollowUps).toMatchObject([{avoidOverlap:true,dueAt:facts.conflictAt + 120000}])
+}, 15000)

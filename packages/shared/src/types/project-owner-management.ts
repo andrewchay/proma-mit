@@ -251,7 +251,19 @@ export interface OwnerReworkReport {
   }>
 }
 
+export interface OwnerHistorySummary {
+  examined: number
+  truncated: boolean
+  invalid: number
+  unverified: number
+  late: number
+  failures: number
+  entries: Array<{ at: number; recorded: string; verified: boolean; stopped: boolean; hasError: boolean; unknownCost: boolean }>
+}
+
 export interface OwnerManagementView {
+  runHistory?: OwnerHistorySummary
+  decisionCharge?: { micros: number; source: 'reported' | 'rated' | 'reserved' }
   manager: ProjectOwnerManager | null
   messages: OwnerManagementMessage[]
   pendingEvents: number
@@ -620,6 +632,7 @@ export interface OwnerFollowUpWake {
 }
 
 export interface OwnerScheduledFollowUp {
+  authorizationUntil?: number
   id: string
   taskId?: string
   dueAt: number
@@ -632,6 +645,7 @@ export interface OwnerScheduledFollowUp {
 }
 
 export interface SaveOwnerFollowUpRequest {
+  avoidOverlap?: boolean
   projectId: string
   taskId?: string
   id?: string

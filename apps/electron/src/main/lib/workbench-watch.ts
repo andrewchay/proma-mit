@@ -61,6 +61,12 @@ function anchor(text: string) {
   return digest(label)
 }
 
+// 仅去掉展示格式，保留分子、分母和高精度数字，避免转成浮点数后漏报。
+function valueDigest(text: string) {
+  return digest(text.replace(/\+?\d[\d,]*(?:\.\d+)?/g, value =>
+    value.replace(/^\+|,/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')))
+}
+
 function unique(page: WorkbenchReading, target: string) {
   const matches = page.rows.filter(row => {
     try { return anchor(row.text) === target } catch { return false }
@@ -92,7 +98,7 @@ export function changeWatch(scope: WorkbenchScope, action: WorkbenchWatchAction,
     return save(path, {
       revision: '', state: 'active', minutes: action.minutes, until: action.until, next: now + action.minutes * 60000,
       location: row.location, lastSuccess: page.snapshot.capturedAt, changes: 0, impacts: [],
-      filter: page.snapshot.filterDigest, target, value: digest(row.text),
+      filter: page.snapshot.filterDigest, target, value: valueDigest(row.text),
     })
   }
   if (!current || current.revision !== action.revision) throw new Error('计划已变化，请刷新后重试')
@@ -127,20 +133,21 @@ export async function checkWatch(monitor: Monitor, revision?: string) {
       if (page.snapshot.filterDigest !== plan.filter) problem = '页面、筛选或登录状态变化，请恢复原条件'
       else if (page.snapshot.coverage !== 'complete' || !row || row.location !== plan.location) problem = '指标缺失、重复、位置或口径变化，请重新核对'
       else {
-        const value = digest(row.text)
-        changed = value !== plan.value
+        const value = valueDigest(row.text)
+        // 兼容旧计划保存的原文摘要，成功检查时换成格式归一后的摘要。
+        changed = value !== plan.value && digest(row.text) !== plan.value
         if (changed) {
           const impacts = await monitor.impacts(page)
           plan.impacts = impacts.slice(0, 30)
           plan.lastChange = Date.now()
           plan.changes++
-          plan.value = value
         }
+        plan.value = value
         plan.lastSuccess = Date.now()
       }
     } catch {
+      problem = changed ? '成片引用核对失败，请稍后重试' : '页面不可读或登录已失效，请检查原页面'
       changed = false
-      problem = '页面不可读或登录已失效，请检查原页面'
     }
     if (!valid()) return null
     const now = Date.now()

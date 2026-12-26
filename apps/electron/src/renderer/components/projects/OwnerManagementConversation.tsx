@@ -1,4 +1,5 @@
 import { deliveryAudit } from './owner-delivery-audit'
+import { OwnerRunHistory } from './OwnerRunHistory'
 import { OwnerDeliveryAudit } from './OwnerDeliveryAudit'
 import { searchOwnerDecisions, searchOwnerPlans } from './owner-decision-search'
 import { OwnerReworkReplayPanel } from './OwnerReworkReplayPanel'
@@ -198,17 +199,22 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const [selectedDelivery, setSelectedDelivery] = useState<{ messageId: string; stepKey: string; artifactHash: string } | null>(null)
   const detailedValidation = useMemo(() => atom<import('@gravitas/shared').OwnerDeliveryValidationRecord[]>([]), [projectId, taskId])
   const [historicalValidations, setHistoricalValidations] = useAtom(detailedValidation)
+  const [decisionCharge, setDecisionCharge] = useAtom(useMemo(() => atom<import('@gravitas/shared').OwnerManagementView['decisionCharge']>(undefined), [projectId, selectedDelivery]))
   useEffect(() => {
-    if (!selectedDelivery || editor.view?.deliveryValidations?.some(record => record.messageId === selectedDelivery.messageId
-      && record.artifactHash === selectedDelivery.artifactHash && (!record.stepKey || record.stepKey === selectedDelivery.stepKey))) return
+    if (!selectedDelivery) return
     let current = true
     const unavailable = () => [{ ...selectedDelivery, checkedAt: Date.now(), unavailable: true, validations: [] }]
     setHistoricalValidations(unavailable())
+    setDecisionCharge(undefined)
     void window.electronAPI.paa.project.getOwnerManagement({ projectId, detail: 'delivery', deliveryReference: selectedDelivery })
-      .then(result => { if (current) setHistoricalValidations(result.ok ? result.value.deliveryValidations ?? [] : unavailable()) })
+      .then(result => {
+        if (!current) return
+        setHistoricalValidations(result.ok ? result.value.deliveryValidations ?? [] : unavailable())
+        if (result.ok) setDecisionCharge(result.value.decisionCharge)
+      })
       .catch(() => { if (current) setHistoricalValidations(unavailable()) })
     return () => { current = false }
-  }, [projectId, selectedDelivery, editor.view?.deliveryValidations, setHistoricalValidations])
+  }, [projectId, selectedDelivery, editor.view?.deliveryValidations, setHistoricalValidations, setDecisionCharge])
   useEffect(() => setSelectedDelivery(null), [projectId, taskId])
   useEffect(() => { if (selectedDelivery && artifactWorkspaceRef.current) { artifactWorkspaceRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); artifactWorkspaceRef.current.focus({ preventScroll: true }) } }, [selectedDelivery])
   const [retakeStatus, setRetakeStatus] = useState('')
@@ -723,7 +729,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           <OwnerPublicationPanel key={`publication:${selectedDelivery.messageId}:${selectedDelivery.stepKey}`} projectId={projectId} reference={selectedDelivery} />
           <div className="mt-3 flex flex-wrap gap-2">{([{ value: 'accepted', label: '认可这个版本' }, { value: 'changes_requested', label: '需要修改' }] as const).map(choice => <button type="button" key={choice.value} disabled={composer.sending || Boolean(composer.pending) || !editor.view?.manager || (choice.value === 'accepted' && Boolean(selectedBlocker))} aria-pressed={composer.deliveryReviewDecision === choice.value && composer.deliveryReference?.messageId === selectedDelivery.messageId && composer.deliveryReference?.artifactHash === selectedDelivery.artifactHash && composer.deliveryReference?.stepKey === selectedDelivery.stepKey} className="rounded-lg bg-primary/10 px-3 py-2 text-sm text-primary disabled:opacity-50 aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={() => { edit({ subject, text: composer.text, deliveryReference: selectedDelivery, deliveryReviewDecision: choice.value }); focusReplyComposer() }}>{choice.label}</button>)}</div>
         </div>}
-        <OwnerDeliveryAudit report={deliveryAudit(projectId, selectedDelivery, deliveryMessages, usage.commands)}
+        <OwnerDeliveryAudit decisionCharge={decisionCharge} report={deliveryAudit(projectId, selectedDelivery, deliveryMessages, usage.commands)}
           historyLoading={history.loading} onLoadHistory={editor.view?.olderMessagesAvailable && !history.view ? loadHistory : undefined} />
         <OwnerDeliveredArtifact item={selectedArtifact} validation={validationFor(selectedDelivery)} feedbackCapacity={4000 - composer.text.length} feedbackDisabled={composer.sending || Boolean(composer.pending) || !editor.view?.manager} onRequestChanges={canReviewSelected ? (excerpt, intent) => { const text = excerpt ? `${composer.text}${composer.text.trim() ? '\n\n' : ''}${intent === 'question' ? '针对这段内容提问' : '针对这段内容提出修改'}：\n“${excerpt}”\n` : composer.text; if (text.length > 4000) return; edit({ subject, text, deliveryReference: selectedDelivery, deliveryReviewDecision: null }); focusReplyComposer() } : undefined} />
       </section>}
@@ -887,6 +893,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
           </details>}
           {history.loading && <p role="status" className="text-xs text-muted-foreground">正在读取历史…</p>}
           {history.error && <button type="button" className="text-xs text-primary underline" onClick={loadHistory}>历史读取失败，重试</button>}
+          {history.view?.runHistory && <OwnerRunHistory report={history.view.runHistory} messages={history.view.messages} />}
           <OwnerReworkReviewPanel reports={reworkReports} />
           <OwnerReworkReplayPanel projectId={projectId} taskId={taskId} observations={reworkReports} historical={history.view?.historicalPolicyReplay ?? editor.view?.historicalPolicyReplay} />
           {(reviewHistory.length > 0 || savedGoal) && <details data-owner-review-history className="mt-3 rounded-xl bg-muted/40 p-4">

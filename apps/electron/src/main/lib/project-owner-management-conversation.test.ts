@@ -1420,3 +1420,20 @@ test('文件等待期间撤销监听授权，原事项立即停止且不误报�
   expect(messages[0]?.content).toContain('授权')
   expect(store.listAgentExecutionsByProject(projectId)).toHaveLength(0)
 })
+
+test('工作台改期在写入时核对其他项目新占时段和授权截止', async () => {
+  const { saveOwnerFollowUp, getNextOwnerProjectFollowUp } = await import('./project-owner-followups')
+  const a = fixture(), b = fixture()
+  a.issue()
+  b.issue()
+  const dueAt = Date.now() + 120000
+  const first = saveOwnerFollowUp({ ...a.subject, requestId: randomUUID(), dueAt, check: '复核' })
+  saveOwnerFollowUp({ ...b.subject, requestId: randomUUID(), dueAt: dueAt + 60000, check: '复核' })
+  const edit = { ...a.subject, requestId: randomUUID(), id: first.id, expectedRevision: first.revision,
+    dueAt: dueAt + 60000, check: '复核', avoidOverlap: true }
+  const expiry = getNextOwnerProjectFollowUp(a.project.id)!.authorizationUntil!
+  expect(expiry).toBeGreaterThan(dueAt)
+  expect(() => saveOwnerFollowUp(edit)).toThrow('占用')
+  expect(() => saveOwnerFollowUp({ ...edit, dueAt: expiry })).toThrow('到期')
+  expect(saveOwnerFollowUp({ ...edit, dueAt: dueAt + 120000 }).revision).toBe(2)
+})

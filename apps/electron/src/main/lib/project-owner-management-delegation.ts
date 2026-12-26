@@ -276,6 +276,22 @@ function claimCostMicros(claim: Claim, database = store.getProjectDb()): { micro
   return { micros: claim.reservedCostMicros, source: 'reserved' }
 }
 
+export function readOwnerDecisionCharge(projectId: string, executionId: string, receiptId: string) {
+  const db = store.getProjectDb()
+  const row = db.prepare(`SELECT c.task_id,c.delegation_id FROM project_owner_management_claims c
+    JOIN project_owner_management_delegations d ON d.id=c.delegation_id
+    WHERE d.project_id=? AND c.execution_id=?`).get(projectId, executionId) as { task_id: string; delegation_id: string } | undefined
+  if (!row) return
+  const claim = getOwnerManagementClaim(row.task_id)
+  const { getOwnerPlanningRunReceipt } = require('./project-owner-planning-run-service') as typeof import('./project-owner-planning-run-service')
+  const receipt = getOwnerPlanningRunReceipt(receiptId)
+  if (!claim || claim.executionId !== executionId || claim.delegationId !== row.delegation_id ||
+    receipt?.projectId !== projectId || receipt.executionId !== executionId || receipt.planningTaskId !== row.task_id) return
+  const charge = claimCostMicros(claim)
+  if (!Number.isSafeInteger(charge.micros) || charge.micros < 0) return
+  return charge
+}
+
 /** Owner 模型开销分别统计实际费用、审核费率用量上界与未知预留。 */
 export function getOwnerModelBudgetUsage(projectId: string, projectBudgetMicros: number, excludeExecutionId?: string): OwnerModelBudgetUsage {
   const rows = store.getProjectDb().prepare('SELECT id, payload, integrity_hash FROM project_owner_management_delegations WHERE project_id = ? ORDER BY rowid').all(projectId) as Array<{ id: string } & Row>

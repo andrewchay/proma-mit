@@ -28,7 +28,7 @@ require(driver)().then(SQL => {
     if (schema.some(row => row[1] !== 0)) throw Error()
     const fields = schema.map(r => r[0])
     if (!fields.length || fields.length>32 || column && !fields.includes(column)) throw Error()
-    const where = column ? ' WHERE "' + column + '" = ?' : ''
+    const where = column ? ' WHERE "' + column + '" COLLATE BINARY = ?' : ''
     const stmt = db.prepare('SELECT * FROM main."' + table + '"' + where + ' LIMIT ?', column ? [value,101] : [101])
     try {
       const rows = []
@@ -43,6 +43,7 @@ require(driver)().then(SQL => {
 `
 
 export async function readLocalTable(path: string, request: Query, signal: AbortSignal, timeout = 3000): Promise<WorkbenchReading> {
+  signal.throwIfAborted()
   const { table, column, value } = request
   const valid = (s: unknown): s is string => typeof s === 'string' && /^[\p{L}_][\p{L}\p{N}_]{0,63}$/u.test(s)
   if (!valid(table) || /^sqlite_/i.test(table) || (column !== undefined || value !== undefined) &&

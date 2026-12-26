@@ -8,13 +8,13 @@ import { applyOwnerQualityDecision, readOwnerQualityAction } from './project-own
 import { readOwnerClaimFacts, stripUnsupportedClaims } from './project-owner-claim-audit'
 import { createHash } from 'node:crypto'
 import { applyOwnerClarificationAnswers, type AnswerOwnerManagementQuestionRequest, type OwnerManagementDeliveryReference, type OwnerManagementQuestion, type ProjectOwnerGoalDraft, type OwnerManagementView } from '@gravitas/shared'
-import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt } from './project-owner-planning-run-service'
+import { getOwnerPlanningRunOutcome, getOwnerPlanningRunReceipt, readOwnerRunHistory } from './project-owner-planning-run-service'
 import { OWNER_OBSERVATION_NO_REPLY } from './project-owner-planning-protocol'
 import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwnerPlanningTask } from './project-owner-planning-source'
 import { appendOwnerManagementMessage, appendOwnerManagementTrace, recordOwnerManagementAnswer, getOwnerManager, getOwnerManagementMessage, getOwnerManagementView } from './project-owner-management-store'
 import { getProjectOwnerGoalDraft, saveProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { assertLocalActorEnabled, getProjectOwnerPlanDraft, ownerPlanNeedsDeliveryScopeConfirmation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
-import { getOwnerManagementDelegation, readOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
+import { getOwnerManagementDelegation, readOwnerDecisionCharge, readOwnerProjectBudgetCheckpoint } from './project-owner-management-delegation'
 import * as store from './project-sqlite-store'
 
 interface PayloadRow { payload: string; integrity_hash: string }
@@ -99,7 +99,20 @@ export function getOwnerManagementDeliveryDetails(projectId: string, reference: 
   const { listOwnerDeliveryValidations } = require('./project-owner-management-delivery') as typeof import('./project-owner-management-delivery')
   const deliveryValidations = listOwnerDeliveryValidations(projectId, [message]).filter(record => record.artifactHash === reference.artifactHash
     && (reference.stepKey === undefined || record.stepKey === reference.stepKey))
-  return { manager: getOwnerManager(projectId), messages: [], pendingEvents: 0, questions: [], deliveryValidations }
+  const matches = message.delivery.items.filter(item => item.artifactHash === reference.artifactHash &&
+    (reference.stepKey === undefined || item.stepKey === reference.stepKey))
+  const item = matches.length === 1 ? matches[0] : undefined
+  let decisionCharge: OwnerManagementView['decisionCharge']
+  if (item?.reviewBinding && !item.localTextRevision) {
+    try {
+      const action = readOwnerQualityAction(item.reviewBinding.reviewerCommandId)
+      if (action?.projectId === projectId && action.state === 'accepted' && action.artifactHash === item.artifactHash
+        && action.createdAt <= message.createdAt) {
+        decisionCharge = readOwnerDecisionCharge(projectId, action.ownerExecutionId, action.ownerReceiptId)
+      }
+    } catch { /* 费用缺失不改变交付验收结论。 */ }
+  }
+  return { manager: getOwnerManager(projectId), messages: [], pendingEvents: 0, questions: [], deliveryValidations, decisionCharge }
 }
 
 export function getOwnerManagementConversation(projectId: string, detail?: 'summary' | 'history' | 'rework' | 'notification', messageId?: string, taskId?: string): OwnerManagementView {
@@ -108,6 +121,7 @@ export function getOwnerManagementConversation(projectId: string, detail?: 'summ
   if (detail === 'history' || detail === 'rework') {
     const { history, reworkReports, historicalPolicyReplay } = readOwnerReviewHistory(projectId, detail === 'rework' ? 'rework' : 'full', taskId)
     return { ...(detail === 'history' ? getOwnerManagementView(projectId, 'full', undefined, taskId) : { manager: getOwnerManager(projectId), messages: [], pendingEvents: 0, questions: [] }),
+      ...(detail === 'history' && !taskId ? { runHistory: readOwnerRunHistory(projectId) } : {}),
       reworkReports: taskId ? reworkReports.filter(report => report.scopeTaskId === taskId) : reworkReports, historicalPolicyReplay, ...(detail === 'history' ? { reviewHistory: history } : {}) }
   }
   const changes = require('./project-owner-management-changes') as typeof import('./project-owner-management-changes')

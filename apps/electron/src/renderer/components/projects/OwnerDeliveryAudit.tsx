@@ -1,6 +1,7 @@
 import type { deliveryAudit } from './owner-delivery-audit'
 
-export function OwnerDeliveryAudit({ report, onLoadHistory, historyLoading }: {
+export function OwnerDeliveryAudit({ report, decisionCharge, onLoadHistory, historyLoading }: {
+  decisionCharge?: import('@gravitas/shared').OwnerManagementView['decisionCharge']
   report: ReturnType<typeof deliveryAudit>
   onLoadHistory?: () => void
   historyLoading?: boolean
@@ -9,7 +10,7 @@ export function OwnerDeliveryAudit({ report, onLoadHistory, historyLoading }: {
   const cost = (micros: number) => '$' + (micros / 1000000).toFixed(6)
   const time = (at: number) => new Date(at).toLocaleString()
   function download() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ ...report, decisionCharge: decisionCharge ?? null }, null, 2)], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
     link.download = 'delivery-audit.json'
@@ -27,6 +28,9 @@ export function OwnerDeliveryAudit({ report, onLoadHistory, historyLoading }: {
       {report.missingTerminal > 0 && ` · ${report.missingTerminal} 次终态待核对`}
       {' · 不含 Owner 管理费用'}
     </p>}
+    <p>本版 Owner 验收决定 · {decisionCharge
+      ? ({ reported: '运行时报告', rated: '按审核费率估算上界', reserved: '实扣未知，保留预留' }[decisionCharge.source] + ' ' + cost(decisionCharge.micros))
+      : '尚无可单独归集的费用'}。不含跨版本共用的规划与沟通。</p>
     {report.attempts.map((row, i) => <p key={i}>
       {time(row.createdAt)} · 第 {row.round + 1} 轮 · {row.role === 'reviewer' ? '复核' : '执行'} · {row.state} · {row.result}
       {' · '}{row.costMicros === null ? '费用未知' : cost(row.costMicros)}

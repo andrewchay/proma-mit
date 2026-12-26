@@ -1,10 +1,10 @@
 import { WorkbenchControl } from './WorkbenchControls'
 import { WorkbenchCapabilityApproval } from './WorkbenchCapabilityApproval'
-import { portfolioHints } from './portfolio'
+import { portfolioHints, readCalendarMinutes } from './portfolio'
 import { WorkbenchBrowserPanel, workbenchBrowserOpenAtom } from './WorkbenchBrowserPanel'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
 import type { OwnerScheduledFollowUp, ProactiveApproval } from '@gravitas/shared'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ArrowUpRight, Clock3, FileText, Globe, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react'
@@ -110,7 +110,14 @@ export function WorkbenchView(): React.ReactElement {
   const [projectRefresh, setProjectRefresh] = useAtom(projectRefreshVersionAtom)
   const projectReadings = useOwnerWorkbench(projectSource.data.map(project => project.id), projectRefresh)
   const projects = projectSource.data.map(project => buildProjectViewModel(project, projectReadings.get(project.id)))
-  const hints = portfolioHints(projects, Date.now())
+  const [calendar, setCalendar] = useAtom(useMemo(() => atom<{ busy?: Set<number>; loading?: boolean; error?: string }>({}), []))
+  const hints = portfolioHints(projects, Date.now(), calendar.busy)
+  const checkCalendar = async () => {
+    setReschedule(null)
+    setCalendar({ loading: true })
+    try { setCalendar({ busy: await readCalendarMinutes() }) }
+    catch { setCalendar({ error: '系统日历读取失败，未核对忙闲。请检查日历权限或关闭日历核对。' }) }
+  }
   const [reschedule, setReschedule] = useAtom(portfolioRescheduleAtom)
   const selectedReschedule = reschedule && hints.flatMap(hint => hint.sources).find(source => {
     const current = source.reschedule
@@ -257,9 +264,17 @@ export function WorkbenchView(): React.ReactElement {
             {recentShown.length > 0 ? <ItemRows items={recentShown} onOpen={openTarget} />
               : <Empty>{recentFilter !== 'conversation' && fileSource.status === 'loading' ? '正在读取文件记录…' : '暂无匹配的会话或文件。'}</Empty>}
           </Section>
+          {projects.some(row => row.snapshot?.followUp?.state === 'scheduled') && <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <button type="button" disabled={calendar.loading || !!validReschedule} className="text-primary underline disabled:opacity-50" onClick={() => void checkCalendar()}>
+              {calendar.loading ? '读取中…' : calendar.busy ? '刷新日历忙闲' : '用 Mac 系统日历核对改期'}
+            </button>
+            {calendar.busy ? '已核对未来七天，保存时再查一次。' : '仅在点击后读取忙闲时段，不写入日历。'}
+            {calendar.error && <span role="alert">{calendar.error}</span>}
+            {(calendar.busy || calendar.error) && <button disabled={!!validReschedule} onClick={() => setCalendar({})}>关闭日历核对</button>}
+          </div>}
           {!!hints.length && <details className="rounded-xl bg-muted/30 p-4 text-sm">
             <summary className="cursor-pointer">跨项目安排核对 · {hints.length} 条线索</summary>
-            <p className="my-2 text-xs text-muted-foreground">按已加载项目的跟进和自动重试时间逐项估算。若多项同时改期，请核对彼此冲突、其他日程和截止时间。</p>
+            <p className="my-2 text-xs text-muted-foreground">建议避开已加载的跟进、重试及已核对的日历时段，并限制在授权期内。请另核对业务截止时间。</p>
             {hints.map(hint => <div key={hint.key} className="mt-3 break-words">
               <p className="font-medium">{hint.title} · {hint.sources.length} 个项目</p>
               {hint.sources.map(source => <div key={source.id} className="flex flex-wrap items-center gap-x-3"><button type="button" className="py-1 text-primary hover:underline"
@@ -267,7 +282,7 @@ export function WorkbenchView(): React.ReactElement {
                 {source.title} · {source.basis}{source.suggestedAt !== undefined
                   && ` · 可考虑 ${new Date(source.suggestedAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}（推迟 ${source.delayMinutes} 分钟）`}
               </button>
-                {source.reschedule && <button type="button" className="text-xs text-primary underline"
+                {source.reschedule && !calendar.error && !calendar.loading && <button type="button" className="text-xs text-primary underline"
                   onClick={() => setReschedule(source.reschedule!)}>审核改期</button>}
               </div>)}
             </div>)}
@@ -277,6 +292,10 @@ export function WorkbenchView(): React.ReactElement {
             <OwnerFollowUpEditor
               key={JSON.stringify([validReschedule.projectId, validReschedule.followUp.id, validReschedule.followUp.revision, validReschedule.suggestedAt])}
               projectId={validReschedule.projectId} taskId={validReschedule.followUp.taskId} current={validReschedule.followUp}
+              checkSlot={async dueAt => {
+                if (dueAt >= (validReschedule.followUp.authorizationUntil ?? Infinity)) throw new Error('改期须在本次管理授权到期前')
+                if (calendar.busy && (await readCalendarMinutes()).has(Math.floor(dueAt / 60000))) throw new Error('系统日历此时已有安排，请重新选择时间')
+              }}
               suggestedAt={validReschedule.suggestedAt} onClose={() => setReschedule(null)}
               onSaved={() => { setReschedule(null); refresh() }} />
           </section>}

@@ -44,6 +44,7 @@ export interface CalendarSyncOptions {
   daysForward?: number
   /** 只读取指定日历 */
   calendarNames?: string[]
+  busyOnly?: boolean
 }
 
 // ===== 权限管理 =====
@@ -111,7 +112,7 @@ export async function readSystemCalendar(options: CalendarSyncOptions = {}): Pro
 
   try {
     const scriptPath = getSwiftScriptPath()
-    const { stdout, stderr } = await execFileAsync('swift', [scriptPath, String(daysBack), String(daysForward)], {
+    const { stdout, stderr } = await execFileAsync('swift', [scriptPath, String(daysBack), String(daysForward), ...(options.busyOnly ? ['busy'] : [])], {
       timeout: 30000,
       encoding: 'utf-8',
     })

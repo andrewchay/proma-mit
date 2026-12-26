@@ -98,6 +98,14 @@ export function saveOwnerFollowUp(request: SaveOwnerFollowUpRequest, now = Date.
     const plan = getProjectOwnerPlanDraft(project.id, request.taskId)
     const delegation = getOwnerManagementDelegation(project.id, request.taskId)
     if (!goal || delegation.state !== 'active' || !delegation.delegation?.conversationEnabled) throw new Error('请先确认目标并启用 Owner 管理授权')
+    if (request.avoidOverlap) {
+      if (!old || request.dueAt >= delegation.delegation.expiresAt) throw new Error('改期须在本次管理授权到期前')
+      const minute = Math.floor(request.dueAt / 60000) * 60000
+      if (db.prepare(`SELECT 1 FROM project_owner_followups WHERE id<>? AND state IN ('scheduled','queued')
+        AND due_at>=? AND due_at<? LIMIT 1`).get(old.id, minute, minute + 60000)) {
+        throw new Error('已有其他跟进占用该分钟，请重新选择时间')
+      }
+    }
     let watch: FileWatch | undefined
     if (request.filePath !== undefined) {
       const path = request.filePath.trim()
@@ -241,7 +249,10 @@ export function getNextOwnerProjectFollowUp(projectId: string): OwnerScheduledFo
   const row = getProjectDb().prepare(`SELECT * FROM project_owner_followups
     WHERE project_id=? AND state IN ('scheduled','queued')
     ORDER BY (state='queued') DESC, due_at, rowid LIMIT 1`).get(projectId) as FollowUpRow | undefined
-  return row ? view(row) : undefined
+  if (!row) return undefined
+  const delegation = getProjectDb().prepare(`SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.expiresAt') END AS expiry
+    FROM project_owner_management_delegations WHERE id=? AND project_id=?`).get(row.delegation_id, projectId) as { expiry?: number } | undefined
+  return { ...view(row), authorizationUntil: Number.isSafeInteger(delegation?.expiry) ? delegation!.expiry : 0 }
 }
 
 export function nextOwnerScheduledFollowUp(projectId: string): number {

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useEffect, useRef } from 'react'
 import { atom, useAtom } from 'jotai'
 import type { OwnerScheduledFollowUp, SaveOwnerFollowUpRequest } from '@gravitas/shared'
 
@@ -32,13 +32,14 @@ export function readFollowUpDraft(text: string, now = Date.now()): { path: strin
   return { path: mentionedPath ?? path?.[1] ?? path?.[2] ?? path?.[3] ?? path?.[4] ?? '', due }
 }
 
-export function OwnerFollowUpEditor({ projectId, taskId, original, current, preferredTime, suggestedAt, onSaved, onClose }: {
+export function OwnerFollowUpEditor({ projectId, taskId, original, current, preferredTime, suggestedAt, checkSlot, onSaved, onClose }: {
   projectId: string
   taskId?: string
   original?: string
   current?: OwnerScheduledFollowUp
   preferredTime?: string
   suggestedAt?: number
+  checkSlot?: (dueAt: number) => Promise<void>
   onSaved: () => void
   onClose: () => void
 }) {
@@ -54,6 +55,11 @@ export function OwnerFollowUpEditor({ projectId, taskId, original, current, pref
       file: Boolean(current?.filePath || parsed), remember: false, busy: false, error: '', requestId: crypto.randomUUID() })
   }, [current, original, preferredTime, suggestedAt])
   const [draft, setDraft] = useAtom(editorAtom)
+  const active = useRef(false)
+  useEffect(() => {
+    active.current = true
+    return () => { active.current = false }
+  }, [])
   const update = (values: Partial<typeof draft>) => setDraft({ ...draft, ...values, requestId: crypto.randomUUID(), error: '' })
   const save = async () => {
     if (draft.busy || !draft.check.trim() || !draft.due || (draft.file && !draft.path.trim())) return
@@ -63,6 +69,11 @@ export function OwnerFollowUpEditor({ projectId, taskId, original, current, pref
     }
     setDraft({ ...draft, busy: true, error: '' })
     try {
+      if (checkSlot) {
+        await checkSlot(input.dueAt)
+        if (!active.current) return
+        input.avoidOverlap = true
+      }
       const response = await window.electronAPI.paa.project.saveOwnerFollowUp(input)
       if (!response.ok) throw new Error(response.error.message)
       onSaved()

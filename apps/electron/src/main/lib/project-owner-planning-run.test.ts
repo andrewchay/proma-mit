@@ -293,3 +293,24 @@ test.each([false, true])('Given 历史对话澄清因对象选项被拒 When 重
   expect(store.getProjectDb().prepare('SELECT payload FROM project_owner_planning_run_outcomes WHERE execution_id=?').get(run.executionId)).toEqual({ payload })
   expect(store.listAgentExecutionsByProject(f.project.id)).toHaveLength(1)
 })
+
+test('历史摘要只读降级，不暴露正文，不恢复旧权限，篡改与串项目均被拒', () => {
+  const f = accepted(prepared())
+  const outcome = runService.recordOwnerPlanningRun(f.executionId, 'ai-sdk', f.result)!
+  const history = () => runService.readOwnerRunHistory(f.project.id)
+  expect(history()).toMatchObject({ examined: 1, invalid: 0, entries: [{ verified: true, recorded: 'proposed' }] })
+  expect(runService.readOwnerRunHistory('other').entries).toHaveLength(0)
+  const db = store.getProjectDb()
+  db.prepare('UPDATE project_owner_planning_run_outcomes SET payload=CAST(payload AS BLOB) WHERE execution_id=?').run(f.executionId)
+  expect(runService.getOwnerPlanningRunOutcome(f.executionId)).toEqual(outcome)
+  expect(history().entries[0]?.verified).toBe(true)
+  const update = () => db.prepare('UPDATE project_owner_planning_run_outcomes SET payload=? WHERE execution_id=?')
+  const legacy = { ...outcome, retiredField: '历史敏感原文' }
+  const integrityHash = createHash('sha256').update(JSON.stringify(legacy)).digest('hex')
+  update().run(JSON.stringify({ ...legacy, integrityHash }), f.executionId)
+  expect(history()).toMatchObject({ unverified: 1, invalid: 0, entries: [{ recorded: 'proposed', verified: false }] })
+  expect(JSON.stringify(history())).not.toContain('历史敏感原文')
+  expect(() => runService.getOwnerPlanningRunOutcome(f.executionId)).toThrow('处理结论无效')
+  update().run(JSON.stringify({ ...legacy, state: 'failed', integrityHash }), f.executionId)
+  expect(history()).toMatchObject({ invalid: 1, entries: [] })
+})
