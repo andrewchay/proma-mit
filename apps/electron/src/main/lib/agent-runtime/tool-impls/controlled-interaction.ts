@@ -1,0 +1,119 @@
+import type { ToolResult } from '@gravitas/core'
+import type { InteractionCheck } from '../../web-automation-backend'
+import type { ToolContext } from '../types'
+import { requireBoundSessionId } from '../runtime-session-identity'
+import { beginTrackedAction, blockIfUnknownAction, finishTrackedAction, listPendingUnknownActions } from '../unknown-action-store'
+import { describeDispatchedActionFailure } from './external-action-outcome'
+
+const active = new Map<string, { route: 'desktop' | 'web'; stop: AbortController }>()
+const paused = new Set<string>()
+let takeover = false
+let epoch = 0
+
+export function stopWebInteraction(sessionId: string): void {
+  const entry = active.get(sessionId)
+  if (entry?.route === 'web') entry.stop.abort()
+}
+
+/** 用户接管期间禁止采集屏幕，接管开始前已发出的截图也不得交给模型。 */
+function captureReadGuard(ctx: ToolContext): () => boolean {
+  const { sessionId, boundSession, abortSignal } = ctx
+  const initialEpoch = epoch
+  return () => {
+    if (takeover || paused.has(sessionId) || epoch !== initialEpoch || abortSignal?.aborted
+      || ctx.sessionId !== sessionId || ctx.boundSession !== boundSession || ctx.abortSignal !== abortSignal) return false
+    try { return requireBoundSessionId(boundSession, ctx) === sessionId } catch { return false }
+  }
+}
+
+export async function readDuringAgentControl(ctx: ToolContext, read: (sessionId: string, valid: () => boolean) => Promise<ToolResult>): Promise<ToolResult> {
+  const valid = captureReadGuard(ctx)
+  if (!valid()) return refused('接管中或授权失效，拒绝读取。')
+  const response = await read(ctx.sessionId, valid)
+  return valid() ? response : refused('接管或授权状态已变化，已丢弃读取结果。')
+}
+
+/** 交接开始时立即使所有等待派发的旧动作失效。取消后同会话要再次取得用户的明确答复。 */
+export async function withUserTakeover(ctx: ToolContext, ask: () => Promise<boolean>): Promise<boolean> {
+  if (takeover || ctx.abortSignal?.aborted) return false
+  const { sessionId, boundSession, abortSignal } = ctx
+  takeover = true
+  epoch++
+  for (const entry of active.values()) entry.stop.abort()
+  paused.add(sessionId)
+  try {
+    if (!await ask() || abortSignal?.aborted || ctx.abortSignal !== abortSignal || ctx.sessionId !== sessionId || ctx.boundSession !== boundSession) return false
+    try { requireBoundSessionId(boundSession, ctx) } catch { return false }
+    paused.delete(sessionId)
+    return true
+  } finally {
+    takeover = false
+  }
+}
+
+interface Interaction {
+  ctx: ToolContext
+  route: 'desktop' | 'web'
+  tool: string
+  actionKey: string
+  detail: Record<string, unknown>
+  hint: string
+  confirmHint: string
+  capture: () => () => boolean
+  run: (stillCurrent: InteractionCheck) => Promise<{ result: ToolResult; detail?: Record<string, unknown> }>
+  audit: (sessionId: string, detail: Record<string, unknown>) => void
+}
+
+function refused(content: string): ToolResult { return { toolCallId: '', isError: true, content } }
+
+/** 读取和紧急停止不经过此入口。各会话独立，但同一时刻只有一个动作能控制系统桌面。 */
+export async function runControlledInteraction(input: Interaction): Promise<ToolResult> {
+  const { ctx, route, tool, actionKey, detail, confirmHint } = input
+  if (ctx.planModeEntered || ctx.permissionMode === 'plan') return refused('计划模式只允许读取，未执行操作。')
+  const { sessionId } = ctx
+  if (active.has(sessionId) || (route === 'desktop' && [...active.values()].some(entry => entry.route === 'desktop'))) {
+    return refused('已有操作在途，请等待结果后重新核对目标。')
+  }
+  const entry = { route, stop: new AbortController() }
+  const readable = captureReadGuard(ctx)
+  const current = () => !entry.stop.signal.aborted && !ctx.planModeEntered && ctx.permissionMode !== 'plan' && readable()
+  if (!current()) return refused('操作已暂停或身份失效，请先完成用户接管或重新确认授权。')
+  active.set(sessionId, entry)
+  try {
+    let unchanged: () => boolean
+    try { unchanged = input.capture() } catch { return refused('无法核实当前操作目标，未执行。请重新观察。') }
+    const blocked = await blockIfUnknownAction({ sessionId, tool, actionKey, confirmHint })
+    if (blocked) return refused(blocked)
+    const pending = await listPendingUnknownActions(sessionId)
+    if (pending.some(item => !item.acknowledgedAt && /^(computer-use|web-bridge):/.test(item.actionKey))) {
+      return refused('上一项页面或桌面操作结果未知，拒绝执行。请先使用 ListUnknownActions 核查并由用户确认。')
+    }
+    if (!current()) return refused('已接管、撤权或取消，未执行。')
+    const tracked = await beginTrackedAction({ sessionId, tool, actionKey, detail, reason: '动作已登记，结果待确认' })
+    if (!tracked) return refused('同一动作正在执行或等待核对，禁止重复派发')
+    const signal = ctx.abortSignal ? AbortSignal.any([ctx.abortSignal, entry.stop.signal]) : entry.stop.signal
+    const stillCurrent = Object.assign(() => {
+      try { return current() && unchanged() } catch { return false }
+    }, { signal })
+    if (!stillCurrent()) {
+      const reason = '派发前目标、焦点、权限或接管状态变化，未执行。请重新观察并确认。'
+      await finishTrackedAction(tracked, true, reason)
+      input.audit(sessionId, { ...detail, outcome: 'not_applied', reason })
+      return refused(reason)
+    }
+    try {
+      const response = await input.run(stillCurrent)
+      if (!current()) throw new Error('派发后发生接管、取消或撤权，需核对实际结果')
+      await finishTrackedAction(tracked, true)
+      input.audit(sessionId, { ...detail, ...response.detail, outcome: 'applied' })
+      return response.result
+    } catch (cause) {
+      const failure = describeDispatchedActionFailure(tool, cause, input.hint)
+      input.audit(sessionId, { ...detail, outcome: failure.outcome, error: failure.reason })
+      await finishTrackedAction(tracked, false, failure.reason)
+      return refused(failure.message)
+    }
+  } finally {
+    active.delete(sessionId)
+  }
+}

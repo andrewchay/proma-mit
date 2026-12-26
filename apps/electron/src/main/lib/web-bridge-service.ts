@@ -11,6 +11,8 @@ import { join } from 'node:path'
 import { getConfigDir } from './config-paths'
 import {
   PlaywrightCdpBackend,
+  assertCurrent,
+  type InteractionCheck,
   type SelectedUploadFile,
   type WebAutomationBackend,
   type WebBridgeScreenshot,
@@ -55,34 +57,48 @@ interface ChromeTarget {
 }
 
 class WebBridgeService {
+  private stopGeneration = 0
   private sessions = new Map<string, WebBridgeSession>()
+
+  /** 在登记外部动作前锁定受管标签或 CDP 页面，目标信息只在本次调用中保留。 */
+  captureInteractionTarget(sessionId: string): () => boolean {
+    const generation = this.stopGeneration
+    const session = this.sessions.get(sessionId)
+    const backend = session?.backend
+    const snapshot = session?.lastSnapshot
+    const sameTarget = backend?.captureTarget?.()
+    return () => this.stopGeneration === generation && this.sessions.get(sessionId) === session && session?.backend === backend
+      && session?.lastSnapshot === snapshot && (sameTarget?.() ?? true)
+  }
 
   async navigate(sessionId: string, rawUrl: string): Promise<WebBridgeSnapshot> {
     const url = normalizeWebUrl(rawUrl)
     const backend = this.getOrCreateManagedBackend(sessionId)
-    return this.rememberSnapshot(sessionId, await backend.navigate(url))
+    return this.rememberSnapshot(sessionId, backend, await backend.navigate(url))
   }
 
   async snapshot(sessionId: string): Promise<WebBridgeSnapshot> {
     const backend = this.requireBackend(sessionId)
-    return this.rememberSnapshot(sessionId, await backend.snapshot())
+    return this.rememberSnapshot(sessionId, backend, await backend.snapshot())
   }
 
   async screenshot(sessionId: string): Promise<WebBridgeScreenshot> {
     return this.requireBackend(sessionId).screenshot()
   }
 
-  async download(sessionId: string, rawUrl: string): Promise<WebBridgeDownload> {
+  async download(sessionId: string, rawUrl: string, stillCurrent?: InteractionCheck): Promise<WebBridgeDownload> {
     this.requireActiveSession(sessionId)
     const url = normalizeWebUrl(rawUrl)
-    const response = await fetch(url, { redirect: 'error' })
+    const response = await fetch(url, { redirect: 'error', signal: stillCurrent?.signal })
     if (!response.ok || !response.body) throw new Error(`下载失败：${response.status}`)
     const bytes = Buffer.from(await response.arrayBuffer())
     if (bytes.length > MAX_UPLOAD_BYTES) throw new Error('下载文件超过 50MB 限制')
     const fileName = safeDownloadFileName(response.headers.get('content-disposition'), url)
+    assertCurrent(stillCurrent)
     const directory = join(getConfigDir(), 'web-bridge-downloads', sessionId)
     await mkdir(directory, { recursive: true })
     const filePath = join(directory, fileName)
+    assertCurrent(stillCurrent)
     await writeFile(filePath, bytes)
     return { filePath, bytes: bytes.length, contentType: response.headers.get('content-type') ?? 'application/octet-stream' }
   }
@@ -91,8 +107,10 @@ class WebBridgeService {
    * 仅通过系统文件选择器取得文件，禁止 Agent 传入本地路径。文件内容只注入当前
    * Web Bridge 页面，不落盘、不暴露绝对路径；页面提交仍由网站自身流程控制。
    */
-  async selectAndUpload(sessionId: string, target: WebElementTarget): Promise<WebBridgeUpload> {
+  async selectAndUpload(sessionId: string, target: WebElementTarget, stillCurrent?: InteractionCheck): Promise<WebBridgeUpload> {
     this.requireActiveSession(sessionId)
+    const backend = this.requireBackend(sessionId)
+    const check = stillCurrent ?? this.captureInteractionTarget(sessionId)
     const owner = electron.BrowserWindow.getFocusedWindow()
     const result = owner
       ? await electron.dialog.showOpenDialog(owner, { title: '选择要上传到当前网页的文件', properties: ['openFile', 'multiSelections'] })
@@ -100,21 +118,26 @@ class WebBridgeService {
     if (result.canceled || result.filePaths.length === 0) throw new Error('用户取消了文件上传')
     if (result.filePaths.length > MAX_UPLOAD_FILES) throw new Error(`单次最多上传 ${MAX_UPLOAD_FILES} 个文件`)
 
+    assertCurrent(check)
     const files = await this.readSelectedUploadFiles(result.filePaths)
-    await this.requireBackend(sessionId).setFileInput(target, files)
+    assertCurrent(check)
+    await backend.setFileInput(target, files, check)
     return { files: files.map(({ name, bytes, contentType }) => ({ name, bytes, contentType })) }
   }
 
-  async click(sessionId: string, target: WebElementTarget): Promise<WebBridgeSnapshot> {
-    return this.rememberSnapshot(sessionId, await this.requireBackend(sessionId).click(target))
+  async click(sessionId: string, target: WebElementTarget, stillCurrent?: InteractionCheck): Promise<WebBridgeSnapshot> {
+    const backend = this.requireBackend(sessionId)
+    return this.rememberSnapshot(sessionId, backend, await backend.click(target, stillCurrent))
   }
 
-  async type(sessionId: string, target: WebElementTarget, text: string, submit: boolean): Promise<WebBridgeSnapshot> {
-    return this.rememberSnapshot(sessionId, await this.requireBackend(sessionId).type(target, text, submit))
+  async type(sessionId: string, target: WebElementTarget, text: string, submit: boolean, stillCurrent?: InteractionCheck): Promise<WebBridgeSnapshot> {
+    const backend = this.requireBackend(sessionId)
+    return this.rememberSnapshot(sessionId, backend, await backend.type(target, text, submit, stillCurrent))
   }
 
   async scroll(sessionId: string, direction: 'up' | 'down', amount: number): Promise<WebBridgeSnapshot> {
-    return this.rememberSnapshot(sessionId, await this.requireBackend(sessionId).scroll(direction, amount))
+    const backend = this.requireBackend(sessionId)
+    return this.rememberSnapshot(sessionId, backend, await backend.scroll(direction, amount))
   }
 
   close(sessionId: string): void {
@@ -128,6 +151,7 @@ class WebBridgeService {
 
   /** 关闭全部受管浏览器会话，供设置页紧急停止使用。 */
   closeAll(): number {
+    this.stopGeneration++
     const sessionIds = [...this.sessions.keys()]
     for (const sessionId of sessionIds) this.close(sessionId)
     return sessionIds.length
@@ -150,13 +174,18 @@ class WebBridgeService {
   }
 
   /** 连接用户主动开启远程调试的 Chrome 页面，不启动、不关闭 Chrome。 */
-  async connectChrome(sessionId: string, port: number, targetId?: string): Promise<WebBridgeSnapshot> {
+  async connectChrome(sessionId: string, port: number, targetId?: string, stillCurrent?: InteractionCheck): Promise<WebBridgeSnapshot> {
     const targets = await listChromeTargets(port)
     const target = targetId ? targets.find((item) => item.id === targetId) : targets[0]
     if (!target?.webSocketDebuggerUrl) throw new Error('未找到可连接的 Chrome 页面')
 
-    this.close(sessionId)
+    assertCurrent(stillCurrent)
     const backend = await PlaywrightCdpBackend.connect(port, target.id)
+    if (stillCurrent && !stillCurrent()) {
+      await backend.close()
+      throw new Error('连接期间页面已变化或操作已停止')
+    }
+    this.close(sessionId)
     this.sessions.set(sessionId, { backend })
     return this.snapshot(sessionId)
   }
@@ -220,13 +249,12 @@ class WebBridgeService {
     if (!this.sessions.has(sessionId)) throw new Error('当前会话尚未打开 Web Bridge；请先使用 WebBridgeNavigate 或 WebBridgeConnectChrome')
   }
 
-  private rememberSnapshot(sessionId: string, snapshot: WebBridgeSnapshot): WebBridgeSnapshot {
+  private rememberSnapshot(sessionId: string, backend: WebAutomationBackend, snapshot: WebBridgeSnapshot): WebBridgeSnapshot {
     const current = this.sessions.get(sessionId)
-    if (current) {
-      current.lastSnapshot = snapshot
-      // 让权限服务知道当前站点，用于站点信任判断（下载/点击在可信域名下自动放行）。
-      if (snapshot.url) permissionService.noteWebBridgeHost(sessionId, snapshot.url)
-    }
+    if (!current || current.backend !== backend) throw new Error('页面会话已关闭或更换，已丢弃迟到快照')
+    current.lastSnapshot = snapshot
+    // 让权限服务知道当前站点，用于站点信任判断（下载/点击在可信域名下自动放行）。
+    if (snapshot.url) permissionService.noteWebBridgeHost(sessionId, snapshot.url)
     return snapshot
   }
 

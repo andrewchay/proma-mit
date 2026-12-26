@@ -162,4 +162,74 @@ describe('错误码翻译（BDD）', () => {
     expect(result.items).toEqual([])
     expect(result.errors).toEqual([])
   })
+
+  test('Given 同筛选不同名称和参数顺序 When 一轮采集 Then 同请求只执行一次且不吞掉不同筛选', async () => {
+    let calls = 0
+    mockRunner(() => envelopeJson({ ok: true, items: [{ url: `https://example.com/${++calls}` }] }))
+    const result = await collectAgentReachSources([
+      makeSource(),
+      makeSource({ id: 'alias', label: '别名', params: { limit: '5', query: 'agent reach' } }),
+      makeSource({ id: 'other', params: { query: 'agent reach', limit: 6 } }),
+    ])
+    expect(calls).toBe(2)
+    expect(result.items).toHaveLength(2)
+    expect(result.errors).toHaveLength(0)
+  })
+
+  test('Given 重复订阅登录失效 When 下轮恢复 Then 每个订阅保留错误且不重放旧结果', async () => {
+    let calls = 0
+    mockRunner(() => ++calls === 1
+      ? envelopeJson({ ok: false, error: { code: 'NEED_LOGIN', hint: 'private-login-url' } })
+      : envelopeJson({ ok: true, items: [{ url: 'https://example.com/new' }] }))
+    const sources = [makeSource({ id: 'a' }), makeSource({ id: 'b' })]
+    const first = await collectAgentReachSources(sources)
+    expect(calls).toBe(1)
+    expect(first.errors.map(error => [error.sourceId, error.code])).toEqual([['a', 'NEED_LOGIN'], ['b', 'NEED_LOGIN']])
+    expect(JSON.stringify(first)).not.toContain('private-login-url')
+    const next = await collectAgentReachSources(sources)
+    expect(calls).toBe(2)
+    expect(next.items).toHaveLength(1)
+    expect(next.errors).toHaveLength(0)
+  })
+
+  test('Given 断线或回执错配 When 再次扫描 Then 不误记无变化且下一轮重新取数', async () => {
+    let calls = 0
+    mockRunner(() => {
+      calls++
+      if (calls === 1) return { timedOut: true }
+      if (calls === 2) return envelopeJson({ ok: true, channel: 'v2ex', items: [{ url: 'https://example.com/wrong' }] })
+      return envelopeJson({ ok: true, items: [] })
+    })
+    const pair = [makeSource({ id: 'a' }), makeSource({ id: 'b' })]
+    for (const code of ['TIMEOUT', 'UPSTREAM_BROKEN']) {
+      const failed = await collectAgentReachSources(pair)
+      expect(failed.errors.map(error => error.code)).toEqual([code, code])
+      expect(failed.items).toHaveLength(0)
+    }
+    expect(await collectAgentReachSources(pair)).toEqual({ errors: [], items: [] })
+    expect(calls).toBe(3)
+  })
+
+  test('Given 回执中只有无效链接 When 采集 Then 不作为空成功', async () => {
+    mockRunner(() => envelopeJson({ ok: true, items: [{}, { url: 'file:///test' }, { url: 'https://user:pass@example.com/' }] }))
+    const result = await collectAgentReachSources([makeSource()])
+    expect(result.items).toHaveLength(0)
+    expect(result.errors[0]?.code).toBe('UPSTREAM_BROKEN')
+  })
+
+  test('Given 首组采集中暂停 When 旧回执返回 Then 不再派发下一组或交付旧结果', async () => {
+    let calls = 0
+    mockRunner(() => {
+      calls++
+      return envelopeJson({ ok: true, items: [{ url: 'https://example.com/late' }] })
+    })
+    let message = ''
+    try {
+      await collectAgentReachSources([makeSource(), makeSource({ id: 'b', params: { query: 'other' } })], {
+        assertCurrent: () => { if (calls) throw new Error('已暂停') },
+      })
+    } catch (error) { message = String(error) }
+    expect(message).toContain('已暂停')
+    expect(calls).toBe(1)
+  })
 })

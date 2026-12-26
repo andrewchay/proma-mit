@@ -11,6 +11,7 @@
  */
 
 import type { BrowserController } from './browser-engine/browser-controller'
+import { assertCurrent, type InteractionCheck } from './web-automation-backend'
 import type { SelectedUploadFile, WebAutomationBackend, WebBridgeScreenshot, WebBridgeSnapshot, WebElementTarget } from './web-automation-backend'
 
 const MAX_SNAPSHOT_LENGTH = 16_000
@@ -60,6 +61,19 @@ export class BrowserEngineBackend implements WebAutomationBackend {
 
   private currentTabId?: string
 
+  captureTarget(): () => boolean {
+    const tabId = this.currentTabId
+    const tabs = this.listTabs()
+    const target = tabs.find(tab => tab.tabId === tabId)
+    const visibleId = tabs.find(tab => tab.visible)?.tabId
+    return () => {
+      if (tabId !== this.currentTabId) return false
+      const now = this.listTabs()
+      if (tabId && (!target || now.find(tab => tab.tabId === tabId)?.url !== target.url)) return false
+      return now.find(tab => tab.visible)?.tabId === visibleId
+    }
+  }
+
   private ensureTab(): void {
     if (this.currentTabId && this.controller.listTabs(this.sessionId).some((t) => t.tabId === this.currentTabId)) return
     const tabs = this.controller.listTabs(this.sessionId)
@@ -96,24 +110,27 @@ export class BrowserEngineBackend implements WebAutomationBackend {
    * 纯 AX ref 点击（元素定位只用 WebBridgeObserve 返回的 ref）。
    * 不实现旧 DOM element_id/selector 回退。
    */
-  async click(target: WebElementTarget): Promise<WebBridgeSnapshot> {
+  async click(target: WebElementTarget, stillCurrent?: InteractionCheck): Promise<WebBridgeSnapshot> {
     const ref = target.elementId ?? target.selector
     if (!ref || !ref.startsWith('r')) {
       throw new Error('当前引擎仅支持 AX ref 定位：请先调用 WebBridgeObserve 获取元素 ref，再传入 click 的 element_id 字段。')
     }
-    return this.snapshotOf(await this.controller.click(this.sessionId, ref, this.currentTabId))
+    return this.snapshotOf(await this.controller.click(this.sessionId, ref, this.currentTabId, stillCurrent?.signal))
   }
 
   /**
    * 纯 AX ref 输入（元素定位只用 WebBridgeObserve 返回的 ref）。
    */
-  async type(target: WebElementTarget, text: string, submit: boolean): Promise<WebBridgeSnapshot> {
+  async type(target: WebElementTarget, text: string, submit: boolean, stillCurrent?: InteractionCheck): Promise<WebBridgeSnapshot> {
     const ref = target.elementId ?? target.selector
     if (!ref || !ref.startsWith('r')) {
       throw new Error('当前引擎仅支持 AX ref 定位：请先调用 WebBridgeObserve 获取元素 ref，再传入 type 的 element_id 字段。')
     }
-    await this.snapshotOf(await this.controller.fill(this.sessionId, ref, text, this.currentTabId))
-    if (submit) await this.controller.press(this.sessionId, 'Enter', this.currentTabId)
+    await this.snapshotOf(await this.controller.fill(this.sessionId, ref, text, this.currentTabId, stillCurrent?.signal))
+    if (submit) {
+      assertCurrent(stillCurrent)
+      await this.controller.press(this.sessionId, 'Enter', this.currentTabId, stillCurrent?.signal)
+    }
     return this.snapshot()
   }
 
@@ -122,7 +139,7 @@ export class BrowserEngineBackend implements WebAutomationBackend {
     return this.snapshot()
   }
 
-  async setFileInput(target: WebElementTarget, files: SelectedUploadFile[]): Promise<void> {
+  async setFileInput(target: WebElementTarget, files: SelectedUploadFile[], stillCurrent?: InteractionCheck): Promise<void> {
     const selector = target.selector
     if (!selector) throw new Error('上传需要 CSS selector 定位文件输入框')
     await this.controller.setFileInput(
@@ -130,6 +147,7 @@ export class BrowserEngineBackend implements WebAutomationBackend {
       selector,
       files.map((f) => ({ name: f.name, mimeType: f.contentType, base64: f.data, lastModified: f.lastModified })),
       this.currentTabId,
+      stillCurrent?.signal,
     )
   }
 

@@ -34,15 +34,22 @@ export interface SelectedUploadFile {
   lastModified: number
 }
 
+export type InteractionCheck = (() => boolean) & { signal?: AbortSignal }
+
+export function assertCurrent(check?: () => boolean): void {
+  if (check && !check()) throw new Error('页面目标变化或操作已停止，已中止后续步骤')
+}
+
 export interface WebAutomationBackend {
+  captureTarget?(): () => boolean
   readonly mode: 'managed' | 'chrome-cdp'
   navigate(url: string): Promise<WebBridgeSnapshot>
   snapshot(): Promise<WebBridgeSnapshot>
   screenshot(): Promise<WebBridgeScreenshot>
-  click(target: WebElementTarget): Promise<WebBridgeSnapshot>
-  type(target: WebElementTarget, text: string, submit: boolean): Promise<WebBridgeSnapshot>
+  click(target: WebElementTarget, stillCurrent?: InteractionCheck): Promise<WebBridgeSnapshot>
+  type(target: WebElementTarget, text: string, submit: boolean, stillCurrent?: InteractionCheck): Promise<WebBridgeSnapshot>
   scroll(direction: 'up' | 'down', amount: number): Promise<WebBridgeSnapshot>
-  setFileInput(target: WebElementTarget, files: SelectedUploadFile[]): Promise<void>
+  setFileInput(target: WebElementTarget, files: SelectedUploadFile[], stillCurrent?: InteractionCheck): Promise<void>
   close(): void | Promise<void>
 }
 
@@ -113,6 +120,11 @@ export class PlaywrightCdpBackend implements WebAutomationBackend {
     }
   }
 
+  captureTarget(): () => boolean {
+    const url = this.page.url()
+    return () => !this.page.isClosed() && this.page.url() === url
+  }
+
   async navigate(url: string): Promise<WebBridgeSnapshot> {
     await this.page.goto(url, { waitUntil: 'domcontentloaded' })
     return this.snapshot()
@@ -141,18 +153,24 @@ export class PlaywrightCdpBackend implements WebAutomationBackend {
     return { data: (await this.page.screenshot({ type: 'png' })).toString('base64'), mediaType: 'image/png' }
   }
 
-  async click(target: WebElementTarget): Promise<WebBridgeSnapshot> {
+  async click(target: WebElementTarget, stillCurrent?: InteractionCheck): Promise<WebBridgeSnapshot> {
     const locator = await this.locator(target)
-    await locator.waitFor({ state: 'visible' })
+    // 先等待可点击，避免在停止操作后才由自动等待派发原点击。
+    await locator.click({ trial: true })
+    assertCurrent(stillCurrent)
     await locator.click()
     return this.snapshot()
   }
 
-  async type(target: WebElementTarget, text: string, submit: boolean): Promise<WebBridgeSnapshot> {
+  async type(target: WebElementTarget, text: string, submit: boolean, stillCurrent?: InteractionCheck): Promise<WebBridgeSnapshot> {
     const locator = await this.locator(target)
     await locator.waitFor({ state: 'visible' })
+    assertCurrent(stillCurrent)
     await locator.fill(text)
-    if (submit) await locator.press('Enter')
+    if (submit) {
+      assertCurrent(stillCurrent)
+      await locator.press('Enter')
+    }
     return this.snapshot()
   }
 
@@ -161,8 +179,9 @@ export class PlaywrightCdpBackend implements WebAutomationBackend {
     return this.snapshot()
   }
 
-  async setFileInput(target: WebElementTarget, files: SelectedUploadFile[]): Promise<void> {
+  async setFileInput(target: WebElementTarget, files: SelectedUploadFile[], stillCurrent?: InteractionCheck): Promise<void> {
     const locator = await this.locator(target)
+    assertCurrent(stillCurrent)
     await locator.setInputFiles(files.map((file) => ({ name: file.name, mimeType: file.contentType, buffer: Buffer.from(file.data, 'base64') })))
   }
 

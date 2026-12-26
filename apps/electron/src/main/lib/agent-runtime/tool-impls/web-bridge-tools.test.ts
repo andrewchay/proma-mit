@@ -24,6 +24,10 @@ const {
   createWebBridgeSelectTabToolDefinition,
   createWebBridgeCloseTabToolDefinition,
   executeWebBridgeStopTool,
+  executeWebBridgeNewTabTool,
+  executeWebBridgeCloseTabTool,
+  executeWebBridgeSelectTabTool,
+  executeWebBridgeScreenshotTool,
   executeWebBridgeStatusTool,
   executeWebBridgeNavigateTool,
   executeWebBridgeTypeTool,
@@ -229,5 +233,105 @@ describe('Web Bridge 未知结果的执行约束', () => {
       expect(second.content).toContain('WebBridgeObserve')
       expect(click).not.toHaveBeenCalled()
     } finally { click.mockRestore() }
+  })
+})
+
+describe('G52 页面控制', () => {
+  test('Given 计划模式 When 新建、切换和关闭标签 Then 均不改变浏览器', async () => {
+    const ctx = bridgeCtx('g52-plan', { permissionMode: 'plan' })
+    const create = spyOn(webBridgeService, 'createNewTab')
+    const select = spyOn(webBridgeService, 'selectTab')
+    const close = spyOn(webBridgeService, 'closeTab')
+    try {
+      for (const tool of [executeWebBridgeNewTabTool, executeWebBridgeSelectTabTool, executeWebBridgeCloseTabTool]) {
+        expect((await tool({ tab_id: 't1' }, ctx)).isError).toBe(true)
+      }
+      expect(create).not.toHaveBeenCalled()
+      expect(select).not.toHaveBeenCalled()
+      expect(close).not.toHaveBeenCalled()
+    } finally { create.mockRestore(); select.mockRestore(); close.mockRestore() }
+  })
+
+  test('Given 等待派发 When 紧急停止 Then 无会话时也不得再创建标签', async () => {
+    const ctx = bridgeCtx('g52-stop')
+    const create = spyOn(webBridgeService, 'createNewTab')
+    try {
+      const first = executeWebBridgeNewTabTool({}, ctx)
+      await executeWebBridgeStopTool({}, ctx)
+      expect((await first).isError).toBe(true)
+      const second = executeWebBridgeNewTabTool({}, ctx)
+      webBridgeService.closeAll()
+      expect((await second).isError).toBe(true)
+      expect(create).not.toHaveBeenCalled()
+    } finally { create.mockRestore() }
+  })
+
+  test('Given 会话身份被替换 When 请求停止 Then 不影响其他会话', async () => {
+    const ctx = bridgeCtx('g52-bound')
+    ctx.sessionId = 'someone-else'
+    const close = spyOn(webBridgeService, 'close')
+    try {
+      expect((await executeWebBridgeStopTool({}, ctx)).isError).toBe(true)
+      expect(close).not.toHaveBeenCalled()
+    } finally { close.mockRestore() }
+  })
+
+  test('Given 截图在途 When 用户接管又交还 Then 不返回旧画面也不继续读快照', async () => {
+    const { executeComputerUseRequestTakeoverTool } = await import('./computer-use-tools')
+    const ctx = bridgeCtx('g52-shot', {
+      abortSignal: new AbortController().signal,
+      onAskUser: async () => ({ behavior: 'allow', answers: { '完成敏感操作后继续吗？': '我已完成，可继续' } }),
+    })
+    const shot = spyOn(webBridgeService, 'screenshot').mockImplementation(async () => {
+      await executeComputerUseRequestTakeoverTool({ reason: '测试', instruction: '确认' }, ctx)
+      return { mediaType: 'image/png' as const, data: 'AQID' }
+    })
+    const snapshot = spyOn(webBridgeService, 'snapshot')
+    try {
+      const result = await executeWebBridgeScreenshotTool({}, ctx)
+      expect(result.isError).toBe(true)
+      expect(result.imageData).toBeUndefined()
+      expect(snapshot).not.toHaveBeenCalled()
+    } finally { shot.mockRestore(); snapshot.mockRestore() }
+  })
+})
+
+describe('G52 浏览器分步派发', () => {
+  test('Given 目标处于后台 When 该标签变化或关闭 Then 不以其他可见标签作为依据', async () => {
+    const { BrowserEngineBackend } = await import('../../browser-engine-backend')
+    const target = { tabId: 'target', visible: false, url: 'https://example.com/1', title: '' }
+    let tabs = [target, { ...target, tabId: 'front', visible: true }]
+    const controller = { createNewTab: () => target, listTabs: () => tabs }
+    const backend = new BrowserEngineBackend('g52-tab', controller as unknown as import('../../browser-engine/browser-controller').BrowserController)
+    backend.createNewTab()
+    const sameTarget = backend.captureTarget()
+    expect(sameTarget()).toBe(true)
+    tabs = [{ ...target, url: 'https://example.com/2' }, tabs[1]!]
+    expect(sameTarget()).toBe(false)
+    const beforeClose = backend.captureTarget()
+    tabs = tabs.slice(1)
+    expect(beforeClose()).toBe(false)
+  })
+
+  test('Given 输入成功但页面已变化 When 请求提交 Then 不再派发回车', async () => {
+    const { BrowserEngineBackend } = await import('../../browser-engine-backend')
+    const tab = { tabId: 'form', visible: true, url: 'https://example.com/form', title: '' }
+    let submitted = false
+    const controller = {
+      createNewTab: () => tab, listTabs: () => [tab],
+      fill: async () => {
+        tab.url = 'https://example.com/other'
+        return { ...tab, elements: [] }
+      },
+      snapshotDom: async () => ({ text: '' }),
+      press: async () => { submitted = true },
+    }
+    const backend = new BrowserEngineBackend('g52-fill', controller as unknown as import('../../browser-engine/browser-controller').BrowserController)
+    backend.createNewTab()
+    let error = ''
+    try { await backend.type({ elementId: 'r1' }, 'fixture', true, backend.captureTarget()) }
+    catch (cause) { error = String(cause) }
+    expect(error).toContain('中止')
+    expect(submitted).toBe(false)
   })
 })

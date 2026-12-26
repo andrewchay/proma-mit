@@ -20,6 +20,7 @@ const {
   createComputerUseKeyComboToolDefinition,
   createComputerUseRequestTakeoverToolDefinition,
   executeComputerUseCapabilitiesTool,
+  executeComputerUseScreenshotTool,
   executeComputerUseClickTool,
   executeComputerUseTypeTool,
   executeComputerUseScrollTool,
@@ -27,10 +28,20 @@ const {
 } = await import('./computer-use-tools')
 
 const { computerUseService } = await import('../../computer-use-service')
+const front = spyOn(computerUseService, 'getFrontmostApplication').mockReturnValue({ name: 'QA', bundleId: 'test.qa', pid: 17 })
+let title = '测试窗口'
+const focus = spyOn(computerUseService, 'getFrontmostWindow').mockImplementation(() => ({ title, x: 0, y: 0, width: 800, height: 600 }))
+const displays = spyOn(computerUseService, 'getDisplays').mockReturnValue([
+  { id: '1', label: 'QA', primary: true, x: 0, y: 0, width: 800, height: 600, scaleFactor: 1 },
+])
 const directory = mkdtempSync(join(tmpdir(), 'computer-tool-db-')), previous = process.env.PROMA_TEST_CONFIG_DIR
 beforeAll(async () => { process.env.PROMA_TEST_CONFIG_DIR = directory; await (await import('../../project-sqlite-store')).initProjectDb() })
 afterAll(async () => {
-  (await import('../../project-sqlite-store')).closeProjectDb()
+  front.mockRestore()
+  focus.mockRestore()
+  displays.mockRestore()
+  const { closeProjectDb } = await import('../../project-sqlite-store')
+  closeProjectDb()
   if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous
   rmSync(directory, { recursive: true, force: true })
 })
@@ -165,10 +176,10 @@ describe('未知结果的执行约束', () => {
       expect(second.content).toContain('拒绝执行')
       expect(click).not.toHaveBeenCalled()
 
-      // 不同坐标是另一次动作，不受影响。
+      // 同一操作链结果未知，不能改坐标绕过。
       const other = await executeComputerUseClickTool({ x: 9, y: 9 }, ctx)
-      expect(other.content).toContain('结果未知')
-      expect(click).toHaveBeenCalledTimes(1)
+      expect(other.content).toContain('拒绝执行')
+      expect(click).not.toHaveBeenCalled()
 
       // 解除后才允许重试。
       await resolveUnknownAction({ sessionId: 'cu-block-e2e', actionKey: 'computer-use:click:3,4@primary', resolution: '用户截图确认未生效' })
@@ -177,6 +188,72 @@ describe('未知结果的执行约束', () => {
       const third = await executeComputerUseClickTool({ x: 3, y: 4 }, ctx)
       expect(third.isError).toBeFalsy()
       expect(click).toHaveBeenCalledTimes(1)
+    } finally { click.mockRestore() }
+  })
+})
+
+describe('G52 桌面接管和焦点', () => {
+  const point = { x: 12, y: 12 }
+  const request = { reason: '合成接管', instruction: '请确认' }
+  const answer = (choice: string) => ({ behavior: 'allow', answers: { '完成敏感操作后继续吗？': choice } })
+
+  test('Given 登记时切窗 When 点击 Then 不派发且不遗留未知动作', async () => {
+    const { listPendingUnknownActions } = await import('../unknown-action-store')
+    const ctx = cuCtx('g52-window')
+    const click = spyOn(computerUseService, 'click').mockResolvedValue('clicked')
+    try {
+      const result = executeComputerUseClickTool(point, ctx)
+      title = '另一个窗口'
+      expect((await result).content).toContain('未执行')
+      expect(click).not.toHaveBeenCalled()
+      expect(await listPendingUnknownActions(ctx.sessionId)).toHaveLength(0)
+    } finally { title = '测试窗口'; click.mockRestore() }
+  })
+
+  test('Given 用户接管 When 取消后继续点击 Then 明确交还前拒绝截图与写入', async () => {
+    const id = 'g52-takeover'
+    const ctx = cuCtx(id)
+    const click = spyOn(computerUseService, 'click').mockResolvedValue('clicked')
+    const shot = spyOn(computerUseService, 'screenshot')
+    const signal = new AbortController().signal
+    try {
+      const old = executeComputerUseClickTool(point, ctx)
+      const take = executeComputerUseRequestTakeoverTool(request, cuCtx(id, {
+        abortSignal: signal, onAskUser: async () => {
+          expect((await executeComputerUseScreenshotTool({}, cuCtx('g52-other'))).isError).toBe(true)
+          return answer('取消')
+        },
+      }))
+      expect((await take).isError).toBe(true)
+      expect((await old).isError).toBe(true)
+      expect((await executeComputerUseClickTool(point, ctx)).isError).toBe(true)
+      expect(click).not.toHaveBeenCalled()
+      expect(shot).not.toHaveBeenCalled()
+      const back = await executeComputerUseRequestTakeoverTool(request, cuCtx(id, {
+        abortSignal: signal, onAskUser: async () => answer('我已完成，可继续'),
+      }))
+      expect(back.isError).toBeFalsy()
+      expect((await executeComputerUseClickTool(point, ctx)).isError).toBeFalsy()
+      expect(click).toHaveBeenCalledTimes(1)
+    } finally { click.mockRestore(); shot.mockRestore() }
+  })
+
+  test('Given 点击在途 When 另一会话写桌面或同会话跨到网页 Then 不得并发且取消后保留未知记录', async () => {
+    const { executeWebBridgeNewTabTool } = await import('./web-bridge-tools')
+    const { listPendingUnknownActions } = await import('../unknown-action-store')
+    const controller = new AbortController()
+    const ctx = cuCtx('g52-flight', { abortSignal: controller.signal })
+    const click = spyOn(computerUseService, 'click').mockImplementation(async () => {
+      expect((await executeComputerUseTypeTool({ text: 'test' }, cuCtx('g52-other'))).content).toContain('在途')
+      expect((await executeWebBridgeNewTabTool({}, ctx)).content).toContain('在途')
+      controller.abort()
+      return '迟到回执'
+    })
+    try {
+      expect((await executeComputerUseClickTool(point, ctx)).content).toContain('结果未知')
+      expect(controller.signal.aborted).toBe(true)
+      expect(await listPendingUnknownActions(ctx.sessionId)).toHaveLength(1)
+      expect((await executeWebBridgeNewTabTool({}, cuCtx(ctx.sessionId))).content).toContain('拒绝执行')
     } finally { click.mockRestore() }
   })
 })

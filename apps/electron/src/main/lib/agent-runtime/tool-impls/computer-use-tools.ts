@@ -5,14 +5,8 @@ import { appendComputerUseAudit } from '../../computer-use-audit-service'
 import { computerUseService } from '../../computer-use-service'
 import { webBridgeService } from '../../web-bridge-service'
 import type { ToolContext } from '../types'
-import { describeDispatchedActionFailure } from './external-action-outcome'
-import {
-  beginTrackedAction,
-  finishTrackedAction,
-  blockIfUnknownAction,
-  buildActionKey,
-  hashDetail,
-} from '../unknown-action-store'
+import { readDuringAgentControl, runControlledInteraction, withUserTakeover } from './controlled-interaction'
+import { buildActionKey, hashDetail } from '../unknown-action-store'
 import { guardOwnerTool } from './tool-utils'
 
 export const COMPUTER_USE_STATUS_TOOL_NAME = 'ComputerUseStatus'
@@ -130,17 +124,24 @@ export function createComputerUseRequestTakeoverToolDefinition() {
 
 async function executeComputerUseStatusUnchecked(_input: unknown, _ctx: ToolContext): Promise<ToolResult> { return result(await computerUseService.getStatus()) }
 async function executeComputerUseCapabilitiesUnchecked(_input: unknown, _ctx: ToolContext): Promise<ToolResult> { return result(computerUseService.getCapabilities()) }
-async function executeComputerUseFrontmostApplicationUnchecked(_input: unknown, _ctx: ToolContext): Promise<ToolResult> { return result(computerUseService.getFrontmostApplication()) }
-async function executeComputerUseFrontmostWindowUnchecked(_input: unknown, _ctx: ToolContext): Promise<ToolResult> { return result(computerUseService.getFrontmostWindow()) }
+async function executeComputerUseFrontmostApplicationUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
+  return readDuringAgentControl(ctx, async () => result(computerUseService.getFrontmostApplication()))
+}
+async function executeComputerUseFrontmostWindowUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
+  return readDuringAgentControl(ctx, async () => result(computerUseService.getFrontmostWindow()))
+}
 async function executeComputerUseDisplaysUnchecked(_input: unknown, _ctx: ToolContext): Promise<ToolResult> { return result(computerUseService.getDisplays()) }
 async function executeComputerUseRequestPermissionsUnchecked(_input: unknown, _ctx: ToolContext): Promise<ToolResult> { return result(await computerUseService.requestPermissions()) }
 
 async function executeComputerUseScreenshotUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const fallbackError = requireComputerFallback(ctx)
   if (fallbackError) return fallbackError
-  const screenshot = await computerUseService.screenshot(readString(input, 'display_id'))
-  recordAudit(ctx, 'screenshot', { displayId: screenshot.displayId, width: screenshot.width, height: screenshot.height })
-  return { toolCallId: '', content: JSON.stringify({ width: screenshot.width, height: screenshot.height, displayId: screenshot.displayId, scaleFactor: screenshot.scaleFactor, coordinateScale: screenshot.coordinateScale, message: '截图已附加。后续使用截图像素坐标时，必须将 coordinateScale 原样作为 coordinate_scale 传给操作工具。' }), imageData: [{ mediaType: screenshot.mediaType, data: screenshot.data }] }
+  return readDuringAgentControl(ctx, async (id, valid) => {
+    const screenshot = await computerUseService.screenshot(readString(input, 'display_id'))
+    if (!valid() || requireComputerFallback(ctx)) return error('接管或授权状态已变化，已丢弃截图。')
+    recordAudit(id, 'screenshot', { displayId: screenshot.displayId, width: screenshot.width, height: screenshot.height })
+    return { toolCallId: '', content: JSON.stringify({ width: screenshot.width, height: screenshot.height, displayId: screenshot.displayId, scaleFactor: screenshot.scaleFactor, coordinateScale: screenshot.coordinateScale, message: '截图已附加。后续使用截图像素坐标时，必须将 coordinateScale 原样作为 coordinate_scale 传给操作工具。' }), imageData: [{ mediaType: screenshot.mediaType, data: screenshot.data }] }
+  })
 }
 
 async function executeComputerUseClickUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> { return executePoint(input, ctx, 'click') }
@@ -175,7 +176,7 @@ async function executeComputerUseDragUnchecked(input: unknown, ctx: ToolContext)
   const fromY = readNumber(input, 'from_y')
   const toX = readNumber(input, 'to_x')
   const toY = readNumber(input, 'to_y')
-  if ([fromX, fromY, toX, toY].some((value) => value === undefined)) return error('拖拽坐标必须是数字')
+  if ([fromX, fromY, toX, toY].some((value) => !Number.isFinite(value))) return error('拖拽坐标必须是数字')
   const scale = readCoordinateScale(input)
   if (scale === null) return error('coordinate_scale 必须为大于 0 且不大于 1 的数字')
   const displayId = readString(input, 'display_id')
@@ -200,58 +201,53 @@ async function executeComputerUseKeyComboUnchecked(input: unknown, ctx: ToolCont
 async function executeComputerUseRequestTakeoverUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const reason = readString(input, 'reason')
   const instruction = readString(input, 'instruction')
-  if (!reason || !instruction || !ctx.onAskUser || !ctx.abortSignal) return error('无法创建用户接管请求')
+  const { sessionId, onAskUser, abortSignal } = ctx
+  if (!reason || !instruction || !onAskUser || !abortSignal) return error('无法创建用户接管请求')
   const question = '完成敏感操作后继续吗？'
-  const response = await ctx.onAskUser({
-    interactionType: 'computer_use_takeover',
-    questions: [{
-      question, header: '需要你接管',
-      options: [{ label: '我已完成，可继续', description: instruction }, { label: '取消' }],
-    }],
-  }, ctx.abortSignal)
-  const answer = response.behavior === 'allow' ? response.answers[question] : undefined
-  const completed = answer === '我已完成，可继续' && !ctx.abortSignal.aborted
-  recordAudit(ctx, 'takeover', { reason, completed })
+  const completed = await withUserTakeover(ctx, async () => {
+    const response = await onAskUser({
+      interactionType: 'computer_use_takeover',
+      questions: [{
+        question, header: '需要你接管',
+        options: [{ label: '我已完成，可继续', description: instruction }, { label: '取消' }],
+      }],
+    }, abortSignal)
+    return response.behavior === 'allow' && response.answers[question] === '我已完成，可继续'
+  })
+  recordAudit(sessionId, 'takeover', { reason, completed })
   return completed ? result({ message: '用户已完成接管，可继续执行' }) : error('用户取消接管')
 }
 
-/**
- * 执行会改变机器状态的桌面动作。
- *
- * 成功 → 记 applied；抛错 → 按"未执行/结果未知"分类记账，未知时明确禁止自动重试。
- * 桌面动作没有 Provider 回执，这里不把"调用返回了"当成"确实生效"，也不把
- * "抛错"当成"没生效"。
- */
+// 仅在内存比对，窗口标题、应用名和输入原文不得进入账本。
+function desktopTarget(): string {
+  const app = computerUseService.getFrontmostApplication()
+  const window = computerUseService.getFrontmostWindow()
+  const displays = computerUseService.getDisplays()
+  if (!Number.isSafeInteger(app.pid) || app.pid <= 0 || app.pid !== computerUseService.getFrontmostApplication().pid
+    || ![window.x, window.y, window.width, window.height].every(Number.isFinite)
+    || window.width <= 0 || window.height <= 0 || !displays.length) throw new Error('前台窗口不可确认')
+  return JSON.stringify([app, window, displays])
+}
+
 async function runDesktopAction(
   action: string,
   ctx: ToolContext,
   detail: Record<string, unknown>,
   run: () => Promise<string>,
-  target?: string,
+  target: string,
 ): Promise<ToolResult> {
-  // 未知结果不能只写在提示里：同一次动作在结果确认前不允许再发一遍。
-  const actionKey = buildActionKey(`computer-use:${action}`, target ?? hashDetail(detail))
-  const blocked = await blockIfUnknownAction({
-    sessionId: ctx.sessionId,
-    tool: `ComputerUse${action}`,
-    actionKey,
+  return runControlledInteraction({
+    ctx, route: 'desktop', tool: `ComputerUse${action}`, detail,
+    actionKey: buildActionKey(`computer-use:${action}`, target),
     confirmHint: '请先调用 ComputerUseScreenshot 确认屏幕状态，并由用户决定是否继续。',
+    hint: '请先调用 ComputerUseScreenshot 并由用户核对实际状态。',
+    capture: () => {
+      const before = desktopTarget()
+      return () => webBridgeService.canUseComputerFallback(ctx.sessionId) && before === desktopTarget()
+    },
+    run: async () => ({ result: result({ message: await run(), outcome: 'applied' }) }),
+    audit: (id, fields) => recordAudit(id, action, fields),
   })
-  if (blocked) return error(blocked)
-  const tracked = await beginTrackedAction({ sessionId: ctx.sessionId, tool: `ComputerUse${action}`, actionKey, detail, reason: '动作已登记，结果待确认' })
-  if (!tracked) return error('同一动作正在执行或等待核对，禁止重复派发')
-
-  try {
-    const message = await run()
-    await finishTrackedAction(tracked, true)
-    recordAudit(ctx, action, { ...detail, outcome: 'applied' })
-    return result({ message, outcome: 'applied' })
-  } catch (thrown) {
-    const failure = describeDispatchedActionFailure(`ComputerUse${action}`, thrown, '请先调用 ComputerUseScreenshot 并由用户核对实际状态。')
-    recordAudit(ctx, action, { ...detail, outcome: failure.outcome, error: failure.reason })
-    await finishTrackedAction(tracked, false, failure.reason)
-    return error(failure.message)
-  }
 }
 
 function definition(name: string, description: string) { return { name, description, parameters: { type: 'object' as const, properties: {} } } }
@@ -263,7 +259,7 @@ async function executePoint(input: unknown, ctx: ToolContext, action: 'click' | 
   const x = readNumber(input, 'x')
   const y = readNumber(input, 'y')
   const scale = readCoordinateScale(input)
-  if (x === undefined || y === undefined) return error('x 和 y 必须是数字')
+  if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) return error('x 和 y 必须是数字')
   if (scale === null) return error('coordinate_scale 必须为大于 0 且不大于 1 的数字')
   const displayId = readString(input, 'display_id')
   return runDesktopAction(
@@ -278,8 +274,8 @@ function readCoordinateScale(input: unknown): number | null {
   return Number.isFinite(scale) && scale > 0 && scale <= 1 ? scale : null
 }
 
-function recordAudit(ctx: ToolContext, action: string, detail: Record<string, unknown>): void {
-  void appendComputerUseAudit(ctx.sessionId, action, detail).catch(() => undefined)
+function recordAudit(sessionId: string, action: string, detail: Record<string, unknown>): void {
+  void appendComputerUseAudit(sessionId, action, detail).catch(() => undefined)
 }
 
 function requireComputerFallback(ctx: ToolContext): ToolResult | null {

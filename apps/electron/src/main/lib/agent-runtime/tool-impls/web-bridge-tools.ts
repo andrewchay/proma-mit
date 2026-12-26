@@ -1,13 +1,15 @@
-import { describeDispatchedActionFailure } from './external-action-outcome'
 /** Web Bridge 工具：受管浏览器的导航、读取和受限 DOM 操作。 */
 
 import type { ToolResult } from '@gravitas/core'
 import type { ToolContext } from '../types'
 import { webBridgeService, type WebBridgeSnapshot } from '../../web-bridge-service'
 import { appendWebBridgeAudit } from '../../web-bridge-audit-service'
+import { requireBoundSessionId } from '../runtime-session-identity'
+import { runControlledInteraction, stopWebInteraction, readDuringAgentControl } from './controlled-interaction'
+import type { InteractionCheck } from '../../web-automation-backend'
 import { guardOwnerTool } from './tool-utils'
 import { DOWNLOAD_CONFIRM_HINT } from './web-bridge-outcome'
-import { beginTrackedAction, finishTrackedAction, blockIfUnknownAction, buildActionKey, hashDetail } from '../unknown-action-store'
+import { buildActionKey, hashDetail } from '../unknown-action-store'
 
 export const WEB_BRIDGE_NAVIGATE_TOOL_NAME = 'WebBridgeNavigate'
 export const WEB_BRIDGE_SNAPSHOT_TOOL_NAME = 'WebBridgeSnapshot'
@@ -108,18 +110,23 @@ async function executeWebBridgeNavigateUnchecked(input: unknown, ctx: ToolContex
     },
   })
 }
-async function executeWebBridgeSnapshotUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> { return snapshotResult(await webBridgeService.snapshot(ctx.sessionId)) }
+async function executeWebBridgeSnapshotUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
+  return readDuringAgentControl(ctx, async id => snapshotResult(await webBridgeService.snapshot(id)))
+}
 async function executeWebBridgeScreenshotUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
-  const screenshot = await webBridgeService.screenshot(ctx.sessionId)
-  const snapshot = await webBridgeService.snapshot(ctx.sessionId)
-  return createWebBridgeScreenshotResult(snapshot, screenshot)
+  return readDuringAgentControl(ctx, async (id, valid) => {
+    const sameTarget = webBridgeService.captureInteractionTarget(id)
+    const screenshot = await webBridgeService.screenshot(id)
+    if (!valid() || !sameTarget()) return error('页面或权限已变化，已丢弃截图。')
+    return createWebBridgeScreenshotResult(await webBridgeService.snapshot(id), screenshot)
+  })
 }
 async function executeWebBridgeClickUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const target = readTarget(input)
   if (!target) return error('element_id 必须来自最近 WebBridgeSnapshot')
   return runWebBridgeAction({
     action: 'click', display: 'Click', ctx, detail: target,
-    run: async () => ({ result: snapshotResult(await webBridgeService.click(ctx.sessionId, target)) }),
+    run: async (stillCurrent) => ({ result: snapshotResult(await webBridgeService.click(ctx.sessionId, target, stillCurrent)) }),
   })
 }
 async function executeWebBridgeTypeUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
@@ -128,7 +135,7 @@ async function executeWebBridgeTypeUnchecked(input: unknown, ctx: ToolContext): 
   const submit = isRecord(input) && input.submit === true
   return runWebBridgeAction({
     action: 'type', display: 'Type', ctx, detail: { ...target, length: text.length, submit },
-    run: async () => ({ result: snapshotResult(await webBridgeService.type(ctx.sessionId, target, text, submit)) }),
+    run: async (stillCurrent) => ({ result: snapshotResult(await webBridgeService.type(ctx.sessionId, target, text, submit, stillCurrent)) }),
   })
 }
 async function executeWebBridgeScrollUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
@@ -140,16 +147,16 @@ async function executeWebBridgeScrollUnchecked(input: unknown, ctx: ToolContext)
     run: async () => ({ result: snapshotResult(await webBridgeService.scroll(ctx.sessionId, direction, amount)) }),
   })
 }
-async function executeWebBridgeChromeTargetsUnchecked(input: unknown, _ctx: ToolContext): Promise<ToolResult> {
+async function executeWebBridgeChromeTargetsUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const port = readPort(input)
-  return { toolCallId: '', content: JSON.stringify(await webBridgeService.listChromeTargets(port), null, 2) }
+  return readDuringAgentControl(ctx, async () => ({ toolCallId: '', content: JSON.stringify(await webBridgeService.listChromeTargets(port), null, 2) }))
 }
 async function executeWebBridgeConnectChromeUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const port = readPort(input)
   const targetId = readString(input, 'target_id')
   return runWebBridgeAction({
     action: 'connect_chrome', display: 'ConnectChrome', ctx, detail: { port, targetId },
-    run: async () => ({ result: snapshotResult(await webBridgeService.connectChrome(ctx.sessionId, port, targetId)) }),
+    run: async (stillCurrent) => ({ result: snapshotResult(await webBridgeService.connectChrome(ctx.sessionId, port, targetId, stillCurrent)) }),
   })
 }
 async function executeWebBridgeDownloadUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
@@ -157,8 +164,8 @@ async function executeWebBridgeDownloadUnchecked(input: unknown, ctx: ToolContex
   if (!url) return error('url 必须是非空字符串')
   return runWebBridgeAction({
     action: 'download', display: 'Download', ctx, detail: { url }, hint: DOWNLOAD_CONFIRM_HINT,
-    run: async () => {
-      const download = await webBridgeService.download(ctx.sessionId, url)
+    run: async (stillCurrent) => {
+      const download = await webBridgeService.download(ctx.sessionId, url, stillCurrent)
       return {
         result: { toolCallId: '', content: JSON.stringify(download, null, 2) },
         detail: { bytes: download.bytes, contentType: download.contentType },
@@ -171,8 +178,8 @@ async function executeWebBridgeUploadUnchecked(input: unknown, ctx: ToolContext)
   if (!target) return error('element_id 必须来自最近 WebBridgeSnapshot')
   return runWebBridgeAction({
     action: 'upload', display: 'Upload', ctx, detail: target,
-    run: async () => {
-      const upload = await webBridgeService.selectAndUpload(ctx.sessionId, target)
+    run: async (stillCurrent) => {
+      const upload = await webBridgeService.selectAndUpload(ctx.sessionId, target, stillCurrent)
       return {
         result: { toolCallId: '', content: JSON.stringify(upload, null, 2) },
         detail: { files: upload.files.map(({ name, bytes, contentType }) => ({ name, bytes, contentType })) },
@@ -180,37 +187,63 @@ async function executeWebBridgeUploadUnchecked(input: unknown, ctx: ToolContext)
     },
   })
 }
-async function executeWebBridgeStatusUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> { return { toolCallId: '', content: JSON.stringify(webBridgeService.getStatus(ctx.sessionId), null, 2) } }
-export async function executeWebBridgeStopTool(_input: unknown, ctx: ToolContext): Promise<ToolResult> { webBridgeService.close(ctx.sessionId); audit(ctx, 'stop', {}); return { toolCallId: '', content: JSON.stringify({ stopped: true }) } }
+async function executeWebBridgeStatusUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
+  return readDuringAgentControl(ctx, async id => ({ toolCallId: '', content: JSON.stringify(webBridgeService.getStatus(id), null, 2) }))
+}
+export async function executeWebBridgeStopTool(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
+  // 紧急停止独立于写权限，仍只能停止当前绑定的会话。
+  let id: string
+  try { id = requireBoundSessionId(ctx.boundSession, ctx) } catch { return error('无法确认要停止的会话') }
+  stopWebInteraction(id)
+  webBridgeService.close(id)
+  audit(id, 'stop', {})
+  return { toolCallId: '', content: JSON.stringify({ stopped: true }) }
+}
 async function executeWebBridgeObserveUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
-  const observation = await webBridgeService.observe(ctx.sessionId)
-  audit(ctx, 'observe', { url: observation.url, tabId: observation.tabId })
-  return { toolCallId: '', content: JSON.stringify(observation, null, 2) }
+  return readDuringAgentControl(ctx, async (id, valid) => {
+    const observation = await webBridgeService.observe(id)
+    if (valid()) audit(id, 'observe', { url: observation.url, tabId: observation.tabId })
+    return { toolCallId: '', content: JSON.stringify(observation, null, 2) }
+  })
 }
 async function executeWebBridgeNewTabUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const url = readString(input, 'url')
-  const tab = webBridgeService.createNewTab(ctx.sessionId, url)
-  audit(ctx, 'new_tab', { tabId: tab.tabId, url: tab.url })
-  return { toolCallId: '', content: JSON.stringify(tab, null, 2) }
+  return runWebBridgeAction({
+    action: 'new_tab', display: 'NewTab', ctx, detail: { url },
+    run: async () => {
+      const tab = webBridgeService.createNewTab(ctx.sessionId, url)
+      return { result: { toolCallId: '', content: JSON.stringify(tab, null, 2) }, detail: { tabId: tab.tabId } }
+    },
+  })
 }
 async function executeWebBridgeListTabsUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
-  const tabs = webBridgeService.listTabs(ctx.sessionId)
-  audit(ctx, 'list_tabs', { count: tabs.length })
-  return { toolCallId: '', content: JSON.stringify({ tabs }, null, 2) }
+  return readDuringAgentControl(ctx, async id => {
+    const tabs = webBridgeService.listTabs(id)
+    audit(id, 'list_tabs', { count: tabs.length })
+    return { toolCallId: '', content: JSON.stringify({ tabs }, null, 2) }
+  })
 }
 async function executeWebBridgeSelectTabUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const tabId = readString(input, 'tab_id')
   if (!tabId) return error('tab_id 必须是非空字符串')
-  const tab = await webBridgeService.selectTab(ctx.sessionId, tabId)
-  audit(ctx, 'select_tab', { tabId })
-  return { toolCallId: '', content: JSON.stringify(tab, null, 2) }
+  return runWebBridgeAction({
+    action: 'select_tab', display: 'SelectTab', ctx, detail: { tabId },
+    run: async () => {
+      const tab = await webBridgeService.selectTab(ctx.sessionId, tabId)
+      return { result: { toolCallId: '', content: JSON.stringify(tab, null, 2) } }
+    },
+  })
 }
 async function executeWebBridgeCloseTabUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const tabId = readString(input, 'tab_id')
   if (!tabId) return error('tab_id 必须是非空字符串')
-  await webBridgeService.closeTab(ctx.sessionId, tabId)
-  audit(ctx, 'close_tab', { tabId })
-  return { toolCallId: '', content: JSON.stringify({ closed: true, tabId }, null, 2) }
+  return runWebBridgeAction({
+    action: 'close_tab', display: 'CloseTab', ctx, detail: { tabId },
+    run: async () => {
+      await webBridgeService.closeTab(ctx.sessionId, tabId)
+      return { result: { toolCallId: '', content: JSON.stringify({ closed: true, tabId }, null, 2) } }
+    },
+  })
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null }
@@ -218,7 +251,7 @@ function readString(value: unknown, key: string): string | undefined { return is
 function readTarget(value: unknown): { elementId?: string; selector?: string } | undefined { const elementId = readString(value, 'element_id'); const selector = readString(value, 'selector'); return elementId ? { elementId } : selector ? { selector } : undefined }
 function readPort(value: unknown): number { return isRecord(value) && typeof value.port === 'number' ? value.port : 9222 }
 function error(content: string): ToolResult { return { toolCallId: '', content, isError: true } }
-function audit(ctx: ToolContext, action: string, detail: Record<string, unknown>): void { void appendWebBridgeAudit(ctx.sessionId, action, detail).catch(() => undefined) }
+function audit(sessionId: string, action: string, detail: Record<string, unknown>): void { void appendWebBridgeAudit(sessionId, action, detail).catch(() => undefined) }
 
 /**
  * 执行会改变外部状态的 Web Bridge 动作。
@@ -232,7 +265,7 @@ async function runWebBridgeAction(params: {
   display: string
   ctx: ToolContext
   detail: Record<string, unknown>
-  run: () => Promise<{ result: ToolResult; detail?: Record<string, unknown> }>
+  run: (stillCurrent: InteractionCheck) => Promise<{ result: ToolResult; detail?: Record<string, unknown> }>
   hint?: string
 }): Promise<ToolResult> {
   const { action, display, ctx, detail, run, hint } = params
@@ -241,27 +274,13 @@ async function runWebBridgeAction(params: {
     `web-bridge:${action}`,
     String(detail.elementId ?? detail.url ?? hashDetail(detail)),
   )
-  const blocked = await blockIfUnknownAction({
-    sessionId: ctx.sessionId,
-    tool: `WebBridge${display}`,
-    actionKey,
+  return runControlledInteraction({
+    ctx, route: 'web', tool: `WebBridge${display}`, actionKey, detail, run,
     confirmHint: '请先重新 WebBridgeObserve 或 WebBridgeSnapshot 确认页面状态，并由用户决定是否继续。',
+    hint: hint ?? '请先调用 WebBridgeObserve 或 WebBridgeSnapshot 观察页面并由用户核对实际状态。',
+    capture: () => webBridgeService.captureInteractionTarget(ctx.sessionId),
+    audit: (id, fields) => audit(id, action, fields),
   })
-  if (blocked) return error(blocked)
-  const tracked = await beginTrackedAction({ sessionId: ctx.sessionId, tool: `WebBridge${display}`, actionKey, detail, reason: '动作已登记，结果待确认' })
-  if (!tracked) return error('同一动作正在执行或等待核对，禁止重复派发')
-
-  try {
-    const { result, detail: extra } = await run()
-    await finishTrackedAction(tracked, true)
-    audit(ctx, action, { ...detail, ...extra, outcome: 'applied' })
-    return result
-  } catch (thrown) {
-    const failure = describeDispatchedActionFailure(`WebBridge${display}`, thrown, hint ?? '请先调用 WebBridgeObserve 或 WebBridgeSnapshot 观察页面并由用户核对实际状态。')
-    audit(ctx, action, { ...detail, outcome: failure.outcome, error: failure.reason })
-    await finishTrackedAction(tracked, false, failure.reason)
-    return error(failure.message)
-  }
 }
 
 export const executeWebBridgeNavigateTool = guardOwnerTool(WEB_BRIDGE_NAVIGATE_TOOL_NAME, executeWebBridgeNavigateUnchecked)

@@ -61,6 +61,7 @@ export const AGENT_REACH_TEMPLATES: readonly AgentReachSourceTemplate[] = AGENT_
 export function validateAgentReachSource(input: Pick<AgentReachWatchSource, 'channel' | 'action' | 'params'>): string | null {
   const template = AGENT_REACH_TEMPLATES.find((candidate) => candidate.channel === input.channel && candidate.action === input.action)
   if (!template) return `不支持的渠道动作：${input.channel}/${input.action}`
+  if (!input.params || typeof input.params !== 'object' || Array.isArray(input.params)) return '监控参数必须为对象'
   const allowed = new Set([...template.requiredParams, ...template.optionalParams])
   for (const name of Object.keys(input.params)) {
     if (!allowed.has(name)) return `参数 ${name} 不属于 ${input.channel}/${input.action}`
@@ -71,11 +72,12 @@ export function validateAgentReachSource(input: Pick<AgentReachWatchSource, 'cha
   }
   for (const name of Object.keys(input.params)) {
     const value = input.params[name]
+    if (name === 'limit' && typeof value === 'string' && value !== '' && !/^(?:[1-9]|[1-4][0-9]|50)$/.test(value)) return '参数 limit 必须是 1-50 的整数'
     if (typeof value === 'string') {
       if (value.length > 200) return `参数 ${name} 过长（最多 200 字符）`
     } else if (typeof value === 'number') {
       if (!Number.isInteger(value) || value < 1 || value > 50) return `参数 ${name} 必须是 1-50 的整数`
-    }
+    } else return `参数 ${name} 类型无效`
   }
   return null
 }
@@ -203,7 +205,11 @@ export function parseAgentReachEnvelope(raw: string): { envelope: AgentReachEnve
 
 /** 单条 envelope item → WatchSourceItem；缺 url 的条目丢弃（与去重逻辑一致）。 */
 export function mapEnvelopeItem(item: AgentReachEnvelopeItem, origin: WatchSourceItem['origin']): WatchSourceItem | null {
-  if (typeof item.url !== 'string' || !item.url) return null
+  if (typeof item?.url !== 'string' || !item.url) return null
+  try {
+    const url = new URL(item.url)
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null
+  } catch { return null }
   const text = typeof item.text === 'string' ? item.text : ''
   const publishedAt = typeof item.published_at === 'string' && Number.isNaN(Date.parse(item.published_at))
     ? undefined
@@ -238,40 +244,67 @@ export async function collectAgentReachSources(
   }
 
   const timeoutMs = options.timeoutPerSourceMs ?? AGENT_REACH_SOURCE_TIMEOUT_MS
+  // 同一轮按 CLI 实际参数去重。失败仍逐订阅登记，避免上层把重复失败算作部分成功。
+  const requests = new Map<string, { argv: string[]; sources: AgentReachWatchSource[] }>()
   for (const source of enabled) {
-    options.assertCurrent?.()
-    const template = AGENT_REACH_TEMPLATES.find((candidate) => candidate.channel === source.channel && candidate.action === source.action)
-    if (!template) {
-      result.errors.push({ sourceId: source.id, channel: source.channel, code: 'BAD_INPUT', message: `不支持的渠道动作：${source.channel}/${source.action}` })
+    const template = AGENT_REACH_TEMPLATES.find(candidate => candidate.channel === source.channel && candidate.action === source.action)
+    const invalid = validateAgentReachSource(source)
+    if (!template || invalid) {
+      result.errors.push({ sourceId: source.id, channel: source.channel, code: 'BAD_INPUT', message: invalid ?? '不支持的渠道动作' })
       continue
     }
+    const argv = [binary, ...buildAgentReachArgv(template, source.params)]
+    const key = JSON.stringify(argv)
+    const group = requests.get(key)
+    if (group) group.sources.push(source)
+    else requests.set(key, { argv, sources: [source] })
+  }
+
+  for (const { argv, sources: group } of requests.values()) {
+    options.assertCurrent?.()
+    const source = group[0]!
+    const fail = (code: string, message: string) => {
+      for (const { id, channel } of group) result.errors.push({ sourceId: id, channel, code, message })
+    }
     try {
-      const argv = [binary, ...buildAgentReachArgv(template, source.params)]
       const { stdout, timedOut } = await spawnRunner(argv, timeoutMs)
       if (timedOut) {
-        result.errors.push({ sourceId: source.id, channel: source.channel, code: 'TIMEOUT', message: `采集超时（${Math.round(timeoutMs / 1000)}s）` })
+        fail('TIMEOUT', `采集超时（${Math.round(timeoutMs / 1000)}s）`)
         continue
       }
       const parsed = parseAgentReachEnvelope(stdout)
       if ('error' in parsed) {
-        result.errors.push({ sourceId: source.id, channel: source.channel, code: 'UPSTREAM_BROKEN', message: parsed.error })
+        fail('UPSTREAM_BROKEN', parsed.error)
         continue
       }
       const envelope = parsed.envelope
-      const origin: WatchSourceItem['origin'] = { type: 'agent-reach', channel: source.channel, action: source.action, ...(envelope.backend ? { backend: envelope.backend } : {}) }
-      if (envelope.ok) {
-        for (const item of envelope.items ?? []) {
-          const mapped = mapEnvelopeItem(item, origin)
-          if (mapped) result.items.push(mapped)
+      if (envelope.ok !== true) {
+        const code = typeof envelope.error?.code === 'string' && envelope.error.code ? envelope.error.code : 'UPSTREAM_BROKEN'
+        if (code === 'NEED_LOGIN') {
+          fail(code, '登录已过期，请在原渠道重新登录后再扫描。')
+          continue
         }
+        const hint = typeof envelope.error?.hint === 'string' && envelope.error.hint ? `（${envelope.error.hint}）` : ''
+        const message = typeof envelope.error?.message === 'string' ? envelope.error.message : '未知错误'
+        fail(code, message + hint)
         continue
       }
-      const code = typeof envelope.error?.code === 'string' && envelope.error.code ? envelope.error.code : 'UPSTREAM_BROKEN'
-      const hint = typeof envelope.error?.hint === 'string' && envelope.error.hint ? `（${envelope.error.hint}）` : ''
-      const message = typeof envelope.error?.message === 'string' ? envelope.error.message : '未知错误'
-      result.errors.push({ sourceId: source.id, channel: source.channel, code, message: message + hint })
+      if ((envelope.channel !== undefined && envelope.channel !== source.channel)
+        || (envelope.action !== undefined && envelope.action !== source.action)
+        || !Array.isArray(envelope.items)) {
+        fail('UPSTREAM_BROKEN', '采集回执与请求不匹配或缺少条目列表')
+        continue
+      }
+      const origin: WatchSourceItem['origin'] = { type: 'agent-reach', channel: source.channel, action: source.action, ...(envelope.backend ? { backend: envelope.backend } : {}) }
+      // 整组映射成功再写入，异常条目不能留下半份采集结果。
+      const items = envelope.items.map(item => mapEnvelopeItem(item, origin)).filter((item): item is WatchSourceItem => item !== null)
+      if (envelope.items.length && !items.length) fail('UPSTREAM_BROKEN', '采集回执中的条目均缺少有效链接')
+      else result.items.push(...items)
     } catch (error) {
-      result.errors.push({ sourceId: source.id, channel: source.channel, code: 'UPSTREAM_BROKEN', message: error instanceof Error ? error.message : String(error) })
+      fail('UPSTREAM_BROKEN', error instanceof Error ? error.message : String(error))
+    } finally {
+      // 暂停或换版必须终止整轮，不得降级为普通单源失败。
+      options.assertCurrent?.()
     }
   }
   return result
