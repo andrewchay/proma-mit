@@ -58,7 +58,7 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   function cite(ids: string[]) {
     return ids.map(id => {
       const old = room.evidence.find(s=>s.id===id)
-      const index = sources.findIndex(s => s.id === id || (room.outdated.includes(id) &&
+      const index = sources.findIndex(s => (s.id === id && !room.outdated.includes(id)) || (room.outdated.includes(id) &&
         s.sourceId === old?.sourceId && s.location === old.location && !room.outdated.includes(s.id)))
       if (index < 0) throw new Error('请重新引用该段落的同版资料')
       return index + 1
@@ -66,16 +66,20 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   }
   // 只有原段所在的公开双人轮次可提供异议。改稿复核不继承讨论、私聊或他人的评判。
   const peer = !proposed && round.audience === 'independent' && !round.edit
-    ? round.replies.find(m => m.agent !== part.agent && m.state === 'done' && m.message && m.dissent && m.citations.length)
+    ? round.replies.find(m => m.agent !== part.agent && m.state === 'done' && m.message && (m.dissent || original.dissent) && m.citations.length)
     : undefined
+  // 禁止缩小选区后绕开已公开的反证。换版时仅要求重新绑定资料，不复述旧意见。
+  const peerRefs = peer && cite(peer.citations)
   const peerFeedback = peer && round.evidence.every(id => !room.outdated.includes(id) && sources.some(s => s.id === id))
-    ? {message:peer.message, references:cite(peer.citations)} : undefined
+    ? {message:peer.message, references:peerRefs!} : undefined
   return {
     originalOutdated: original.citations.some(id => room.outdated.includes(id)),
     instruction: proposed ? '按原始材料独立复核 draft，明确是否同意采用' : '仅改写指定段落，核实异议并保留原段与更正所需的引用',
     // 本地版本和段落 ID 由 ask 绑定，不把随机标识符交给模型。
     original: proposed ? undefined : original.message, references: cite(original.citations),
     peerFeedback,
+    // 不共享已失效意见的文字，但必须用同一位置的最新证据复核原异议。
+    revisitReferences: peerFeedback ? undefined : peerRefs,
     draft: proposed?.message, draftReferences: proposed && cite(proposed.citations),
   }
 }

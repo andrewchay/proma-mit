@@ -62,7 +62,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const requests = members.map(({agent, employee, channelId, modelId, provider}) => {
     const context: RoomContextManifest = {
       agent, employee, providerFingerprint:provider.fingerprint, destination:provider.destination, channelId, modelId,
-      system:memberInstruction(agent, ask.edit, calculations.length > 0), promptDigest:roomDigest(prompt),
+      system:memberInstruction(agent, ask.edit, calculations.length > 0, sources.length), promptDigest:roomDigest(prompt),
       evidenceRefs:sources.map(s=>s.id), historyRounds:history.map(r=>r.roundId),
       tools:[], retrieval:false, privateMemory:false,
     }
@@ -72,7 +72,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const destination = contexts.map(c => (c.employee?.name ?? (c.agent === 'analyst' ? '分析员' : '复核员')) + ' → ' + c.destination).join(' / ')
   const digest = roomDigest([target,access.id,access.sessionId,room.revision,sources,ask,prompt,contexts,requests.map(r=>r.provider.fingerprint)])
   const required = task && !ask.edit?.draftId
-    ? [...task.references, ...(task.peerFeedback?.references ?? [])].map(i => sources[i - 1]!.id)
+    ? [...task.references, ...(task.peerFeedback?.references ?? task.revisitReferences ?? [])].map(i => sources[i - 1]!.id)
     : []
   return { prompt, digest, requests, contexts, destination, sources, agents, target, required, original:task?.original }
 }

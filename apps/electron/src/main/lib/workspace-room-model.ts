@@ -20,10 +20,14 @@ export function roomProvider(ask: RoomAsk) {
   const baseUrl = resolveAgentRuntimeBaseUrl(provider, 'ai-sdk', channel.baseUrl)
   const local = allowsKeylessChannel(provider, baseUrl)
   const ollama = local && provider === 'ollama'
-  const destination = [channel.name, new URL(baseUrl).origin, ask.modelId].join(' · ')
+  // 该型号强制思考，推理与可见答案共用生成额度。仅对官方渠道调整，并在预览明确上限。
+  const flash = provider === 'zhipu' && ask.modelId === 'glm-5.3-flash'
+    && baseUrl.replace(/\/$/, '') === 'https://open.bigmodel.cn/api/paas/v4'
+  const maxOutputTokens = flash ? 16_384 : 1600
+  const destination = [channel.name, new URL(baseUrl).origin, ask.modelId].join(' · ') + (flash ? ' · 含思考最多 16,384 输出 token' : '')
   return {
     destination,
-    fingerprint: roomDigest([channel.id, channel.updatedAt, provider, baseUrl, ask.modelId]),
+    fingerprint: roomDigest([channel.id, channel.updatedAt, provider, baseUrl, ask.modelId, maxOutputTokens]),
     async run(agent: RoomAgent, prompt: string, signal: AbortSignal, system = memberInstruction(agent, ask.edit)) {
       const apiKey = decryptApiKey(channel.id) || (local ? 'local' : '')
       if (!apiKey) throw new Error('渠道不可用')
@@ -44,8 +48,8 @@ export function roomProvider(ask: RoomAsk) {
           : {}),
         prompt,
         maxRetries: 0,
-        maxOutputTokens: 1600,
-        abortSignal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
+        maxOutputTokens,
+        abortSignal: AbortSignal.any([signal, AbortSignal.timeout(flash ? 240_000 : 90_000)]),
       }).catch((cause: unknown) => {
         // 本机 JSON 模式可能在 SDK 返回正文之前即拒绝非法对象。
         if (NoObjectGeneratedError.isInstance(cause)) return { finishReason: 'error', text: '' }

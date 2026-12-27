@@ -280,8 +280,17 @@ test('改稿只使用同版公开异议，复制原文或丢失更正依据时�
   const edit = {version:1,paragraphId:room.reports[0]!.paragraphs[0]!.id}
   const ask = {question:'改稿',channelId:'c',modelId:'m',snapshotId:'s',audience:'analyst' as const,edit}
   expect(reportTask(room,ask,[sheet,page])?.peerFeedback).toEqual({message:'表中有更新',references:[1]})
-  expect(reportTask(room,ask,[page])?.peerFeedback).toBeUndefined()
-  expect(reportTask({...room,outdated:[sheet.id]},ask,[page,sheet])?.peerFeedback).toBeUndefined()
+  expect(()=>reportTask(room,ask,[page])).toThrow('同版')
+  const stale = {...room,outdated:[sheet.id]}
+  expect(()=>reportTask(stale,ask,[page,sheet])).toThrow('同版')
+  const revised = reportTask(stale,ask,[page,{...sheet,version:'2',id:'x2'}])
+  expect(revised?.peerFeedback).toBeUndefined()
+  expect(revised?.revisitReferences).toEqual([2])
+  expect(JSON.stringify(revised)).not.toContain('表中有更新')
+  const reverse = structuredClone(room)
+  reverse.rounds[0]!.replies[0]!.dissent = true
+  reverse.rounds[0]!.replies[1]!.dissent = false
+  expect(reportTask(reverse,ask,[page,sheet])?.peerFeedback?.message).toBe('表中有更新')
   async function attempt() {
     const revision = store.read(id).revision
     const {preview} = service.request(access,{kind:'preview',ask,revision})
