@@ -116,6 +116,7 @@ export * from './source-comparison'
 
 // 配置版本化类型
 export * from './config-version'
+export * from './project-insights'
 export * from './project-chain'
 export * from './project-pilot'
 export * from './project-owner'

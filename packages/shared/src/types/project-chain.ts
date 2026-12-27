@@ -226,6 +226,7 @@ export type ProjectChainCommand =
       reasonCode?: ProjectJudgmentReasonCode
     }
 export const PROJECT_CHAIN_IPC = {
+  INSIGHTS: 'project-chain:insights',
   GET: 'project-chain:get',
   APPLY: 'project-chain:apply',
   OWNER_DECIDE: 'project-chain:owner-decide',

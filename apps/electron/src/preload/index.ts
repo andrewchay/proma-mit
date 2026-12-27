@@ -2061,6 +2061,7 @@ export interface ElectronAPI {
     }
     // --- 项目管理 ---
     project: {
+      projectInsights: (request: import('@gravitas/shared').ProjectInsightRequest) => Promise<import('@gravitas/shared').ProjectInsights>
       getChain: (projectId: string) => Promise<import('@gravitas/shared').ProjectChain>
       updateChain: (projectId: string, revision: number, command: import('@gravitas/shared').ProjectChainCommand) => Promise<import('@gravitas/shared').ProjectChain>
       decideOwnerChainDelivery: (request: import('@gravitas/shared').OwnerChainDecisionRequest) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').ProjectChain>>
@@ -5113,6 +5114,7 @@ const electronAPI: ElectronAPI = {
     // --- 项目管理 ---
     project: {
       listProjects: (includeArchived) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_PROJECTS, includeArchived),
+      projectInsights: (request) => ipcRenderer.invoke(PROJECT_CHAIN_IPC.INSIGHTS, request),
       getChain: (projectId) => ipcRenderer.invoke(PROJECT_CHAIN_IPC.GET, projectId),
       updateChain: (projectId, revision, command) => ipcRenderer.invoke(PROJECT_CHAIN_IPC.APPLY, projectId, revision, command),
       decideOwnerChainDelivery: (request) => ipcRenderer.invoke(PROJECT_CHAIN_IPC.OWNER_DECIDE, request),

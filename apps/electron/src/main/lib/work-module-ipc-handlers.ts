@@ -13,6 +13,7 @@ import { registerProjectOwnerRuntimeIpcHandlers } from './project-owner-runtime-
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { PROJECT_CHAIN_IPC } from '@gravitas/shared'
 import { APP_AUTOMATIC_SIDE_EFFECTS, APP_IS_DEV } from './app-identity'
+import { projectInsights } from './project-insights'
 import { getProjectChain, updateProjectChain } from './project-chain-service'
 import { registerProjectOwnerGoalIpcHandlers } from './project-owner-goal-ipc'
 import { registerProjectOwnerPlanIpcHandlers } from './project-owner-plan-ipc'
@@ -448,6 +449,7 @@ export function registerWorkModuleIpcHandlers(): void {
   registerProjectOwnerExecutionGrantIpcHandlers(ipcMain)
   registerProjectOwnerRuntimeIpcHandlers(ipcMain)
   // 项目 CRUD
+  ipcMain.handle(PROJECT_CHAIN_IPC.INSIGHTS, (_, request: import('@gravitas/shared').ProjectInsightRequest) => projectInsights(request))
   ipcMain.handle(PROJECT_CHAIN_IPC.GET, (_, projectId: string) => getProjectChain(projectId))
   ipcMain.handle(PROJECT_CHAIN_IPC.APPLY, (_, projectId: string, revision: number, command: import('@gravitas/shared').ProjectChainCommand) => updateProjectChain(projectId, revision, command))
   ipcMain.handle(PROJECT_CHAIN_IPC.OWNER_DECIDE, (_, request: import('@gravitas/shared').OwnerChainDecisionRequest): import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').ProjectChain> => {

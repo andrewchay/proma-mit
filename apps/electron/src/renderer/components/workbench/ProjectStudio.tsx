@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { RoomEntry } from '@gravitas/shared'
-import { ArrowLeft, ArrowUpRight, CalendarClock, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, CalendarClock, ChartNoAxesCombined, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
 import { activeViewAtom, studioProjectIdAtom } from '@/atoms/active-view'
 import { agentRunningSessionIdsAtom, agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { previewPanelOpenMapAtom } from '@/atoms/preview-atoms'
@@ -15,6 +15,7 @@ import { SessionErrorBoundary } from '../tabs/SessionErrorBoundary'
 import { ProjectKnowledgePanel } from '../projects/ProjectKnowledgePanel'
 import { ProjectWorkspacesPanel } from '../projects/ProjectWorkspacesPanel'
 import { projectSessions } from '../projects/project-sessions'
+import { StudioInsights } from './StudioInsights'
 import { StudioOwner } from './StudioOwner'
 import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
 import { readWorkbenchProjects } from './workbench-model'
@@ -22,6 +23,7 @@ import { readWorkbenchProjects } from './workbench-model'
 const pages = [
   ['overview', '项目概览', LayoutDashboard], ['room', '网页与协同', Globe],
   ['owner', 'Owner 跟进', CalendarClock], ['tasks', '任务与成果', ListChecks],
+  ['insights', '分析与内观', ChartNoAxesCombined],
   ['knowledge', '项目知识库', BookOpen], ['bindings', '执行环境', Settings2],
 ] as const
 type Page = typeof pages[number][0]
@@ -227,7 +229,7 @@ function Desk({ scope, entry, page, setPage, refresh }: {
           className="flex w-full items-center gap-3 border-b pb-4 text-left hover:text-primary">
           <Icon size={18}/><span className="flex-1 text-sm font-medium">{label}
             <span className="mt-1 block text-xs font-normal text-muted-foreground">
-              {['打开资料，邀请分析和复核成员', '查看等待条件、预算与执行记录', '查看项目待办，逐版核对、纠正和验收', '查看项目可检索的知识库', '管理工作区绑定，查看文件变化和协作记录'][index]}
+              {['打开资料，邀请分析和复核成员', '查看等待条件、预算与执行记录', '查看项目待办，逐版核对、纠正和验收', '从退回记录复盘，验证改进并管理版本', '查看项目可检索的知识库', '管理工作区绑定，查看文件变化和协作记录'][index]}
             </span></span><ArrowUpRight size={16}/>
         </button>)}
       </div>}
@@ -241,6 +243,7 @@ function Desk({ scope, entry, page, setPage, refresh }: {
         }}/> : <p>{hint}</p>}
       </div>}
       {(page === 'owner' || page === 'tasks') && <StudioOwner key={page} projectId={projectId} page={page} setPage={setPage}/>}
+      {page === 'insights' && <StudioInsights key={projectId} projectId={projectId} tasks={() => setPage('tasks')}/>}
       {page === 'knowledge' && <ProjectKnowledgePanel projectId={projectId}/>}
       {page === 'bindings' && <ProjectWorkspacesPanel projectId={projectId} onBindingChange={refresh}/>}
     </section>

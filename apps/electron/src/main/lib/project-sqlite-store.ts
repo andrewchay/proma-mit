@@ -535,6 +535,12 @@ function readColumnNames(database: SqliteCompat, table: string): string[] {
 
 function migrate(database: SqliteCompat): void {
   database.exec(`
+    CREATE TABLE IF NOT EXISTS project_insight_events (
+      project_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      payload TEXT NOT NULL,
+      PRIMARY KEY (project_id, revision)
+    );
     CREATE TABLE IF NOT EXISTS project_chain_revisions (
       project_id TEXT NOT NULL,
       revision INTEGER NOT NULL,
@@ -2338,6 +2344,7 @@ export function deleteProject(id: string): boolean {
   const existing = database.prepare(`SELECT * FROM projects WHERE id = ?`).get(id) as ProjectRow | undefined
   if (!existing) return false
   const tx = database.transaction(() => {
+    database.prepare('DELETE FROM project_insight_events WHERE project_id = ?').run(id)
     // 级联删除项目下所有数据
     const tasks = database.prepare(`SELECT id FROM tasks WHERE project_id = ?`).all(id) as Array<{ id: string }>
     for (const task of tasks) deleteTask(task.id)

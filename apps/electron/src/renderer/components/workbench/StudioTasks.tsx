@@ -58,6 +58,7 @@ export function StudioTasks(props: StudioRecordProps) {
     <section className="space-y-3">
       <h3 className="font-semibold">项目交付物</h3>
       {!chain.drafts.length && <p className="text-muted-foreground">暂无项目交付版本。</p>}
+      {!props.data.inspection && <p role="status">项目检查暂不可用，请刷新记录后再核对。</p>}
       {chain.drafts.map(item => <Delivery key={item.id} {...props} chain={chain} item={item}/>)}
       <button className={button} onClick={() => open({ id: projectId, title: '项目交付记录', destination: 'deliveries' })}>管理决策、交付与交接 ↗</button>
     </section>
@@ -100,6 +101,8 @@ function Delivery({ chain, item, data, mutate, busy, open }: StudioRecordProps &
       <div className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted/50 p-3">{version.item.content}</div>
       {version.item.artifactRef && <p>成果引用 · {version.item.artifactRef}</p>}
       <p>验收标准 · {version.item.criteria}</p>
+      {data.inspection?.warnings.some(w => w.id === item.id && w.version === selected) &&
+        <p className="rounded-lg bg-amber-500/10 p-3" role="status">项目检查 #{data.inspection.active?.revision} · 正文中有百分比，未识别到分母。请核对样本量或写明分子/分母。此提醒不影响验收。</p>}
       <ul className="space-y-1 text-xs text-muted-foreground">{version.events.map(e => <li key={e.id}>
         {new Date(e.at).toLocaleString()} · {actions[e.action as keyof typeof actions] ?? e.action}
         {e.reasonCode && ' · ' + JUDGMENT_REASON_LABELS[e.reasonCode]} {e.changeReason || e.comment} {e.evidence && ' · 依据 ' + e.evidence}

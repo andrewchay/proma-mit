@@ -19,15 +19,16 @@ const followState = { scheduled: '已安排', queued: '待核对', completed: '�
 async function readOwner(snapshot: OwnerWorkbenchSnapshot, tasks: boolean) {
   const api = window.electronAPI.paa.project
   const { projectId } = snapshot
-  const [management, grant, chain] = await Promise.all([
+  const [management, grant, chain, inspection] = await Promise.all([
     api.getOwnerManagement({ projectId, detail: 'summary' }),
     api.getOwnerManagementDelegation({ projectId }),
     tasks ? api.getChain(projectId) : undefined,
+    tasks ? api.projectInsights({ projectId, kind: 'status' }).catch(() => undefined) : undefined,
   ])
   if (!management.ok) throw new Error(management.error.message)
   if (!grant.ok) throw new Error(grant.error.message)
   const gate = ownerGate(snapshot, management.value, grant.value)
-  return { snapshot, view: management.value, authorization: grant.value, gate, chain }
+  return { snapshot, view: management.value, authorization: grant.value, gate, chain, inspection: inspection?.projectId === projectId && inspection.chainRevision === chain?.revision ? inspection : undefined }
 }
 
 type Data = Awaited<ReturnType<typeof readOwner>>
