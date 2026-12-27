@@ -231,7 +231,7 @@ export class RoomService {
         logRoom(r,'user',(cmd.agent === 'analyst' ? '分析员' : '复核员') + ' · ' + (member?.name ?? '临时只读席位'))
       })}
     }
-    if (cmd.kind === 'discard' || cmd.kind === 'append' || cmd.kind === 'adopt') {
+    if (cmd.kind === 'reviseDraft' || cmd.kind === 'discard' || cmd.kind === 'append' || cmd.kind === 'adopt') {
       return { room: this.store.change(id, room.revision, r => updateReport(r, cmd)) }
     }
     if (cmd.kind === 'reject' || cmd.kind === 'reconcile') {

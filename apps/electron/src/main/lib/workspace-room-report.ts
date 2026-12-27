@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, WorkspaceSession } from '@gravitas/shared'
+import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, RoomRound, WorkspaceSession } from '@gravitas/shared'
 import { unresolvedReview } from './workspace-room-policy'
 import { sealed, logRoom, roomDigest } from './workspace-room'
 
@@ -16,6 +16,22 @@ function answer(room: WorkspaceSession, roundId: string, agent: RoomAgent, allow
   if (!round || sealed(round) || !reply?.message || reply.state !== 'done' || !reply.citations.length ||
       (!allowStale && reply.citations.some(id => room.outdated.includes(id)))) throw new Error('结论未完成或引用已换版')
   return { round, reply }
+}
+
+/** 复核可能补充原作者未引用的反证，后续改写和交付不能丢掉这些依赖。 */
+export function paragraphReferences(room: WorkspaceSession, part: RoomParagraph, citations: string[], forExport = false) {
+  if (!part.reviewId) return citations
+  const review = room.rounds.find(r => r.id === part.reviewId)
+  const check = review?.replies[0]
+  const linked = review?.edit?.draftId === part.roundId && review.edit.paragraphId === part.id
+  // 旧报告的复核不完整时仍允许用户发起返工，不能直接导出。
+  if (forExport && (!linked ||
+      check?.state !== 'done' || check.agent === part.agent || !check.approvesEdit || check.dissent ||
+      !check.message || unresolvedReview(check.message) || priorDissent(room, part.roundId) ||
+      citations.some(id => !check.citations.includes(id)))) {
+    throw new Error('复核意见缺失或存在未决问题，请重新改写并复核该段')
+  }
+  return linked && check ? [...new Set([...citations, ...check.citations])] : citations
 }
 
 function openChange(room: WorkspaceSession, draftId?: string) {
@@ -48,6 +64,11 @@ export function recordEdit(room: WorkspaceSession) {
   }
 }
 
+function authorContext(room: WorkspaceSession, round: RoomRound) {
+  const author = round.userEditOf ? room.rounds.find(r => r.id === round.userEditOf) : round
+  return author?.contexts?.[0]
+}
+
 function draft(room: WorkspaceSession, edit: RoomEdit) {
   openChange(room,edit.draftId)
   const round = room.rounds.find(r => r.id === edit.draftId)
@@ -68,7 +89,7 @@ function retryFeedback(room: WorkspaceSession, ask: RoomAsk, sources: RoomEviden
     throw new Error('请选择最新的未通过复核意见')
   }
   const previous = draft(room, {...edit, draftId})
-  const author = previous.round.contexts?.[0]
+  const author = authorContext(room, previous.round)
   if (previous.reply.agent !== ask.audience || !author || !fingerprint || author.providerFingerprint !== fingerprint ||
       roomDigest([author.employee]) !== roomDigest([room.bindings[previous.reply.agent]])) {
     throw new Error('原作者或模型已变化，请重新改写')
@@ -93,9 +114,10 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   if (!ask.edit || (ask.audience !== 'analyst' && ask.audience !== 'reviewer')) throw new Error('请指定一位成员')
   const part = paragraph(room, ask.edit)
   const {round, reply:original} = answer(room, part.roundId, part.agent, true)
+  const references = paragraphReferences(room, part, original.citations)
   const proposal = ask.edit.draftId ? draft(room, ask.edit) : undefined
   const proposed = proposal?.reply
-  const authorId = proposal?.round.contexts?.[0]?.employee?.id
+  const authorId = proposal && authorContext(room, proposal.round)?.employee?.id
   if (proposed?.agent === ask.audience || (authorId && authorId === room.bindings[ask.audience]?.id)) throw new Error('请另一位成员复核')
   function cite(ids: string[]) {
     return ids.map(id => {
@@ -115,10 +137,10 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   const peerFeedback = peer && peerRefs && round.evidence.every(id => !room.outdated.includes(id) && sources.some(s => s.id === id))
     ? {message:peer.message, references:peerRefs} : undefined
   return {
-    originalOutdated: original.citations.some(id => room.outdated.includes(id)),
+    originalOutdated: references.some(id => room.outdated.includes(id)),
     instruction: ask.edit.retryReviewId ? '根据原始材料核实 retry.feedback，重写 retry.draft，修正所有错误和遗漏。只给最终正文。' : proposed ? '按原始材料独立复核 draft，明确是否同意采用' : '仅改写指定段落，核实异议并保留原段与更正所需的引用',
     // 本地版本和段落 ID 由 ask 绑定，不把随机标识符交给模型。
-    original: proposed ? undefined : original.message, references: cite(original.citations),
+    original: proposed ? undefined : original.message, references: cite(references),
     peerFeedback,
     retry: retryFeedback(room, ask, sources, fingerprint),
     // 不共享已失效意见的文字，但必须用同一位置的最新证据复核原异议。
@@ -127,10 +149,34 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   }
 }
 
-export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {kind:'append' | 'adopt' | 'discard'}>) {
+export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {kind:'append' | 'adopt' | 'discard' | 'reviseDraft'}>) {
   const current = room.reports.at(-1)
   let parts: RoomParagraph[] = [...(current?.paragraphs ?? [])]
   if (room.paused || room.rounds.some(r => r.replies.some(m => m.state === 'working'))) throw new Error('请先完成本轮协同')
+  if (cmd.kind === 'reviseDraft') {
+    const source = room.rounds.find(r => r.id === cmd.draftId)
+    if (!source?.edit || source.userEditOf || source.edit.draftId) throw new Error('请选择成员改稿')
+    paragraph(room, source.edit)
+    const {reply} = draft(room, {...source.edit, draftId:source.id})
+    if (source.evidence.some(id => room.outdated.includes(id))) throw new Error('资料已换版，请重新改写')
+    const message = typeof cmd.text === 'string' ? cmd.text.trim() : ''
+    if (!message || message.length > 8000 || message.replace(/\s/g, '') === reply.message!.replace(/\s/g, '')) {
+      throw new Error('请输入有变化的正文，最多 8000 字')
+    }
+    const at = Date.now()
+    const id = randomUUID()
+    // 用户另存只沿用引用和返工分工，旧审批作废，不产生模型上下文或操作权限。
+    openChange(room,source.id).reviewDecisions.push({actor:'user',decision:'superseded',at})
+    room.rounds.push({
+      id, at, userEditOf:source.id, audience:reply.agent, question:'用户编辑送审稿', destination:'本机',
+      edit:{version:source.edit.version, paragraphId:source.edit.paragraphId},
+      evidence:[...source.evidence],
+      replies:[{agent:reply.agent,state:'done',message,citations:[...reply.citations]}],
+    })
+    recordEdit(room)
+    logRoom(room,'user','另存送审稿，原稿保留，需独立复核',id)
+    return
+  }
   if (cmd.kind === 'discard') {
     const change = openChange(room,cmd.draftId)
     change.reviewDecisions.push({actor:'user',decision:'rejected',at:Date.now()})
@@ -148,7 +194,7 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
     const old = paragraph(room, edit)
     const original = answer(room, old.roundId, old.agent, true)
     const proposed = draft(room, edit)
-    for (const id of original.reply.citations) {
+    for (const id of paragraphReferences(room, old, original.reply.citations)) {
       if (!room.outdated.includes(id)) {
         if (!proposed.reply.citations.includes(id)) throw new Error('改稿未保留原段引用')
         continue

@@ -366,3 +366,76 @@ test('仅复述模板的批准不会通过，正文明确否决时保留原句�
   expect(await review(veto)).toMatchObject({state:'done',message:veto,verdictConflict:true,dissent:true,approvesEdit:false})
   expect(await review('引用一致，对照两期结果无误',[1])).toMatchObject({state:'done',approvesEdit:false})
 })
+
+test('复核补充的独有证据随报告交付，换版阻止导出及缩减引用返工', () => {
+  const room = store.read(key('review-only-source'))
+  const original = beginRound(room,'起草','analyst','mock',[sheet])
+  Object.assign(room.rounds[0]!.replies[0]!,{state:'done',citations:[sheet.id],message:'初稿'})
+  updateReport(room,{kind:'append',roundId:original,agent:'analyst',revision:0})
+  const edit = {paragraphId:room.reports[0]!.paragraphs[0]!.id,version:1}
+  const draftId = beginRound(room,'改写','analyst','mock',[sheet])
+  room.rounds[1]!.edit = edit
+  Object.assign(room.rounds[1]!.replies[0]!,{state:'done',citations:[sheet.id],message:'十一月留存 68%'})
+  recordEdit(room)
+  const extra = {...page,title:'核对用看板',location:'第 4 行'}
+  const reviewId = beginRound(room,'复核','reviewer','mock',[sheet,extra])
+  room.rounds[2]!.edit = {...edit,draftId}
+  Object.assign(room.rounds[2]!.replies[0]!,{state:'done',citations:[sheet.id,extra.id],message:'核对两处通过',approvesEdit:true})
+  recordEdit(room)
+  updateReport(room,{kind:'adopt',revision:0,reviewId})
+  const report = room.reports.at(-1)!
+  const render = () => renderRoomReport(room,report.artifactId,2)
+  expect(render()).toContain('核对用看板')
+  expect(render()).not.toContain('核对两处通过')
+  const approved = room.rounds[2]!.replies[0]!
+  approved.citations = [extra.id]
+  expect(render).toThrow('复核意见')
+  approved.citations = [sheet.id,extra.id]
+  observeRevision(room,extra.sourceId,'2')
+  expect(render).toThrow('换版')
+  const ask = {snapshotId:'s',modelId:'m',channelId:'c',audience:'analyst' as const,question:'返工',edit:{...edit,version:2}}
+  expect(()=>reportTask(room,ask,[sheet])).toThrow('同版')
+  const newer = selectedEvidence(room,{...extra,version:'2'})
+  expect(reportTask(room,ask,[sheet,newer])).toMatchObject({originalOutdated:true,references:[1,2]})
+})
+
+test('人工另存保留原稿，旧稿批准不可转用，禁止重复另存和作者自审', () => {
+  const room = store.read(key('manual-revision'))
+  const first = beginRound(room,'初稿','analyst','mock',[sheet])
+  Object.assign(room.rounds[0]!.replies[0]!,{state:'done',citations:[sheet.id],message:'初稿'})
+  updateReport(room,{kind:'append',roundId:first,agent:'analyst',revision:0})
+  const edit = {paragraphId:room.reports[0]!.paragraphs[0]!.id,version:1}
+  const draftId = beginRound(room,'改稿','analyst','mock',[sheet])
+  room.rounds[1]!.edit = edit
+  Object.assign(room.rounds[1]!.replies[0]!,{state:'done',citations:[sheet.id],message:'成员原文'})
+  recordEdit(room)
+  const reviewId = beginRound(room,'核对','reviewer','mock',[sheet])
+  room.rounds[2]!.edit = {...edit,draftId}
+  Object.assign(room.rounds[2]!.replies[0]!,{state:'done',citations:[sheet.id],message:'同意成员原文',approvesEdit:true})
+  recordEdit(room)
+  const revise = (text:string) => updateReport(room,{kind:'reviseDraft',draftId,text,revision:0})
+  expect(()=>revise(' 成员 原文 ')).toThrow('有变化')
+  expect(()=>revise('段'.repeat(8001))).toThrow('8000')
+  revise('用户新文')
+  const manual = room.rounds.at(-1)!
+  expect(manual.userEditOf).toBe(draftId)
+  expect(manual.contexts).toBeUndefined()
+  expect(manual.replies[0]?.citations).toEqual([sheet.id])
+  expect(room.rounds[1]!.replies[0]?.message).toBe('成员原文')
+  expect(room.changes.at(-1)!.reviewDecisions).toEqual([])
+  expect(()=>revise('重复操作')).toThrow('已处理')
+  expect(()=>updateReport(room,{kind:'adopt',revision:0,reviewId})).toThrow('已处理')
+  const ask = {snapshotId:'s',modelId:'m',channelId:'c',audience:'analyst' as const,question:'核对',edit:{...edit,draftId:manual.id}}
+  expect(()=>reportTask(room,ask,[sheet])).toThrow('另一位成员')
+  const task = reportTask(room,{...ask,audience:'reviewer'},[sheet])
+  expect(task?.draft).toBe('用户新文')
+  expect(JSON.stringify(task)).not.toContain('成员原文')
+  const fresh = beginRound(room,'复核新稿','reviewer','mock',[sheet])
+  room.rounds.at(-1)!.edit = ask.edit
+  Object.assign(room.rounds.at(-1)!.replies[0]!,{state:'done',citations:[sheet.id],message:'重新核算正确',approvesEdit:true})
+  recordEdit(room)
+  updateReport(room,{kind:'adopt',revision:0,reviewId:fresh})
+  const html = renderRoomReport(room,room.reports[0]!.artifactId,2)
+  expect(html).toContain('用户编辑 · 已交叉复核')
+  expect(html).not.toContain('成员原文')
+})

@@ -56,7 +56,7 @@ export interface RoomParagraph {
 
 export interface RoomDecision {
   actor: 'user' | RoomAgent
-  decision: 'approved' | 'rejected' | 'accepted'
+  decision: 'approved' | 'rejected' | 'accepted' | 'superseded'
   at: number
   reviewId?: string
 }
@@ -106,6 +106,8 @@ export interface RoomContextManifest {
 }
 
 export interface RoomRound {
+  /** 用户在成员原稿上另存的候选稿。agent 只标记返工责任席位，没有新增模型交卷。 */
+  userEditOf?: string
   archiveRoundId?: string
   contexts?: RoomContextManifest[]
   edit?: RoomEdit
@@ -181,6 +183,7 @@ export type RoomCommand =
   | { kind: 'taskConfirm' | 'taskReject'; taskId: string; revision: number }
   | { kind: 'bind'; agent: RoomAgent; employeeId: string | null; revision: number }
   | { kind: 'append'; roundId: string; agent: RoomAgent; revision: number }
+  | { kind: 'reviseDraft'; draftId: string; text: string; revision: number }
   | { kind: 'discard'; draftId: string; revision: number }
   | { kind: 'adopt'; reviewId: string; revision: number }
   | { kind: 'resume'; revision: number }

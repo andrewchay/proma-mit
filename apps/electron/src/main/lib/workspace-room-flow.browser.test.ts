@@ -75,7 +75,7 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     const task = JSON.parse(prompt).reportTask
     const reject = task?.draft === '建议合并两期'
     const message = task?.draft ? (reject ? '漏掉分母差异' : '复算通过') :
-      task ? (task.retry ? '口径不同，需分列 43/67、51/75' : '建议合并两期') : reviewer ? '分母存在差异' : '表面上升 3.8 个百分点'
+      task ? (task.retry ? '口径不同，需分列 43/67、51/75' : '两期需分别列示') : reviewer ? '分母存在差异' : '表面上升 3.8 个百分点'
     const content = JSON.stringify({message,citations:[1,2],dissent:reject || (reviewer && !task),approvesEdit:!!task?.draft && !reject,
       filter:task ? undefined : {label:'月份',value:'十一月'}})
     return Response.json({id:'local',created:1,model:'mock',object:'chat.completion',choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content}}]})
@@ -153,6 +153,11 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await click('加入报告')
     await click('改写第 1 段')
     await send()
+    await click('编辑送审稿')
+    await ui.getByLabel('送审稿正文').fill('建议合并两期')
+    await click('另存送审稿')
+    await ui.getByText('用户编辑 · 返工由分析员负责').waitFor()
+    expect(prompts).toHaveLength(3)
     await click('请另一位成员复核')
     await send()
     await click('按复核意见再改')

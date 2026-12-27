@@ -50,6 +50,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const [employees, setEmployees] = useRoomField<Pick<AgentEmployeeResult,'id'|'name'|'modelId'>[]>([])
   const [result, setResult] = useRoomField<RoomResult | null>(null)
   const [audience, setAudience] = useRoomField<RoomAudience>('independent')
+  const [editingDraft, setManual] = useRoomField<{draftId:string; text:string; revision:number} | undefined>(undefined)
   const [task, setTask] = useRoomField<{agent:RoomAgent; roundId:string; title:string} | undefined>(undefined)
   const [historyPick, setHistoryPick] = useRoomField<{roundId:string; frozenId?:string} | undefined>(undefined)
   const [edit, setEdit] = useRoomField<RoomEdit | undefined>(undefined)
@@ -61,12 +62,14 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const [previewKey, setPreviewKey] = useRoomField('')
   const room = result?.room
   const report = room?.reports?.at(-1)
+  const manual = editingDraft?.revision === room?.revision ? editingDraft : undefined
   const archive = historyPick?.frozenId === snapshot?.snapshotId && historyPick
     ? room?.rounds.find(r => r.id === historyPick.roundId) : undefined
   const key = JSON.stringify([archive?.id, edit, question, audience, snapshot?.snapshotId, channelId, modelId])
   const preview = key === previewKey ? result?.preview : undefined
   const api = window.electronAPI.workbenchBrowser
-  const running = room?.rounds.at(-1)?.replies.some(reply => reply.state === 'working')
+  const last = room?.rounds.at(-1)
+  const running = last?.replies.some(reply => reply.state === 'working')
   React.useEffect(() => {
     if (!active) return
     let live = true
@@ -96,6 +99,10 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   }, [active, workspaceId, sessionId, api, running, setError, setResult, setEmployees])
 
   async function act(command: RoomCommand) {
+    if (manual && !['reviseDraft','pause','locate','exportReport'].includes(command.kind)) {
+      setError('请先另存送审稿或取消编辑')
+      return
+    }
     setBusy(true)
     setFeedback(null)
     setError('')
@@ -105,6 +112,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
       setResult(old => old && old.room.revision > next.room.revision ? old : next)
       if (receipt && next.notice) setFeedback({id:receipt,text:next.notice})
       setPreviewKey(next.preview ? key : '')
+      if (command.kind === 'reviseDraft') { setManual(undefined); setEdit(undefined) }
       if (command.kind === 'taskDraft') setTask(undefined)
       if (command.kind === 'submit') { setQuestion(''); setEdit(undefined) }
     } catch (cause) {
@@ -134,7 +142,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         </button>
       </div>
       <div className="flex flex-wrap gap-2">{room.members.map(member => {
-        const reply = room.rounds.at(-1)?.replies.find(m => m.agent === member)
+        const reply = last?.userEditOf ? undefined : last?.replies.find(m => m.agent === member)
         return <span key={member} className="rounded-full bg-card px-2 py-1 shadow-sm">{member === 'user' ? '我' : room.bindings?.[member]?.name ?? labels[member]} · {room.paused ? '暂停' : reply ? status[reply.state] : '就绪'}</span>
       })}</div>
       <details className="space-y-2">
@@ -235,13 +243,16 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         {[...room.reports].reverse().map(version => {
           const current = version === report
           const sections = version.paragraphs.map((p, i) => {
-            const response = room.rounds.find(r => r.id === p.roundId)?.replies.find(m => m.agent === p.agent)
-            const refs = response?.citations.map(id => room.evidence.find(s => s.id === id))
-            const stale = !response || response.citations.some(id => room.outdated.includes(id))
+            const writer = room.rounds.find(r => r.id === p.roundId)
+            const response = writer?.replies.find(m => m.agent === p.agent)
+            const review = p.reviewId ? room.rounds.find(r => r.id === p.reviewId)?.replies[0] : undefined
+            const ids = new Set([...(response?.citations ?? []), ...(review?.citations ?? [])])
+            const refs = [...ids].map(id => room.evidence.find(s => s.id === id))
+            const stale = !response || (p.reviewId && !review?.approvesEdit) || refs.some(s => !s || room.outdated.includes(s.id))
             const text = (stale ? '【引用换版，待复核】' : '') + (response?.message ?? '') + '\n' +
-              (refs ?? []).map(s => s && s.title + ' · ' + s.location + ' · ' + s.version.slice(0, 10)).join('，')
+              refs.map(s => s && s.title + ' · ' + s.location + ' · ' + s.version.slice(0, 10)).join('，')
             return {text, block:<div key={p.id} className="mt-2 space-y-1 border-t pt-2">
-              <p className="text-muted-foreground">第 {i + 1} 段 · {labels[p.agent]}{p.reviewId && ' · 已交叉复核'}</p>
+              <p className="text-muted-foreground">第 {i + 1} 段 · {writer?.userEditOf ? '用户编辑' : labels[p.agent]}{p.reviewId && !stale && ' · 已交叉复核'}</p>
               <p className="whitespace-pre-wrap break-words">{text}</p>
               {current && <button className={btn} disabled={busy || running || room.paused}
                 onClick={() => {
@@ -261,7 +272,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         })}
       </section>}
       {[...room.rounds].reverse().map(round => <section key={round.id} className="space-y-2">
-        <p className="text-muted-foreground">{labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
+        <p className="text-muted-foreground">{round.userEditOf ? '用户' : labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
         <p className="break-words font-medium">{round.question}</p>
         {round.archiveRoundId && <p>本轮基于历史摘录</p>}
         {round.evidence.every(id => !room.outdated.includes(id) && room.evidence.some(e=>e.id===id && e.allowArchive)) &&
@@ -274,7 +285,8 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           <p className="text-muted-foreground">两位成员交卷后再公开结果。若有中断，请重新预览并发起独立复核。</p>}
         {round.replies.map(m => <div key={m.agent} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
           {round.contexts?.filter(c=>c.agent===m.agent).map(c=><Manifest key={c.agent} context={c}/>)}
-          <strong>{labels[m.agent]} · {m.failure ? '未交卷' : status[m.state]}</strong>
+          <strong>{round.userEditOf ? '用户编辑 · 返工由' + labels[m.agent] + '负责' :
+            labels[m.agent] + ' · ' + (m.failure ? '未交卷' : status[m.state])}</strong>
           {m.failure && <p role="alert" className="text-destructive">{failureText[m.failure]}</p>}
           {m.dissent && <span className="ml-2 text-amber-600">{m.verdictConflict ? '正文与标记不一致，按异议待核对' : '有异议'}</span>}
           <p className="whitespace-pre-wrap break-words">{m.message}</p>
@@ -295,13 +307,24 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
               <button className={btn} disabled={busy || running || room.paused}
                 onClick={() => void act({kind:'append',revision:room.revision,roundId:round.id,agent:m.agent})}>加入报告</button>}
             {round.edit && round.edit.version === report?.version && !room.changes?.find(c => c.draftId === (round.edit?.draftId ?? round.id))?.reviewDecisions.some(d => d.actor === 'user') && (!round.edit.draftId ?
-              <><button className={btn} disabled={busy || running || room.paused}
+              <>{!round.userEditOf && (manual?.draftId === round.id ?
+                <div className="space-y-2">
+                  <textarea aria-label="送审稿正文" rows={6} maxLength={8000} className="w-full rounded-md bg-muted p-2"
+                    value={manual.text} onChange={e=>setManual({...manual,text:e.target.value})}/>
+                  <p>保留原稿与引用，原审核不再有效。另存仅在本机进行，复核时再确认发送。</p>
+                  <button className={btn} disabled={busy || running || room.paused || !manual.text.trim() || manual.text.trim()===m.message}
+                    onClick={()=>void act({kind:'reviseDraft',...manual})}>另存送审稿</button>
+                  <button className={btn} onClick={()=>setManual(undefined)}>取消编辑</button>
+                </div> :
+                <button className={btn} disabled={busy || running || room.paused || !!manual}
+                  onClick={()=>{setPreviewKey('');setManual({draftId:round.id,text:m.message ?? '',revision:room.revision})}}>编辑送审稿</button>)}
+              <button className={btn} disabled={busy || running || room.paused || !!manual}
                 onClick={() => void act({kind:'discard',revision:room.revision,draftId:round.id})}>拒绝改稿</button>
               {!room.rounds.some(r => r.edit?.draftId === round.id && r.replies[0]?.dissent) &&
               <button className={btn} disabled={busy || running || room.paused}
                 onClick={() => startEdit({version:round.edit!.version,paragraphId:round.edit!.paragraphId,draftId:round.id},m.agent === 'analyst' ? 'reviewer' : 'analyst')}>请另一位成员复核</button>}</> :
               m.approvesEdit && !m.dissent ?
-                <button className={btn} disabled={busy || running || room.paused}
+                <button className={btn} disabled={busy || running || room.paused || !!manual}
                   onClick={() => void act({kind:'adopt',revision:room.revision,reviewId:round.id})}>采用修订</button> :
                 <><span>未通过独立复核</span>
                   {m.dissent && room.rounds.findLast(r => r.edit?.draftId === round.edit!.draftId)?.id === round.id &&

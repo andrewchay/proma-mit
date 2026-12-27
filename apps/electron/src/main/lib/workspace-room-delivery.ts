@@ -2,8 +2,7 @@ import { extname } from 'node:path'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { RoomEvidence, WorkspaceSession } from '@gravitas/shared'
 import { writeFileAtomic } from '@gravitas/shared/utils/node'
-import { priorDissent } from './workspace-room-report'
-import { unresolvedReview } from './workspace-room-policy'
+import { paragraphReferences } from './workspace-room-report'
 import { sealed } from './workspace-room'
 
 /** 任何模型或来源文本都只放在静态文本节点。导出不附带会话、私聊、原始摘录或网页链接。 */
@@ -21,22 +20,14 @@ export function renderRoomReport(room:WorkspaceSession, artifactId:string, versi
     if (!round || sealed(round) || !answer?.message || answer.state!=='done' || !answer.citations.length) {
       throw new Error('存在未完成的结论，无法导出')
     }
-    if (part.reviewId) {
-      const review=room.rounds.find(r=>r.id===part.reviewId)
-      const check=review?.replies[0]
-      if (review?.edit?.draftId!==part.roundId || !check?.approvesEdit || priorDissent(room,part.roundId) ||
-          !check.message || unresolvedReview(check.message)) {
-        throw new Error('复核意见缺失或存在未决问题，请重新改写并复核该段')
-      }
-    }
-    const refs=answer.citations.map(id=>{
+    const refs=paragraphReferences(room,part,answer.citations,true).map(id=>{
       const item=room.evidence.find(s=>s.id===id)
       if (!item || room.outdated.includes(id)) throw new Error('报告引用已换版，请先更新相应段落并复核')
       references.set(id,item)
       const index=[...references.keys()].indexOf(id)+1
       return '<a href="#ref-'+index+'">['+index+']</a>'
     })
-    const role=part.agent==='analyst'?'分析员':'复核员'
+    const role=round.userEditOf?'用户编辑':part.agent==='analyst'?'分析员':'复核员'
     const status=part.reviewId?'已交叉复核':answer.dissent?'存在异议':'用户选入'
     return '<section><h2>第 '+(i+1)+' 段 · '+role+' · '+status+'</h2><p>'+text(answer.message)+'</p>'+refs.join(' ')+'</section>'
   })
