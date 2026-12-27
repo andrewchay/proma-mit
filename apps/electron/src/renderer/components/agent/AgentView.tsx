@@ -445,8 +445,14 @@ function GoalVerificationBadge({ goal }: { goal: AgentGoal }) {
   )
 }
 
+interface AgentViewProps {
+  sessionId: string
+  /** 项目工作台发送前重新确认仍在同一项目和会话。 */
+  verifyProject?: () => Promise<boolean>
+}
+
 /** 从侧边栏/历史标签进入Owner员工会话，也只允许监控。服务端状态未确认前不挂载输入。 */
-export function AgentView({ sessionId }: { sessionId: string }): React.ReactElement {
+export function AgentView({ sessionId, verifyProject }: AgentViewProps): React.ReactElement {
   const [access, setAccess] = React.useState<{ sessionId: string; readOnly: boolean; planningProjectId?: string } | null>(null)
   const [error, setError] = React.useState('')
   React.useEffect(() => {
@@ -461,10 +467,10 @@ export function AgentView({ sessionId }: { sessionId: string }): React.ReactElem
   }, [sessionId])
   if (access?.sessionId !== sessionId) return <p role={error ? 'alert' : 'status'} className="p-6 text-sm">{error || '正在核对会话用途…'}</p>
   if (access.planningProjectId) return <OwnerPlanningSessionNotice projectId={access.planningProjectId} />
-  return access.readOnly ? <OwnerEmployeeSessionReadOnly sessionId={sessionId} /> : <InteractiveAgentView sessionId={sessionId} />
+  return access.readOnly ? <OwnerEmployeeSessionReadOnly sessionId={sessionId} /> : <InteractiveAgentView sessionId={sessionId} verifyProject={verifyProject} />
 }
 
-function InteractiveAgentView({ sessionId }: { sessionId: string }): React.ReactElement {
+function InteractiveAgentView({ sessionId, verifyProject }: AgentViewProps): React.ReactElement {
   const [persistedSDKMessages, setPersistedSDKMessages] = React.useState<SDKMessage[]>([])
   const [sessionGoals, setSessionGoals] = React.useState<AgentGoal[]>([])
   const [goalActionPending, setGoalActionPending] = React.useState(false)
@@ -1530,12 +1536,23 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
     return { channelId: agentChannelId, modelId: agentModelId }
   }, [agentChannelId, agentModelId])
 
+  const checkingProject = React.useRef(false)
   /** 发送消息 */
   const handleSend = React.useCallback(async (overrideText?: string): Promise<void> => {
     const text = inputContent.trim()
     // 如果输入为空但有建议，使用建议内容；overrideText 用于点击指定建议条目时直接发送该条
     const effectiveText = overrideText ?? text ?? suggestion ?? ''
     if ((!effectiveText && pendingFiles.length === 0) || !agentChannelId || !hasAvailableModel) return
+
+    if (verifyProject) {
+      if (checkingProject.current) return
+      checkingProject.current = true
+      try {
+        if (!await verifyProject()) return
+      } finally {
+        checkingProject.current = false
+      }
+    }
 
     // ===== 编辑重发分支 =====
     // 处于编辑态时，发送前必须先回退到目标消息之前（复用 rewindSession 的文件恢复），
@@ -1889,7 +1906,7 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
         return map
       })
     }).finally(() => { void refreshGoals() })
-  }, [inputContent, pendingFiles, attachedDirs, attachedFileDirectories, sessionId, agentChannelId, agentModelId, sessionAgentRuntime, currentWorkspaceId, workspaces, streaming, suggestion, hasAvailableModel, store, setStreamingStates, setPendingFiles, setAgentStreamErrors, setPromptSuggestions, setInputContent, permissionMode, setInputHtmlContent, persistedSDKMessages, setEditingUserMessage, // 取消 draft 标记，让会话出现在侧边栏
+  }, [verifyProject, inputContent, pendingFiles, attachedDirs, attachedFileDirectories, sessionId, agentChannelId, agentModelId, sessionAgentRuntime, currentWorkspaceId, workspaces, streaming, suggestion, hasAvailableModel, store, setStreamingStates, setPendingFiles, setAgentStreamErrors, setPromptSuggestions, setInputContent, permissionMode, setInputHtmlContent, persistedSDKMessages, setEditingUserMessage, // 取消 draft 标记，让会话出现在侧边栏
     setDraftSessionIds, refreshGoals])
 
   /** 停止生成 */
@@ -2422,7 +2439,7 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
     <AgentSessionProvider sessionId={sessionId}>
       <div className="flex flex-col h-full flex-1 min-w-0 max-w-[min(72rem,100%)] mx-auto">
         {/* Agent Header */}
-        <AgentHeader sessionId={sessionId} />
+        {!verifyProject && <AgentHeader sessionId={sessionId} />}
         {sessionMeta?.ownerHandoff && <OwnerAgentHandoffBanner sessionId={sessionId} streaming={streaming} />}
 
         {activeGoal && (
@@ -2486,6 +2503,7 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
         {sessionMeta&&<SessionCheck key={sessionId} session={sessionMeta}/>}
         <AgentRetryReviewPanel sessionId={sessionId} />
         <AgentMessages
+          embedded={!!verifyProject}
           sessionId={sessionId}
           sessionModelId={agentModelId || undefined}
           messagesLoaded={messagesLoaded}

@@ -19,7 +19,7 @@ import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@d
 import { CSS } from '@dnd-kit/utilities'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai"
 import { userProfileAtom } from "@/atoms/user-profile"
-import { activeViewAtom } from "@/atoms/active-view"
+import { activeViewAtom, enterStudioAtom } from "@/atoms/active-view"
 import { appModeAtom } from "@/atoms/app-mode"
 import { agentSessionsAtom, currentAgentSessionIdAtom } from "@/atoms/agent-atoms"
 import type { AgentEmployeeResult, AgentExecutionResult, MemberResult } from '@gravitas/shared'
@@ -997,6 +997,7 @@ function ProjectDetail({
   const visitedDetailTabs = React.useRef(new Set<string>())
   visitedDetailTabs.current.add(detailTab)
   const primaryTabAtom = useMemo(() => atom<WorkbenchTab>(requestedTab), [project.id, requestedTab])
+  const enterStudio = useSetAtom(enterStudioAtom)
   const [primaryTab, setPrimaryTab] = useAtom(primaryTabAtom)
   const visitStateAtom = useMemo(() => atom<{ visit?: import('@gravitas/shared').OwnerWorkbenchSnapshot['visit']; error?: string }>({}), [project.id])
   const [visitState, setVisitState] = useAtom(visitStateAtom)
@@ -1329,6 +1330,8 @@ function ProjectDetail({
       <header className="flex items-center gap-4 border-b py-3 pl-5 pr-12">
         <button type="button" onClick={onBack} className="titlebar-no-drag text-sm text-muted-foreground hover:text-foreground">← 返回</button>
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{project.title}</h2>
+        {!project.archivedAt && <button type="button" className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/15"
+          onClick={() => enterStudio(project.id)}>打开项目工作台</button>}
         {project.archivedAt && <span className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">已归档</span>}
       </header>
       <nav role="tablist" aria-label="项目导航" className="flex shrink-0 flex-wrap gap-x-4 border-b border-border/60 px-5 text-sm">

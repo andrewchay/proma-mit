@@ -26,7 +26,7 @@ import {
 /** 会话类型。保留旧名以兼容既有调用点。 */
 export type TabType = 'chat' | 'agent'
 
-type OpenSessionFn = (type: TabType, sessionId: string, title?: string) => void
+type OpenSessionFn = (type: TabType, sessionId: string, title?: string, destination?: 'project-studio') => void
 
 export interface OpenSessionActions {
   /** 打开会话（原"临时预览"语义，现与 openSession 等价） */
@@ -48,11 +48,11 @@ export function useOpenSession(): OpenSessionActions {
   const setScratchPadOpen = useSetAtom(scratchPadOpenAtom)
 
   const openSession = React.useCallback<OpenSessionFn>(
-    (type, sessionId) => {
+    (type, sessionId, _title, destination) => {
       setAppMode(type)
       // Proactive Center 等是独立主视图；打开会话时必须切回会话主视图，
       // 否则 activeView 仍停在别的模块，MainArea 会继续遮住刚打开的会话。
-      setActiveView('conversations')
+      setActiveView(destination ?? 'conversations')
       // 便签同样是主区视图，打开会话时让位
       setScratchPadOpen(false)
 

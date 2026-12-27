@@ -11,7 +11,7 @@ import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ArrowUpRight, Clock3, FileText, Globe, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
-import { activeViewAtom } from '../../atoms/active-view'
+import { activeViewAtom, enterStudioAtom } from '../../atoms/active-view'
 import { agentSessionsAtom } from '../../atoms/agent-atoms'
 import { conversationsAtom } from '../../atoms/chat-atoms'
 import { draftSessionIdsAtom } from '../../atoms/draft-session-atoms'
@@ -138,6 +138,7 @@ export function WorkbenchView(): React.ReactElement {
   const [roomEntry,setRoomEntry] = useAtom(activeRoomEntryAtom)
   const [checking,setChecking]=useAtom(useMemo(()=>atom(false),[]))
   const [browserOpen, setBrowserOpen] = useAtom(workbenchBrowserOpenAtom)
+  const enterStudio = useSetAtom(enterStudioAtom)
   const setView = useSetAtom(activeViewAtom)
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
   const navigateApproval = useSetAtom(newMediaApprovalNavigationAtom)
@@ -280,6 +281,8 @@ export function WorkbenchView(): React.ReactElement {
         </p>
         <div className="mt-4 flex flex-wrap gap-2 text-xs font-medium">
           {focus && <button className="rounded-lg bg-white px-3 py-2 text-[#174b40] hover:bg-emerald-50"
+            onClick={() => enterStudio(focus.row.project.id)}>打开项目工作台</button>}
+          {focus && <button className="rounded-lg bg-white px-3 py-2 text-[#174b40] hover:bg-emerald-50"
             onClick={() => openTarget(focus.target)}>{'focus' in focus.target ? '处理这件事' : '打开项目 Owner'}</button>}
           <button className="rounded-lg border border-white/40 bg-[#174b40] px-3 py-2 hover:bg-white/10"
             onClick={() => { navigateOwner(null); setView('projects') }}>全部项目</button>
@@ -335,8 +338,8 @@ export function WorkbenchView(): React.ReactElement {
           </section>}
           <Section title="项目进展">
             {projects.length > 0 ? <ul className="max-h-[32rem] divide-y divide-border/40 overflow-y-auto">
-              {projects.map(row => <li key={row.project.id}>
-                <button type="button" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-muted/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              {projects.map(row => <li key={row.project.id} className="flex items-center pr-3">
+                <button type="button" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-muted/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                   onClick={() => openTarget({ kind: 'project', projectId: row.project.id })}>
                   <span className="min-w-[8rem] flex-1 break-words text-sm font-medium">{row.project.title}</span>
                   <span className={cn('rounded-md px-2 py-0.5 text-xs', row.blocker ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-muted text-muted-foreground')}>
@@ -348,6 +351,8 @@ export function WorkbenchView(): React.ReactElement {
                   </span>
                   <ArrowUpRight size={14} className="ml-auto shrink-0 text-muted-foreground" aria-hidden />
                 </button>
+                <button type="button" className={actionButton} aria-label={`项目工作台 · ${row.project.title}`}
+                  onClick={() => enterStudio(row.project.id)}>工作台</button>
               </li>)}
             </ul> : <Empty>{projectLoading ? '正在读取项目…' : projectSource.status === 'error' ? '当前无法读取项目。' : '暂无项目。'}</Empty>}
             <div className="border-t border-border/40 px-4 py-2">

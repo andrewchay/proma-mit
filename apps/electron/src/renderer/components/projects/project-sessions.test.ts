@@ -1,0 +1,20 @@
+import { expect, test } from 'bun:test'
+import type { AgentSessionMeta } from '@gravitas/shared'
+import { latestWorkspaceSession, projectSessions } from './project-sessions'
+
+const a: AgentSessionMeta = { id: 'a', title: 'a', projectId: 'p', workspaceId: 'w', createdAt: 1, updatedAt: 4 }
+
+test('同环境其他项目、同项目其他环境和特殊会话都不能成为项目对话', () => {
+  const denied = [{ projectId: 'other' }, { workspaceId: 'other' }, { archived: true }, { projectId: undefined },
+    { ownerReadOnly: true }, { ownerPlanningProjectId: 'p' }, { sourceAutomationId: 'a' },
+    { parentSessionId: 'b' }, { sourceDelegationId: 'd' }, { ownerHandoff: true }]
+  const rows = denied.map((record, i) => ({ ...a, id: String(i), ...record } as AgentSessionMeta))
+  expect(projectSessions(rows, 'p', 'w')).toEqual([])
+  expect(latestWorkspaceSession(rows, 'p', 'w')).toBeUndefined()
+})
+test('继续时按更新时间和创建时间定位，并保留输入顺序', () => {
+  const newer = { ...a, id: 'b', createdAt: 2 }
+  const sessions = [a, newer, { ...a, id: 'c', updatedAt: 3 }]
+  expect(latestWorkspaceSession(sessions, 'p', 'w')).toBe(newer)
+  expect(sessions[0]).toBe(a)
+})

@@ -27,6 +27,7 @@ interface CreateSessionOptions {
 }
 
 interface CreateAgentOptions extends CreateSessionOptions {
+  destination?: 'project-studio'
   workspaceId?: string
   projectId?: string
 }
@@ -102,8 +103,7 @@ export function useCreateSession(): CreateSessionActions {
         return undefined
       }
       setAgentSessions((prev) => [meta, ...prev])
-      openSession('agent', meta.id, meta.title)
-      setActiveView('conversations')
+      openSession('agent', meta.id, meta.title, options?.destination)
       if (options?.draft) {
         setDraftSessionIds((prev: Set<string>) => { const next = new Set(prev); next.add(meta.id); return next })
       }

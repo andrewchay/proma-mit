@@ -138,6 +138,7 @@ export const visibleExtendedWorkModulesAtom = atom((get) => {
 
 /** 视图映射：工作模块 id → 渲染组件 */
 export const WORK_MODULE_VIEWS: Record<string, ComponentType> = {
+  'project-studio': lazy(() => import('@/components/workbench/ProjectStudio')),
   workbench: WorkbenchView,
   knowledge: KnowledgeModuleView,
   analysis: AnalysisModuleView,

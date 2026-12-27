@@ -4,7 +4,8 @@ import { useCreateSession } from '@/hooks/useCreateSession'
 import { useOpenSession } from '@/hooks/useOpenSession'
 import { agentSessionsAtom, workspaceFilesVersionAtom } from '../../atoms/agent-atoms'
 import { editOwnerMessageAtom, getOwnerMessageComposer, ownerConversationNavigationAtom, ownerMessageComposersAtom } from '../../atoms/project-owner-management-atoms'
-import type { AgentSessionMeta, AgentWorkspace, ProjectWorkspaceBinding, ProjectWorkspaceFileChangesView, ProjectWorkspaceGitDiff, ProjectFileChangePolicy } from '@gravitas/shared'
+import { latestWorkspaceSession } from './project-sessions'
+import type { AgentWorkspace, ProjectWorkspaceBinding, ProjectWorkspaceFileChangesView, ProjectWorkspaceGitDiff, ProjectFileChangePolicy } from '@gravitas/shared'
 import { prepareProjectChangeMessage } from './project-file-change-message'
 import { WorkspaceCollaborationRuns } from './WorkspaceCollaborationRuns'
 
@@ -31,6 +32,7 @@ function getBindingApi(): ProjectWorkspaceApi | null {
 }
 
 interface ProjectWorkspacesPanelProps {
+  onBindingChange?: () => void
   projectId: string
 }
 
@@ -46,18 +48,7 @@ export async function bindProjectWorkspace(projectId: string, workspaceId: strin
   if (result?.projectId !== projectId || result.workspaceId !== workspaceId) throw new Error('项目或工作空间已不可用，请刷新后重试')
 }
 
-function latestWorkspaceSession(sessions: readonly AgentSessionMeta[], projectId: string, workspaceId: string) {
-  let latest: AgentSessionMeta | undefined
-  for (const session of sessions) {
-    if (session.projectId !== projectId || session.workspaceId !== workspaceId || session.archived
-      || session.ownerHandoff || session.ownerReadOnly || session.ownerPlanningProjectId || session.sourceAutomationId
-      || session.parentSessionId || session.sourceDelegationId) continue
-    if (!latest || session.updatedAt > latest.updatedAt || (session.updatedAt === latest.updatedAt && session.createdAt > latest.createdAt)) latest = session
-  }
-  return latest
-}
-
-export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProps): React.ReactElement {
+export function ProjectWorkspacesPanel({ projectId, onBindingChange }: ProjectWorkspacesPanelProps): React.ReactElement {
   const [bindings, setBindings] = React.useState<ProjectWorkspaceBinding[]>([])
   const [workspaces, setWorkspaces] = React.useState<AgentWorkspace[]>([])
   const [selectedId, setSelectedId] = React.useState('')
@@ -153,9 +144,11 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
       }
       await bindProjectWorkspace(projectId, workspaceId)
       setSelectedId('')
+      onBindingChange?.()
       await load()
       setMessage('工作空间已绑定，可以在这里继续或新建 Agent 会话。')
     } catch (error) {
+      onBindingChange?.()
       await load()
       if (workspaceId) setSelectedId(workspaceId)
       setError(error instanceof Error ? error.message : '工作空间绑定失败')
@@ -205,6 +198,7 @@ export function ProjectWorkspacesPanel({ projectId }: ProjectWorkspacesPanelProp
       setDiff(null)
       setChanges(previous => { const next = { ...previous }; delete next[workspaceId]; return next })
       setMessage(`已解除「${name}」的绑定。`)
+      onBindingChange?.()
       await load()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
