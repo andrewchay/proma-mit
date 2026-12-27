@@ -580,7 +580,7 @@ export function prepareWorkflowSkillPlugin(
 
 // ===== MCP 配置管理 =====
 
-export function getWorkspaceMcpConfig(workspaceSlug: string): WorkspaceMcpConfig {
+export function getWorkspaceMcpConfig(workspaceSlug: string, strict = false): WorkspaceMcpConfig {
   const mcpPath = getWorkspaceMcpPath(workspaceSlug)
 
   if (!existsSync(mcpPath)) {
@@ -589,8 +589,14 @@ export function getWorkspaceMcpConfig(workspaceSlug: string): WorkspaceMcpConfig
 
   try {
     const raw = readFileSync(mcpPath, 'utf-8')
-    const parsed = safeParseJSON<Partial<WorkspaceMcpConfig>>(raw, {})
-    const servers = parsed.servers ?? {}
+    const parsed = safeParseJSON<Partial<WorkspaceMcpConfig> | null>(raw, null)
+    if (strict && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+      (!parsed.servers && Object.keys(parsed).length > 0) ||
+      (parsed.servers && (typeof parsed.servers !== 'object' || Array.isArray(parsed.servers) ||
+        Object.values(parsed.servers).some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry)))))) {
+      throw new Error('MCP 配置文件格式错误')
+    }
+    const servers = parsed?.servers ?? {}
     // 将加密存储的 client_secret 注入到内存对象，避免明文落盘
     for (const [name, entry] of Object.entries(servers)) {
       if (entry.auth && !entry.auth.clientSecret) {
@@ -602,6 +608,7 @@ export function getWorkspaceMcpConfig(workspaceSlug: string): WorkspaceMcpConfig
     }
     return { servers }
   } catch (error) {
+    if (strict) throw new Error('无法读取 MCP 配置，请检查文件格式与权限')
     console.error('[Agent 工作区] 读取 MCP 配置失败:', error)
     return { servers: {} }
   }

@@ -2146,7 +2146,8 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   ipcMain.handle(
     AGENT_IPC_CHANNELS.GET_MCP_CONFIG,
     async (_, workspaceSlug: string): Promise<WorkspaceMcpConfig> => {
-      return getWorkspaceMcpConfig(workspaceSlug)
+      // 编辑页读取失败时不得用空配置覆盖原文件。
+      return getWorkspaceMcpConfig(workspaceSlug, true)
     }
   )
 

@@ -34,6 +34,7 @@ import { appModeAtom } from '@/atoms/app-mode'
 import { chatToolsAtom } from '@/atoms/chat-tool-atoms'
 import type { McpServerEntry, SkillMeta, SkillMarketplaceItem, OtherWorkspaceSkillsGroup, WorkspaceMcpConfig } from '@gravitas/shared'
 import { SettingsSection, SettingsCard, SettingsRow } from './primitives'
+import { boundedRead, mcpInventory } from './settings-scope'
 import { McpServerForm } from './McpServerForm'
 import { McpConnectionDialog } from './McpConnectionDialog'
 import { SkillFilesPanel } from './SkillFilesPanel'
@@ -127,9 +128,15 @@ function rebuildSkillMd(
 
 // ===== Main Component =====
 
-export function AgentSettings(): React.ReactElement {
+type AgentPage = 'skills' | 'mcp' | 'tools' | 'snapshots' | 'eval' | 'policy'
+export function AgentSettings({ workspaceId, page }: { workspaceId?: string | null; page?: AgentPage }): React.ReactElement {
+  const currentId = useAtomValue(currentAgentWorkspaceIdAtom)
+  const id = workspaceId === undefined ? currentId : workspaceId
+  return <WorkspaceSettings key={id} currentWorkspaceId={id} page={page}/>
+}
+
+function WorkspaceSettings({ currentWorkspaceId, page }: { currentWorkspaceId: string | null; page?: AgentPage }) {
   const workspaces = useAtomValue(agentWorkspacesAtom)
-  const currentWorkspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
   const agentChannelId = useAtomValue(agentChannelIdAtom)
   const setAgentSessions = useSetAtom(agentSessionsAtom)
   const setCurrentSessionId = useSetAtom(currentAgentSessionIdAtom)
@@ -142,7 +149,8 @@ export function AgentSettings(): React.ReactElement {
   const workspaceSlug = currentWorkspace?.slug ?? ''
 
   // Tab & view state
-  const [activeTab, setActiveTab] = React.useState('skills')
+  const [selectedTab, setActiveTab] = React.useState('skills')
+  const activeTab = page ?? selectedTab
   const [viewMode, setViewMode] = React.useState<ViewMode>('list')
   const [editingServer, setEditingServer] = React.useState<EditingServer | null>(null)
   const connectionTargetAtom = React.useMemo(() => atom<{ workspaceSlug: string; name: string } | null>(null), [])
@@ -160,31 +168,37 @@ export function AgentSettings(): React.ReactElement {
   const [installingMarketplaceSkill, setInstallingMarketplaceSkill] = React.useState<string | null>(null)
   const [importingSkill, setImportingSkill] = React.useState<string | null>(null)
   const [updatingSkill, setUpdatingSkill] = React.useState<string | null>(null)
-  const [loading, setLoading] = React.useState(true)
+  const [mcpState, setMcpState] = useAtom(React.useMemo(() => atom('loading'), []))
+  const [skillState, setSkillState] = useAtom(React.useMemo(() => atom('loading'), []))
+  const request = React.useRef(0)
   const [selectedSkillSlug, setSelectedSkillSlug] = React.useState<string | null>(null)
 
   const selectedSkill = skills.find((s) => s.slug === selectedSkillSlug) ?? null
 
-  const loadData = React.useCallback(async () => {
-    if (!workspaceSlug) {
-      setLoading(false)
-      return
+  const loadData = React.useCallback(() => {
+    if (!workspaceSlug) return
+    const token = ++request.current
+    const api = window.electronAPI
+    if (!page || page === 'mcp') {
+      setMcpState('loading')
+      void boundedRead(() => api.getWorkspaceMcpConfig(workspaceSlug)).then(config => {
+        if (token !== request.current) return
+        setMcpConfig(config)
+        setMcpState('ready')
+      }).catch(() => { if (token === request.current) setMcpState('error') })
     }
-    try {
-      const [config, skillList, dir] = await Promise.all([
-        window.electronAPI.getWorkspaceMcpConfig(workspaceSlug),
-        window.electronAPI.getWorkspaceSkills(workspaceSlug),
-        window.electronAPI.getWorkspaceSkillsDir(workspaceSlug),
-      ])
-      setMcpConfig(config)
-      setSkills(skillList)
-      setSkillsDir(dir)
-    } catch (error) {
-      console.error('[Agent 设置] 加载工作区配置失败:', error)
-    } finally {
-      setLoading(false)
+    if (!page || page === 'skills') {
+      setSkillState('loading')
+      void boundedRead(() => api.getWorkspaceSkills(workspaceSlug)).then(list => {
+        if (token !== request.current) return
+        setSkills(list)
+        setSkillState('ready')
+      }).catch(() => { if (token === request.current) setSkillState('error') })
+      void boundedRead(() => api.getWorkspaceSkillsDir(workspaceSlug)).then(dir => {
+        if (token === request.current) setSkillsDir(dir)
+      }).catch(() => { if (token === request.current) setSkillsDir('') })
     }
-  }, [workspaceSlug])
+  }, [workspaceSlug, page, setSkillState, setMcpState])
 
   const loadOtherWorkspaces = React.useCallback(async () => {
     if (!workspaceSlug) return
@@ -200,7 +214,7 @@ export function AgentSettings(): React.ReactElement {
     if (showImportDialog) void loadOtherWorkspaces()
   }, [showImportDialog, loadOtherWorkspaces])
 
-  React.useEffect(() => { loadData() }, [loadData])
+  React.useEffect(() => { loadData(); return () => { request.current++ } }, [loadData])
 
   if (!currentWorkspace) {
     return (
@@ -214,39 +228,12 @@ export function AgentSettings(): React.ReactElement {
   const configDirName = '.proma-mit'
 
   const buildMcpPrompt = (): string => {
-    const configPath = `~/${configDirName}/agent-workspaces/${workspaceSlug}/mcp.json`
-    const currentConfig = JSON.stringify(mcpConfig, null, 2)
-    return `请帮我配置当前工作区的 MCP 服务器，你要主动来帮我实现，你可以采用联网搜索深度研究来尝试，当前环境已经有 Claude Agent SDK 了，除非不确定的时候才来问我，否则默认将帮我完成安装，而不是指导我。
-
-## 工作区信息
-- 工作区: ${currentWorkspace.name}
-- MCP 配置文件: ${configPath}
-
-## 当前配置
-\`\`\`json
-${currentConfig}
-\`\`\`
-
-## 配置格式
-mcp.json 格式如下：
-\`\`\`json
-{
-  "servers": {
-    "服务器名称": {
-      "type": "stdio | http | sse",
-      "command": "可执行命令",
-      "args": ["参数1", "参数2"],
-      "env": { "KEY": "VALUE" },
-      "url": "http://...",
-      "headers": { "Key": "Value" },
-      "enabled": true
-    }
-  }
-}
-\`\`\`
-其中 stdio 类型使用 command/args/env，http/sse 类型使用 url/headers。
-
-请读取当前配置文件，根据我的需求添加或修改 MCP 服务器，然后写回文件。`
+    return [
+      '请先询问我需要配置哪个 MCP 服务，再根据公开文档建议配置步骤。',
+      '当前工作区：' + currentWorkspace.name,
+      '已配置服务（仅名称、类型和启用状态）：' + JSON.stringify(mcpInventory(mcpConfig)),
+      '请勿读取或输出原始配置、凭证或环境变量。需要密钥时请引导我在 MCP 表单中自行填写。',
+    ].join('\n')
   }
 
   const buildSkillPrompt = (): string => {
@@ -469,7 +456,7 @@ ${skillList}
   return (
     <div className="space-y-4">
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <div className="relative flex rounded-xl bg-muted p-1">
+        {!page && <div className="relative flex rounded-xl bg-muted p-1">
           <div
             className={cn(
               'mode-slider absolute top-1 bottom-1 w-[calc(100%/6-2px)] rounded-lg bg-background shadow-sm transition-transform duration-300 ease-in-out',
@@ -502,7 +489,7 @@ ${skillList}
               {label}
             </button>
           ))}
-        </div>
+        </div>}
 
         {/* ===== Skills Tab ===== */}
         <TabsContent value="skills" className="mt-4 space-y-4">
@@ -555,7 +542,7 @@ ${skillList}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => void loadData()}><RotateCcw size={14} /> 刷新</Button>
             </div>
-            {loading ? (
+            {skillState === 'error' ? <p role="alert">Skill 读取失败，请刷新重试。</p> : skillState === 'loading' ? (
               <div className="text-sm text-muted-foreground py-8 text-center">加载中...</div>
             ) : skills.length === 0 ? (
               <SettingsCard divided={false}>
@@ -613,7 +600,7 @@ ${skillList}
               <div className="flex items-center gap-2">
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button size="sm" onClick={() => handleConfigViaChat(buildMcpPrompt())}>
+                    <Button size="sm" disabled={mcpState !== 'ready'} onClick={() => handleConfigViaChat(buildMcpPrompt())}>
                       <MessageSquare size={14} />
                       <span>AI 配置</span>
                     </Button>
@@ -622,14 +609,15 @@ ${skillList}
                     Gravitas Agent 可以帮助你联网查找公开的 MCP 并配置到当前工作区，你可以在 Agent 模式下用自然语言表达你想要的 MCP 并要求安装到当前工作区即可；也可以跟 Gravitas Agent 一起探讨创建你的专属 MCP 到当前工作区
                   </TooltipContent>
                 </Tooltip>
-                <Button size="sm" variant="outline" onClick={() => { setActiveTab('mcp'); setViewMode('create') }}>
+                <Button size="sm" variant="outline" disabled={mcpState !== 'ready'} onClick={() => { setActiveTab('mcp'); setViewMode('create') }}>
                   <Plus size={16} />
                   <span>添加服务器</span>
                 </Button>
               </div>
             }
           >
-            {loading ? (
+            {mcpState === 'error' ? <p role="alert">无法读取 MCP 配置，请检查文件格式和权限。原文件已保留。
+              <Button variant="outline" onClick={loadData}>重新读取</Button></p> : mcpState === 'loading' ? (
               <div className="text-sm text-muted-foreground py-8 text-center">加载中...</div>
             ) : serverEntries.length === 0 ? (
               <SettingsCard divided={false}>

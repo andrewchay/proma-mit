@@ -22,7 +22,7 @@ type Allowlist = {
 /** 分组标签：把三类记录平铺成带类型标识的可移除行 */
 type Row = { kind: 'tool' | 'command' | 'host'; label: string; value: string }
 
-export function AgentAllowlistPanel(): React.ReactElement | null {
+export function AgentAllowlistPanel({ standalone }: { standalone?: boolean }): React.ReactElement | null {
   const [allowlist, setAllowlist] = React.useState<Allowlist | null>(null)
   const [loaded, setLoaded] = React.useState(false)
   const [busy, setBusy] = React.useState<string | null>(null)
@@ -65,7 +65,7 @@ export function AgentAllowlistPanel(): React.ReactElement | null {
   }
 
   // 空列表：整个面板不渲染（保持设置页干净）
-  if (loaded && rows.length === 0) return null
+  if (loaded && rows.length === 0) return standalone ? <p>{allowlist ? '暂无始终允许的工具或站点。' : '白名单读取失败。'}</p> : null
   if (!allowlist) return null
 
   const kindBadge: Record<Row['kind'], string> = {

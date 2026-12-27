@@ -6,16 +6,21 @@
  */
 
 import type * as React from 'react'
-import { useAtom } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { settingsOpenAtom } from '@/atoms/settings-tab'
+import { settingsOpenAtom, channelFormDirtyAtom, settingsCloseRequestedAtom } from '@/atoms/settings-tab'
 import { SettingsPanel } from './SettingsPanel'
 
 export function SettingsDialog(): React.ReactElement {
   const [open, setOpen] = useAtom(settingsOpenAtom)
 
+  const dirty = useAtomValue(channelFormDirtyAtom)
+  const requestClose = useSetAtom(settingsCloseRequestedAtom)
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
+    <DialogPrimitive.Root open={open} onOpenChange={next => {
+      if (!next && dirty) requestClose(true)
+      else setOpen(next)
+    }}>
       <DialogPrimitive.Portal>
         {/* 轻遮罩 */}
         <DialogPrimitive.Overlay

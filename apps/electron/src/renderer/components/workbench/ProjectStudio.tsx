@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { RoomEntry } from '@gravitas/shared'
 import { ArrowLeft, ArrowUpRight, CalendarClock, ChartNoAxesCombined, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
+import { settingsOpenAtom, settingsTabAtom, studioSettingsScopeAtom } from '@/atoms/settings-tab'
 import { activeViewAtom, studioProjectIdAtom } from '@/atoms/active-view'
 import { agentRunningSessionIdsAtom, agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { previewPanelOpenMapAtom } from '@/atoms/preview-atoms'
@@ -82,6 +83,14 @@ function Studio({ projectId }: { projectId: string }) {
     }
   }, [refresh])
   const entry = scope?.entries.find(row => keyOf(row) === selection)
+  const bindSettings = useSetAtom(studioSettingsScopeAtom)
+  const selectSettings = useSetAtom(settingsTabAtom)
+  const openSettings = useSetAtom(settingsOpenAtom)
+  const workspaceId = entry?.workspaceId
+  useEffect(() => {
+    bindSettings(workspaceId ? { projectId, workspaceId } : null)
+    return () => { bindSettings(null) }
+  }, [projectId, workspaceId, bindSettings])
   const owner = () => {
     navigateOwner({ projectId, at: Date.now() })
     setView('projects')
@@ -91,6 +100,7 @@ function Studio({ projectId }: { projectId: string }) {
       <button className={action} onClick={() => setView('workbench')}><ArrowLeft className="mr-1 inline" size={14}/>首页</button>
       <span className="text-muted-foreground">/</span>
       <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{scope?.project.title ?? '项目工作台'}</h1>
+      <button className={action} onClick={() => { selectSettings('apps'); openSettings(true) }}>应用与能力</button>
       {scope && <button className={action} onClick={owner}>项目 Owner <ArrowUpRight className="inline" size={14}/></button>}
       <button className={action} onClick={() => { navigateOwner(null); setView('projects') }}>全部项目</button>
     </header>

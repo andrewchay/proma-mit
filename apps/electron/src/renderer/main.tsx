@@ -95,10 +95,10 @@ function PerformanceMonitorInitializer(): null {
   useEffect(() => window.electronAPI.onSystemNotificationClicked(({ callbackId }) => {
     if (callbackId !== PERFORMANCE_REVIEW_NOTIFICATION) return
     if (store.get(channelFormDirtyAtom)) {
-      toast.info('自动卡顿复盘已生成，可在设置的「数据与用量」查看。')
+      toast.info('自动卡顿复盘已生成，可在设置的「系统健康 → 性能监控」查看。')
       return
     }
-    store.set(settingsTabAtom, 'data')
+    store.set(settingsTabAtom, 'performance')
     store.set(activeViewAtom, 'settings')
   }), [store])
   return null

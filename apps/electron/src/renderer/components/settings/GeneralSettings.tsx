@@ -55,7 +55,7 @@ interface EmojiMartEmoji {
   shortcodes: string
 }
 
-export function GeneralSettings(): React.ReactElement {
+export function GeneralSettings({ section = 'all' }: { section?: 'profile' | 'general' | 'notifications' | 'all' }): React.ReactElement {
   const [userProfile, setUserProfile] = useAtom(userProfileAtom)
   const [notificationsEnabled, setNotificationsEnabled] = useAtom(notificationsEnabledAtom)
   const [notificationSoundEnabled, setNotificationSoundEnabled] = useAtom(notificationSoundEnabledAtom)
@@ -144,7 +144,7 @@ export function GeneralSettings(): React.ReactElement {
 
   return (
     <div className="space-y-6">
-      {/* 用户档案区域 */}
+      {(section === 'profile' || section === 'all') && <>
       <SettingsSection
         title="用户档案"
         description="设置你的头像和显示名称"
@@ -278,18 +278,20 @@ export function GeneralSettings(): React.ReactElement {
         </SettingsCard>
       </SettingsSection>
 
-      {/* 通用设置 */}
+      </>}
+      {section !== 'profile' &&
       <SettingsSection
-        title="通用设置"
+        title={section === 'notifications' ? '桌面通知与音效' : '通用设置'}
         description="应用的基本配置"
       >
         <SettingsCard>
-          <SettingsRow
+          {section !== 'notifications' && <SettingsRow
             label="语言"
             description="更多语言支持即将推出"
           >
             <span className="text-[13px] text-foreground/40">简体中文</span>
-          </SettingsRow>
+          </SettingsRow>}
+          {section !== 'general' && <>
           <SettingsToggle
             label="桌面通知"
             description="Agent 完成任务或需要操作时发送通知"
@@ -339,6 +341,8 @@ export function GeneralSettings(): React.ReactElement {
               setNotificationSounds(newSounds)
             }}
           />
+          </>}
+          {section !== 'notifications' && <>
           <SettingsRow
             label="自动归档"
             description="超过指定天数未更新的对话将自动归档（星标对话除外）"
@@ -365,8 +369,9 @@ export function GeneralSettings(): React.ReactElement {
               updateStickyUserMessageEnabled(checked)
             }}
           />
+          </>}
         </SettingsCard>
-      </SettingsSection>
+      </SettingsSection>}
     </div>
   )
 }

@@ -6,24 +6,28 @@
  * 面板的关闭（X / Cmd+W / 未保存拦截确认）统一回到对话视图。
  *
  * 顶部返回栏位于全局 50px 窗口拖拽区内，MainArea 模块分支已整体声明 titlebar-no-drag，
- * ModuleBackButton 内部再显式声明一次，保证单独复用时也不会被拖拽层吃掉点击。
+ * 返回时沿用渠道表单的未保存确认。
  */
 
 import type * as React from 'react'
-import { useSetAtom } from 'jotai'
-import { Settings } from 'lucide-react'
+import { useSetAtom, useAtomValue } from 'jotai'
+import { ArrowLeft, Settings } from 'lucide-react'
 import { activeViewAtom } from '@/atoms/active-view'
-import { ModuleBackButton } from '@/components/app-shell/ModuleBackButton'
+import { channelFormDirtyAtom, settingsCloseRequestedAtom } from '@/atoms/settings-tab'
 import { SettingsPanel } from './SettingsPanel'
 
 export function SettingsModuleView(): React.ReactElement {
   const setActiveView = useSetAtom(activeViewAtom)
+  const dirty = useAtomValue(channelFormDirtyAtom)
+  const requestClose = useSetAtom(settingsCloseRequestedAtom)
   const backToConversations = (): void => setActiveView('conversations')
 
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border/50 flex-shrink-0 titlebar-no-drag">
-        <ModuleBackButton />
+        <button className="inline-flex items-center gap-1 rounded-lg p-2 text-xs hover:bg-muted" onClick={() => dirty ? requestClose(true) : backToConversations()}>
+          <ArrowLeft size={15}/>返回对话
+        </button>
         <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground/75">
           <Settings size={15} className="text-foreground/45" />
           设置

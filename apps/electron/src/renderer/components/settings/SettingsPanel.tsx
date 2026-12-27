@@ -1,302 +1,108 @@
-/**
- * SettingsPanel - 设置面板
- *
- * 顶部 Header（标题 + 关闭按钮）+ 下方（左侧导航 + 右侧 ScrollArea 内容区域）。
- * 使用 Jotai atom 管理当前标签页状态。
- */
+import { useEffect, useMemo } from 'react'
+import { atom, useAtom, useAtomValue } from 'jotai'
+import { Bell, Blocks, CreditCard, Gauge, HardDrive, Info, Palette, Search, ShieldCheck, User, X } from 'lucide-react'
+import { activeViewAtom, studioProjectIdAtom } from '@/atoms/active-view'
+import { agentWorkspacesAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
+import { channelFormDirtyAtom, settingsCloseRequestedAtom, settingsTabAtom, studioSettingsScopeAtom } from '@/atoms/settings-tab'
+import { directory, groups, searchSettings, type SettingsTab } from '@/atoms/settings-directory'
+import { hasUpdateAtom } from '@/atoms/updater'
+import { hasEnvironmentIssuesAtom } from '@/atoms/environment'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { SettingsContent } from './SettingsContent'
+import { settingsWorkspaceId } from './settings-scope'
 
-import * as React from "react";
-import { useAtom, useAtomValue } from "jotai";
-import { cn } from "@/lib/utils";
-import {
-  Settings,
-  Radio,
-  Info,
-  Plug,
-  Wrench,
-  Bot,
-  X,
-  Keyboard,
-  Users,
-  HardDrive,
-  ShieldCheck,
-  CalendarDays,
-  MonitorCog,
-  ChevronDown,
-} from "lucide-react";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { settingsTabAtom, channelFormDirtyAtom, settingsCloseRequestedAtom } from "@/atoms/settings-tab";
-import type { SettingsTab } from "@/atoms/settings-tab";
-import { hasUpdateAtom } from "@/atoms/updater";
-import { hasEnvironmentIssuesAtom } from "@/atoms/environment";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { ChannelSettings } from "./ChannelSettings";
-import { AgentSettings } from "./AgentSettings";
-import { VerifierSettings } from "./VerifierSettings";
-import { BotHubSettings } from "./BotHubSettings";
-import { ShortcutSettings } from "./ShortcutSettings";
-import { AutomationSettings } from "./AutomationSettings";
-import { CalendarSyncSettings } from "./CalendarSyncSettings";
-import {
-  GeneralAndAppearanceTab,
-  AboutAndHelpTab,
-  ChannelsTab,
-  ToolsAndPromptsTab,
-  DataUsageTab,
-  PrivacyAuditTab,
-  AccountTeamTab,
-} from "./MergedSettingsTabs";
+const icons = [User, Palette, Bell, CreditCard, ShieldCheck, HardDrive, Info, Blocks, Gauge]
+const nav = 'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] text-muted-foreground hover:bg-muted aria-pressed:bg-emerald-700/10 aria-pressed:font-semibold aria-pressed:text-emerald-800 dark:aria-pressed:text-emerald-300'
+type Destination = SettingsTab | 'close'
 
-/** 设置 Tab 定义 */
-interface TabItem {
-  id: SettingsTab;
-  label: string;
-  icon: React.ReactNode;
-}
-
-// 4.2 设置整合：原 26 个 Tab 合并为 12 个。
-// - 代理/视觉中转并入「模型配置」；外观/语音输入/扩展并入「通用与外观」
-// - 提示词并入「工具与提示词」；教程并入「关于与帮助」；远程访问并入「远程连接」Hub
-// - 磁盘/迁移/Token 统计合并为「数据与用量」；数据采集/操作审计合并为「隐私与审计」
-// - 订阅/企业版/工作区成员合并为「账户与团队」
-// - 「目标（Goals）」暂时下线：组件保留于 GoalsSettings.tsx，入口移除，去留待定
-/** 设置分组 */
-interface SettingsGroup {
-  id: string
-  label: string
-  tabs: TabItem[]
-}
-
-const SETTINGS_GROUPS: SettingsGroup[] = [
-  {
-    id: 'basic',
-    label: '基础配置',
-    tabs: [
-      { id: 'general', label: '通用与外观', icon: <Settings size={16} /> },
-      { id: 'shortcuts', label: '快捷键管理', icon: <Keyboard size={16} /> },
-      { id: 'about', label: '关于与帮助', icon: <Info size={16} /> },
-    ],
-  },
-  {
-    id: 'model',
-    label: '模型与智能体',
-    tabs: [
-      { id: 'channels', label: '模型配置', icon: <Radio size={16} /> },
-      { id: 'agent', label: '工作空间设置', icon: <Plug size={16} /> },
-      { id: 'tools', label: '工具与提示词', icon: <Wrench size={16} /> },
-      { id: 'automation', label: '设备控制', icon: <MonitorCog size={16} /> },
-    ],
-  },
-  {
-    id: 'connect',
-    label: '连接与同步',
-    tabs: [
-      { id: 'bots', label: '远程连接', icon: <Bot size={16} /> },
-      { id: 'calendar', label: '日历同步', icon: <CalendarDays size={16} /> },
-    ],
-  },
-  {
-    id: 'system',
-    label: '系统与隐私',
-    tabs: [
-      { id: 'data', label: '数据与用量', icon: <HardDrive size={16} /> },
-      { id: 'privacy', label: '隐私与审计', icon: <ShieldCheck size={16} /> },
-      { id: 'account', label: '账户与团队', icon: <Users size={16} /> },
-    ],
-  },
-]
-
-/** 整合后每组 Tab 数量很少，不再默认折叠 */
-const DEFAULT_COLLAPSED_GROUPS: Record<string, boolean> = {}
-
-/** 根据标签页 id 渲染对应内容 */
-function renderTabContent(tab: SettingsTab): React.ReactElement {
-  switch (tab) {
-    case 'general':
-      return <GeneralAndAppearanceTab />
-    case 'shortcuts':
-      return <ShortcutSettings />
-    case 'about':
-      return <AboutAndHelpTab />
-    case 'channels':
-      return <ChannelsTab />
-    case 'agent':
-      return <AgentSettings />
-    case 'verifier':
-      return <VerifierSettings />
-    case 'tools':
-      return <ToolsAndPromptsTab />
-    case 'automation':
-      return <AutomationSettings />
-    case 'bots':
-      return <BotHubSettings />
-    case 'calendar':
-      return <CalendarSyncSettings />
-    case 'data':
-      return <DataUsageTab />
-    case 'privacy':
-      return <PrivacyAuditTab />
-    case 'account':
-      return <AccountTeamTab />
-  }
-}
-
-interface SettingsPanelProps {
-  onClose?: () => void;
-}
-
-export function SettingsPanel({
-  onClose,
-}: SettingsPanelProps): React.ReactElement {
-  const [activeTab, setActiveTab] = useAtom(settingsTabAtom);
-  const channelFormDirty = useAtomValue(channelFormDirtyAtom);
-  const [closeRequested, setCloseRequested] = useAtom(settingsCloseRequestedAtom);
-  const hasUpdate = useAtomValue(hasUpdateAtom);
-  const hasEnvironmentIssues = useAtomValue(hasEnvironmentIssuesAtom);
-
-  /** 统一的退出拦截对话框状态 */
-  type PendingAction = { type: 'tab'; tabId: SettingsTab } | { type: 'close' } | null
-  const [pendingAction, setPendingAction] = React.useState<PendingAction>(null)
-  const showNavDialog = pendingAction !== null
-
-  /** 执行待处理的操作 */
-  const executePendingAction = (): void => {
-    if (!pendingAction) return
-    if (pendingAction.type === 'tab') {
-      setActiveTab(pendingAction.tabId)
-    } else {
-      onClose?.()
-    }
-    setPendingAction(null)
-  }
-
-  /** 取消待处理的操作 */
-  const cancelPendingAction = (): void => {
-    setPendingAction(null)
-  }
-
-  /** 切换标签页时检测是否有未保存内容 */
-  const handleTabChange = (tabId: SettingsTab): void => {
-    if (tabId === activeTab) return
-    if (activeTab === 'channels' && channelFormDirty) {
-      setPendingAction({ type: 'tab', tabId })
+export function SettingsPanel({ onClose }: { onClose?: () => void }) {
+  const [id, select] = useAtom(settingsTabAtom)
+  const [query, search] = useAtom(useMemo(() => atom(''), []))
+  const [pending, defer] = useAtom(useMemo(() => atom<Destination | null>(null), []))
+  const [closeRequested, requestClose] = useAtom(settingsCloseRequestedAtom)
+  const dirty = useAtomValue(channelFormDirtyAtom)
+  const update = useAtomValue(hasUpdateAtom)
+  const issues = useAtomValue(hasEnvironmentIssuesAtom)
+  const studio = useAtomValue(activeViewAtom) === 'project-studio'
+  const workspaceId = settingsWorkspaceId(studio, useAtomValue(studioProjectIdAtom),
+    useAtomValue(studioSettingsScopeAtom), useAtomValue(currentAgentWorkspaceIdAtom))
+  const workspace = useAtomValue(agentWorkspacesAtom).find(w => w.id === workspaceId)
+  const [, group, title] = directory.find(row => row[0] === id)!
+  const results = searchSettings(query)
+  function navigate(to: Destination, confirmed = false) {
+    if (id === 'channels' && dirty && to !== id && !confirmed) {
+      defer(to)
       return
     }
-    setActiveTab(tabId)
+    search('')
+    defer(null)
+    if (to === 'close') onClose?.()
+    else select(to)
   }
+  useEffect(() => {
+    if (!closeRequested) return
+    requestClose(false)
+    if (dirty) defer('close')
+    else onClose?.()
+  }, [closeRequested, dirty, defer, requestClose, onClose])
 
-  /** 关闭设置面板时检测是否有未保存内容 */
-  const handleClose = (): void => {
-    if (activeTab === 'channels' && channelFormDirty) {
-      setPendingAction({ type: 'close' })
-      return
-    }
-    onClose?.()
-  }
-
-  // Cmd+W 等外部关闭请求：弹出确认对话框
-  React.useEffect(() => {
-    if (closeRequested && activeTab === 'channels') {
-      setPendingAction({ type: 'close' })
-      setCloseRequested(false)
-    }
-  }, [closeRequested, activeTab, setCloseRequested])
-
-  // 设置属于全局应用配置，所有入口统一展示完整导航（分组结构）。
-  const allTabs = React.useMemo(() => SETTINGS_GROUPS.flatMap((g) => g.tabs), [])
-  const [collapsedGroups, setCollapsedGroups] = React.useState<Record<string, boolean>>(DEFAULT_COLLAPSED_GROUPS)
-
-  // 当前 tab 标题
-  const activeTabLabel = allTabs.find((t) => t.id === activeTab)?.label ?? "设置";
-
-  return (
-    <div className="flex flex-col h-full">
-      {/* 顶部 Header 栏 */}
-      <div className="h-12 flex items-center justify-between px-5 border-b border-border/50 flex-shrink-0">
-        <h2 className="text-sm font-medium text-foreground">
-          {activeTabLabel}
-        </h2>
-        {onClose && (
-          <button
-            onClick={handleClose}
-            className="rounded-md p-1.5 text-muted-foreground/60 hover:text-foreground hover:bg-muted transition-colors"
-          >
-            <X size={16} />
-          </button>
-        )}
-      </div>
-
-      {/* 下方主体：左导航 + 右内容 */}
-      <div className="flex flex-1 min-h-0">
-        {/* 左侧 Tab 导航（分组结构） */}
-        <div className="w-[176px] border-r border-border/50 pt-3 px-2 flex-shrink-0 overflow-y-auto">
-          <nav className="flex flex-col gap-1">
-            {SETTINGS_GROUPS.map((group) => {
-              const collapsed = collapsedGroups[group.id] ?? false
-              return (
-                <div key={group.id} className="flex flex-col gap-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.id]: !collapsed }))}
-                    className="flex items-center justify-between px-2 py-1.5 rounded-md text-[11px] font-medium text-foreground/40 hover:text-foreground/70 transition-colors"
-                  >
-                    <span>{group.label}</span>
-                    <ChevronDown size={12} className={cn('transition-transform duration-150', collapsed && '-rotate-90')} />
-                  </button>
-                  {!collapsed && group.tabs.map((tab) => (
-                    <button
-                      key={tab.id}
-                      onClick={() => handleTabChange(tab.id)}
-                      className={cn(
-                        "flex items-center gap-2 pl-4 pr-3 py-1.5 rounded-md text-sm transition-colors",
-                        activeTab === tab.id
-                          ? "bg-muted text-foreground font-medium"
-                          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-                      )}
-                    >
-                      <span className="text-foreground/45">{tab.icon}</span>
-                      <span>{tab.label}</span>
-                      {tab.id === "about" && (hasUpdate || hasEnvironmentIssues) && (
-                        <span className="w-2 h-2 rounded-full bg-red-500" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )
-            })}
-          </nav>
-        </div>
-
-        {/* 右侧内容区域 */}
-        <ScrollArea className="flex-1">
-          <div className="px-6 py-4">{renderTabContent(activeTab)}</div>
-        </ScrollArea>
-      </div>
-
-      {/* 退出拦截弹窗（侧边栏导航 / X 关闭 / Cmd+W） */}
-      <AlertDialog open={showNavDialog} onOpenChange={(open) => { if (!open) cancelPendingAction() }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>放弃未保存的更改？</AlertDialogTitle>
-            <AlertDialogDescription>
-              当前渠道配置尚未保存，确定要离开吗？
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={cancelPendingAction}>留在当前页</AlertDialogCancel>
-            <AlertDialogAction onClick={executePendingAction}>放弃并离开</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+  return <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-settings-page={id}>
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b px-5 text-sm">
+      <h2 className="font-semibold">设置与账户</h2><span className="text-muted-foreground">/</span>
+      <span className="flex-1 truncate">{group} · {title}</span>
+      {onClose && <button aria-label="关闭设置" className="rounded-md p-1.5 hover:bg-muted" onClick={() => navigate('close')}><X size={16}/></button>}
+    </header>
+    <div className="flex min-h-0 flex-1">
+      <nav aria-label="设置目录" className="w-[204px] shrink-0 overflow-y-auto border-r bg-muted/20 p-3">
+        <label className="mb-3 flex items-center gap-1.5 rounded-lg border bg-background px-2 py-2">
+          <Search size={14} className="shrink-0 text-muted-foreground"/>
+          <input type="search" className="min-w-0 flex-1 bg-transparent text-xs outline-none" aria-label="搜索新旧设置" placeholder="搜索旧名称、MCP、飞书" value={query}
+            onChange={e => search(e.target.value)} onKeyDown={e => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Enter' && results[0]) navigate(results[0][0])
+              if (e.key === 'Escape' && query) { e.stopPropagation(); search('') }
+            }}/>
+        </label>
+        {query.trim() ? <>
+          <button className="mb-2 px-2 text-xs text-muted-foreground" onClick={() => search('')}>返回全部设置</button>
+          {results.length === 0 && <p className="p-2 text-xs">没有匹配项，请换个名称。</p>}
+          {results.map(([target, section, label]) => <button key={target} className={nav} aria-pressed={target === id} onClick={() => navigate(target)}>
+            <span>{label}<small className="block text-muted-foreground">{section}</small></span>
+          </button>)}
+        </> : groups.map((name, index) => {
+          const Icon = icons[index]!
+          return <div key={name} className={name === '应用与能力' ? 'mt-3 border-t pt-3' : ''}>
+            <button className={nav} aria-pressed={group === name} onClick={() => navigate(directory.find(row => row[1] === name)![0])}>
+              <Icon size={15}/>{name}
+              {((name === '高级与关于' && update) || (name === '系统健康' && issues)) && <span className="size-2 rounded-full bg-red-500"/>}
+            </button>
+          </div>
+        })}
+      </nav>
+      <section key={id} aria-label={title} className="min-w-0 flex-1 overflow-auto px-5 py-4">
+        {group === '应用与能力' ? id !== 'apps' && <div className="mb-4 flex flex-wrap items-center gap-3 text-xs">
+          <button className="rounded-lg bg-muted px-3 py-2" onClick={() => navigate('apps')}>返回应用目录</button>
+          <button onClick={() => navigate('health')}>检查连接状态</button>
+        </div> : <div className="mb-5 flex flex-wrap gap-1">
+          {directory.filter(row => row[1] === group).map(([target, , label]) =>
+            <button key={target} aria-pressed={target === id} className="rounded-lg px-3 py-2 text-xs hover:bg-muted aria-pressed:bg-[#19614f] aria-pressed:text-white"
+              onClick={() => navigate(target)}>{label}</button>)}
+        </div>}
+        <SettingsContent workspace={workspace} id={id} open={navigate}/>
+      </section>
     </div>
-  );
+    <AlertDialog open={pending !== null} onOpenChange={open => { if (!open) defer(null) }}>
+      <AlertDialogContent className="z-[120]">
+        <AlertDialogHeader>
+          <AlertDialogTitle>放弃未保存的更改？</AlertDialogTitle>
+          <AlertDialogDescription>当前渠道配置尚未保存，确定要离开吗？</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>留在当前页</AlertDialogCancel>
+          <AlertDialogAction onClick={() => { if (pending) navigate(pending, true) }}>放弃并离开</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </div>
 }

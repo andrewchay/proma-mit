@@ -186,9 +186,10 @@ function renderPlatformPanel(id: BotPlatformId): React.ReactElement {
 
 // ===== 主组件 =====
 
-export function BotHubSettings(): React.ReactElement {
-  const [selectedPlatform, setSelectedPlatform] = React.useState<BotPlatformId>('wechat')
+export function BotHubSettings({ initialPlatform = 'wechat', focused }: { initialPlatform?: BotPlatformId; focused?: boolean }): React.ReactElement {
+  const [selectedPlatform, setSelectedPlatform] = React.useState<BotPlatformId>(initialPlatform)
 
+  if (focused) return renderPlatformPanel(initialPlatform)
   return (
     <div className="flex -mx-6 -my-4 h-full">
       {/* 左侧平台选择栏 */}

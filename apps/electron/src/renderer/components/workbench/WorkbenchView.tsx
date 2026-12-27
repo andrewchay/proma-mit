@@ -1,3 +1,4 @@
+import { settingsOpenAtom, settingsTabAtom } from '../../atoms/settings-tab'
 import {WorkCheck} from './WorkCheck'
 import { WorkspaceRoomLauncher } from './WorkspaceRoomLauncher'
 import { WorkbenchControl } from './WorkbenchControls'
@@ -139,6 +140,8 @@ export function WorkbenchView(): React.ReactElement {
   const [checking,setChecking]=useAtom(useMemo(()=>atom(false),[]))
   const [browserOpen, setBrowserOpen] = useAtom(workbenchBrowserOpenAtom)
   const enterStudio = useSetAtom(enterStudioAtom)
+  const openSettings = useSetAtom(settingsOpenAtom)
+  const selectSettings = useSetAtom(settingsTabAtom)
   const setView = useSetAtom(activeViewAtom)
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
   const navigateApproval = useSetAtom(newMediaApprovalNavigationAtom)
@@ -244,6 +247,7 @@ export function WorkbenchView(): React.ReactElement {
           <span className="text-xs text-muted-foreground">{date.format(new Date())}</span>
           <button className="rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground"
             aria-expanded={checking} onClick={()=>setChecking(!checking)}>{checking?'收起工作检查':'检查当前工作'}</button>
+          <button className="rounded-lg px-2 py-1 text-xs hover:bg-muted" onClick={() => { selectSettings('profile'); openSettings(true) }}>设置与账户</button>
           <WorkbenchControl />
           {!browserOpen && <WorkspaceRoomLauncher onStart={entry=>{setRoomEntry(entry);setBrowserOpen(true)}}
             onProjects={()=>setView('projects')}/>}
