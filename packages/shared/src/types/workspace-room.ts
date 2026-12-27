@@ -146,7 +146,32 @@ export interface RoomTaskView {
   title: string
 }
 
+export type RoomResource = import('./workbench-browser').RestrictedAdapter
+export type RoomDestination = 'owner' | 'storyboard'
+export interface RoomTransfer {
+  id:string
+  artifactId:string
+  version:number
+  destination:RoomDestination
+  evidenceRefs:string[]
+  state:'pending' | 'watching' | 'saved' | 'cancelled' | 'changed' | 'blocked'
+  ownerScope?:string
+  topicId?:string
+  at:number
+}
+
+export interface RoomTransferPreview {
+  destination:RoomDestination
+  artifactId:string
+  version:number
+  token:string
+  locations:string[]
+  shots?:import('./workbench-browser').WorkbenchStoryboardInput['shots']
+}
+
 export interface WorkspaceSession {
+  transfers?:RoomTransfer[]
+  deniedResources?:Partial<Record<RoomAgent,RoomResource[]>>
   taskLinks: RoomTaskLink[]
   id: string
   revision: number
@@ -178,7 +203,13 @@ export interface RoomAsk {
   audience: RoomAudience
 }
 
+export type RoomTransferCommand =
+  | {kind:'transfer'; destination:RoomDestination; artifactId:string; version:number; revision:number; token?:string}
+  | {kind:'stopOwner' | 'checkStoryboard'; id:string; revision:number}
+
 export type RoomCommand =
+  | RoomTransferCommand
+  | {kind:'resourceAccess'; agent:RoomAgent; resource:RoomResource; allow:boolean; revision:number}
   | { kind:'permission'; agent:RoomAgent; allow:boolean; channelId:string; modelId:string; revision:number }
   | { kind:'correct'; evidenceId:string; snapshotId:string; reason:string; revision:number; token?:string }
   | { kind:'exportReport'; artifactId:string; version:number; revision:number }
@@ -205,6 +236,7 @@ export interface RoomPreview {
 }
 
 export interface RoomResult {
+  transferPreview?:RoomTransferPreview
   correction?: {token:string; from:RoomEvidence; to:RoomEvidence; conclusions:number; tasks:number; paragraphs:number[]; operations:number;
     affectedReplies:{round:number; agent:RoomAgent}[]; affectedTasks:string[]}
   notice?: string

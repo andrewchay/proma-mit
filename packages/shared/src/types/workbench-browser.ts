@@ -194,10 +194,19 @@ export interface WorkbenchWatch {
 
 /** 内置资料插件的能力上限。声明只来自应用，外部服务不能通过资源元数据提权。 */
 export const workbenchAdapters = {
-  webpage: { name:'网页', version:1, read:true, select:true, observe:true, action:'filter', archive:true, unload:'close' },
-  file: { name:'文件', version:1, read:true, select:true, observe:false, action:'none', archive:true, unload:'remove' },
-  sqlite: { name:'SQLite', version:1, read:true, select:true, observe:false, action:'none', archive:false, unload:'unload' },
-  mcp: { name:'MCP', version:1, read:true, select:true, observe:false, action:'none', archive:false, unload:'disconnect' },
+  webpage: { name:'网页', version:1, read:true, select:true, observe:true, action:'filter', archive:true, memberAccess:'selection', unload:'close' },
+  file: { name:'文件', version:1, read:true, select:true, observe:false, action:'none', archive:true, memberAccess:'selection', unload:'remove' },
+  sqlite: { name:'SQLite', version:1, read:true, select:true, observe:false, action:'none', archive:false, memberAccess:'restricted', unload:'unload' },
+  mcp: { name:'MCP', version:1, read:true, select:true, observe:false, action:'none', archive:false, memberAccess:'restricted', unload:'disconnect' },
 } as const
 
 export type WorkbenchAdapter = keyof typeof workbenchAdapters
+
+/** 主进程和界面共用同一份受控来源清单，未登记的能力不接受授权命令。 */
+export function isRestrictedAdapter(key:unknown):key is RestrictedAdapter {
+  return typeof key==='string' && Object.hasOwn(workbenchAdapters,key) &&
+    workbenchAdapters[key as WorkbenchAdapter].memberAccess==='restricted'
+}
+export type RestrictedAdapter = {
+  [K in WorkbenchAdapter]:typeof workbenchAdapters[K]['memberAccess'] extends 'restricted' ? K : never
+}[WorkbenchAdapter]

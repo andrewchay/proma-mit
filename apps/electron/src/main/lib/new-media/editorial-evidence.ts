@@ -11,6 +11,7 @@ interface EvidenceRow { snapshot: Snapshot; label: string; location: string; tex
 /** 不触发总监、模型或发布。简报、草稿、原文出处与分镜同时保存，避免撤权留下半份选题。 */
 export async function createEvidenceStoryboard(
   input: WorkbenchStoryboardInput, rows: EvidenceRow[], scope: WorkbenchScope, check: () => void,
+  transfer?: {id:string; roomId:string; artifactId:string; version:number; evidenceRefs:string[]},
 ) {
   const title = requireRichText(input.title, '选题', 200)
   if (!Array.isArray(input.shots) || input.shots.length < 1 || input.shots.length > 3) throw new Error('请选择 1 至 3 个镜头')
@@ -40,7 +41,9 @@ export async function createEvidenceStoryboard(
     sourceText: body, platformCopies: { douyin: { title, body, hashtags: [] } }, douyinScript: script,
   }
   const record: EditorialStoryboardRecord = { id: draft.id, scriptHash: editorialHash(script), storyboard, shotEvidence }
-  await putNewMediaRecords([...records, { kind: 'content-draft', value: draft }, { kind: 'editorial-storyboard', value: record }], check)
+  // 与分镜同事务留存回执。协同记录写入中断后只按 ID 对账，不再次建稿。
+  const receipt=transfer ? [{kind:'workspace-storyboard-receipt',value:{...transfer,topicId:topic.id,draftId:draft.id}}] : []
+  await putNewMediaRecords([...records, { kind: 'content-draft', value: draft }, { kind: 'editorial-storyboard', value: record },...receipt], check)
   return { id: topic.id, title }
 }
 

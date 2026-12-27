@@ -95,7 +95,7 @@ beforeAll(async () => {
       workbenchBrowser: {
         rooms:async()=>window.revoked?[]:[{projectId:'p0',workspaceId:'ws-other',project:'联测项目',workspace:'协作环境',accountRef:'secondary',updatedAt:10}],
         room: async (id, command) => {
-          const room = window.room ??= { id:'r', revision:0, members:['user','analyst','reviewer'], rounds:[], evidence:[], outdated:[], timeline:[], operations:[] }
+          const room = window.room ??= { id:'r', revision:0, members:['user','analyst','reviewer'], rounds:[], evidence:[], outdated:[], timeline:[], operations:[], taskLinks:[], reports:[], changes:[], observed:[] }
           if (command.kind === 'preview') {
             window.roomAsk = command.ask
             return {room:structuredClone(room),preview:{token:'p',destination:'本机模拟',agents:['analyst','reviewer'],prompt:command.ask.question}}
@@ -106,6 +106,7 @@ beforeAll(async () => {
           }
           if (command.kind === 'submit' && command.token === 'p') {
             room.revision++
+            room.timeline.push({at:10,actor:'system',text:'已固定看板引用',ref:'e'})
             room.evidence = [{id:'e', title:'看板', location:'第 2 行', text:'本月 43/67', version:'v1'}]
             room.rounds.push({id:'r1',question:window.roomAsk.question,at:10,audience:window.roomAsk.audience,evidence:['e'],
               replies:['analyst','reviewer'].map((agent,i)=>({agent,state:'done',message:i?'分母存在差异':'指标发生变化',citations:['e'],dissent:!!i}))})
@@ -484,6 +485,10 @@ browserTest('G63–G66 预览后双人同屏交卷，可展开原文且不跳入
   await click('收起协同')
   await click('双人协同')
   await page.getByText('指标发生变化').waitFor()
+  await page.getByText(/协同时间线 · 1/).click()
+  await page.getByLabel('筛选协同时间线').selectOption('evidence')
+  await click('查看引用')
+  await page.locator('details[data-room-ref="e"][open]:focus').waitFor()
   await page.getByRole('button',{name:'加入报告'}).first().click()
   await click('改写第 1 段')
   expect(await page.getByLabel('参与成员').inputValue()).toBe('analyst')

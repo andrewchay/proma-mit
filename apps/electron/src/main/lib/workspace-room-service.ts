@@ -1,3 +1,4 @@
+import { isRestrictedAdapter } from '@gravitas/shared'
 import { applyCorrection, planCorrection } from './workspace-room-correction'
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
@@ -28,6 +29,12 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const sources = ask.archiveRoundId ? archivedEvidence(room, ask.archiveRoundId)
     : access.sources(ask.snapshotId).map(item=>selectedEvidence(room,item))
   if (!sources.length) throw new Error('请先读取要共享的资料')
+  for (const agent of agents) {
+    const denied=room.deniedResources?.[agent]
+    if (sources.some(s=>isRestrictedAdapter(s.adapter) && denied?.includes(s.adapter))) {
+      throw new Error((agent==='analyst'?'分析员':'复核员')+'无权读取选中的受控资料，请调整成员或选区')
+    }
+  }
   if (ask.audience==='discussion') {
     const last = room.rounds.findLast(round=>round.audience==='independent' &&
       round.evidence.length===sources.length && sources.every(s=>round.evidence.includes(s.id)))
@@ -110,7 +117,7 @@ export class RoomService {
   private opened = new Map<string,string>()
   private initiators = new Map<string,string>()
   private active = new Map<string, AbortController>()
-  constructor(private store: WorkspaceRoomStore) {}
+  constructor(readonly store: WorkspaceRoomStore) {}
 
   observe(id:string, sourceId:string, version:string) {
     const room = this.store.read(id)
@@ -250,6 +257,30 @@ export class RoomService {
       access.taskDecide(link,confirm)
       return {room:saved}
     }
+    if (cmd.kind==='resourceAccess') {
+      const {agent,resource,allow}=cmd
+      if ((agent!=='analyst' && agent!=='reviewer') || !isRestrictedAdapter(resource) || typeof allow!=='boolean') {
+        throw new Error('成员或受控来源无效')
+      }
+      if (allow && (room.paused || room.rounds.at(-1)?.replies.some(m=>m.state==='working'))) throw new Error('请先完成本轮核对')
+      this.reviews.delete(sessionId)
+      return {room:this.store.change(id,cmd.revision,r=>{
+        const rules=r.deniedResources ??= {}
+        const deny=new Set(rules[agent])
+        if (allow) deny.delete(resource)
+        else deny.add(resource)
+        rules[agent]=[...deny]
+        if (!allow) {
+          for (const op of r.operations) {
+            const round=r.rounds.find(item=>item.id===op.roundId)
+            if (op.actor!==agent || !round?.evidence.some(ref=>r.evidence.find(e=>e.id===ref)?.adapter===resource)) continue
+            if (op.state==='pending') op.state='cancelled'
+            if (op.state==='dispatched') op.state='unknown'
+          }
+        }
+        logRoom(r,'user',(allow?'允许':'禁止')+(agent==='analyst'?'分析员':'复核员')+'读取选中的 '+resource.toUpperCase()+' 资料')
+      })}
+    }
     if (cmd.kind === 'permission') {
       const {agent,allow} = cmd
       if ((agent!=='analyst' && agent!=='reviewer') || typeof allow!=='boolean') throw new Error('成员权限无效')
@@ -364,6 +395,10 @@ export class RoomService {
       }
       const current = this.store.read(id)
       if (controller.signal.aborted || current.paused || current.rounds.at(-1)?.id !== roundId) return
+      if (plan.sources.some(s=>isRestrictedAdapter(s.adapter) && current.deniedResources?.[agent]?.includes(s.adapter))) {
+        result=undefined
+        failure='access'
+      }
       this.store.change(id, current.revision, r => {
         const reply = r.rounds.at(-1)!.replies.find(m => m.agent === agent)!
         if (result) {

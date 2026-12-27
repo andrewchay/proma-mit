@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { getConfigDir } from './config-paths'
 import { workbenchAdapters, type WorkbenchAdapter, type RoomCommand, type RoomEvidence } from '@gravitas/shared'
 import { roomDigest, roomKey, WorkspaceRoomStore } from './workspace-room'
+import { clearRoomTransfer, syncRoomTransfers, transferRoomReport } from './workspace-room-transfer'
 import { RoomService } from './workspace-room-service'
 import { createHash, randomUUID } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -135,7 +136,19 @@ function sourceIdentity(snapshot: Snapshot) {
 }
 
 function observeRoom(scope: WorkbenchScope, snapshot: Snapshot) {
-  if (scope.projectId) roomService().observe(roomKey(scope), sourceIdentity(snapshot), snapshot.version)
+  if (scope.projectId) {
+    roomService().observe(roomKey(scope), sourceIdentity(snapshot), snapshot.version)
+    refreshRoomLinks(scope)
+  }
+}
+function refreshRoomLinks(scope:WorkbenchScope) {
+  if (!scope.projectId) return
+  try {
+    syncRoomTransfers(roomService().store,{...scope,projectId:scope.projectId})
+  } catch {
+    // Owner 数据损坏或写入中断时仍允许读取原现场、停止跟进，下一次核对沿用同一消息 ID。
+    console.warn('[协同] 暂未取得项目跟进回执')
+  }
 }
 let controlEpoch = 0
 
@@ -143,11 +156,20 @@ function pageTarget(id: string, page: Awaited<ReturnType<typeof browserControlle
   return roomDigest([id, page.tabId, page.generation, page.viewEpoch, page.filterEpoch, page.snapshot.version, controlEpoch])
 }
 
-export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, command: RoomCommand) {
+export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, command: RoomCommand):Promise<import('@gravitas/shared').RoomResult> {
   const { roomProvider } = await import('./workspace-room-model')
   const scope = assertOwner(event, id)
   if (!scope.projectId) throw new Error('请先选择已绑定的项目再进入协同空间')
   const collaboration = roomService()
+  if (command.kind==='read') refreshRoomLinks(scope)
+  if (command.kind==='transfer' || command.kind==='stopOwner' || command.kind==='checkStoryboard') {
+    const transferPreview=await transferRoomReport(collaboration.store,{...scope,projectId:scope.projectId},id,command,()=>{
+      if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
+    })
+    const result=await workspaceRoom(event,id,{kind:'read'})
+    if (transferPreview && result.room.revision===command.revision) result.transferPreview=transferPreview
+    return result
+  }
   if (command.kind === 'approve') {
     const { manualControl } = await import('./agent-runtime/tool-impls/controlled-interaction')
     // 冷启动按账本拒绝旧批准。空白标签没有可读取的现场，不能先等页面响应。
@@ -226,6 +248,10 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
     },
     sources: snapshotId => roomEvidence(event, id, snapshotId),
   }, request)
+  if (result.room.transfers?.length && ['adopt','append','correct','resume','submit'].includes(command.kind)) {
+    refreshRoomLinks(scope)
+    result.room=collaboration.request({id:roomKey(scope),sessionId:id,provider:roomProvider,sources:()=>[]},{kind:'read'}).room
+  }
   if (decision) {
     if (!await decision) throw new Error('项目草稿已变化，请核对项目')
     assertOwner(event,id)
@@ -267,6 +293,7 @@ function roomEvidence(event: IpcMainInvokeEvent, id: string, snapshotId: string)
 }
 
 function releaseSession(sessionId: string): void {
+  clearRoomTransfer(sessionId)
   collaboration?.close(sessionId)
   owners.delete(sessionId)
   const scope = scopes.get(sessionId)

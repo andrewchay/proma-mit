@@ -1,3 +1,4 @@
+import { isRestrictedAdapter, workbenchAdapters, type WorkspaceSession } from '@gravitas/shared'
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
 import type { RoomFailure, AgentEmployeeResult, RoomContextManifest, RoomAudience, RoomAgent, RoomEdit, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
@@ -54,6 +55,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
     updateFix(next)
     setResult(old=>old?.correction ? {...old,correction:undefined} : old)
   }
+  const transfer=result?.transferPreview
   const correction = fix?.snapshotId===snapshot?.snapshotId ? result?.correction : undefined
   const [audience, setAudience] = useRoomField<RoomAudience>('independent')
   const [editingDraft, setManual] = useRoomField<{draftId:string; text:string; revision:number} | undefined>(undefined)
@@ -125,6 +127,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
       if (command.kind === 'taskDraft') setTask(undefined)
       if (command.kind === 'submit') { setQuestion(''); setEdit(undefined) }
     } catch (cause) {
+      if (command.kind==='transfer') setResult(old=>old ? {...old,transferPreview:undefined} : old)
       if (command.kind==='correct') setResult(old=>old ? {...old,correction:undefined} : old)
       if (receipt) setFeedback({id:receipt,text:String(cause)})
       else setError(String(cause))
@@ -161,7 +164,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         {(['analyst','reviewer'] as const).map(agent => {
           const selected = room.bindings?.[agent]
           const grant = room.filterGrants?.[agent]
-          return <label key={agent} className="block">{labels[agent]}
+          return <div key={agent} className="space-y-1 border-t pt-2">{labels[agent]}
             <select aria-label={labels[agent]} className="w-full rounded-md bg-card p-2" value={selected?.id ?? ''} disabled={busy || running}
               onChange={e => void act({kind:'bind',revision:room.revision,agent,employeeId:e.target.value || null})}>
               <option value="">临时只读席位</option>
@@ -176,8 +179,15 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             {grant && <span>仅本次 · {grant.modelId} · 每次仍需批准</span>}
             {selected && <button className={btn} disabled={busy || running}
               onClick={() => void act({kind:'bind',revision:room.revision,agent,employeeId:selected.id})}>重新绑定</button>}
-          </label>
+            <div className="flex flex-wrap gap-2">{Object.keys(workbenchAdapters).filter(isRestrictedAdapter).map(resource=>{
+              const denied=room.deniedResources?.[agent]?.includes(resource)
+              return <button key={resource} type="button" className={btn} disabled={busy || (!!denied && (running || room.paused))}
+                onClick={()=>void act({kind:'resourceAccess',resource,agent,allow:!!denied,revision:room.revision})}>
+                {denied?'允许':'禁止'}{labels[agent]}读取{workbenchAdapters[resource].name}</button>
+            })}</div>
+          </div>
         })}
+        <p>读取限制保存在本协同空间，换成员后仍按席位生效。允许后也只发送本轮确认的选区。撤权无法收回已发出的内容。</p>
       </details>
       {(!room.bindings?.analyst || !room.bindings?.reviewer) && <label className="block">
         临时席位模型
@@ -231,7 +241,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         {room.taskLinks.map(link=>{
           const item = result?.projectTasks?.find(t=>t.taskId===link.taskId)
           const stale = link.evidenceRefs.some(ref=>room.outdated.includes(ref))
-          return <div key={link.taskId} className="space-y-1">
+          return <div tabIndex={-1} data-room-ref={link.taskId} key={link.taskId} className="space-y-1">
             <p className="break-words">{item?.title ?? link.title} · {item ?
               {draft:'项目草稿',changed:'草稿已修改，请核对项目',confirmed:'已加入项目',missing:'已移除或未写入，未重建'}[item.status] : '读取中'}</p>
             {stale && <p className="text-amber-600">待办引用换版，请复核项目中的任务</p>}
@@ -244,7 +254,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           </div>
         })}
       </section>}
-      {[...room.operations].reverse().map(op => <div key={op.id} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
+      {[...room.operations].reverse().map(op => <div tabIndex={-1} data-room-ref={op.id} key={op.id} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
         <p className="break-words">{labels[op.actor]}申请切换{op.filter}到「<bdi>{op.value}</bdi>」 · {operationStatus[op.state]}</p>
         {op.state === 'pending' && <>
           <p>会触发当前网页的筛选事件。仅批准本次操作。</p>
@@ -257,6 +267,36 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
       </div>)}
       {report && <section aria-label="共同报告" className="space-y-2 rounded-xl bg-card p-3">
         <strong>共同报告 · 第 {report.version} 版</strong>
+        <div className="space-y-2 border-t pt-2">
+          <p>全部段落交叉复核后可转交。受控来源不参与转交。</p>
+          {(['owner','storyboard'] as const).map(destination=>{
+            const existing=room.transfers?.some(t=>t.destination===destination && t.version===report.version && !['cancelled','blocked'].includes(t.state))
+            return !existing && <button key={destination} className={btn} disabled={busy || running || room.paused}
+              onClick={()=>void act({kind:'transfer',destination,artifactId:report.artifactId,version:report.version,revision:room.revision})}>
+              {destination==='owner'?'预览 Owner 跟进':'预览本机分镜'}</button>
+          })}
+          {transfer && <div className="space-y-2 rounded border p-2">
+            <strong>第 {transfer.version} 版 · {transfer.destination==='owner'?'项目 Owner':'本机选题'}</strong>
+            <p>{transfer.destination==='owner'?'仅向现有 Owner 对话登记版本与引用编号。当空间再次读取并发现变化或报告更新时提醒一次。不会后台抓取或调用模型。':'以下画面说明和字幕将写入本机新媒体选题。不会调用模型、生成成片或发布。'}</p>
+            {transfer.locations.map((location,i)=><div key={i} className="break-words">{location}
+              {transfer.shots && <p>镜头 {i+1} · {transfer.shots[i]?.seconds} 秒 · {transfer.shots[i]?.visual}<br/>字幕「{transfer.shots[i]?.subtitle}」</p>}
+            </div>)}
+            <button className={btn} disabled={busy || running || room.paused}
+              onClick={()=>void act({kind:'transfer',revision:room.revision,version:transfer.version,artifactId:transfer.artifactId,destination:transfer.destination,token:transfer.token})}>
+              {transfer.destination==='owner'?'确认交给 Owner':'确认保存分镜'}</button>
+            <button className={btn} onClick={()=>setResult(old=>old?{...old,transferPreview:undefined}:old)}>取消转交</button>
+          </div>}
+          {room.transfers?.map(t=><div tabIndex={-1} data-room-ref={t.id} key={t.id} className="break-words">
+            {t.destination==='owner'?'项目 Owner':'本机分镜'} · 第 {t.version} 版 · {{
+              pending:'待核对回执',watching:'跟进变化中',saved:'已保存',changed:'来源或报告已变更，需重新复核',
+              cancelled:'已停止',blocked:'Owner 或目标已变化，需重新确认',
+            }[t.state]} {t.topicId}
+            {t.destination==='owner' && (t.state==='watching'||t.state==='pending') &&
+              <button className={btn} disabled={busy} onClick={()=>void act({kind:'stopOwner',id:t.id,revision:room.revision})}>停止跟进</button>}
+            {t.destination==='storyboard' && t.state==='pending' &&
+              <button className={btn} disabled={busy} onClick={()=>void act({kind:'checkStoryboard',id:t.id,revision:room.revision})}>只核对，不重建</button>}
+          </div>)}
+        </div>
         {[...room.reports].reverse().map(version => {
           const current = version === report
           const sections = version.paragraphs.map((p, i) => {
@@ -268,7 +308,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             const stale = !response || (p.reviewId && !review?.approvesEdit) || refs.some(s => !s || room.outdated.includes(s.id))
             const text = (stale ? '【引用换版，待复核】' : '') + (response?.message ?? '') + '\n' +
               refs.map(s => s && s.title + ' · ' + s.location + ' · ' + s.version.slice(0, 10)).join('，')
-            return {text, block:<div key={p.id} className="mt-2 space-y-1 border-t pt-2">
+            return {text,stale,block:<div key={p.id} className="mt-2 space-y-1 border-t pt-2">
               <p className="text-muted-foreground">第 {i + 1} 段 · {writer?.userEditOf ? '用户编辑' : labels[p.agent]}{p.reviewId && !stale && ' · 已交叉复核'}</p>
               <p className="whitespace-pre-wrap break-words">{text}</p>
               {current && <button className={btn} disabled={busy || running || room.paused}
@@ -281,14 +321,14 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           return current ? <div key={version.version}>{sections.map(s => s.block)}
             <button className={btn} onClick={() => void navigator.clipboard.writeText(sections.map(s => s.text).join('\n\n'))
               .then(() => setError('报告已复制'), () => setError('无法访问剪贴板，请手动复制'))}>复制报告</button>
-            <button className={btn} disabled={busy || !report.artifactId} onClick={()=>void act({kind:'exportReport',artifactId:report.artifactId,
+            <button className={btn} disabled={busy || !report.artifactId || sections.some(s=>s.stale)} onClick={()=>void act({kind:'exportReport',artifactId:report.artifactId,
               version:version.version,revision:room.revision})}>导出 HTML 报告</button>
-            <p className="text-muted-foreground">仅包含报告正文、复核状态和来源版本。</p>
+            <p className="text-muted-foreground">{sections.some(s=>s.stale)?'引用已变化，请用新版资料改写并复核后再导出。':'仅包含报告正文、复核状态和来源版本。'}</p>
             {feedback && feedback.id===report.artifactId && <p role="status">{feedback.text}</p>}
           </div> : <details key={version.version}><summary>查看第 {version.version} 版</summary>{sections.map(s => s.block)}</details>
         })}
       </section>}
-      {[...room.rounds].reverse().map(round => <section key={round.id} className="space-y-2">
+      {[...room.rounds].reverse().map(round => <section tabIndex={-1} data-room-ref={round.id} key={round.id} className="space-y-2">
         <p className="text-muted-foreground">{round.userEditOf ? '用户' : labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
         <p className="break-words font-medium">{round.question}</p>
         {round.archiveRoundId && <p>本轮基于历史摘录</p>}
@@ -351,7 +391,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           </>}
           {m.citations.map(id => {
             const item = room.evidence.find(s => s.id === id)
-            return item && <details key={id}>
+            return item && <details tabIndex={-1} data-room-ref={id} key={id}>
               <summary className="cursor-pointer break-words text-primary">{room.outdated.includes(id) && (room.corrections?.some(c=>c.from===id)?'已纠正 · ':'已换版 · ')}{item.title} · {item.location} · {item.version.slice(0, 10)}</summary>
               <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words">{item.text || '受控来源 · 原文未存档，请重新授权并读取'}</p>
               {room.corrections?.filter(c=>c.from===id).map(c=><p key={c.to}>已纠正至 {room.evidence.find(s=>s.id===c.to)?.location} · {c.reason}</p>)}
@@ -381,9 +421,41 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           })}
         </div>)}
       </section>)}
-      <details><summary className="cursor-pointer">协同时间线 · {room.timeline.length}</summary>
-        {[...room.timeline].reverse().map((event, i) => <p className="mt-2 break-words" key={i}>{new Date(event.at).toLocaleTimeString()} · {labels[event.actor]} · {event.text}</p>)}
-      </details>
+      <RoomTimeline room={room}/>
     </>}
   </aside>
+}
+
+
+/** 使用现场内的原始记录定位，同一引用在多轮出现时优先打开最近一条。 */
+function RoomTimeline({room}:{room:WorkspaceSession}) {
+  const [filter,setFilter]=React.useState('all')
+  const targets=new Map<string,{label:string;group:'decisions'|'evidence'}>()
+  for (const r of room.rounds) if (r.replies.some(m=>m.citations.length)) targets.set(r.id,{label:'查看结论',group:'evidence'})
+  for (const e of room.evidence) targets.set(e.id,{label:'查看引用',group:'evidence'})
+  for (const t of room.taskLinks) targets.set(t.taskId,{label:'查看待办',group:'decisions'})
+  for (const t of room.transfers??[]) targets.set(t.id,{label:'查看转交',group:'decisions'})
+  for (const o of room.operations) targets.set(o.id,{label:'查看操作',group:'decisions'})
+  const events=room.timeline.filter(event=>filter==='all' || (event.ref && targets.get(event.ref)?.group===filter) ||
+    (filter==='decisions' && event.actor==='user' && /^(允许|禁止|已接管)| · (本次允许|已撤销)/.test(event.text)))
+  return <details>
+    <summary className="cursor-pointer">协同时间线 · {room.timeline.length}</summary>
+    <select aria-label="筛选协同时间线" value={filter} onChange={e=>setFilter(e.target.value)}>
+      <option value="all">全部事件</option><option value="decisions">授权与转交</option><option value="evidence">引用与纠错</option>
+    </select>
+    <span className="ml-2">{events.length} 条</span>
+    {events.reverse().map((event,i)=>{
+      const target=event.ref && targets.get(event.ref)
+      return <div className="mt-2 break-words" key={room.timeline.length-i}>
+        {new Date(event.at).toLocaleTimeString()} · {labels[event.actor]} · {event.text}
+        {target && <button className={btn} type="button" onClick={e=>{
+          const elements=e.currentTarget.closest('aside')?.querySelectorAll<HTMLElement>('[data-room-ref]')
+          const item=Array.from(elements??[]).find(el=>el.dataset.roomRef===event.ref)
+          if (item instanceof HTMLDetailsElement) item.open=true
+          item?.focus()
+          item?.scrollIntoView({block:'center'})
+        }}>{target.label}</button>}
+      </div>
+    })}
+  </details>
 }

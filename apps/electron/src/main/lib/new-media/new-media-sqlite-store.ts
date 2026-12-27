@@ -53,6 +53,7 @@ export const NEW_MEDIA_KIND_REGISTRY: readonly NewMediaKindDefinition[] = [
   { kind: 'editorial-video-version', domain: 'media', description: '选题的历史成片及镜头来源' },
   { kind: 'editorial-video', domain: 'media', description: '选题的短视频成片' },
   { kind: 'editorial-publication', domain: 'handoff', description: '选题的发布与反馈' },
+  { kind: 'workspace-storyboard-receipt', domain: 'handoff', description: '协同报告转分镜的本机回执' },
   { kind: 'editorial-feedback', domain: 'handoff', description: '按平台作品保存的反馈快照' },
   { kind: 'director-plan', domain: 'content', description: '新媒体总监方案' },
   { kind: 'series-plan', domain: 'content', description: '小红书系列组稿方案' },
