@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { RoomEntry } from '@gravitas/shared'
-import { ArrowLeft, ArrowUpRight, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, CalendarClock, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
 import { activeViewAtom, studioProjectIdAtom } from '@/atoms/active-view'
 import { agentRunningSessionIdsAtom, agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { previewPanelOpenMapAtom } from '@/atoms/preview-atoms'
@@ -15,11 +15,13 @@ import { SessionErrorBoundary } from '../tabs/SessionErrorBoundary'
 import { ProjectKnowledgePanel } from '../projects/ProjectKnowledgePanel'
 import { ProjectWorkspacesPanel } from '../projects/ProjectWorkspacesPanel'
 import { projectSessions } from '../projects/project-sessions'
+import { StudioOwner } from './StudioOwner'
 import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
 import { readWorkbenchProjects } from './workbench-model'
 
 const pages = [
   ['overview', '项目概览', LayoutDashboard], ['room', '网页与协同', Globe],
+  ['owner', 'Owner 跟进', CalendarClock], ['tasks', '任务与成果', ListChecks],
   ['knowledge', '项目知识库', BookOpen], ['bindings', '执行环境', Settings2],
 ] as const
 type Page = typeof pages[number][0]
@@ -110,18 +112,17 @@ function Studio({ projectId }: { projectId: string }) {
           </label>}
         </nav>
         <Desk key={entry ? keyOf(entry) : 'unbound'} entry={entry} page={page} setPage={setPage}
-          scope={scope} refresh={refresh} owner={owner}/>
+          scope={scope} refresh={refresh}/>
       </div>}
   </main>
 }
 
-function Desk({ scope, entry, page, setPage, refresh, owner }: {
+function Desk({ scope, entry, page, setPage, refresh }: {
   scope: Awaited<ReturnType<typeof readScope>>
   entry?: RoomEntry
   page: Page
   setPage: (page: Page) => void
   refresh: () => Promise<void>
-  owner: () => void
 }) {
   const { id: projectId, title, description } = scope.project
   const sessions = useAtomValue(agentSessionsAtom)
@@ -219,14 +220,14 @@ function Desk({ scope, entry, page, setPage, refresh, owner }: {
           <p className="text-xs text-emerald-100">当前项目</p>
           <h2 className="my-2 break-words text-2xl font-semibold">{title}</h2>
           <p className="whitespace-pre-wrap break-words text-sm leading-6">{description || '在右侧向 Agent 提问，或打开项目 Owner 查看目标和待办。'}</p>
-          <button className="mt-4 rounded-lg bg-white px-3 py-2 text-xs text-[#174b40]" onClick={owner}>查看待办与交付物</button>
+          <button className="mt-4 rounded-lg bg-white px-3 py-2 text-xs text-[#174b40]" onClick={() => setPage('tasks')}>查看待办与交付物</button>
         </div>
         <h3 className="font-semibold">开始工作</h3>
         {pages.slice(1).map(([id, label, Icon], index) => <button key={id} onClick={() => setPage(id)}
           className="flex w-full items-center gap-3 border-b pb-4 text-left hover:text-primary">
           <Icon size={18}/><span className="flex-1 text-sm font-medium">{label}
             <span className="mt-1 block text-xs font-normal text-muted-foreground">
-              {['打开资料，邀请分析和复核成员', '查看项目可检索的知识库', '管理工作区绑定，查看文件变化和协作记录'][index]}
+              {['打开资料，邀请分析和复核成员', '查看等待条件、预算与执行记录', '查看项目待办，逐版核对、纠正和验收', '查看项目可检索的知识库', '管理工作区绑定，查看文件变化和协作记录'][index]}
             </span></span><ArrowUpRight size={16}/>
         </button>)}
       </div>}
@@ -239,6 +240,7 @@ function Desk({ scope, entry, page, setPage, refresh, owner }: {
           },
         }}/> : <p>{hint}</p>}
       </div>}
+      {(page === 'owner' || page === 'tasks') && <StudioOwner key={page} projectId={projectId} page={page} setPage={setPage}/>}
       {page === 'knowledge' && <ProjectKnowledgePanel projectId={projectId}/>}
       {page === 'bindings' && <ProjectWorkspacesPanel projectId={projectId} onBindingChange={refresh}/>}
     </section>

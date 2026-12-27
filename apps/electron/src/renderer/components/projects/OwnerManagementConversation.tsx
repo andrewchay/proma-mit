@@ -500,6 +500,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
   const lastDecisionNavigation = useRef<typeof decisionNavigation>(null)
   const noticeTarget = !showProjectDetails && decisionNavigation?.projectId === projectId && decisionNavigation.taskId === taskId
     ? decisionNavigation.decision?.target : undefined
+  const requestedDelivery = noticeTarget?.kind === 'message' ? decisionNavigation?.delivery : undefined
   const noticeStateAtom = useMemo(() => atom<{ message?: import('@gravitas/shared').OwnerManagementMessage; error?: string }>({}), [projectId, taskId])
   const [noticeState, setNoticeState] = useAtom(noticeStateAtom)
   useEffect(() => {
@@ -515,14 +516,20 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
       const message = result.value.messages.find(item => item.id === noticeTarget.id && item.taskId === taskId)
       if (!message) throw new Error('原通知内容已不可用')
       setNoticeState({ message })
-      if (message.delivery?.items.length === 1) {
+      if (requestedDelivery) {
+        if (requestedDelivery.messageId !== message.id || !findReferencedDelivery([message], taskId, requestedDelivery)) {
+          throw new Error('无法定位指定的交付版本，请核对原记录')
+        }
+        setPane('deliveries')
+        setSelectedDelivery(requestedDelivery)
+      } else if (message.delivery?.items.length === 1) {
         const item = message.delivery.items[0]!
         setPane('deliveries')
         setSelectedDelivery({ messageId: message.id, stepKey: item.stepKey, artifactHash: item.artifactHash })
       }
     }).catch(cause => { if (active) setNoticeState({ error: cause instanceof Error ? cause.message : '无法读取原通知' }) })
     return () => { active = false }
-  }, [noticeTarget, projectId, taskId, setNoticeState, setPane])
+  }, [noticeTarget, requestedDelivery, projectId, taskId, setNoticeState, setPane])
   useEffect(() => {
     if (noticeTarget?.kind === 'question') {
       setPane(editor.view?.waitingForFile?.questionId === noticeTarget.id ? 'progress' : 'decisions')
@@ -530,10 +537,10 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     }
     if (noticeTarget?.kind === 'followup') revealOwnerHistoryTarget(`owner-followup-${noticeTarget.id}`)
     if (noticeTarget?.kind === 'review') revealOwnerHistoryTarget(ownerReviewRoundAnchor(noticeTarget.id))
-    if (noticeTarget?.kind === 'message' && noticeState.message && noticeState.message.delivery?.items.length !== 1) {
+    if (!requestedDelivery && noticeTarget?.kind === 'message' && noticeState.message && noticeState.message.delivery?.items.length !== 1) {
       revealOwnerHistoryTarget('owner-notification-source')
     }
-  }, [noticeTarget, noticeState.message, editor.view?.questions, editor.view?.followUps, editor.view?.waitingForFile, editor.view?.reviewHistory, setPane])
+  }, [noticeTarget, requestedDelivery, noticeState.message, editor.view?.questions, editor.view?.followUps, editor.view?.waitingForFile, editor.view?.reviewHistory, setPane])
   useEffect(() => {
     if (noticeTarget || !decisionNavigation?.focus || showProjectDetails
       || decisionNavigation.projectId !== projectId || decisionNavigation.taskId !== taskId

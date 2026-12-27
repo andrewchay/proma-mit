@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
@@ -24,10 +25,15 @@ const render=()=>root.render(<Provider store={store}><OwnerAcceptanceCard key={+
 window.fixture={facts:()=>({calls,changed,feedback}),remount:render};render();
 `)
   await build({ entryPoints: [join(directory, 'entry.tsx')], outfile: join(directory, 'entry.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<div id="root"></div><script src="/entry.js"></script>', { headers: { 'Content-Type': 'text/html' } }), routes: { '/entry.js': () => new Response(Bun.file(join(directory, 'entry.js'))) } })
-  const browser = await chromium.launch({ headless: true }), page = await browser.newPage()
+  const html = join(directory, 'index.html')
+  writeFileSync(html, '<!doctype html><meta charset="utf-8"><div id="root"></div><script src="./entry.js"></script>')
+  const browser = await chromium.launchPersistentContext(join(directory, 'chromium'), {
+    headless: true,
+    args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [],
+  })
   try {
-    await page.goto(`http://127.0.0.1:${server.port}`)
+    const page = await browser.newPage()
+    await page.goto(pathToFileURL(html).href)
     await page.getByText('首页 v2，可以交付了吗？').waitFor()
     await page.getByRole('button', { name: '查看产物 / 点选反馈 ↗' }).click()
     await page.locator('pre').evaluate(element => { const range = document.createRange(); range.selectNodeContents(element); const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })) })
@@ -45,5 +51,5 @@ window.fixture={facts:()=>({calls,changed,feedback}),remount:render};render();
     const calls = await page.evaluate<unknown[]>('window.fixture.facts().calls')
     expect(calls[0]).toEqual({ projectId: 'p', requestId: expect.any(String), grantId: 'g', taskId: 't', reworkOrdinal: 1, revision: 3, draftId: 'd', version: 2, choice: 'accept', comment: '逐项查看了首页', completedCriteria: ['首页可用'] })
     expect(calls[1]).toEqual(calls[0])
-  } finally { await browser.close(); server.stop(true) }
+  } finally { await browser.close() }
 }, 15000)
