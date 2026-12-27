@@ -9,6 +9,7 @@ import { sealed, archivedEvidence, observeRevision, selectedEvidence, dispatchFi
 export interface RoomAccess {
   id: string
   sessionId: string
+  recheck?:import('@gravitas/shared').RoomRecheck
   checkAccess?():void
   taskDraft?(link:RoomTaskLink):void
   taskDecide?(link:RoomTaskLink, confirm:boolean):void
@@ -26,7 +27,8 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   if (room.paused || room.rounds.some(r => r.replies.some(m => m.state === 'working'))) throw new Error('协同已暂停或仍在运行')
   if (typeof ask.question !== 'string' || !ask.question.trim() || ask.question.length > 4000) throw new Error('请输入 1 至 4000 字的问题')
   const agents = recipients(ask.audience)
-  const sources = ask.archiveRoundId ? archivedEvidence(room, ask.archiveRoundId)
+  if (access.recheck && (ask.audience!=='independent' || ask.archiveRoundId || ask.edit)) throw new Error('换版核对须独立交卷')
+  const sources = access.recheck ? access.sources(ask.snapshotId) : ask.archiveRoundId ? archivedEvidence(room, ask.archiveRoundId)
     : access.sources(ask.snapshotId).map(item=>selectedEvidence(room,item))
   if (!sources.length) throw new Error('请先读取要共享的资料')
   for (const agent of agents) {
@@ -52,6 +54,9 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
       grant.modelId === modelId && grant.channelId === channelId ? grant.nonce : undefined
     return {agent, employee, channelId, modelId, provider, grantId}
   })
+  if (access.recheck && members[0]?.employee && members[0].employee.id===members[1]?.employee?.id) {
+    throw new Error('换版核对请绑定两位不同的员工')
+  }
   const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint)
   const calculations = sources.flatMap(({text}, i) => {
     const ratios = ratioChecks(text)
@@ -60,7 +65,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const task = reportTask(room, ask, sources, members[0]?.provider.fingerprint)
   const prompt = JSON.stringify({
     question: ask.question,
-    archived: ask.archiveRoundId ? '用户主动选择的历史摘录，不代表实时数据，禁止提出操作' : undefined,
+    archived: access.recheck ? '文件为此次选取版本，其余材料是原报告的历史摘录，不代表实时状态。禁止提出操作。' : ask.archiveRoundId ? '用户主动选择的历史摘录，不代表实时数据，禁止提出操作' : undefined,
     materials: sources.map(({ title, text, version, location, gaps, filters }, i) => ({ index: i + 1, title, location, version, text, gaps, filters })),
     reportTask: task,
     history,
@@ -69,7 +74,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
       c.ratios.length >= 4 && sources[c.index - 1]!.text.includes('组'))),
   }, null, 2)
   if (Buffer.byteLength(prompt) > 64 * 1024) throw new Error('资料过长，请缩小选区')
-  const target = ask.archiveRoundId ? undefined : access.target?.(ask.snapshotId)
+  const target = access.recheck || ask.archiveRoundId ? undefined : access.target?.(ask.snapshotId)
   const requests = members.map(({agent, employee, channelId, modelId, provider, grantId}) => {
     const context: RoomContextManifest = {
       agent, employee, providerFingerprint:provider.fingerprint, destination:provider.destination, channelId, modelId,
@@ -81,8 +86,8 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   })
   const contexts = requests.map(req => req.context)
   const destination = contexts.map(c => (c.employee?.name ?? (c.agent === 'analyst' ? '分析员' : '复核员')) + ' → ' + c.destination).join(' / ')
-  const digest = roomDigest([target,access.id,access.sessionId,room.revision,sources,ask,prompt,contexts,requests.map(r=>r.provider.fingerprint)])
-  const required = task && !ask.edit?.draftId
+  const digest = roomDigest([access.recheck,target,access.id,access.sessionId,room.revision,sources,ask,prompt,contexts,requests.map(r=>r.provider.fingerprint)])
+  const required = access.recheck || task?.recheckFindings ? sources.map(s=>s.id) : task && !ask.edit?.draftId
     ? [...task.references, ...(task.retry?.references ?? []), ...(task.peerFeedback?.references ?? task.revisitReferences ?? [])].map(i => sources[i - 1]!.id)
     : []
   return { prompt, digest, requests, contexts, destination, sources, agents, target, required, originals: [task?.original,task?.retry?.draft] }
@@ -340,7 +345,7 @@ export class RoomService {
       const { digest, agents, contexts, destination, prompt } = prepare(access, room, cmd.ask)
       const token = randomUUID()
       this.reviews.set(sessionId, { token, digest, ask: cmd.ask, expires: Date.now() + 120_000 })
-      return { room, preview: { token, contexts, destination, agents, prompt } }
+      return { room, preview: { token, contexts, destination, agents, prompt, recheck:access.recheck } }
     }
     const review = this.reviews.get(sessionId)
     if (cmd.kind !== 'submit' || !review || review.token !== cmd.token || review.expires <= Date.now()) throw new Error('请重新预览协同请求')
@@ -350,6 +355,10 @@ export class RoomService {
     let roundId = ''
     const updated = this.store.change(id, cmd.revision, r => {
       roundId = beginRound(r, review.ask.question, review.ask.audience, plan.destination, plan.sources)
+      if (access.recheck) {
+        r.rounds.at(-1)!.recheck=access.recheck
+        logRoom(r,'user','独立核对第 '+access.recheck.version+' 版报告的换版资料',roundId)
+      }
       if (review.ask.archiveRoundId) r.rounds.at(-1)!.archiveRoundId = review.ask.archiveRoundId
       r.rounds.at(-1)!.contexts = plan.contexts
       if (review.ask.edit) r.rounds.at(-1)!.edit = review.ask.edit

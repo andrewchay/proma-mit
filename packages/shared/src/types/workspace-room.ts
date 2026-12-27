@@ -107,7 +107,15 @@ export interface RoomContextManifest {
   privateMemory: false
 }
 
+export interface RoomRecheck {
+  artifactId:string
+  version:number
+  paragraphId:string
+  changes:{from:string;to:string}[]
+}
+
 export interface RoomRound {
+  recheck?:RoomRecheck
   /** 用户在成员原稿上另存的候选稿。agent 只标记返工责任席位，没有新增模型交卷。 */
   userEditOf?: string
   archiveRoundId?: string
@@ -216,6 +224,7 @@ export type RoomTransferCommand =
 
 export type RoomCommand =
   | RoomTransferCommand
+  | {kind:'recheckFile'; artifactId:string; version:number; paragraphId:string; revision:number; modelId:string; channelId:string}
   | {kind:'watchOwnerFile'|'stopOwnerFile'|'checkOwnerFile'; id:string; revision:number}
   | {kind:'resourceAccess'; agent:RoomAgent; resource:RoomResource; allow:boolean; revision:number}
   | { kind:'permission'; agent:RoomAgent; allow:boolean; channelId:string; modelId:string; revision:number }
@@ -236,6 +245,7 @@ export type RoomCommand =
   | { kind: 'submit'; revision: number; token: string }
 
 export interface RoomPreview {
+  recheck?:RoomRecheck
   contexts: RoomContextManifest[]
   token: string
   destination: string
@@ -251,4 +261,21 @@ export interface RoomResult {
   projectTasks?: RoomTaskView[]
   room: WorkspaceSession
   preview?: RoomPreview
+}
+
+/** 只依据当前各段正文和审核记录。修完一段时，其他段落的旧引文仍需复核。 */
+export function outdatedReportRefs(room?:WorkspaceSession):Set<string> {
+  const stale=new Set<string>()
+  const latest=room?.reports?.at(-1)
+  if (!room || !latest || !room.outdated.length) return stale
+  const obsolete=new Set(room.outdated)
+  const rounds=new Map(room.rounds.map(r=>[r.id,r]))
+  for (const p of latest.paragraphs) {
+    const writer=rounds.get(p.roundId)?.replies.find(m=>m.agent===p.agent)
+    const review=p.reviewId ? rounds.get(p.reviewId)?.replies[0] : undefined
+    for (const reply of [writer,review]) {
+      for (const id of reply?.citations ?? []) if (obsolete.has(id)) stale.add(id)
+    }
+  }
+  return stale
 }

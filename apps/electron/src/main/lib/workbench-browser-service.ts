@@ -7,6 +7,7 @@ import { getConfigDir } from './config-paths'
 import { workbenchAdapters, type WorkbenchAdapter, type RoomCommand, type RoomEvidence } from '@gravitas/shared'
 import { roomDigest, roomKey, WorkspaceRoomStore } from './workspace-room'
 import { clearRoomTransfer, syncRoomTransfers, transferRoomReport } from './workspace-room-transfer'
+import { prepareFileRecheck, recheckInputs, verifyFileRecheck, type FileRecheck } from './workspace-room-recheck'
 import { RoomFileWatches } from './workspace-room-file-watch'
 import { RoomService } from './workspace-room-service'
 import { createHash, randomUUID } from 'node:crypto'
@@ -50,6 +51,7 @@ interface FrozenBrowserSnapshot {
 }
 
 type SessionScope = WorkbenchScope & {
+  recheck?:FileRecheck
   readings?: Map<string, LocalReading>
   connection?: ResourceLink
   listing?: string
@@ -175,6 +177,27 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
   const collaboration = roomService()
   if (command.kind==='read') refreshRoomLinks(scope)
   const projectScope={workspaceId:scope.workspaceId,projectId:scope.projectId,accountRef:scope.accountRef}
+  let recheck:FileRecheck|undefined
+  if (command.kind==='recheckFile') {
+    const current=collaboration.store.read(roomKey(scope))
+    recheckInputs(current,command)
+    const {BrowserWindow,dialog}=require('electron') as typeof import('electron')
+    const host=BrowserWindow.fromWebContents(event.sender)
+    if (!host) throw new Error('无法确认选择文件的窗口')
+    const picked=await dialog.showOpenDialog(host,{title:'选择换版原文件，核对原位置后预览，不会自动发送',properties:['openFile']})
+    if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
+    if (picked.canceled || !picked.filePaths[0]) return workspaceRoom(event,id,{kind:'read'})
+    recheck=await prepareFileRecheck(current,command,picked.filePaths[0])
+    if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
+    command={kind:'preview',revision:current.revision,ask:{audience:'independent',snapshotId:recheck.id,
+      question:'独立核对每份资料的数值、口径与限制，引用全部资料。说明能支持什么结论，存在矛盾时明确列出。勿推测未提供的事实。',
+      modelId:command.modelId,channelId:command.channelId}}
+  } else if (command.kind==='submit' && scope.recheck && command.token===scope.recheck.token) {
+    recheck=scope.recheck
+    delete scope.recheck
+    await verifyFileRecheck(recheck)
+    if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
+  }
   if (command.kind==='watchOwnerFile' || command.kind==='stopOwnerFile' || command.kind==='checkOwnerFile') {
     const current=collaboration.store.read(roomKey(scope))
     const link=current.transfers?.find(t=>t.id===command.id && t.destination==='owner')
@@ -298,8 +321,15 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
       const pages = frozen?.picks?.map(p => frozenSnapshots.get(p.snapshotId)).filter(p => p?.roomTarget)
       return pages ? pages.length === 1 ? pages[0]?.roomTarget : undefined : frozen?.roomTarget
     },
-    sources: snapshotId => roomEvidence(event, id, snapshotId),
+    recheck:recheck?.base,
+    sources: snapshotId => recheck && snapshotId===recheck.id ? recheck.sources : roomEvidence(event, id, snapshotId),
   }, request)
+  if (recheck && result.preview) {
+    const plan=recheck
+    plan.token=result.preview.token
+    scope.recheck=plan
+    setTimeout(()=>{if (scope.recheck===plan) delete scope.recheck},120_000).unref()
+  }
   if (result.room.transfers?.length && ['adopt','append','correct','resume','submit'].includes(command.kind)) {
     refreshRoomLinks(scope)
     result.room=collaboration.request({id:roomKey(scope),sessionId:id,provider:roomProvider,sources:()=>[]},{kind:'read'}).room

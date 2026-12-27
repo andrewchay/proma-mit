@@ -135,6 +135,13 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
     : undefined
   // 禁止缩小选区后绕开已公开的反证。换版时仅要求重新绑定资料，不复述旧意见。
   const peerRefs = peer && cite(peer.citations)
+  const fresh=ask.archiveRoundId && !proposed && !ask.edit.retryReviewId
+    ? room.rounds.find(r=>r.id===ask.archiveRoundId && r.recheck) : undefined
+  if (fresh && (fresh.recheck?.paragraphId!==part.id || fresh.recheck.version!==ask.edit.version ||
+    fresh.recheck.artifactId!==room.reports.at(-1)?.artifactId || fresh.audience!=='independent' || sealed(fresh))) {
+    throw new Error('请选择当前段落已完成的换版核对')
+  }
+  const recheckFindings=fresh?.replies.map(m=>({agent:m.agent,message:m.message,dissent:m.dissent,references:cite(m.citations)}))
   const peerFeedback = peer && peerRefs && round.evidence.every(id => !room.outdated.includes(id) && sources.some(s => s.id === id))
     ? {message:peer.message, references:peerRefs} : undefined
   return {
@@ -143,6 +150,7 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
     // 本地版本和段落 ID 由 ask 绑定，不把随机标识符交给模型。
     original: proposed ? undefined : original.message, references: cite(references),
     peerFeedback,
+    recheckFindings,
     retry: retryFeedback(room, ask, sources, fingerprint),
     // 不共享已失效意见的文字，但必须用同一位置的最新证据复核原异议。
     revisitReferences: peerFeedback ? undefined : peerRefs,

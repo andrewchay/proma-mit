@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RoomRound, RoomAgent, RoomAudience, RoomEvidence, RoomOperation, WorkspaceSession, WorkbenchScope } from '@gravitas/shared'
+import { outdatedReportRefs } from '@gravitas/shared'
 import { writeFileAtomic } from '@gravitas/shared/utils/node'
 
 export const roomDigest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
@@ -28,7 +29,7 @@ function stopPending(room: WorkspaceSession) {
 }
 
 function needsProtection(room:WorkspaceSession) {
-  return Object.values(room.deniedResources ?? {}).some(items=>items.length>0) ||
+  return room.rounds.some(round=>round.recheck) || Object.values(room.deniedResources ?? {}).some(items=>items.length>0) ||
     room.transfers?.some(t=>t.fileWatch) === true
 }
 
@@ -48,10 +49,8 @@ export class WorkspaceRoomStore {
     // 旧版逐次校验顶层 id 和 revision。涉及新版权限后永久采用封装格式，
     // 使旧客户端保留原件并拒绝操作，避免忽略限制或覆盖在途授权。
     const protect = this.protectedIds.has(room.id) || needsProtection(room)
-    const report=room.reports.at(-1)
-    const needsReview=!!report && !!room.transfers?.some(t=>t.version===report.version &&
-      t.artifactId===report.artifactId && t.evidenceRefs.some(ref=>room.outdated.includes(ref)))
-    const body = JSON.stringify(protect ? {schema:2, needsReview, session:room} : room)
+    const needsReview=outdatedReportRefs(room).size>0
+    const body = JSON.stringify(protect ? {schema:2,needsReview,session:room} : needsReview ? {needsReview,...room} : room)
     if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw new Error('本机协同记录达到容量上限，请先导出成果')
     writeFileAtomic(this.path(room.id), body)
     if (protect) this.protectedIds.add(room.id)
@@ -65,6 +64,7 @@ export class WorkspaceRoomStore {
       if (Object.hasOwn(record,'schema') && record.schema !== 2) throw new Error()
       if (record.schema === 2) this.protectedIds.add(id)
       else if (this.protectedIds.has(id)) throw new Error()
+      if (record.schema!==2) delete record.needsReview
       room = record.schema === 2 ? record.session : record
       if (room.id !== id || !Number.isSafeInteger(room.revision)) throw new Error()
     } catch (error) {

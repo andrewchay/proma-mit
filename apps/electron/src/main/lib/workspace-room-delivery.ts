@@ -29,7 +29,10 @@ export function renderRoomReport(room:WorkspaceSession, artifactId:string, versi
     })
     const role=round.userEditOf?'用户编辑':part.agent==='analyst'?'分析员':'复核员'
     const status=part.reviewId?'已交叉复核':answer.dissent?'存在异议':'用户选入'
-    return '<section><h2>第 '+(i+1)+' 段 · '+role+' · '+status+'</h2><p>'+text(answer.message)+'</p>'+refs.join(' ')+'</section>'
+    const audit=round.archiveRoundId && room.rounds.find(r=>r.id===round.archiveRoundId)?.recheck
+    const provenance=audit && audit.artifactId===artifactId && audit.paragraphId===part.id && part.reviewId
+      ? '<small>第 '+audit.version+' 版换版后双人独立核对 · 文件为重选版本，其他引用沿用历史摘录</small>' : ''
+    return '<section><h2>第 '+(i+1)+' 段 · '+role+' · '+status+'</h2>'+provenance+'<p>'+text(answer.message)+'</p>'+refs.join(' ')+'</section>'
   })
   const sources=[...references.values()].map((item,i)=>
     '<li id="ref-'+(i+1)+'"><b>'+text(item.title)+'</b> · '+text(item.location)+

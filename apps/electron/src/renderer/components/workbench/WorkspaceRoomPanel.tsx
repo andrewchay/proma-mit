@@ -1,4 +1,4 @@
-import { isRestrictedAdapter, workbenchAdapters, type WorkspaceSession } from '@gravitas/shared'
+import { outdatedReportRefs, isRestrictedAdapter, workbenchAdapters, type WorkspaceSession } from '@gravitas/shared'
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
 import type { RoomFailure, AgentEmployeeResult, RoomContextManifest, RoomAudience, RoomAgent, RoomEdit, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
@@ -70,13 +70,13 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const [previewKey, setPreviewKey] = useRoomField('')
   const room = result?.room
   const report = room?.reports?.at(-1)
-  const affected = new Set(room?.transfers?.filter(t=>t.version===report?.version && t.artifactId===report.artifactId)
-    .flatMap(t=>t.evidenceRefs.filter(ref=>room?.outdated.includes(ref))))
+  const affected = React.useMemo(()=>outdatedReportRefs(room),[room])
   const manual = editingDraft?.revision === room?.revision ? editingDraft : undefined
   const archive = historyPick?.frozenId === snapshot?.snapshotId && historyPick
     ? room?.rounds.find(r => r.id === historyPick.roundId) : undefined
   const key = JSON.stringify([archive?.id, edit, question, audience, snapshot?.snapshotId, channelId, modelId])
-  const preview = key === previewKey ? result?.preview : undefined
+  const pendingRecheck=result?.preview?.recheck ? result.preview : undefined
+  const preview = !pendingRecheck && key === previewKey ? result?.preview : undefined
   const api = window.electronAPI.workbenchBrowser
   const last = room?.rounds.at(-1)
   const running = last?.replies.some(reply => reply.state === 'working')
@@ -127,8 +127,12 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         setFix(undefined); setHistoryPick(undefined); setFeedback({id:command.evidenceId,text:next.notice})
       }
       if (command.kind === 'taskDraft') setTask(undefined)
-      if (command.kind === 'submit') { setQuestion(''); setEdit(undefined) }
+      if (command.kind === 'submit') {
+        if (pendingRecheck) setHistoryPick(undefined)
+        setQuestion(''); setEdit(undefined)
+      }
     } catch (cause) {
+      if (command.kind==='submit') setResult(old=>old?{...old,preview:undefined}:old)
       if (command.kind==='transfer') setResult(old=>old ? {...old,transferPreview:undefined} : old)
       if (command.kind==='correct') setResult(old=>old ? {...old,correction:undefined} : old)
       if (receipt) setFeedback({id:receipt,text:String(cause)})
@@ -337,6 +341,33 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             return {text,stale,block:<div key={p.id} className="mt-2 space-y-1 border-t pt-2">
               <p className="text-muted-foreground">第 {i + 1} 段 · {writer?.userEditOf ? '用户编辑' : labels[p.agent]}{p.reviewId && !stale && ' · 已交叉复核'}</p>
               <p className="whitespace-pre-wrap break-words">{text}</p>
+              {current && writer?.archiveRoundId && p.reviewId && room.rounds.find(r=>r.id===writer.archiveRoundId)?.recheck?.paragraphId===p.id &&
+                <details className="rounded-md bg-muted p-2">
+                  <summary className="cursor-pointer">查看换版依据与审核记录</summary>
+                  <p>修订基于第 {writer.edit?.version} 版 · 现收录于第 {version.version} 版</p>
+                  <p>执笔 · {writer.contexts?.[0]?.employee?.name ?? labels[p.agent]} · {writer.contexts?.[0]?.modelId}</p>
+                  <p>复核 · {room.rounds.find(r=>r.id===p.reviewId)?.contexts?.[0]?.employee?.name ?? (review && labels[review.agent])} · {review?.message}</p>
+                  <button className={btn} onClick={event=>focusRoomRecord(event.currentTarget,writer.archiveRoundId!)}>查看两份原始判断</button>
+                </details>}
+              {current && stale && p.reviewId && refs.some(e=>e?.adapter==='file' && room.outdated.includes(e.id)) &&
+                <button className={btn} disabled={busy || running || room.paused || !!manual || !!edit}
+                  onClick={()=>void act({kind:'recheckFile',artifactId:version.artifactId,version:version.version,
+                    paragraphId:p.id,revision:room.revision,channelId:channelId??'',modelId:modelId??''})}>
+                  选择新版文件并预览双人核对</button>}
+              {current && pendingRecheck?.recheck?.paragraphId===p.id && <div aria-label="换版核对预览" className="space-y-2 rounded-lg bg-muted p-2">
+                <strong>第 {i+1} 段 · 独立核对 · 2 次模型调用，可能产生费用</strong>
+                <p>仅本机对照旧值。两位成员收到新版原文与其余历史摘录，看不到旧结论或对方判断。请核对行列和统计口径。</p>
+                {pendingRecheck.recheck.changes.map(c=>{
+                  const prior=room.evidence.find(e=>e.id===c.from)
+                  return <p key={c.from}>原引用 · {prior?.location} · {prior?.version.slice(0,10)} · {prior?.text}</p>
+                })}
+                <p>{pendingRecheck.destination}</p>
+                {pendingRecheck.contexts.map(c=><Manifest key={c.agent} context={c}/>)}
+                <pre aria-label="换版实际发送内容" className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-sans">{pendingRecheck.prompt}</pre>
+                <button className={btn} disabled={busy || running || room.paused}
+                  onClick={()=>void act({kind:'submit',revision:room.revision,token:pendingRecheck.token})}>确认独立核对新版</button>
+                <button className={btn} disabled={busy} onClick={()=>setResult(old=>old?{...old,preview:undefined}:old)}>取消核对</button>
+              </div>}
               {current && <button className={btn} disabled={busy || running || room.paused}
                 onClick={() => {
                   if (stale) setHistoryPick(undefined)
@@ -357,6 +388,33 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
       {[...room.rounds].reverse().map(round => <section tabIndex={-1} data-room-ref={round.id} key={round.id} className="space-y-2">
         <p className="text-muted-foreground">{round.userEditOf ? '用户' : labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
         <p className="break-words font-medium">{round.question}</p>
+        {round.recheck && <div className="space-y-1 rounded-lg bg-muted p-2">
+          <strong>换版核对 · 基于报告第 {round.recheck.version} 版</strong>
+          {round.recheck.changes.map(c=>{
+            const before=room.evidence.find(e=>e.id===c.from)
+            const after=room.evidence.find(e=>e.id===c.to)
+            return <p key={c.from}>{before?.location} · {before?.version.slice(0,8)} → {after?.version.slice(0,8)}
+              <br/>{before?.text} → {after?.text}</p>
+          })}
+          {round.recheck.version===report?.version && round.replies.every(m=>m.state==='done') &&
+            round.evidence.every(id=>!room.outdated.includes(id)) && <>
+            <p>{round.replies.some(m=>m.dissent)?'成员提出异议，请逐条核实。':'已独立交卷。'}改写会分享双方本次结论，采用前仍需另一位成员复核。</p>
+            <button className={btn} disabled={busy || running || room.paused || !!manual}
+              onClick={()=>{
+                const part=report.paragraphs.find(p=>p.id===round.recheck?.paragraphId)
+                if (!part) return
+                setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
+                startEdit({version:report.version,paragraphId:part.id},part.agent)
+                setQuestion('逐项核对两份新判断和原始引用，解决分歧，用新版数值改写，说明证据限制。')
+              }}>按双人核对结果改写</button>
+            <button className={btn} disabled={busy || running || room.paused || !!manual}
+              onClick={()=>{
+                setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
+                setAudience('discussion');setEdit(undefined);setQuestion('请比较两份判断，列出仍待确认的分歧和依据。')
+                setPreviewKey('');input.current?.focus()
+              }}>讨论本次分歧</button>
+          </>}
+        </div>}
         {round.archiveRoundId && <p>本轮基于历史摘录</p>}
         {round.evidence.every(id => !room.outdated.includes(id) && room.evidence.some(e=>e.id===id && e.allowArchive)) &&
           <button className={btn} disabled={busy || running || room.paused} onClick={() => {

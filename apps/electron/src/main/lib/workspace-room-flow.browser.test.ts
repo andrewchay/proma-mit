@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test'
-import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { build } from 'esbuild'
@@ -74,7 +74,9 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     const reviewer = req.messages[0]!.content.includes('复核员')
     const task = JSON.parse(prompt).reportTask
     const reject = task?.draft === '建议合并两期'
-    const message = task?.draft ? (reject ? '漏掉分母差异' : '复算通过') :
+    const message = task?.recheckFindings ? '新版需分列 43/67、60/75，不能据此推断原因' :
+      !task && prompt.includes('60/75') ? (reviewer?'新分母不支持因果判断':'十月与十一月应分列') :
+      task?.draft ? (reject ? '漏掉分母差异' : '复算通过') :
       task ? (task.retry ? '口径不同，需分列 43/67、51/75' : '两期需分别列示') : reviewer ? '分母存在差异' : '表面上升 3.8 个百分点'
     const content = JSON.stringify({message,citations:[1,2],dissent:reject || (reviewer && !task),approvesEdit:!!task?.draft && !reject,
       filter:task ? undefined : {label:'月份',value:'十一月'}})
@@ -257,6 +259,61 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
       archiveRoundId:recovered.room.rounds[0]!.id,snapshotId:'',channelId:'local',modelId:'mock',question:'旧版本',audience:'discussion',
     }})).rejects.toThrow('换版')
     expect(prompts).toHaveLength(7)
+    const active=await service.openWorkbenchBrowser(event,input)
+    await mount(ui,active.sessionId,null)
+    await click('选择新版文件并预览双人核对')
+    const outgoing=await ui.getByLabel('换版实际发送内容').innerText()
+    expect(outgoing).toContain('60/75')
+    expect(outgoing).toContain('43/67')
+    for(const hidden of ['51/75','表面上升','未选保密信息','复算通过']) expect(outgoing).not.toContain(hidden)
+    expect(prompts).toHaveLength(7)
+    const originalBytes=readFileSync(workbook)
+    writeFileSync(workbook,'new alteration')
+    await click('确认独立核对新版')
+    await ui.getByText(/原文件已变化或预览已过期/).waitFor()
+    expect(prompts).toHaveLength(7)
+    writeFileSync(workbook,originalBytes)
+    await click('选择新版文件并预览双人核对')
+    await click('确认独立核对新版')
+    await ui.getByText('新分母不支持因果判断',{exact:true}).waitFor()
+    expect(prompts[7]).toEqual(prompts[8])
+    expect(JSON.parse(prompts[7]!).history).toEqual([])
+    await click('讨论本次分歧')
+    await send()
+    await ui.getByText('新分母不支持因果判断',{exact:true}).nth(1).waitFor()
+    expect(JSON.parse(prompts[9]!).history).toHaveLength(1)
+    await click('按双人核对结果改写')
+    await send()
+    await ui.getByText('新版需分列 43/67、60/75，不能据此推断原因',{exact:true}).waitFor()
+    expect(JSON.parse(prompts[11]!).reportTask.recheckFindings).toHaveLength(2)
+    await click('请另一位成员复核')
+    await send()
+    await ui.getByRole('button',{name:'采用修订'}).first().waitFor()
+    expect(prompts[12]).not.toContain('新分母不支持因果判断')
+    expect(prompts[12]).not.toContain('51/75')
+    await click('采用修订')
+    await ui.getByText('共同报告 · 第 3 版').waitFor()
+    await click('导出 HTML 报告')
+    await ui.getByText('已保存第 3 版报告').waitFor()
+    const latest=readFileSync(workbook+'.html','utf8')
+    expect(latest).toContain('60/75')
+    expect(latest).toContain('第 2 版换版后双人独立核对')
+    expect(latest).not.toContain('新分母不支持因果判断')
+    const third=(await service.workspaceRoom(event,active.sessionId,{kind:'read'})).room
+    expect(third.transfers?.map(t=>t.state)).toEqual(['changed','changed'])
+    expect(third.reports.at(-1)?.paragraphs[0]?.id).toBe(updated.reports.at(-1)?.paragraphs[0]?.id)
+    expect(!!third.reports.at(-1)?.paragraphs[0]?.reviewId).toBe(true)
+    await click('预览 Owner 跟进')
+    await click('确认交给 Owner')
+    await ui.getByText(/项目 Owner .*第 3 版.*跟进变化中/).waitFor()
+    const renewed=(await service.workspaceRoom(event,active.sessionId,{kind:'read'})).room
+    expect(renewed.transfers?.at(-1)?.fileWatch).toBeUndefined()
+    expect(renewed.transfers?.at(-1)?.version).toBe(3)
+    expect(latest).not.toContain('51/75')
+    expect(service.listWorkbenchRooms()[0]?.needsReview).not.toBe(true)
+    expect(prompts).toHaveLength(13)
+    expect(await changes()).toBe(1)
+    service.closeWorkbenchBrowser(event,active.sessionId)
     service.closeWorkbenchBrowser(event,reopened.sessionId)
     expect(service.listWorkbenchRooms()[0]?.updatedAt).toBeGreaterThan(0)
     binding.unbindWorkspaceFromProject(project.id,'ws')
@@ -268,4 +325,4 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     server.stop(true)
     rmSync(dir,{recursive:true,force:true})
   }
-},30000)
+},45000)

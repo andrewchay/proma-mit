@@ -1,4 +1,6 @@
 import {afterAll,expect,mock,test} from 'bun:test'
+import {outdatedReportRefs} from '@gravitas/shared'
+import {recheckInputs,prepareFileRecheck} from './workspace-room-recheck'
 import {RoomFileWatches} from './workspace-room-file-watch'
 import {digest} from './workbench-file-source'
 import {readFileSync,writeFileSync,symlinkSync,existsSync,mkdtempSync,rmSync} from 'node:fs'
@@ -298,4 +300,40 @@ test('授权前原路径被换成同内容的软链接，不能授权读取目�
   await expect(f.start()).rejects.toThrow('无法核验')
   expect(f.link().fileWatch).toBeUndefined()
   expect(existsSync(f.dir)).toBe(false)
+})
+
+test('部分改写后仍显示另一段复核员追加的失效引用，修完才清除标记',()=>{
+  const f=fixture()
+  const path=join(root,f.id+'.json')
+  const partial=f.store.change(f.id,f.read().revision,r=>{
+    const current=r.reports[0]!
+    const original=current.paragraphs[0]!
+    const review=r.rounds[1]!
+    review.replies[0]!.citations.push('independent')
+    r.evidence.push({...source,id:'independent',sourceId:'extra'})
+    r.outdated.push('independent')
+    r.reports.push({...current,version:3,baseVersion:2,paragraphs:[{...original,id:'other',reviewId:undefined},original]})
+  })
+  expect([...outdatedReportRefs(partial)]).toEqual(['independent'])
+  expect(JSON.parse(readFileSync(path,'utf8')).needsReview).toBe(true)
+  const clean=f.store.change(f.id,partial.revision,r=>{
+    const current=r.reports.at(-1)!
+    r.reports.push({...current,version:4,baseVersion:3,paragraphs:[current.paragraphs[0]!]})
+  })
+  expect(outdatedReportRefs(clean).size).toBe(0)
+  expect(JSON.parse(readFileSync(path,'utf8')).needsReview).toBeFalsy()
+})
+
+test('换版核对拒绝过期报告、错误原件、原位置缺失及越权摘录',async()=>{
+  const f=await watching()
+  const t=f.link()
+  const changed=f.store.change(f.id,f.read().revision,r=>observeRevision(r,r.evidence[0]!.sourceId,digest('after')))
+  const cmd={kind:'recheckFile' as const,artifactId:t.artifactId,version:2,paragraphId:'p',revision:changed.revision,modelId:'',channelId:''}
+  expect(()=>recheckInputs(changed,{...cmd,version:1})).toThrow('报告版本')
+  expect(()=>recheckInputs(changed,{...cmd,paragraphId:'unknown'})).toThrow('报告版本')
+  await expect(prepareFileRecheck(changed,cmd,f.path+'.csv')).rejects.toThrow('原文件')
+  writeFileSync(f.path,'after')
+  await expect(prepareFileRecheck(changed,cmd,f.path)).rejects.toThrow('原位置')
+  changed.evidence[0]!.adapter='mcp'
+  expect(()=>recheckInputs(changed,cmd)).toThrow('授权')
 })

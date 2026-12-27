@@ -1,17 +1,17 @@
-import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
+import { constants, closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RoomEntry } from '@gravitas/shared'
 import { listAgentWorkspaces } from './agent-workspace-manager'
 import { getProjectDb } from './project-sqlite-store'
 import { roomKey } from './workspace-room'
 
-/** 仅检查受保护记录的固定前缀。正文内的同名字段不能产生待办。 */
+/** 仅检查记录的固定前缀。正文内的同名字段不能产生待办。 */
 function pendingReview(path:string) {
   const prefix=Buffer.from('{"schema":2,"needsReview":true,')
   const header=Buffer.alloc(prefix.length)
   try {
-    const fd=openSync(path,'r')
-    try { return readSync(fd,header)===header.length && header.equals(prefix) }
+    const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
+    try { return readSync(fd,header)===header.length && (header.equals(prefix) || header.toString().startsWith('{"needsReview":true,')) }
     finally { closeSync(fd) }
   } catch { return false }
 }
