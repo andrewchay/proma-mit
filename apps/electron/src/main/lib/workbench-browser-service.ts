@@ -185,19 +185,19 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
   let recheck:FileRecheck|undefined
   if (command.kind==='recheckFile') {
     const current=collaboration.store.read(roomKey(scope))
-    recheckInputs(current,command)
+    const {sourceIds}=recheckInputs(current,command)
     const {BrowserWindow,dialog}=require('electron') as typeof import('electron')
     const host=BrowserWindow.fromWebContents(event.sender)
     if (!host) throw new Error('无法确认选择文件的窗口')
-    const picked=await dialog.showOpenDialog(host,{title:'选择换版原文件，核对原位置后预览，不会自动发送',properties:['openFile']})
+    const picked=await dialog.showOpenDialog(host,{title:'选择本段换版的 '+sourceIds.length+' 个原文件，核对原位置后预览',
+      properties:sourceIds.length>1?['openFile','multiSelections']:['openFile']})
     if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
     if (picked.canceled || !picked.filePaths[0]) return workspaceRoom(event,id,{kind:'read'})
-    recheck=await prepareFileRecheck(current,command,picked.filePaths[0])
+    recheck=await prepareFileRecheck(current,command,picked.filePaths)
     if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
     const key=roomKey(scope)
     if (collaboration.store.read(key).revision!==current.revision) throw new Error('现场已变化，请重新选择')
-    const {sourceId}=recheckInputs(current,command)
-    collaboration.observe(key,sourceId,recheck.version)
+    for (const file of recheck.files) collaboration.observe(key,file.sourceId,file.version)
     command={kind:'preview',revision:collaboration.store.read(key).revision,ask:{audience:'independent',snapshotId:recheck.id,
       question:'独立核对每份资料的数值、口径与限制，引用全部资料。说明能支持什么结论，存在矛盾时明确列出。勿推测未提供的事实。',
       modelId:command.modelId,channelId:command.channelId}}

@@ -369,3 +369,46 @@ test('换版核对拒绝过期报告、错误原件、原位置缺失及越权�
   changed.evidence[0]!.adapter='mcp'
   expect(()=>recheckInputs(changed,cmd)).toThrow('授权')
 })
+
+test('多个原件必须精确选齐，反序选择不换引用，任一再次保存都阻断盲审',async()=>{
+  const f=fixture()
+  const paths=[join(root,'first.csv'),join(root,'second.csv')]
+  const room=f.store.change(f.id,f.read().revision,r=>{
+    r.evidence=paths.map((path,i)=>({...source,sourceId:'file-'+digest(path),location:'第 1 行',id:'ref'+(i+1)}))
+    for (const round of r.rounds) {
+      round.evidence=['ref1','ref2']
+      round.replies[0]!.citations=[...round.evidence]
+    }
+    for (const [i,path] of paths.entries()) {
+      writeFileSync(path,'新版'+i)
+      observeRevision(r,r.evidence[i]!.sourceId,digest('新版'+i))
+    }
+  })
+  const cmd={kind:'recheckFile' as const,artifactId:'report',version:2,paragraphId:'p',revision:room.revision,modelId:'',channelId:''}
+  await expect(prepareFileRecheck(room,cmd,paths.slice(1))).rejects.toThrow('全部原文件')
+  const plan=await prepareFileRecheck(room,cmd,[...paths].reverse())
+  expect(plan.sources.map(e=>e.text)).toEqual(['新版0','新版1'])
+  const {verifyFileRecheck}=await import('./workspace-room-recheck')
+  await verifyFileRecheck(plan)
+  writeFileSync(paths[0]!,'第三次保存')
+  await expect(verifyFileRecheck(plan)).rejects.toThrow('原文件已变化')
+})
+
+test('按段编辑和恢复只创建送审稿，不恢复旧批准，失效引用不得复用',async()=>{
+  const f=fixture()
+  const {updateReport}=await import('./workspace-room-report')
+  const r=f.read()
+  const part=r.reports[0]!.paragraphs[0]!
+  r.rounds.push({...r.rounds[0]!,id:'old',replies:[{...r.rounds[0]!.replies[0]!,message:'旧结论'}]})
+  r.reports.unshift({artifactId:'report',version:1,baseVersion:0,at:0,paragraphs:[{...part,roundId:'old',reviewId:undefined}]})
+  const cmd={kind:'proposeParagraph' as const,version:2,paragraphId:'p',revision:r.revision}
+  updateReport(r,{...cmd,text:'新提议'})
+  expect(r.rounds.at(-1)?.replies[0]?.message).toBe('新提议')
+  updateReport(r,{...cmd,restoreVersion:1})
+  expect(r.rounds.at(-1)?.replies[0]?.message).toBe('旧结论')
+  expect(r.changes.at(-1)?.reviewDecisions).toEqual([])
+  expect(r.reports).toHaveLength(2)
+  expect(()=>updateReport(r,{...cmd,version:1,text:'旧版提议'})).toThrow('版本已变化')
+  r.outdated.push('ref1')
+  expect(()=>updateReport(r,{...cmd,restoreVersion:1})).toThrow('换版')
+})

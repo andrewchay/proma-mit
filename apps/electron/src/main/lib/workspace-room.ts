@@ -122,8 +122,8 @@ export function contextFor(room: WorkspaceSession, audience: RoomAudience, provi
         roomDigest([r.contexts[0].employee]) === roomDigest([room.bindings[audience]]))) &&
     r.evidence.every(id => room.focus.includes(id) && !room.outdated.includes(id)))
   const recent=eligible.slice(-4)
-  const anchor=eligible.find(r=>r.id===anchorId && r.audience==='independent')
-  if (audience==='discussion' && anchor && !recent.includes(anchor)) recent.splice(0,1,anchor)
+  const anchor=eligible.find(r=>r.id===anchorId)
+  if (anchor && !recent.includes(anchor)) recent.splice(0,1,anchor)
   return recent.map(r => ({ roundId:r.id, question: r.question, answers: r.replies.filter(m => m.state === 'done')
       .map(m => ({ agent: m.agent, message: m.message, citations: m.citations.map(id => room.focus.indexOf(id) + 1) })) }))
 }

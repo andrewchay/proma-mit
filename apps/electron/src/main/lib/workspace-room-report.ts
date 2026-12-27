@@ -1,3 +1,4 @@
+import {recheckTargets} from '@gravitas/shared'
 import { correctedEvidence } from './workspace-room-correction'
 import { randomUUID } from 'node:crypto'
 import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, RoomRound, WorkspaceSession } from '@gravitas/shared'
@@ -67,7 +68,7 @@ export function recordEdit(room: WorkspaceSession) {
 
 function authorContext(room: WorkspaceSession, round: RoomRound) {
   const author = round.userEditOf ? room.rounds.find(r => r.id === round.userEditOf) : round
-  return author?.contexts?.[0]
+  return author?.contexts?.find(c=>c.agent===round.replies[0]?.agent)
 }
 
 function draft(room: WorkspaceSession, edit: RoomEdit) {
@@ -137,8 +138,7 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   const peerRefs = peer && cite(peer.citations)
   const fresh=ask.archiveRoundId && !proposed && !ask.edit.retryReviewId
     ? room.rounds.find(r=>r.id===ask.archiveRoundId && r.recheck) : undefined
-  if (fresh && (fresh.recheck?.paragraphId!==part.id || fresh.recheck.version!==ask.edit.version ||
-    fresh.recheck.artifactId!==room.reports.at(-1)?.artifactId || fresh.audience!=='independent' || sealed(fresh))) {
+  if (fresh && (!recheckTargets(room,fresh).some(p=>p.id===part.id) || fresh.audience!=='independent' || sealed(fresh))) {
     throw new Error('请选择当前段落已完成的换版核对')
   }
   const recheckFindings=fresh?.replies.map(m=>({agent:m.agent,message:m.message,dissent:m.dissent,references:cite(m.citations)}))
@@ -158,10 +158,34 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   }
 }
 
-export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {kind:'append' | 'adopt' | 'discard' | 'reviseDraft'}>) {
+export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {kind:'append' | 'adopt' | 'discard' | 'reviseDraft' | 'proposeParagraph'}>) {
   const current = room.reports.at(-1)
   let parts: RoomParagraph[] = [...(current?.paragraphs ?? [])]
   if (room.paused || room.rounds.some(r => r.replies.some(m => m.state === 'working'))) throw new Error('请先完成本轮协同')
+  if (cmd.kind==='proposeParagraph') {
+    const part=paragraph(room,cmd)
+    const old=cmd.restoreVersion===undefined?part:room.reports.find(r=>
+      r.artifactId===current?.artifactId && r.version===cmd.restoreVersion && r.version<cmd.version
+    )?.paragraphs.find(p=>p.id===part.id)
+    if (!old) throw new Error('历史版本没有这个段落')
+    const original=answer(room,part.roundId,part.agent)
+    const prior=answer(room,old.roundId,old.agent)
+    const refs=[...new Set([...paragraphReferences(room,part,original.reply.citations),
+      ...paragraphReferences(room,old,prior.reply.citations)])]
+    if (refs.some(id=>room.outdated.includes(id) || !room.evidence.find(e=>e.id===id)?.allowArchive) ||
+      [part,old].some(p=>[p.roundId,p.reviewId].some(id=>id && room.rounds.find(r=>r.id===id)?.evidence.some(
+        ref=>!room.evidence.find(e=>e.id===ref)?.allowArchive)))) throw new Error('引用已换版或受限，请重新选取')
+    const message=cmd.restoreVersion===undefined ? (typeof cmd.text==='string'?cmd.text.trim():'') : prior.reply.message
+    if (!message || message.length>8000 || message.replace(/\s/g,'')===original.reply.message!.replace(/\s/g,'')) throw new Error('请提供有变化的正文，最多 8000 字')
+    const id=randomUUID()
+    const question=cmd.restoreVersion===undefined?'用户修改段落':'从第 '+cmd.restoreVersion+' 版恢复段落'
+    room.rounds.push({id,at:Date.now(),question,userEditOf:part.roundId,audience:part.agent,destination:'本机',
+      edit:{version:cmd.version,paragraphId:part.id},evidence:refs,
+      replies:[{agent:part.agent,state:'done',message,citations:refs}]})
+    recordEdit(room)
+    logRoom(room,'user',question+'，请独立复核后再采用',id)
+    return
+  }
   if (cmd.kind === 'reviseDraft') {
     const source = room.rounds.find(r => r.id === cmd.draftId)
     if (!source?.edit || source.userEditOf || source.edit.draftId) throw new Error('请选择成员改稿')

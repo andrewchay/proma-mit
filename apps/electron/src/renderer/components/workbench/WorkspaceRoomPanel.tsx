@@ -1,3 +1,5 @@
+import {ParagraphVersions} from './ParagraphVersions'
+import {recheckTargets} from '@gravitas/shared'
 import {Feedback} from './Feedback'
 import {roomFeedback} from './work-check'
 import { outdatedReportRefs, isRestrictedAdapter, workbenchAdapters, type WorkspaceSession } from '@gravitas/shared'
@@ -163,6 +165,20 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         </button>
       </div>
       <Feedback data={roomFeedback(room)}/>
+      {room.rounds.some(r=>r.audience==='independent'&&r.replies.some(m=>m.dissent))&&
+        <details className="space-y-1">
+          <summary className="cursor-pointer">分歧跟踪 · 标记处理不会改变审核结论</summary>
+          {room.rounds.filter(r=>r.audience==='independent'&&r.replies.every(m=>m.state==='done')&&r.replies.some(m=>m.dissent)).reverse().map(r=>{
+            const stale=r.evidence.some(id=>room.outdated.includes(id))
+            return <div key={r.id} className="space-y-1 rounded-md bg-card p-2">
+              <p>{stale?'引用换版':r.resolvedAt?'已处理':'待跟进'} · {r.question}</p>
+              <button className={btn} onClick={e=>focusRoomRecord(e.currentTarget,r.id)}>查看双方判断</button>
+              {!stale&&<button className={btn} disabled={busy||running||room.paused}
+                onClick={()=>void act({kind:'resolveDiscussion',revision:room.revision,roundId:r.id,resolved:!r.resolvedAt})}>
+                {r.resolvedAt?'重新跟进':'标为已处理'}</button>}
+            </div>
+          })}
+        </details>}
       {!room.rounds.length&&<section aria-label="开始协同" className="space-y-1 rounded-lg bg-card p-3">
         <strong>第一次双人核对</strong>
         <p>1 · {snapshot?'已选择资料，请确认选区。':'请先读取网页或在资料对照中选择资料。'}</p>
@@ -354,7 +370,9 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             return {text,stale,block:<div key={p.id} className="mt-2 space-y-1 border-t pt-2">
               <p className="text-muted-foreground">第 {i + 1} 段 · {writer?.userEditOf ? '用户编辑' : labels[p.agent]}{p.reviewId && !stale && ' · 已交叉复核'}</p>
               <p className="whitespace-pre-wrap break-words">{text}</p>
-              {current && writer?.archiveRoundId && p.reviewId && room.rounds.find(r=>r.id===writer.archiveRoundId)?.recheck?.paragraphId===p.id &&
+              {current && !stale && response?.message && <ParagraphVersions key={version.version+'-'+p.id}
+                room={room} part={p} currentText={response.message} disabled={busy||running||room.paused||!!manual} act={act}/>}
+              {current && writer?.archiveRoundId && p.reviewId && room.rounds.find(r=>r.id===writer.archiveRoundId)?.recheck &&
                 <details className="rounded-md bg-muted p-2">
                   <summary className="cursor-pointer">查看换版依据与审核记录</summary>
                   <p>修订基于第 {writer.edit?.version} 版 · 现收录于第 {version.version} 版</p>
@@ -367,8 +385,10 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
                   onClick={()=>void act({kind:'recheckFile',artifactId:version.artifactId,version:version.version,
                     paragraphId:p.id,revision:room.revision,channelId:channelId??'',modelId:modelId??''})}>
                   选择新版文件并预览双人核对</button>}
+              {current && stale && <p>请同时选择本段全部换版原件 · {[...new Set(refs.filter(e=>e?.adapter==='file'&&room.outdated.includes(e.id)).map(e=>e?.title))].join('、')}</p>}
               {current && pendingRecheck?.recheck?.paragraphId===p.id && <div aria-label="换版核对预览" className="space-y-2 rounded-lg bg-muted p-2">
                 <strong>第 {i+1} 段 · 独立核对 · 2 次模型调用，可能产生费用</strong>
+                {!!pendingRecheck.recheck.relatedParagraphs?.length&&<p>另有 {pendingRecheck.recheck.relatedParagraphs.length} 段引用完全一致，可共用这次核对，改写与采用仍逐段确认。</p>}
                 <p>仅本机对照旧值。两位成员收到新版原文与其余历史摘录，看不到旧结论或对方判断。请核对行列和统计口径。</p>
                 {pendingRecheck.recheck.changes.map(c=>{
                   const prior=room.evidence.find(e=>e.id===c.from)
@@ -409,17 +429,14 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             return <p key={c.from}>{before?.location} · {before?.version.slice(0,8)} → {after?.version.slice(0,8)}
               <br/>{before?.text} → {after?.text}</p>
           })}
-          {round.recheck.version===report?.version && round.replies.every(m=>m.state==='done') &&
-            round.evidence.every(id=>!room.outdated.includes(id)) && <>
+          {report && recheckTargets(room,round).length>0 && <>
             <p>{round.replies.some(m=>m.dissent)?'成员提出异议，请逐条核实。':'已独立交卷。'}改写会分享双方本次结论，采用前仍需另一位成员复核。</p>
-            <button className={btn} disabled={busy || running || room.paused || !!manual}
+            {recheckTargets(room,round).map(part=><button key={part.id} className={btn} disabled={busy || running || room.paused || !!manual}
               onClick={()=>{
-                const part=report.paragraphs.find(p=>p.id===round.recheck?.paragraphId)
-                if (!part) return
                 setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
                 startEdit({version:report.version,paragraphId:part.id},part.agent)
                 setQuestion('逐项核对两份新判断和原始引用，解决分歧，用新版数值改写，说明证据限制。')
-              }}>按双人核对结果改写</button>
+              }}>按双人核对结果改写{round.recheck?.relatedParagraphs?.length?'第 '+(report.paragraphs.indexOf(part)+1)+' 段':''}</button>)}
             <button className={btn} disabled={busy || running || room.paused || !!manual}
               onClick={()=>{
                 setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
@@ -430,11 +447,17 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         </div>}
         {round.archiveRoundId && <p>本轮基于历史摘录</p>}
         {round.evidence.every(id => !room.outdated.includes(id) && room.evidence.some(e=>e.id===id && e.allowArchive)) &&
-          <button className={btn} disabled={busy || running || room.paused} onClick={() => {
+          <><button className={btn} disabled={busy || running || room.paused} onClick={() => {
             setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
             setPreviewKey('')
             input.current?.focus()
-          }}>引用本轮原始资料</button>}
+          }}>引用本轮原始资料</button>
+            {round.audience==='independent'&&round.replies.every(m=>m.state==='done')&&(['analyst','reviewer'] as const).map(agent=>
+              <button key={agent} className={btn} disabled={busy||running||room.paused||!!manual} onClick={()=>{
+                setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
+                setEdit(undefined); setAudience(agent);setQuestion('请针对这轮判断说明依据和仍待确认的部分。')
+                setPreviewKey('');input.current?.focus()
+              }}>就本轮追问{labels[agent]}</button>)}</>}
         {round.audience==='independent' && round.replies.some(m=>m.state!=='done') &&
           <p className="text-muted-foreground">两位成员交卷后再公开结果。若有中断，请重新预览并发起独立复核。</p>}
         {round.replies.map(m => <div key={m.agent} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
@@ -476,7 +499,11 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
                 onClick={() => void act({kind:'discard',revision:room.revision,draftId:round.id})}>拒绝改稿</button>
               {!room.rounds.some(r => r.edit?.draftId === round.id && r.replies[0]?.dissent) &&
               <button className={btn} disabled={busy || running || room.paused}
-                onClick={() => startEdit({version:round.edit!.version,paragraphId:round.edit!.paragraphId,draftId:round.id},m.agent === 'analyst' ? 'reviewer' : 'analyst')}>请另一位成员复核</button>}</> :
+                onClick={() => {
+                  if (round.userEditOf && !room.rounds.find(r=>r.id===round.userEditOf)?.edit?.draftId && room.reports.some(v=>v.paragraphs.some(p=>p.roundId===round.userEditOf)) && round.evidence.every(id=>room.evidence.find(e=>e.id===id)?.allowArchive))
+                    setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
+                  startEdit({version:round.edit!.version,paragraphId:round.edit!.paragraphId,draftId:round.id},m.agent === 'analyst' ? 'reviewer' : 'analyst')
+                }}>请另一位成员复核</button>}</> :
               m.approvesEdit && !m.dissent ?
                 <button className={btn} disabled={busy || running || room.paused || !!manual}
                   onClick={() => void act({kind:'adopt',revision:room.revision,reviewId:round.id})}>采用修订</button> :

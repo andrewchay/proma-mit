@@ -108,6 +108,7 @@ export interface RoomContextManifest {
 }
 
 export interface RoomRecheck {
+  relatedParagraphs?:string[]
   artifactId:string
   version:number
   paragraphId:string
@@ -115,6 +116,7 @@ export interface RoomRecheck {
 }
 
 export interface RoomRound {
+  resolvedAt?:number
   recheck?:RoomRecheck
   /** 用户在成员原稿上另存的候选稿。agent 只标记返工责任席位，没有新增模型交卷。 */
   userEditOf?: string
@@ -225,6 +227,8 @@ export type RoomTransferCommand =
 
 export type RoomCommand =
   | RoomTransferCommand
+  | {kind:'resolveDiscussion';roundId:string;resolved:boolean;revision:number}
+  | {kind:'proposeParagraph';version:number;paragraphId:string;revision:number;restoreVersion?:number;text?:string}
   | {kind:'recheckFile'; artifactId:string; version:number; paragraphId:string; revision:number; modelId:string; channelId:string}
   | {kind:'watchOwnerFile'|'stopOwnerFile'|'checkOwnerFile'; id:string; revision:number}
   | {kind:'resourceAccess'; agent:RoomAgent; resource:RoomResource; allow:boolean; revision:number}
@@ -265,6 +269,20 @@ export interface RoomResult {
 }
 
 /** 只依据当前各段正文和审核记录。修完一段时，其他段落的旧引文仍需复核。 */
+// 同一次盲审只可复用到引用集合相同且此后从未修改的原段。
+export function recheckTargets(room:WorkspaceSession,round:RoomRound) {
+  const plan=round.recheck
+  const latest=room.reports.at(-1)
+  if (!plan || !latest || plan.artifactId!==latest.artifactId || round.audience!=='independent' ||
+    round.replies.some(m=>m.state!=='done') || round.evidence.some(id=>room.outdated.includes(id))) return []
+  const base=room.reports.find(r=>r.version===plan.version&&r.artifactId===plan.artifactId)
+  return latest.paragraphs.filter(part=>{
+    if (part.id!==plan.paragraphId && !plan.relatedParagraphs?.includes(part.id)) return false
+    const original=base?.paragraphs.find(p=>p.id===part.id)
+    return original?.roundId===part.roundId && original.reviewId===part.reviewId
+  })
+}
+
 export function outdatedReportRefs(room?:WorkspaceSession):Set<string> {
   const stale=new Set<string>()
   const latest=room?.reports?.at(-1)

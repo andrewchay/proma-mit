@@ -60,6 +60,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   if (access.recheck && members[0]?.employee && members[0].employee.id===members[1]?.employee?.id) {
     throw new Error('换版核对请绑定两位不同的员工')
   }
+  if (!anchorId && ask.archiveRoundId && ask.audience!=='independent') anchorId=ask.archiveRoundId
   const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint,anchorId)
   const calculations = sources.flatMap(({text}, i) => {
     const ratios = ratioChecks(text)
@@ -329,7 +330,17 @@ export class RoomService {
         logRoom(r,'user',(cmd.agent === 'analyst' ? '分析员' : '复核员') + ' · ' + (member?.name ?? '临时只读席位'))
       })}
     }
-    if (cmd.kind === 'reviseDraft' || cmd.kind === 'discard' || cmd.kind === 'append' || cmd.kind === 'adopt') {
+    if (cmd.kind==='resolveDiscussion') {
+      const target=room.rounds.find(r=>r.id===cmd.roundId)
+      if (room.paused || typeof cmd.resolved!=='boolean' || target?.audience!=='independent' || sealed(target) ||
+        !target.replies.some(m=>m.dissent) || target.evidence.some(ref=>room.outdated.includes(ref))) throw new Error('该分歧不可更新')
+      return {room:this.store.change(id,cmd.revision,r=>{
+        const round=r.rounds.find(item=>item.id===cmd.roundId)!
+        round.resolvedAt=cmd.resolved?Date.now():undefined
+        logRoom(r,'user',cmd.resolved?'分歧已处理，未改变原判断或批准':'重新跟进分歧',cmd.roundId)
+      })}
+    }
+    if (cmd.kind==='proposeParagraph' || cmd.kind === 'reviseDraft' || cmd.kind === 'discard' || cmd.kind === 'append' || cmd.kind === 'adopt') {
       return { room: this.store.change(id, room.revision, r => updateReport(r, cmd)) }
     }
     if (cmd.kind === 'reject' || cmd.kind === 'reconcile') {
