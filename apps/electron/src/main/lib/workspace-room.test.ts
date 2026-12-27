@@ -515,3 +515,15 @@ for (const phase of ['readonly','working','pending','dispatched','changed-model'
     expect(new WorkspaceRoomStore(root).read(id).filterGrants).toBeUndefined()
   })
 }
+
+test('讨论五轮后仍保留点选的原始判断，盲审始终空历史',()=>{
+  const room=store.read(key('anchor'))
+  for (let i=0;i<5;i++) {
+    beginRound(room,'分歧'+i,i?'discussion':'independent','mock',[page])
+    for (const m of room.rounds.at(-1)!.replies) Object.assign(m,{state:'done',message:'结论'+i,citations:[page.id]})
+  }
+  const first=room.rounds[0]!.id
+  const context=contextFor(room,'discussion',undefined,first)
+  expect(context.map(r=>r.question)).toEqual(['分歧0','分歧2','分歧3','分歧4'])
+  expect(contextFor(room,'independent',undefined,first)).toEqual([])
+})

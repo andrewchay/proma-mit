@@ -113,15 +113,18 @@ export function sealed(round:RoomRound) {
     round.replies.some(m=>m.agent===agent && m.state==='done'))
 }
 
-export function contextFor(room: WorkspaceSession, audience: RoomAudience, providerFingerprint?:string) {
+export function contextFor(room: WorkspaceSession, audience: RoomAudience, providerFingerprint?:string, anchorId?:string) {
   if (audience === 'independent') return []
   // 只共享已经结束的轮次，私人追问仅交给目标成员。
-  return room.rounds.filter(r => !r.edit && r.replies.every(m => m.state === 'done') &&
+  const eligible = room.rounds.filter(r => !r.edit && r.replies.every(m => m.state === 'done') &&
     (r.audience === 'independent' || r.audience === 'discussion' ||
       (r.audience === audience && !!providerFingerprint && r.contexts?.[0]?.providerFingerprint===providerFingerprint &&
         roomDigest([r.contexts[0].employee]) === roomDigest([room.bindings[audience]]))) &&
     r.evidence.every(id => room.focus.includes(id) && !room.outdated.includes(id)))
-    .slice(-4).map(r => ({ roundId:r.id, question: r.question, answers: r.replies.filter(m => m.state === 'done')
+  const recent=eligible.slice(-4)
+  const anchor=eligible.find(r=>r.id===anchorId && r.audience==='independent')
+  if (audience==='discussion' && anchor && !recent.includes(anchor)) recent.splice(0,1,anchor)
+  return recent.map(r => ({ roundId:r.id, question: r.question, answers: r.replies.filter(m => m.state === 'done')
       .map(m => ({ agent: m.agent, message: m.message, citations: m.citations.map(id => room.focus.indexOf(id) + 1) })) }))
 }
 

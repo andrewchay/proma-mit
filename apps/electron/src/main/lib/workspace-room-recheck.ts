@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import type {RoomCommand, RoomEvidence, RoomRecheck, WorkspaceSession} from '@gravitas/shared'
 import {readPickedFile, digest, readSourceBytes} from './workbench-file-source'
-import {roomDigest, selectedEvidence} from './workspace-room'
+import {roomDigest, selectedEvidence, observeRevision} from './workspace-room'
 import {paragraphReferences} from './workspace-room-report'
 
 type Input=Extract<RoomCommand,{kind:'recheckFile'}>
@@ -43,13 +43,16 @@ export async function prepareFileRecheck(room:WorkspaceSession,cmd:Input,path:st
   if ('file-'+digest(path)!==sourceId) throw new Error('请选择对应段落引用的原文件')
   const reading=await readPickedFile(path).catch(()=>{throw new Error('无法读取原文件，请检查格式与权限')})
   const {version,capturedAt,missingReasons:gaps}=reading.snapshot
+  // 选择时原文件可能已再次变化。仅在预览副本中计算新一代引用。
+  const preview=structuredClone(room)
+  observeRevision(preview,sourceId,version)
   const changes:RoomRecheck['changes']=[]
   const sources=refs.map(old=>{
     if (old.sourceId!==sourceId) return old
     const rows=reading.rows.filter(row=>row.location===old.location)
     if (rows.length!==1 || !rows[0]?.text.trim()) throw new Error('原位置缺失或不唯一，请手动核对资料')
     const {location,text}=rows[0]
-    const next=selectedEvidence(room,{...old,location,text,version,capturedAt,gaps,
+    const next=selectedEvidence(preview,{...old,location,text,version,capturedAt,gaps,
       id:roomDigest([sourceId,version,location,text])})
     changes.push({from:old.id,to:next.id})
     return next

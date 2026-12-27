@@ -168,11 +168,24 @@ export class RoomFileWatches {
     return 'changed'
   }
 
-  async sweep() {
+  async sweep(scopes:Scope[] = []) {
     if (this.sweeping) return
     this.sweeping=true
     try {
+      // 单独从协同记录发现授权丢失的跟进；绝不按不匹配的范围读取文件。
+      const seen=new Set<string>()
+      for (const scope of scopes) {
+        try {
+          const room=this.store.read(roomKey(scope))
+          for (const t of room.transfers ?? []) {
+            if (t.fileWatch?.status!=='active') continue
+            seen.add(t.fileWatch.id)
+            await this.check(scope,t.fileWatch.id)
+          }
+        } catch { console.warn('[协同] 无法核对项目文件授权') }
+      }
       for (const name of readdirSync(this.dir)) {
+        if (seen.has(name.slice(0,-5))) continue
         if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue
         try {
           const grant:Grant=JSON.parse(readFileSync(join(this.dir,name),'utf8'))

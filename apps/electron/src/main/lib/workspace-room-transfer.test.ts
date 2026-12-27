@@ -302,6 +302,38 @@ test('授权前原路径被换成同内容的软链接，不能授权读取目�
   expect(existsSync(f.dir)).toBe(false)
 })
 
+test('授权文件遗失，重启后停止跟进并通知一次',async()=>{
+  const f=await watching()
+  await f.start()
+  rmSync(join(f.dir,f.link().fileWatch!.id+'.json'))
+  const restart=new RoomFileWatches(new WorkspaceRoomStore(root),f.dir,()=>{})
+  await restart.sweep([f.scope])
+  await restart.sweep([f.scope])
+  expect(f.link().fileWatch!.status).toBe('unavailable')
+  expect(f.messages()).toHaveLength(2)
+  expect(f.read().outdated).toContain('ref1')
+})
+
+test('写入前中断可核对并重新预览，无法证明时保留待对账',async()=>{
+  for (const preparingStoryboard of [true,undefined]) {
+    const f=fixture()
+    const id=crypto.randomUUID()
+    const pending=f.store.change(f.id,f.read().revision,r=>{
+      r.transfers=[{id,artifactId:'report',version:2,destination:'storyboard',evidenceRefs:['ref1'],
+        state:'pending',preparingStoryboard,at:Date.now()}]
+    })
+    const attempt=transferRoomReport(new WorkspaceRoomStore(root),f.scope,'new',{kind:'checkStoryboard',id,revision:pending.revision},()=>{})
+    if (preparingStoryboard) {
+      await attempt
+      expect(f.read().transfers![0]!.state).toBe('cancelled')
+      expect((await f.move('storyboard'))?.token).toBeTruthy()
+    } else {
+      await expect(attempt).rejects.toThrow('保留待核对')
+      await expect(f.move('storyboard')).rejects.toThrow('已经提交')
+    }
+  }
+})
+
 test('部分改写后仍显示另一段复核员追加的失效引用，修完才清除标记',()=>{
   const f=fixture()
   const path=join(root,f.id+'.json')

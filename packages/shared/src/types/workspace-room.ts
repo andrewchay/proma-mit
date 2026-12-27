@@ -170,6 +170,7 @@ export interface RoomTransfer {
     expiresAt:number
     status:'active'|'expired'|'stopped'|'unavailable'|'changed'
   }
+  preparingStoryboard?:boolean
   ownerScope?:string
   topicId?:string
   at:number

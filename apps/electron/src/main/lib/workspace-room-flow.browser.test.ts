@@ -14,6 +14,7 @@ const sourceRoot = resolve(import.meta.dir, '../..')
 const noop = () => undefined
 
 /** 只替换 Electron 宿主。读 DOM 和写隔离世界都落在同一张 Chromium 页面。 */
+let duringSave=()=>{}
 function testHost(page: Page, cdp: CDPSession, workbook: string) {
   const host = { isDestroyed:()=>false, once:noop, contentView:{addChildView:noop,removeChildView:noop} }
   class TestView {
@@ -32,7 +33,7 @@ function testHost(page: Page, cdp: CDPSession, workbook: string) {
     }
   }
   mock.module('electron',()=>({...buildElectronMock(),WebContentsView:TestView,
-    BrowserWindow:{fromWebContents:()=>host},dialog:{showOpenDialog:async()=>({filePaths:[workbook]}),showSaveDialog:async()=>({filePath:workbook+'.html'})}}))
+    BrowserWindow:{fromWebContents:()=>host},dialog:{showOpenDialog:async()=>({filePaths:[workbook]}),showSaveDialog:async()=>{duringSave();return {filePath:workbook+'.html'}}}}))
 }
 
 async function mount(page:Page, sessionId:string, snapshot:Snapshot | null) {
@@ -200,6 +201,10 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await click('查看结论')
     expect(await ui.locator('[data-room-ref]:focus').innerText()).toContain('已交卷')
     expect(await ui.getByRole('button',{name:'查看转交'}).count()).toBe(0)
+    await click('我来接管')
+    await ui.getByRole('button',{name:'恢复协同'}).waitFor()
+    expect(await ui.getByRole('button',{name:'导出 HTML 报告'}).isDisabled()).toBe(true)
+    await click('恢复协同')
     await click('导出 HTML 报告')
     await ui.getByText('已保存第 2 版报告').waitFor()
     const html=readFileSync(workbook+'.html','utf8')
@@ -232,9 +237,13 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     expect(recovered.room.rounds[0]!.contexts?.map(c=>c.channelId)).toEqual(['channel-0','channel-1'])
     expect(JSON.stringify(recovered.room)).not.toContain('私有判断不允许发送')
     zip.updateFile('xl/a.xml',Buffer.from('<worksheet><sheetData><row><c r="B2" t="inlineStr"><is><t>留存 60/75</t></is></c></row></sheetData></worksheet>'))
-    zip.writeZip(workbook)
-    await click('立即核对文件')
-    await ui.getByLabel('待复核报告').waitFor()
+    duringSave=()=>zip.writeZip(workbook)
+    const report=recovered.room.reports.at(-1)!
+    await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'exportReport',revision:recovered.room.revision,
+      artifactId:report.artifactId,version:2})).rejects.toThrow('原文件已换版')
+    duringSave=()=>{}
+    expect(readFileSync(workbook+'.html','utf8')).toBe(html)
+    await ui.getByLabel('待复核报告').waitFor({timeout:7500})
     expect(service.listWorkbenchRooms()[0]?.needsReview).toBe(true)
     expect(prompts).toHaveLength(7)
     await service.readWorkbenchSource(event,reopened.sessionId,{kind:'file'})
@@ -261,9 +270,12 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     expect(prompts).toHaveLength(7)
     const active=await service.openWorkbenchBrowser(event,input)
     await mount(ui,active.sessionId,null)
+    // 两次保存之间未重新打开资料对照，直接重选当前原件仍能核对。
+    zip.updateFile('xl/a.xml',Buffer.from(zip.readAsText('xl/a.xml').replace('60/75','60/75（最终）')))
+    zip.writeZip(workbook)
     await click('选择新版文件并预览双人核对')
     const outgoing=await ui.getByLabel('换版实际发送内容').innerText()
-    expect(outgoing).toContain('60/75')
+    expect(outgoing).toContain('60/75（最终）')
     expect(outgoing).toContain('43/67')
     for(const hidden of ['51/75','表面上升','未选保密信息','复算通过']) expect(outgoing).not.toContain(hidden)
     expect(prompts).toHaveLength(7)

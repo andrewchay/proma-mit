@@ -56,7 +56,7 @@ ${new Date(report.at).toISOString()} · 成果编号 ${text(artifactId)}</header
 <small>以上结论对应采集时的资料版本。请回到原项目核对最新数据。</small></footer></body></html>`
 }
 
-export async function saveRoomReport(event:IpcMainInvokeEvent, artifactId:string, version:number, read:()=>WorkspaceSession) {
+export async function saveRoomReport(event:IpcMainInvokeEvent, artifactId:string, version:number, read:()=>WorkspaceSession, verify:()=>Promise<void>) {
   const {dialog,BrowserWindow}=require('electron') as typeof import('electron')
   const owner=BrowserWindow.fromWebContents(event.sender)
   if (!owner) throw new Error('无法确认导出窗口')
@@ -69,6 +69,7 @@ export async function saveRoomReport(event:IpcMainInvokeEvent, artifactId:string
   if (file.canceled || !file.filePath) return '已取消导出'
   if (extname(file.filePath).toLowerCase()!=='.html') throw new Error('请选择 HTML 文件')
   // 系统保存对话框期间可能已撤权或换版，落盘前再次核对。
+  await verify()
   if (renderRoomReport(read(),artifactId,version)!==html) throw new Error('报告已变化，请重新核对')
   writeFileAtomic(file.filePath,html)
   return '已保存第 '+version+' 版报告'

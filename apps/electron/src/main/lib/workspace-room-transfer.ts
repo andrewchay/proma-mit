@@ -118,6 +118,14 @@ async function reconcile(store:WorkspaceRoomStore,key:string,id:string,check:()=
   check()
   const room=store.read(key)
   const item=room.transfers?.find(t=>t.id===id && t.destination==='storyboard')
+  // 只有持久记录证明尚未进入写入阶段，才允许用户核对后重新预览。
+  if (item?.state==='pending' && item.preparingStoryboard && !receipt) {
+    store.change(key,room.revision,r=>{
+      r.transfers!.find(t=>t.id===id)!.state='cancelled'
+      logRoom(r,'system','已核实分镜写入尚未开始，原批准失效，可重新预览',id)
+    })
+    return
+  }
   if (!item || !receipt || receipt.roomId!==key || receipt.artifactId!==item.artifactId || receipt.version!==item.version ||
       roomDigest(receipt.evidenceRefs)!==roomDigest(item.evidenceRefs)) throw new Error('未找到匹配回执，保留待核对，不自动重试')
   if (item.state!=='pending') return
@@ -165,7 +173,7 @@ export async function transferRoomReport(store:WorkspaceRoomStore,scope:Scope,se
   const id=randomUUID()
   const evidenceRefs=proposal.evidence.map(e=>e.id)
   const saved=store.change(key,room.revision,r=>{
-    ;(r.transfers??=[]).push({id,artifactId,version,destination,state:'pending',evidenceRefs,ownerScope:proposal.owner,at:Date.now()})
+    ;(r.transfers??=[]).push({id,artifactId,version,destination,state:'pending',preparingStoryboard:destination==='storyboard'||undefined,evidenceRefs,ownerScope:proposal.owner,at:Date.now()})
     logRoom(r,'user','第 '+version+' 版 · 已批准'+(destination==='owner'?'交给项目 Owner 跟进变化':'保存本地分镜'),id)
   })
   if (destination==='owner') {
@@ -183,6 +191,9 @@ export async function transferRoomReport(store:WorkspaceRoomStore,scope:Scope,se
     rows,scope,()=>{
       check()
       if (store.read(key).revision!==saved.revision) throw new Error('协同现场已变化，未写入分镜')
+      store.change(key,saved.revision,r=>{
+        delete r.transfers!.find(t=>t.id===id)!.preparingStoryboard
+      })
       writeStarted=true
     },{id,roomId:key,artifactId,version,evidenceRefs})
   } catch (error) {
@@ -190,7 +201,7 @@ export async function transferRoomReport(store:WorkspaceRoomStore,scope:Scope,se
     if (!writeStarted) {
       store.change(key,store.read(key).revision,r=>{
         const item=r.transfers!.find(t=>t.id===id)!
-        item.state='cancelled'
+        if (item.state==='pending') item.state='cancelled'
         logRoom(r,'system','分镜未开始写入，请重新预览',id)
       })
     }

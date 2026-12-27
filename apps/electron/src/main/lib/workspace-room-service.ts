@@ -37,10 +37,13 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
       throw new Error((agent==='analyst'?'分析员':'复核员')+'无权读取选中的受控资料，请调整成员或选区')
     }
   }
+  let anchorId:string|undefined
   if (ask.audience==='discussion') {
     const last = room.rounds.findLast(round=>round.audience==='independent' &&
       round.evidence.length===sources.length && sources.every(s=>round.evidence.includes(s.id)))
-    if (!last || sealed(last)) throw new Error('请先让两位成员对本轮资料独立交卷，再进入全体讨论')
+    const chosen=room.rounds.find(r=>r.id===ask.archiveRoundId && r.audience==='independent')
+    anchorId=chosen?.id ?? last?.id
+    if (!last || sealed(last) || (chosen && sealed(chosen))) throw new Error('请先让两位成员对本轮资料独立交卷，再进入全体讨论')
   }
   const members = agents.map(agent => {
     const employee = room.bindings[agent]
@@ -57,7 +60,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   if (access.recheck && members[0]?.employee && members[0].employee.id===members[1]?.employee?.id) {
     throw new Error('换版核对请绑定两位不同的员工')
   }
-  const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint)
+  const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint,anchorId)
   const calculations = sources.flatMap(({text}, i) => {
     const ratios = ratioChecks(text)
     return ratios ? [{index:i + 1, ratios}] : []

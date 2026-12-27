@@ -140,7 +140,12 @@ function fileWatches() {
 }
 
 export function startRoomFileChecks() {
-  const run=()=>void fileWatches().sweep()
+  const run=()=>{
+    let scopes:ReturnType<typeof listWorkbenchRooms>=[]
+    try { scopes=listWorkbenchRooms().filter(s=>s.updatedAt) }
+    catch { console.warn('[协同] 暂时无法枚举项目，按已有授权检查') }
+    void fileWatches().sweep(scopes)
+  }
   run()
   setInterval(run,60_000).unref()
 }
@@ -189,7 +194,11 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
     if (picked.canceled || !picked.filePaths[0]) return workspaceRoom(event,id,{kind:'read'})
     recheck=await prepareFileRecheck(current,command,picked.filePaths[0])
     if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
-    command={kind:'preview',revision:current.revision,ask:{audience:'independent',snapshotId:recheck.id,
+    const key=roomKey(scope)
+    if (collaboration.store.read(key).revision!==current.revision) throw new Error('现场已变化，请重新选择')
+    const {sourceId}=recheckInputs(current,command)
+    collaboration.observe(key,sourceId,recheck.version)
+    command={kind:'preview',revision:collaboration.store.read(key).revision,ask:{audience:'independent',snapshotId:recheck.id,
       question:'独立核对每份资料的数值、口径与限制，引用全部资料。说明能支持什么结论，存在矛盾时明确列出。勿推测未提供的事实。',
       modelId:command.modelId,channelId:command.channelId}}
   } else if (command.kind==='submit' && scope.recheck && command.token===scope.recheck.token) {
@@ -226,13 +235,17 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
     check()
     return {...await workspaceRoom(event,id,{kind:'read'}),notice}
   }
-  if (command.kind==='exportReport' || command.kind==='transfer' || command.kind==='taskConfirm') {
-    const rule=collaboration.store.read(roomKey(scope)).transfers?.find(t=>t.fileWatch?.status==='active')?.fileWatch
+  const verifyLinkedFile=async()=>{
+    const room=collaboration.store.read(roomKey(scope))
+    if (room.paused) throw new Error('请先恢复协同并核对文件版本')
+    const rule=room.transfers?.find(t=>t.fileWatch?.status==='active')?.fileWatch
     if (rule) {
-      await fileWatches().check(projectScope,rule.id)
+      const checked=await fileWatches().check(projectScope,rule.id)
+      if (checked!=='same') throw new Error('原文件已换版或无法核验，请先复核')
       if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
     }
   }
+  if (command.kind==='exportReport' || command.kind==='transfer' || command.kind==='taskConfirm') await verifyLinkedFile()
   if (command.kind==='transfer' || command.kind==='stopOwner' || command.kind==='checkStoryboard') {
     const transferPreview=await transferRoomReport(collaboration.store,{...scope,projectId:scope.projectId},id,command,()=>{
       if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
@@ -306,7 +319,7 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
       notice=status==='located' ? '已在当前页定位原文' : '页面已变化，未定位'
     } else {
       const {saveRoomReport}=await import('./workspace-room-delivery')
-      notice=await saveRoomReport(event,command.artifactId,command.version,read)
+      notice=await saveRoomReport(event,command.artifactId,command.version,read,verifyLinkedFile)
     }
     request={kind:'read'}
   }

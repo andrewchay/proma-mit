@@ -378,7 +378,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           return current ? <div key={version.version}>{sections.map(s => s.block)}
             <button className={btn} onClick={() => void navigator.clipboard.writeText(sections.map(s => s.text).join('\n\n'))
               .then(() => setError('报告已复制'), () => setError('无法访问剪贴板，请手动复制'))}>复制报告</button>
-            <button className={btn} disabled={busy || !report.artifactId || sections.some(s=>s.stale)} onClick={()=>void act({kind:'exportReport',artifactId:report.artifactId,
+            <button className={btn} title={room.paused?"恢复协同后再核对原件并导出":undefined} disabled={room.paused || busy || !report.artifactId || sections.some(s=>s.stale)} onClick={()=>void act({kind:'exportReport',artifactId:report.artifactId,
               version:version.version,revision:room.revision})}>导出 HTML 报告</button>
             <p className="text-muted-foreground">{sections.some(s=>s.stale)?'引用已变化，请用新版资料改写并复核后再导出。':'仅包含报告正文、复核状态和来源版本。'}</p>
             {feedback && feedback.id===report.artifactId && <p role="status">{feedback.text}</p>}
