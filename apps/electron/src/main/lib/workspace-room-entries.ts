@@ -11,7 +11,7 @@ function pendingReview(path:string) {
   const header=Buffer.alloc(prefix.length)
   try {
     const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
-    try { return readSync(fd,header)===header.length && (header.equals(prefix) || header.toString().startsWith('{"needsReview":true,')) }
+    try { return readSync(fd,header)===header.length && (header.equals(prefix) || header.toString().startsWith('{"schema":3,"needsReview":true,') || header.toString().startsWith('{"needsReview":true,')) }
     finally { closeSync(fd) }
   } catch { return false }
 }

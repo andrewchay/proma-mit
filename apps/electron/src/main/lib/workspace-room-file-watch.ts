@@ -9,7 +9,8 @@ import { logRoom, observeRevision, roomKey, type WorkspaceRoomStore } from './wo
 import { ownerScope, syncRoomTransfers } from './workspace-room-transfer'
 
 type Scope = WorkbenchScope & {projectId:string}
-type Grant = {scope:Scope; linkId:string; path:string; canonical:string; expiresAt:number}
+type Target={path:string;canonical:string}
+type Grant = Target & {scope:Scope;linkId:string;expiresAt:number;additional?:Target[]}
 type Probe = (grant:Grant)=>Promise<string>
 
 function linkedFile(room:WorkspaceSession, link:RoomTransfer, sourceId:string) {
@@ -38,9 +39,11 @@ export class RoomFileWatches {
     return join(this.dir,id+'.json')
   }
 
-  async start(scope:Scope,linkId:string,revision:number,path:string,check:()=>void) {
+  async start(scope:Scope,linkId:string,revision:number,selection:string|string[],check:()=>void) {
     const key=roomKey(scope)
-    const sourceId='file-'+digest(path)
+    const paths=typeof selection==='string'?[selection]:selection
+    if (!paths.length || paths.length>8 || new Set(paths).size!==paths.length) throw new Error('请选择一至八份不同的原件')
+    const sourceIds=paths.map(path=>'file-'+digest(path))
     const validate=()=>{
       check()
       this.checkScope(scope)
@@ -50,29 +53,37 @@ export class RoomFileWatches {
           link.fileWatch?.status==='active' || link.ownerScope!==ownerScope(scope.projectId)) {
         throw new Error('请核对跟进状态与项目目标')
       }
-      const source=linkedFile(room,link,sourceId)
-      if (!source || !isAbsolute(path)) throw new Error('请选取该报告引用的原文件')
-      return source
+      return sourceIds.map((sourceId,i)=>{
+        const source=linkedFile(room,link,sourceId)
+        if (!source || !isAbsolute(paths[i]!)) throw new Error('请选取该报告引用的原文件')
+        return source
+      })
     }
-    const source=validate()
+    const sources=validate()
     const id=randomUUID()
     const expiresAt=Date.now()+7*86400000
-    const canonical=await canonicalPath(path).catch(()=>{throw new Error('无法定位原文件，请检查文件和权限')})
-    const grant:Grant={scope:{projectId:scope.projectId,workspaceId:scope.workspaceId,accountRef:scope.accountRef},
-      linkId,path,canonical,expiresAt}
-    validate()
-    const version=await this.readVersion(grant).catch(()=>{throw new Error('原文件无法核验，请检查文件和权限')})
-    validate()
-    if (version!==source.version) {
-      this.store.change(key,revision,r=>observeRevision(r,sourceId,version))
+    const shared={scope:{projectId:scope.projectId,workspaceId:scope.workspaceId,accountRef:scope.accountRef},linkId,expiresAt}
+    const targets:Target[]=[]
+    const changed:{sourceId:string;version:string}[]=[]
+    for (const [i,path] of paths.entries()) {
+      const canonical=await canonicalPath(path).catch(()=>{throw new Error('无法定位原文件，请检查文件和权限')})
+      validate()
+      const version=await this.readVersion({...shared,path,canonical}).catch(()=>{throw new Error('原文件无法核验，请检查文件和权限')})
+      validate()
+      if (version!==sources[i]!.version) changed.push({sourceId:sourceIds[i]!,version})
+      targets.push({path,canonical})
+    }
+    if (changed.length) {
+      this.store.change(key,revision,r=>{for (const item of changed) observeRevision(r,item.sourceId,item.version)})
       syncRoomTransfers(this.store,scope)
       throw new Error('原文件已换版，请先重新复核')
     }
+    const grant:Grant={...shared,...targets[0]!,additional:targets.slice(1)}
     writeFileAtomic(this.path(id),JSON.stringify(grant))
     try {
       this.store.change(key,revision,r=>{
-        r.transfers!.find(t=>t.id===linkId)!.fileWatch={id,sourceId,expiresAt,status:'active'}
-        logRoom(r,'user','已允许本机核对「'+source.title+'」版本，有效期 7 天',linkId)
+        r.transfers!.find(t=>t.id===linkId)!.fileWatch={id,sourceId:sourceIds[0]!,sourceIds:sourceIds.length>1?sourceIds:undefined,expiresAt,status:'active'}
+        logRoom(r,'user','已允许本机核对 '+sources.length+' 份原件版本，有效期 7 天',linkId)
       })
     } catch(error) {
       this.remove(id)
@@ -134,38 +145,58 @@ export class RoomFileWatches {
       return
     }
     if (room.paused) return
-    const source=linkedFile(room,link,rule.sourceId)
-    if (!source || room.reports.at(-1)?.version!==link.version || link.evidenceRefs.some(ref=>room.outdated.includes(ref))) {
+    const sourceIds=rule.sourceIds??[rule.sourceId]
+    if (!sourceIds.length || sourceIds.some(sourceId=>!linkedFile(room,link,sourceId)) || room.reports.at(-1)?.version!==link.version || link.evidenceRefs.some(ref=>room.outdated.includes(ref))) {
       syncRoomTransfers(this.store,scope)
       return
     }
-    return {room,source,link,rule}
+    return {room,sourceIds,link,rule}
   }
 
   async check(scope:Scope,id:string) {
     const before=this.active(scope,id)
     if (!before) return
-    let version:string|undefined
+    const versions=new Map<string,string>()
     try {
       const grant:Grant=JSON.parse(readFileSync(this.path(id),'utf8'))
+      const targets=[grant,...(grant.additional??[])]
       if (roomKey(grant.scope)!==roomKey(scope) || grant.linkId!==before.link.id ||
-        grant.expiresAt!==before.rule.expiresAt || 'file-'+digest(grant.path)!==before.source.sourceId) {
-        throw new Error('文件授权不匹配')
+        grant.expiresAt!==before.rule.expiresAt || targets.length!==before.sourceIds.length ||
+        targets.some((t,i)=>'file-'+digest(t.path)!==before.sourceIds[i])) throw new Error('文件授权不匹配')
+      for (const [i,{path,canonical}] of targets.entries()) {
+        if (this.active(scope,id)?.room.revision!==before.room.revision) return
+        try { versions.set(before.sourceIds[i]!,await this.readVersion({...grant,path,canonical})) }
+        catch { /* 记录失联，只失效受影响的来源。 */ }
       }
-      version=await this.readVersion(grant)
-    } catch { /* 文件失联或授权记录无法验证时，旧版不能继续交付。 */ }
+    } catch { /* 无法核对整组授权，所有对应来源需复核。 */ }
     const live=this.active(scope,id)
     if (!live || live.room.revision!==before.room.revision) return
-    if (version===live.source.version) return 'same'
+    const changed=live.sourceIds.filter(sourceId=>versions.get(sourceId)!==linkedFile(live.room,live.link,sourceId)?.version)
+    if (!changed.length) return 'same'
+    const missing=versions.size!==live.sourceIds.length
     this.store.change(live.room.id,live.room.revision,r=>{
       const link=r.transfers!.find(t=>t.id===live.link.id)!
-      link.fileWatch!.status=version?'changed':'unavailable'
-      logRoom(r,'system',version?'后台核对发现原文件换版':'原文件无法核验，请重新选择并复核',link.id)
-      observeRevision(r,live.source.sourceId,version??'unavailable-'+id)
+      link.fileWatch!.status=missing?'unavailable':'changed'
+      logRoom(r,'system',missing?'原文件无法核验，请重新选择并复核':'后台核对发现原文件换版',link.id)
+      for (const sourceId of changed) observeRevision(r,sourceId,versions.get(sourceId)??'unavailable-'+id)
     })
     syncRoomTransfers(this.store,scope)
     this.remove(id)
     return 'changed'
+  }
+
+  private async inspect(scope:Scope,id:string) {
+    const result=await this.check(scope,id)
+    if (result!=='same') return
+    const live=this.active(scope,id)
+    if (!live || live.rule.warnedAt || live.rule.expiresAt-Date.now()>86400000) return
+    const {appendOwnerManagementMessage}=require('./project-owner-management-store') as typeof import('./project-owner-management-store')
+    const content='第 '+live.link.version+' 版报告的 '+live.sourceIds.length+' 份原件授权将在 24 小时内到期。需要继续检查时，请在项目协同中重新选择原件。'
+    appendOwnerManagementMessage({projectId:scope.projectId,eventId:'room-'+id+'-expiring',role:'assistant',kind:'reply',content})
+    this.store.change(live.room.id,live.room.revision,r=>{
+      r.transfers!.find(t=>t.id===live.link.id)!.fileWatch!.warnedAt=Date.now()
+      logRoom(r,'system',content,live.link.id)
+    })
   }
 
   async sweep(scopes:Scope[] = []) {
@@ -176,11 +207,11 @@ export class RoomFileWatches {
       const seen=new Set<string>()
       for (const scope of scopes) {
         try {
-          const room=this.store.read(roomKey(scope))
-          for (const t of room.transfers ?? []) {
-            if (t.fileWatch?.status!=='active') continue
+          const room=this.store.watchCandidate(roomKey(scope))
+          for (const t of room?.transfers ?? []) {
+            if (!t.fileWatch || t.state!=='watching' || !['active','changed','unavailable'].includes(t.fileWatch.status)) continue
             seen.add(t.fileWatch.id)
-            await this.check(scope,t.fileWatch.id)
+            await this.inspect(scope,t.fileWatch.id)
           }
         } catch { console.warn('[协同] 无法核对项目文件授权') }
       }
@@ -189,7 +220,7 @@ export class RoomFileWatches {
         if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue
         try {
           const grant:Grant=JSON.parse(readFileSync(join(this.dir,name),'utf8'))
-          await this.check(grant.scope,name.slice(0,-5))
+          await this.inspect(grant.scope,name.slice(0,-5))
         } catch { console.warn('[协同] 单项文件跟进暂不可用') }
       }
     } catch(error) {

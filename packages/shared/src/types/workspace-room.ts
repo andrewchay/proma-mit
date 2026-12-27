@@ -167,6 +167,8 @@ export interface RoomTransfer {
   evidenceRefs:string[]
   state:'pending' | 'watching' | 'saved' | 'cancelled' | 'changed' | 'blocked'
   fileWatch?: {
+    sourceIds?:string[]
+    warnedAt?:number
     id:string
     sourceId:string
     expiresAt:number

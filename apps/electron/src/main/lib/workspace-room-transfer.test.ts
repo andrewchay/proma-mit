@@ -412,3 +412,80 @@ test('按段编辑和恢复只创建送审稿，不恢复旧批准，失效引�
   r.outdated.push('ref1')
   expect(()=>updateReport(r,{...cmd,restoreVersion:1})).toThrow('换版')
 })
+
+async function pair() {
+  const f=await watching()
+  const other=f.path+'-extra.csv'
+  writeFileSync(other,'aux')
+  f.store.change(f.id,f.read().revision,r=>{
+    r.evidence.push({...source,id:'ref2',sourceId:'file-'+digest(other),version:digest('aux')})
+    r.transfers![0]!.evidenceRefs.push('ref2')
+  })
+  const start=(paths=[f.path,other])=>f.w.start(f.scope,f.link().id,f.read().revision,paths,()=>{})
+  return {...f,other,start}
+}
+
+test('多文件授权整组生效，失联只影响关联证据，恢复原件后不能复用原审批',async()=>{
+  const f=await pair()
+  await expect(f.start([f.path,f.path])).rejects.toThrow('不同')
+  await expect(f.start([f.path,f.other+'x'])).rejects.toThrow('原文件')
+  expect(f.link().fileWatch).toBeUndefined()
+  await f.start()
+  const saved=readFileSync(join(root,f.id+'.json'),'utf8')
+  expect(JSON.parse(saved).schema).toBe(3)
+  expect(saved).not.toContain(f.path)
+  const restart=new RoomFileWatches(new WorkspaceRoomStore(root),f.dir,()=>{})
+  rmSync(f.other)
+  await Promise.all([restart.sweep([f.scope]),restart.sweep([f.scope])])
+  expect(f.read().outdated).toEqual(['ref2'])
+  expect(f.link().state).toBe('changed')
+  writeFileSync(f.other,'aux')
+  await restart.sweep([f.scope])
+  expect(f.messages()).toHaveLength(2)
+  expect(f.read().outdated).toEqual(['ref2'])
+  expect(f.link().fileWatch?.status).toBe('unavailable')
+})
+
+test('模拟逐分钟巡检、接管、跨天唤醒与到期，提醒一次，到期不读',async()=>{
+  const f=await pair()
+  const now=Date.now
+  let time=now()
+  Date.now=()=>time
+  try {
+    await f.start()
+    let reads=0
+    const watch=new RoomFileWatches(f.store,f.dir,()=>{},async g=>{reads++;return digest(readFileSync(g.path))})
+    const sweep=()=>watch.sweep([f.scope])
+    for (let i=0;i<120;i++){time+=60000;await sweep()}
+    expect(reads).toBe(240)
+    f.store.change(f.id,f.read().revision,r=>{r.paused=true})
+    time=f.link().fileWatch!.expiresAt-3600000
+    await sweep()
+    expect(reads).toBe(240)
+    expect(f.messages()).toHaveLength(1)
+    f.store.change(f.id,f.read().revision,r=>{r.paused=false})
+    await sweep()
+    await sweep()
+    expect(f.messages()).toHaveLength(2)
+    expect(f.link().fileWatch?.warnedAt).toBe(time)
+    time+=3600000
+    await sweep()
+    expect(reads).toBe(244)
+    expect(f.link().fileWatch?.status).toBe('expired')
+    expect(f.messages()).toHaveLength(2)
+  } finally {Date.now=now}
+})
+
+test('读第一份原件时撤销整组，不再打开第二份',async()=>{
+  const f=await pair()
+  await f.start()
+  let calls=0
+  const w=new RoomFileWatches(f.store,f.dir,()=>{},async()=>{
+    calls++
+    f.w.stop(f.scope,f.link().id,f.read().revision)
+    return 'changed'
+  })
+  await w.sweep([f.scope])
+  expect(calls).toBe(1)
+  expect(f.read().outdated).toEqual([])
+})

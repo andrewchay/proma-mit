@@ -825,6 +825,8 @@ let stopOwnerExternalSourceScheduler: (() => void) | null = null
 
 function handleSystemResume(): void {
   console.info('[项目管理] 系统唤醒，重新扫描项目状态')
+  void import('./lib/workbench-browser-service').then(service=>service.recheckRoomFiles())
+    .catch(()=>console.warn('[协同] 唤醒后未能检查文件'))
   rescanProjectRoots()
   void import('./lib/agent-service').then(service => service.resumeProactiveSchedulesAfterSleep())
     .catch(cause => console.warn('[Proactive Scheduler] 唤醒后核对失败:', cause))

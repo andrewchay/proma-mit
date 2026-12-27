@@ -139,15 +139,16 @@ function fileWatches() {
   return watches ??= new RoomFileWatches(roomService().store,join(getConfigDir(),'workspace-file-grants'),checkScope)
 }
 
+export function recheckRoomFiles() {
+  let scopes:ReturnType<typeof listWorkbenchRooms>=[]
+  try { scopes=listWorkbenchRooms().filter(s=>s.updatedAt) }
+  catch { console.warn('[协同] 暂时无法枚举项目，按已有授权检查') }
+  return fileWatches().sweep(scopes)
+}
+
 export function startRoomFileChecks() {
-  const run=()=>{
-    let scopes:ReturnType<typeof listWorkbenchRooms>=[]
-    try { scopes=listWorkbenchRooms().filter(s=>s.updatedAt) }
-    catch { console.warn('[协同] 暂时无法枚举项目，按已有授权检查') }
-    void fileWatches().sweep(scopes)
-  }
-  run()
-  setInterval(run,60_000).unref()
+  void recheckRoomFiles()
+  setInterval(()=>void recheckRoomFiles(),60_000).unref()
 }
 
 function sourceIdentity(snapshot: Snapshot) {
@@ -220,11 +221,11 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
       if (!host) throw new Error('无法确认选择文件的窗口')
       const picked=await dialog.showOpenDialog(host,{
         title:'允许本机在 7 天内每分钟检查原文件版本，路径保存在本机',
-        buttonLabel:'同意并检查原文件',properties:['openFile'],
+        buttonLabel:'同意并检查所选原件',properties:['openFile','multiSelections'],
       })
       check()
       if (!picked.canceled && picked.filePaths[0]) {
-        await fileWatches().start(projectScope,link.id,current.revision,picked.filePaths[0],check)
+        await fileWatches().start(projectScope,link.id,current.revision,picked.filePaths,check)
       }
     } else if (command.kind==='stopOwnerFile') fileWatches().stop(projectScope,link.id,current.revision)
     else {

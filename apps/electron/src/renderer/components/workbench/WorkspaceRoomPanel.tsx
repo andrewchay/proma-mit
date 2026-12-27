@@ -336,20 +336,21 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             {t.destination==='owner' && t.state==='watching' && room.evidence.some(e=>e.adapter==='file' && t.evidenceRefs.includes(e.id)) &&
               <div className="mt-1 space-y-1 rounded-lg bg-muted/50 p-2">
                 {t.fileWatch?.status==='active' ? <>
-                  <p>{room.paused?'已暂停':'每分钟核对'} · {room.evidence.find(e=>e.sourceId===t.fileWatch?.sourceId)?.title}
+                  <p>{room.paused?'已暂停':'每分钟核对'} · {(t.fileWatch.sourceIds??[t.fileWatch.sourceId]).map(id=>room.evidence.find(e=>e.sourceId===id)?.title).join('、')}
                     {' · 至 '}{new Date(t.fileWatch.expiresAt).toLocaleString()}</p>
+                  {t.fileWatch.warnedAt&&<p role="status">授权即将到期。要继续跟进，请停止检查并重新选择原件。</p>}
                   <button className={btn} disabled={busy || room.paused}
                     onClick={()=>void act({kind:'checkOwnerFile',id:t.id,revision:room.revision})}>立即核对文件</button>
                   <button className={btn} disabled={busy}
                     onClick={()=>void act({kind:'stopOwnerFile',id:t.id,revision:room.revision})}>停止文件检查</button>
                   {feedback?.id===t.id && <p role="status">{feedback.text}</p>}
                 </> : <>
-                  <p>{t.fileWatch?.status==='expired'?'文件授权已到期。':''}当前只在工作台发现变化时提醒。可选择一份原文件，允许应用在运行时每分钟核对版本，持续 7 天。路径仅存本机，不调用模型。启用后旧版无法打开此协同记录。</p>
+                  <p>{t.fileWatch?.status==='expired'?'文件授权已到期。':''}当前只在工作台发现变化时提醒。可同时选择报告引用的 1 至 8 份原文件，允许应用在运行时每分钟核对版本，持续 7 天。路径仅存本机，不调用模型。同组统一停止，任一换版需复核。多文件记录需 0.14.196 或更新版本。</p>
                   <button className={btn} disabled={busy || room.paused || running}
                     onClick={()=>void act({kind:'watchOwnerFile',id:t.id,revision:room.revision})}>选择原文件并启用检查</button>
                 </>}
               </div>}
-            {t.fileWatch?.status==='unavailable' && <p>原文件无法核验，请重新选取并复核。</p>}
+            {t.fileWatch?.status==='unavailable' && <p>原件失联或授权丢失。请将文件放回原路径，再从待复核段落选择原件。旧批准不会恢复。</p>}
             {t.destination==='owner' && (t.state==='watching'||t.state==='pending') &&
               <button className={btn} disabled={busy} onClick={()=>void act({kind:'stopOwner',id:t.id,revision:room.revision})}>停止跟进</button>}
             {t.destination==='storyboard' && t.state==='pending' &&

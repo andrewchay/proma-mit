@@ -527,3 +527,25 @@ test('讨论五轮后仍保留点选的原始判断，盲审始终空历史',()=
   expect(context.map(r=>r.question)).toEqual(['分歧0','分歧2','分歧3','分歧4'])
   expect(contextFor(room,'independent',undefined,first)).toEqual([])
 })
+
+test('本地模拟断网后保留单方交卷封存，冷启动不会重发',async()=>{
+  const id=key('network-loss')
+  let requests=0
+  const access={id,sessionId:'qa',sources:()=>[page],provider:()=>({destination:'local',fingerprint:'fixture',
+    run:async (agent:string)=>{
+      requests++
+      if(agent==='reviewer') throw new Error('offline')
+      return JSON.stringify({message:'不能提前发布',citations:[1]})
+    }})}
+  const service=new RoomService(store)
+  const ask={audience:'independent' as const,question:'口径',snapshotId:'s',modelId:'m',channelId:'local'}
+  const {preview}=service.request(access,{kind:'preview',revision:0,ask})
+  service.request(access,{kind:'submit',revision:0,token:preview!.token})
+  for(let i=0;i<50&&store.read(id).rounds[0]!.replies.some(r=>r.state==='working');i++) await Bun.sleep(5)
+  const restarted=new RoomService(new WorkspaceRoomStore(root))
+  const {room}=restarted.request(access,{kind:'read'})
+  expect(room.rounds[0]?.replies.map(m=>m.state)).toEqual(['done','failed'])
+  expect(JSON.stringify(room)).not.toContain('不能提前发布')
+  expect(()=>restarted.request(access,{kind:'preview',revision:room.revision,ask:{...ask,audience:'discussion'}})).toThrow('独立交卷')
+  expect(requests).toBe(2)
+})

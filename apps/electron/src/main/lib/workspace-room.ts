@@ -36,6 +36,19 @@ function needsProtection(room:WorkspaceSession) {
 /** 单个 Electron 主进程内同步读改写，模型、页面操作均在持久化后异步派发。 */
 export class WorkspaceRoomStore {
   private protectedIds = new Set<string>()
+  private groupedIds = new Set<string>()
+  private idle=new Set<string>()
+  private indexWatch(room:WorkspaceSession) {
+    if (room.transfers?.some(t=>t.state==='watching'&&t.fileWatch&&['active','changed','unavailable'].includes(t.fileWatch.status))) {
+      this.idle.delete(room.id)
+    } else this.idle.add(room.id)
+  }
+
+  // 同一主进程独占写入。未跟进的会话首次检查后跳过，避免每分钟重读历史。
+  watchCandidate(id:string) {
+    return this.idle.has(id)?undefined:this.read(id)
+  }
+
   private opened = new Set<string>()
   constructor(private readonly directory: string) {}
 
@@ -50,9 +63,12 @@ export class WorkspaceRoomStore {
     // 使旧客户端保留原件并拒绝操作，避免忽略限制或覆盖在途授权。
     const protect = this.protectedIds.has(room.id) || needsProtection(room)
     const needsReview=outdatedReportRefs(room).size>0
-    const body = JSON.stringify(protect ? {schema:2,needsReview,session:room} : needsReview ? {needsReview,...room} : room)
+    const grouped=this.groupedIds.has(room.id) || room.transfers?.some(t=>t.fileWatch?.sourceIds?.length)
+    const body = JSON.stringify(protect ? {schema:grouped?3:2,needsReview,session:room} : needsReview ? {needsReview,...room} : room)
     if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw new Error('本机协同记录达到容量上限，请先导出成果')
     writeFileAtomic(this.path(room.id), body)
+    this.indexWatch(room)
+    if (grouped) this.groupedIds.add(room.id)
     if (protect) this.protectedIds.add(room.id)
     return room
   }
@@ -61,12 +77,15 @@ export class WorkspaceRoomStore {
     let room: WorkspaceSession
     try {
       const record = JSON.parse(readFileSync(this.path(id), 'utf8'))
-      if (Object.hasOwn(record,'schema') && record.schema !== 2) throw new Error()
-      if (record.schema === 2) this.protectedIds.add(id)
-      else if (this.protectedIds.has(id)) throw new Error()
-      if (record.schema!==2) delete record.needsReview
-      room = record.schema === 2 ? record.session : record
-      if (room.id !== id || !Number.isSafeInteger(room.revision)) throw new Error()
+      const wrapped=Object.hasOwn(record,'schema')
+      if (wrapped && record.schema!==2 && record.schema!==3) throw new Error()
+      if (record.schema!==3 && this.groupedIds.has(id)) throw new Error()
+      if (!wrapped && this.protectedIds.has(id)) throw new Error()
+      room=wrapped?record.session:record
+      if (room.id!==id || !Number.isSafeInteger(room.revision)) throw new Error()
+      if (record.schema===3) this.groupedIds.add(id)
+      if (wrapped) this.protectedIds.add(id)
+      else delete record.needsReview
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取协同记录，已保留原件')
       if (this.protectedIds.has(id)) throw new Error('受保护的协同记录缺失，请核对本机数据')
@@ -90,6 +109,7 @@ export class WorkspaceRoomStore {
         this.save(room)
       }
       this.opened.add(id)
+      this.indexWatch(room)
     }
     return room
   }
