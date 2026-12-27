@@ -70,6 +70,8 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const [previewKey, setPreviewKey] = useRoomField('')
   const room = result?.room
   const report = room?.reports?.at(-1)
+  const affected = new Set(room?.transfers?.filter(t=>t.version===report?.version && t.artifactId===report.artifactId)
+    .flatMap(t=>t.evidenceRefs.filter(ref=>room?.outdated.includes(ref))))
   const manual = editingDraft?.revision === room?.revision ? editingDraft : undefined
   const archive = historyPick?.frozenId === snapshot?.snapshotId && historyPick
     ? room?.rounds.find(r => r.id === historyPick.roundId) : undefined
@@ -114,7 +116,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
     setBusy(true)
     setFeedback(null)
     setError('')
-    const receipt=command.kind==='locate'?command.evidenceId:command.kind==='exportReport'?command.artifactId:undefined
+    const receipt=command.kind==='checkOwnerFile'?command.id:command.kind==='locate'?command.evidenceId:command.kind==='exportReport'?command.artifactId:undefined
     try {
       const next = await api.room(sessionId, command)
       setResult(old => old && old.room.revision > next.room.revision ? old : next)
@@ -154,6 +156,12 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           {room.paused ? '恢复协同' : '我来接管'}
         </button>
       </div>
+      {report && affected.size>0 && <section aria-label="待复核报告" className="space-y-1 rounded-xl border border-amber-600/50 p-3">
+        <strong>第 {report.version} 版报告需重新复核</strong>
+        <p>请选取新版资料，改写受影响的段落并交叉复核。原转交不会自动续用。</p>
+        {room.evidence.filter(e=>affected.has(e.id)).map(e=><button key={e.id} className={btn}
+          onClick={ev=>focusRoomRecord(ev.currentTarget,e.id)}>查看原引用 · {e.title} · {e.location}</button>)}
+      </section>}
       <div className="flex flex-wrap gap-2">{room.members.map(member => {
         const reply = last?.userEditOf ? undefined : last?.replies.find(m => m.agent === member)
         return <span key={member} className="rounded-full bg-card px-2 py-1 shadow-sm">{member === 'user' ? '我' : room.bindings?.[member]?.name ?? labels[member]} · {room.paused ? '暂停' : reply ? status[reply.state] : '就绪'}</span>
@@ -179,6 +187,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             {grant && <span>仅本次 · {grant.modelId} · 每次仍需批准</span>}
             {selected && <button className={btn} disabled={busy || running}
               onClick={() => void act({kind:'bind',revision:room.revision,agent,employeeId:selected.id})}>重新绑定</button>}
+            <p className="text-muted-foreground">限制成员读取后，0.14.191 之前的版本无法打开此协同记录。</p>
             <div className="flex flex-wrap gap-2">{Object.keys(workbenchAdapters).filter(isRestrictedAdapter).map(resource=>{
               const denied=room.deniedResources?.[agent]?.includes(resource)
               return <button key={resource} type="button" className={btn} disabled={busy || (!!denied && (running || room.paused))}
@@ -291,6 +300,23 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
               pending:'待核对回执',watching:'跟进变化中',saved:'已保存',changed:'来源或报告已变更，需重新复核',
               cancelled:'已停止',blocked:'Owner 或目标已变化，需重新确认',
             }[t.state]} {t.topicId}
+            {t.destination==='owner' && t.state==='watching' && room.evidence.some(e=>e.adapter==='file' && t.evidenceRefs.includes(e.id)) &&
+              <div className="mt-1 space-y-1 rounded-lg bg-muted/50 p-2">
+                {t.fileWatch?.status==='active' ? <>
+                  <p>{room.paused?'已暂停':'每分钟核对'} · {room.evidence.find(e=>e.sourceId===t.fileWatch?.sourceId)?.title}
+                    {' · 至 '}{new Date(t.fileWatch.expiresAt).toLocaleString()}</p>
+                  <button className={btn} disabled={busy || room.paused}
+                    onClick={()=>void act({kind:'checkOwnerFile',id:t.id,revision:room.revision})}>立即核对文件</button>
+                  <button className={btn} disabled={busy}
+                    onClick={()=>void act({kind:'stopOwnerFile',id:t.id,revision:room.revision})}>停止文件检查</button>
+                  {feedback?.id===t.id && <p role="status">{feedback.text}</p>}
+                </> : <>
+                  <p>{t.fileWatch?.status==='expired'?'文件授权已到期。':''}当前只在工作台发现变化时提醒。可选择一份原文件，允许应用在运行时每分钟核对版本，持续 7 天。路径仅存本机，不调用模型。启用后旧版无法打开此协同记录。</p>
+                  <button className={btn} disabled={busy || room.paused || running}
+                    onClick={()=>void act({kind:'watchOwnerFile',id:t.id,revision:room.revision})}>选择原文件并启用检查</button>
+                </>}
+              </div>}
+            {t.fileWatch?.status==='unavailable' && <p>原文件无法核验，请重新选取并复核。</p>}
             {t.destination==='owner' && (t.state==='watching'||t.state==='pending') &&
               <button className={btn} disabled={busy} onClick={()=>void act({kind:'stopOwner',id:t.id,revision:room.revision})}>停止跟进</button>}
             {t.destination==='storyboard' && t.state==='pending' &&
@@ -428,6 +454,14 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
 
 
 /** 使用现场内的原始记录定位，同一引用在多轮出现时优先打开最近一条。 */
+function focusRoomRecord(button:HTMLElement,ref:string) {
+  const elements=button.closest('aside')?.querySelectorAll<HTMLElement>('[data-room-ref]')
+  const item=Array.from(elements??[]).find(el=>el.dataset.roomRef===ref)
+  if (item instanceof HTMLDetailsElement) item.open=true
+  item?.focus()
+  item?.scrollIntoView({block:'center'})
+}
+
 function RoomTimeline({room}:{room:WorkspaceSession}) {
   const [filter,setFilter]=React.useState('all')
   const targets=new Map<string,{label:string;group:'decisions'|'evidence'}>()
@@ -449,11 +483,7 @@ function RoomTimeline({room}:{room:WorkspaceSession}) {
       return <div className="mt-2 break-words" key={room.timeline.length-i}>
         {new Date(event.at).toLocaleTimeString()} · {labels[event.actor]} · {event.text}
         {target && <button className={btn} type="button" onClick={e=>{
-          const elements=e.currentTarget.closest('aside')?.querySelectorAll<HTMLElement>('[data-room-ref]')
-          const item=Array.from(elements??[]).find(el=>el.dataset.roomRef===event.ref)
-          if (item instanceof HTMLDetailsElement) item.open=true
-          item?.focus()
-          item?.scrollIntoView({block:'center'})
+          if (event.ref) focusRoomRecord(e.currentTarget,event.ref)
         }}>{target.label}</button>}
       </div>
     })}

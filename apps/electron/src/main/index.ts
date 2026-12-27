@@ -691,6 +691,10 @@ async function bootstrap(): Promise<void> {
   }
 
   // 启动 Workflow 调度器并恢复待处理副作用
+  safeRun('startRoomFileChecks', () => {
+    const { startRoomFileChecks } = require('./lib/workbench-browser-service') as typeof import('./lib/workbench-browser-service')
+    startRoomFileChecks()
+  })
   safeRun('startWorkflowScheduler', () => {
     import('./lib/workflow-scheduler').then((m) => m.startWorkflowScheduler())
   })

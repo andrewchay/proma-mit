@@ -14,7 +14,7 @@ export function clearRoomTransfer(session:string) {
 }
 
 /** 只绑定已有项目管理主体。提醒不创建自主执行授权，也不把报告或员工私聊放入 Owner 提示。 */
-function ownerScope(projectId:string) {
+export function ownerScope(projectId:string) {
   const {getOwnerManager}=require('./project-owner-management-store') as typeof import('./project-owner-management-store')
   const {getProjectOwnerGoalDraft}=require('./project-owner-goal-service') as typeof import('./project-owner-goal-service')
   const {getProject}=require('./project-sqlite-store') as typeof import('./project-sqlite-store')
@@ -53,8 +53,9 @@ export function syncRoomTransfers(store:WorkspaceRoomStore,scope:Scope) {
         const {appendOwnerManagementMessage}=require('./project-owner-management-store') as typeof import('./project-owner-management-store')
         const state=stale?'changed':'watching'
         const subject='协同报告 '+link.artifactId+' 第 '+link.version+' 版 · '+link.evidenceRefs.length+' 条引用'
+        const reason=link.fileWatch?.status==='unavailable'?' 文件暂时无法核验':' 已换版或纠错'
         appendOwnerManagementMessage({projectId:scope.projectId,eventId:'room-'+link.id+'-'+state,role:'assistant',kind:'reply',
-          content:subject+(stale?' 已换版或纠错，请回到工作台复核。原跟进已停止。':' 已接手。协同空间记录到证据或报告变化时提醒，禁止自动改稿或发布。')+
+          content:subject+(stale?reason+'，请回到工作台复核。原跟进已停止。':' 已接手。协同空间记录到证据或报告变化时提醒，禁止自动改稿或发布。')+
             '\n引用编号 '+link.evidenceRefs.join('、')})
         link.state=state
       }
@@ -64,6 +65,7 @@ export function syncRoomTransfers(store:WorkspaceRoomStore,scope:Scope) {
     store.change(key,store.read(key).revision,r=>{
       const current=r.transfers!.find(t=>t.id===link.id)!
       current.state=state
+      if (state!=='watching' && current.fileWatch?.status==='active') current.fileWatch.status='stopped'
       logRoom(r,'system',label+' · 第 '+link.version+' 版 · '+(state==='blocked'?'项目目标或 Owner 已变化，请重新确认':
         state==='changed'?'原报告或证据已变化，需重新复核':'已接手变化提醒'),link.id)
     })
@@ -138,6 +140,7 @@ export async function transferRoomReport(store:WorkspaceRoomStore,scope:Scope,se
       const link=r.transfers?.find(t=>t.id===cmd.id && t.destination==='owner' && (t.state==='watching'||t.state==='pending'))
       if (!link) throw new Error('跟进已结束')
       link.state='cancelled'
+      if (link.fileWatch?.status==='active') link.fileWatch.status='stopped'
       logRoom(r,'user','已停止项目 Owner 跟进第 '+link.version+' 版',link.id)
     })
     return

@@ -93,7 +93,7 @@ beforeAll(async () => {
         return path.endsWith('报告.html') ? {resolvedPath:path} : null
       },
       workbenchBrowser: {
-        rooms:async()=>window.revoked?[]:[{projectId:'p0',workspaceId:'ws-other',project:'联测项目',workspace:'协作环境',accountRef:'secondary',updatedAt:10}],
+        rooms:async()=>window.revoked?[]:[{projectId:'p0',workspaceId:'ws-other',project:'联测项目',workspace:'协作环境',accountRef:'secondary',updatedAt:10,needsReview:true}],
         room: async (id, command) => {
           const room = window.room ??= { id:'r', revision:0, members:['user','analyst','reviewer'], rounds:[], evidence:[], outdated:[], timeline:[], operations:[], taskLinks:[], reports:[], changes:[], observed:[] }
           if (command.kind === 'preview') {
@@ -511,6 +511,13 @@ browserTest('G63 从工作台恢复上次项目和身份，空白承载页不访
   expect(calls.navigate).toEqual([])
   expect(await page.evaluate('window.roomAsk')).toBeUndefined()
   await page.getByLabel('临时席位模型').selectOption({label:'本地渠道 · room-local'})
+  await click('退出协同')
+  await click('报告待复核 · 1')
+  await page.getByLabel('协同问题').waitFor()
+  const reopened=await page.evaluate<BrowserCalls>('window.fixture.facts().browserCalls')
+  expect(reopened.open[1]).toMatchObject({workspaceId:'ws-other',projectId:'p0',accountRef:'secondary'})
+  expect(reopened.navigate).toEqual([])
+  expect(await page.evaluate('window.roomAsk')).toBeUndefined()
   await click('退出协同')
   await click('项目协同')
   await page.getByRole('region',{name:'选择协同项目'}).getByRole('button',{name:/联测项目.*协作环境.*第二身份/}).waitFor()

@@ -1,11 +1,22 @@
-import { readdirSync, statSync } from 'node:fs'
+import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RoomEntry } from '@gravitas/shared'
 import { listAgentWorkspaces } from './agent-workspace-manager'
 import { getProjectDb } from './project-sqlite-store'
 import { roomKey } from './workspace-room'
 
-/** 首页只取有效绑定和最后写入时间，不反序列化会话，不触发恢复、外部导航或模型调用。 */
+/** 仅检查受保护记录的固定前缀。正文内的同名字段不能产生待办。 */
+function pendingReview(path:string) {
+  const prefix=Buffer.from('{"schema":2,"needsReview":true,')
+  const header=Buffer.alloc(prefix.length)
+  try {
+    const fd=openSync(path,'r')
+    try { return readSync(fd,header)===header.length && header.equals(prefix) }
+    finally { closeSync(fd) }
+  } catch { return false }
+}
+
+/** 首页只取有效绑定、复核标记和最后写入时间，不反序列化会话，不触发恢复、外部导航或模型调用。 */
 export function roomEntries(directory:string):RoomEntry[] {
   const workspaces = new Map(listAgentWorkspaces().map(item=>[item.id,item.name]))
   const rows = getProjectDb().prepare(`
@@ -27,7 +38,7 @@ export function roomEntries(directory:string):RoomEntry[] {
       const item = {...row, workspace, accountRef}
       const name = roomKey(item) + '.json'
       const updatedAt = files.has(name) ? statSync(join(directory,name),{throwIfNoEntry:false})?.mtimeMs : undefined
-      if (updatedAt || !accountRef) entries.push({...item,updatedAt})
+      if (updatedAt || !accountRef) entries.push({...item,updatedAt,...(updatedAt && pendingReview(join(directory,name))?{needsReview:true}:{})})
     }
   }
   return entries.sort((a,b)=>(b.updatedAt ?? 0)-(a.updatedAt ?? 0))

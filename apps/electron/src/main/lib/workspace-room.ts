@@ -27,8 +27,14 @@ function stopPending(room: WorkspaceSession) {
   }
 }
 
+function needsProtection(room:WorkspaceSession) {
+  return Object.values(room.deniedResources ?? {}).some(items=>items.length>0) ||
+    room.transfers?.some(t=>t.fileWatch) === true
+}
+
 /** 单个 Electron 主进程内同步读改写，模型、页面操作均在持久化后异步派发。 */
 export class WorkspaceRoomStore {
+  private protectedIds = new Set<string>()
   private opened = new Set<string>()
   constructor(private readonly directory: string) {}
 
@@ -39,19 +45,31 @@ export class WorkspaceRoomStore {
 
   private save(room: WorkspaceSession) {
     room.revision++
-    const body = JSON.stringify(room)
+    // 旧版逐次校验顶层 id 和 revision。涉及新版权限后永久采用封装格式，
+    // 使旧客户端保留原件并拒绝操作，避免忽略限制或覆盖在途授权。
+    const protect = this.protectedIds.has(room.id) || needsProtection(room)
+    const report=room.reports.at(-1)
+    const needsReview=!!report && !!room.transfers?.some(t=>t.version===report.version &&
+      t.artifactId===report.artifactId && t.evidenceRefs.some(ref=>room.outdated.includes(ref)))
+    const body = JSON.stringify(protect ? {schema:2, needsReview, session:room} : room)
     if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw new Error('本机协同记录达到容量上限，请先导出成果')
     writeFileAtomic(this.path(room.id), body)
+    if (protect) this.protectedIds.add(room.id)
     return room
   }
 
   read(id: string): WorkspaceSession {
     let room: WorkspaceSession
     try {
-      room = JSON.parse(readFileSync(this.path(id), 'utf8'))
+      const record = JSON.parse(readFileSync(this.path(id), 'utf8'))
+      if (Object.hasOwn(record,'schema') && record.schema !== 2) throw new Error()
+      if (record.schema === 2) this.protectedIds.add(id)
+      else if (this.protectedIds.has(id)) throw new Error()
+      room = record.schema === 2 ? record.session : record
       if (room.id !== id || !Number.isSafeInteger(room.revision)) throw new Error()
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取协同记录，已保留原件')
+      if (this.protectedIds.has(id)) throw new Error('受保护的协同记录缺失，请核对本机数据')
       room = blank(id)
     }
     room.taskLinks ??= []
@@ -59,6 +77,11 @@ export class WorkspaceRoomStore {
     room.bindings ??= {}
     room.changes ??= []
     room.reports ??= []
+    if (needsProtection(room) && !this.protectedIds.has(id)) {
+      stopPending(room)
+      logRoom(room,'system','已保护成员权限，旧版无法打开此协同记录，请使用 0.14.191 或更新版本')
+      this.save(room)
+    }
     if (!this.opened.has(id)) {
       if (room.filterGrants || room.rounds.some(r => r.replies.some(m => m.state === 'working')) ||
         room.operations.some(op => op.state === 'pending' || op.state === 'dispatched')) {

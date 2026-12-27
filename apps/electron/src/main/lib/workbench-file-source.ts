@@ -69,11 +69,9 @@ function readTimedText(text: string, result: ReturnType<typeof readingRows>) {
   }
 }
 
-export async function readPickedFile(path: string): Promise<WorkbenchReading> {
-  const ext = extname(path).toLowerCase()
-  if (!readingFormats.includes(ext.slice(1))) throw new Error('暂不支持该文件格式')
+/** 后台核对仅计算源文件版本，不解析原文或调用模型。 */
+export async function readSourceBytes(path:string) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-  const result = readingRows()
   let bytes: Buffer
   try {
     const before = await handle.stat()
@@ -88,6 +86,15 @@ export async function readPickedFile(path: string): Promise<WorkbenchReading> {
     const after = await handle.stat()
     if (after.size !== before.size || after.ctimeMs !== before.ctimeMs) throw new Error('读取时文件已变化')
   } finally { await handle.close() }
+
+  return bytes
+}
+
+export async function readPickedFile(path: string): Promise<WorkbenchReading> {
+  const ext = extname(path).toLowerCase()
+  if (!readingFormats.includes(ext.slice(1))) throw new Error('暂不支持该文件格式')
+  const result = readingRows()
+  const bytes = await readSourceBytes(path)
 
   if (ext === '.pdf') {
     const pdf = await readPdfEvidence(bytes)

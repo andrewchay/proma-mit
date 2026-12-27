@@ -6,6 +6,7 @@ export interface RoomEntry {
   workspace: string
   accountRef?: 'secondary'
   updatedAt?: number
+  needsReview?:boolean
 }
 
 export type RoomAgent = 'analyst' | 'reviewer'
@@ -155,6 +156,12 @@ export interface RoomTransfer {
   destination:RoomDestination
   evidenceRefs:string[]
   state:'pending' | 'watching' | 'saved' | 'cancelled' | 'changed' | 'blocked'
+  fileWatch?: {
+    id:string
+    sourceId:string
+    expiresAt:number
+    status:'active'|'expired'|'stopped'|'unavailable'|'changed'
+  }
   ownerScope?:string
   topicId?:string
   at:number
@@ -209,6 +216,7 @@ export type RoomTransferCommand =
 
 export type RoomCommand =
   | RoomTransferCommand
+  | {kind:'watchOwnerFile'|'stopOwnerFile'|'checkOwnerFile'; id:string; revision:number}
   | {kind:'resourceAccess'; agent:RoomAgent; resource:RoomResource; allow:boolean; revision:number}
   | { kind:'permission'; agent:RoomAgent; allow:boolean; channelId:string; modelId:string; revision:number }
   | { kind:'correct'; evidenceId:string; snapshotId:string; reason:string; revision:number; token?:string }

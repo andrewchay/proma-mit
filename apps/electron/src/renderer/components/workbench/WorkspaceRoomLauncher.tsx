@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import type { RoomEntry } from '@gravitas/shared'
 import { useRoomField } from './WorkspaceRoomPanel'
 
@@ -11,21 +11,31 @@ export function WorkspaceRoomLauncher({onStart, onProjects}: {
   const [options,setOptions] = useRoomField<RoomEntry[]>([])
   const [expanded,setExpanded] = useRoomField(false)
   const [error,setError] = useRoomField(false)
-  const requested = useRef(false)
   const list = window.electronAPI?.workbenchBrowser?.rooms
   useEffect(()=>{
-    if (!list || (!expanded && requested.current)) return
+    if (!list) return
     let live = true
-    void list().then(entries=>{
-      if (live) {requested.current=true; setOptions(entries);setError(false)}
-    }).catch(()=>{if(live){setOptions([]);setError(true)}})
-    return ()=>{live=false}
+    let generation=0
+    const refresh=()=>{
+      const request=++generation
+      void list().then(entries=>{
+        if (live && request===generation) {setOptions(entries);setError(false)}
+      }).catch(()=>{if(live && request===generation){setOptions([]);setError(true)}})
+    }
+    refresh()
+    const timer=setInterval(refresh,expanded?15_000:60_000)
+    window.addEventListener('focus',refresh)
+    return ()=>{live=false;clearInterval(timer);window.removeEventListener('focus',refresh)}
   },[list,expanded,setOptions,setError])
   if (!list) return null
   const recent = options[0]
+  const pending = options.filter(item=>item.needsReview)
   return <div className="relative flex gap-1 text-xs">
     {recent?.updatedAt && <button className="max-w-44 truncate rounded-lg bg-primary px-3 py-1.5 text-primary-foreground"
       aria-label="继续协同" title={label(recent)} onClick={()=>onStart(recent)}>继续协同 · {recent.project}</button>}
+    {!!pending.length && <button className="rounded-lg border border-amber-600/50 px-2 py-1.5"
+      title={label(pending[0]!)} onClick={()=>pending.length===1 ? onStart(pending[0]!) : setExpanded(true)}>
+      报告待复核 · {pending.length}</button>}
     <button className="rounded-lg bg-muted px-2.5 py-1.5 text-foreground" aria-expanded={expanded}
       onClick={()=>setExpanded(!expanded)}>项目协同</button>
     {expanded && <section aria-label="选择协同项目"
@@ -37,7 +47,7 @@ export function WorkspaceRoomLauncher({onStart, onProjects}: {
       {!error && !options.length && <p className="p-2 text-muted-foreground">先创建项目并绑定一个工作区，即可邀请成员。</p>}
       {options.map(item=><button key={JSON.stringify([item.projectId,item.workspaceId,item.accountRef])}
         className="block w-full break-words rounded-lg p-2 text-left hover:bg-muted" onClick={()=>onStart(item)}>
-        <span className="font-medium">{item.project}</span>
+        <span className="font-medium">{item.project}{item.needsReview && ' · 报告待复核'}</span>
         <span className="block text-muted-foreground">{item.workspace} · {item.accountRef?'第二身份':'默认身份'}
           {item.updatedAt ? ' · '+new Date(item.updatedAt).toLocaleDateString() : ' · 新协同'}</span>
       </button>)}

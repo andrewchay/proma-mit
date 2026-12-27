@@ -1,5 +1,7 @@
 import {afterAll,expect,mock,test} from 'bun:test'
-import {mkdtempSync,rmSync} from 'node:fs'
+import {RoomFileWatches} from './workspace-room-file-watch'
+import {digest} from './workbench-file-source'
+import {readFileSync,writeFileSync,symlinkSync,existsSync,mkdtempSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import type {RoomEvidence,RoomTransferCommand} from '@gravitas/shared'
@@ -160,4 +162,140 @@ test('分镜落库前现场变化应安全撤销，重新确认前不写入',asy
   expect((await media.listNewMediaRecords('editorial-storyboard')).length).toBe(before)
   f.store.change(f.id,f.read().revision,r=>{r.paused=false})
   expect((await f.move('storyboard'))!.token).not.toBe(preview.token)
+})
+
+async function watching() {
+  const f=fixture()
+  f.goal()
+  const path=join(root,f.id+'.csv')
+  const dir=join(root,'grants-'+f.id)
+  const version=digest('before')
+  writeFileSync(path,'before')
+  f.store.change(f.id,f.read().revision,r=>{
+    Object.assign(r.evidence[0]!,{sourceId:'file-'+digest(path),version})
+  })
+  await f.move('owner',(await f.move('owner'))!.token)
+  const link=()=>f.read().transfers![0]!
+  const w=new RoomFileWatches(f.store,dir,()=>{})
+  const start=(file=path)=>w.start(f.scope,link().id,f.read().revision,file,()=>{})
+  return {...f,w,link,start,path,dir,version}
+}
+
+test('后台检查仅能选原件，跨重启后发现换版，旧证据和分镜失效且只通知一次',async()=>{
+  const f=await watching()
+  await expect(f.start(f.path+'x')).rejects.toThrow('原文件')
+  await f.move('storyboard',(await f.move('storyboard'))!.token)
+  await f.start()
+  expect(JSON.stringify(f.read())).not.toContain(f.path)
+  const id=f.link().fileWatch!.id
+  const restart=new RoomFileWatches(new WorkspaceRoomStore(root),f.dir,()=>{})
+  await restart.sweep()
+  expect(f.messages()).toHaveLength(1)
+  writeFileSync(f.path,'after')
+  await Promise.all([restart.sweep(),restart.sweep(),restart.check(f.scope,id)])
+  await restart.sweep()
+  expect(f.messages()).toHaveLength(2)
+  expect(JSON.stringify(f.messages())).not.toContain(f.path)
+  expect(f.read().transfers!.map(t=>t.state)).toEqual(['changed','changed'])
+  expect(f.read().outdated).toContain(source.id)
+  expect(existsSync(join(f.dir,id+'.json'))).toBe(false)
+})
+
+for (const mode of ['暂停','撤销','过期','解绑','目标换版'] as const) test('后台核验不采纳迟到版本 · '+mode,async()=>{
+  const f=await watching()
+  await f.start()
+  let bound=true
+  const check=new RoomFileWatches(f.store,f.dir,()=>{if(!bound) throw Error()},async()=>{
+    if (mode==='撤销') f.w.stop(f.scope,f.link().id,f.read().revision)
+    if (mode==='暂停') f.store.change(f.id,f.read().revision,r=>{r.paused=true})
+    if (mode==='过期') f.store.change(f.id,f.read().revision,r=>{r.transfers![0]!.fileWatch!.expiresAt=1})
+    if (mode==='解绑') bound=false
+    if (mode==='目标换版') f.goal(1)
+    return 'next'
+  })
+  await check.sweep()
+  expect(f.messages()).toHaveLength(1)
+  expect(f.read().outdated).toEqual([])
+  if(mode==='暂停') {
+    f.store.change(f.id,f.read().revision,r=>{r.paused=false})
+    writeFileSync(f.path,'resumed')
+    await f.w.sweep()
+    expect(f.messages()).toHaveLength(2)
+  } else expect(f.link().fileWatch!.status).toBe(mode==='过期'?'expired':'stopped')
+})
+
+for (const mode of ['替换为符号链接','删除','授权范围被改写']) test('无法核验原件时停止并要求复核 · '+mode,async()=>{
+  const f=await watching()
+  await f.start()
+  if (mode==='授权范围被改写') {
+    const path=join(f.dir,f.link().fileWatch!.id+'.json')
+    writeFileSync(path,JSON.stringify({...JSON.parse(readFileSync(path,'utf8')),path:'elsewhere'}))
+  } else {
+    rmSync(f.path)
+    if(mode==='替换为符号链接'){
+      writeFileSync(f.path+'.other','before')
+      symlinkSync(f.path+'.other',f.path)
+    }
+  }
+  await f.w.sweep()
+  expect(f.link().fileWatch!.status).toBe('unavailable')
+  expect(f.messages()).toHaveLength(2)
+  expect(f.read().outdated).toContain(source.id)
+})
+
+test('旧版受限会话首次读取时保护，撤销限制不回退格式，不覆盖未知格式',()=>{
+  const f=fixture()
+  const file=join(root,f.id+'.json')
+  const old=JSON.parse(readFileSync(file,'utf8'))
+  expect(old.id).toBe(f.id)
+  old.deniedResources={reviewer:['sqlite']}
+  writeFileSync(file,JSON.stringify(old))
+  const restart=new WorkspaceRoomStore(root)
+  const protectedRoom=restart.read(f.id)
+  expect(protectedRoom.reports).toEqual(old.reports)
+  expect(protectedRoom.deniedResources).toEqual(old.deniedResources)
+  restart.change(f.id,protectedRoom.revision,r=>{delete r.deniedResources})
+  expect(JSON.parse(readFileSync(file,'utf8')).id).toBeUndefined()
+  const future=JSON.stringify({...old,schema:3})
+  writeFileSync(file,future)
+  expect(()=>new WorkspaceRoomStore(root).read(f.id)).toThrow('原件')
+  expect(readFileSync(file,'utf8')).toBe(future)
+})
+
+test('换版已记录但提醒前退出，重开仅补齐同一个 Owner 事件，不再读取文件',async()=>{
+  const f=await watching()
+  await f.start()
+  const {sourceId,id}=f.link().fileWatch!
+  f.store.change(f.id,f.read().revision,r=>{
+    r.transfers![0]!.fileWatch!.status='changed'
+    observeRevision(r,sourceId,'next')
+  })
+  let reads=0
+  const restart=new RoomFileWatches(new WorkspaceRoomStore(root),f.dir,()=>{},async()=>{reads++;return 'unused'})
+  await restart.sweep()
+  await restart.sweep()
+  expect(f.link().state).toBe('changed')
+  expect(f.messages()).toHaveLength(2)
+  expect(reads).toBe(0)
+  expect(existsSync(join(f.dir,id+'.json'))).toBe(false)
+})
+
+test('工作台先观察到换版时同步停止文件检查，不保留可继续访问的状态',async()=>{
+  const f=await watching()
+  await f.start()
+  f.store.change(f.id,f.read().revision,r=>observeRevision(r,f.link().fileWatch!.sourceId,'next'))
+  f.observe()
+  expect(f.link().fileWatch!.status).toBe('stopped')
+  await f.w.sweep()
+  expect(f.messages()).toHaveLength(2)
+})
+
+test('授权前原路径被换成同内容的软链接，不能授权读取目标文件',async()=>{
+  const f=await watching()
+  rmSync(f.path)
+  writeFileSync(f.path+'.other','before')
+  symlinkSync(f.path+'.other',f.path)
+  await expect(f.start()).rejects.toThrow('无法核验')
+  expect(f.link().fileWatch).toBeUndefined()
+  expect(existsSync(f.dir)).toBe(false)
 })

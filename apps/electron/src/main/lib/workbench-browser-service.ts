@@ -7,6 +7,7 @@ import { getConfigDir } from './config-paths'
 import { workbenchAdapters, type WorkbenchAdapter, type RoomCommand, type RoomEvidence } from '@gravitas/shared'
 import { roomDigest, roomKey, WorkspaceRoomStore } from './workspace-room'
 import { clearRoomTransfer, syncRoomTransfers, transferRoomReport } from './workspace-room-transfer'
+import { RoomFileWatches } from './workspace-room-file-watch'
 import { RoomService } from './workspace-room-service'
 import { createHash, randomUUID } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -131,6 +132,17 @@ function roomService() {
   return collaboration ??= new RoomService(new WorkspaceRoomStore(join(getConfigDir(), 'workspace-rooms')))
 }
 
+let watches:RoomFileWatches | undefined
+function fileWatches() {
+  return watches ??= new RoomFileWatches(roomService().store,join(getConfigDir(),'workspace-file-grants'),checkScope)
+}
+
+export function startRoomFileChecks() {
+  const run=()=>void fileWatches().sweep()
+  run()
+  setInterval(run,60_000).unref()
+}
+
 function sourceIdentity(snapshot: Snapshot) {
   return snapshot.filterDigest ? 'page-' + snapshot.filterDigest : snapshot.sourceId
 }
@@ -162,11 +174,51 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
   if (!scope.projectId) throw new Error('请先选择已绑定的项目再进入协同空间')
   const collaboration = roomService()
   if (command.kind==='read') refreshRoomLinks(scope)
+  const projectScope={workspaceId:scope.workspaceId,projectId:scope.projectId,accountRef:scope.accountRef}
+  if (command.kind==='watchOwnerFile' || command.kind==='stopOwnerFile' || command.kind==='checkOwnerFile') {
+    const current=collaboration.store.read(roomKey(scope))
+    const link=current.transfers?.find(t=>t.id===command.id && t.destination==='owner')
+    if (current.revision!==command.revision || link?.state!=='watching') throw new Error('请重新核对跟进范围')
+    const check=()=>{ if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭') }
+    let notice:string|undefined
+    if (command.kind==='watchOwnerFile') {
+      if (current.paused || link.fileWatch?.status==='active') throw new Error('请核对文件检查状态')
+      const { BrowserWindow, dialog }=require('electron') as typeof import('electron')
+      const host=BrowserWindow.fromWebContents(event.sender)
+      if (!host) throw new Error('无法确认选择文件的窗口')
+      const picked=await dialog.showOpenDialog(host,{
+        title:'允许本机在 7 天内每分钟检查原文件版本，路径保存在本机',
+        buttonLabel:'同意并检查原文件',properties:['openFile'],
+      })
+      check()
+      if (!picked.canceled && picked.filePaths[0]) {
+        await fileWatches().start(projectScope,link.id,current.revision,picked.filePaths[0],check)
+      }
+    } else if (command.kind==='stopOwnerFile') fileWatches().stop(projectScope,link.id,current.revision)
+    else {
+      if (link.fileWatch?.status!=='active' || current.paused) throw new Error('文件检查未启用或已暂停')
+      const status=await fileWatches().check(projectScope,link.fileWatch.id)
+      if (status==='same') notice='已核对，原文件版本未变化'
+    }
+    check()
+    return {...await workspaceRoom(event,id,{kind:'read'}),notice}
+  }
+  if (command.kind==='exportReport' || command.kind==='transfer' || command.kind==='taskConfirm') {
+    const rule=collaboration.store.read(roomKey(scope)).transfers?.find(t=>t.fileWatch?.status==='active')?.fileWatch
+    if (rule) {
+      await fileWatches().check(projectScope,rule.id)
+      if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
+    }
+  }
   if (command.kind==='transfer' || command.kind==='stopOwner' || command.kind==='checkStoryboard') {
     const transferPreview=await transferRoomReport(collaboration.store,{...scope,projectId:scope.projectId},id,command,()=>{
       if (assertOwner(event,id)!==scope) throw new Error('协同现场已关闭')
     })
     const result=await workspaceRoom(event,id,{kind:'read'})
+    if (command.kind==='stopOwner') {
+      const rule=result.room.transfers?.find(t=>t.id===command.id)?.fileWatch
+      if (rule) fileWatches().remove(rule.id)
+    }
     if (transferPreview && result.room.revision===command.revision) result.transferPreview=transferPreview
     return result
   }
