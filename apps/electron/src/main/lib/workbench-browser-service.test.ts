@@ -517,11 +517,12 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     await command({kind:'bind',agent:'analyst',employeeId:'a',revision:0})
     await expect(command({kind:'bind',agent:'reviewer',employeeId:'a',revision:1})).rejects.toThrow('兼任')
     await command({kind:'bind',agent:'reviewer',employeeId:'b',revision:1})
-    const stale = await command({kind:'preview',revision:2,ask})
+    await command({kind:'permission',agent:'analyst',allow:true,revision:2,modelId:'model-a',channelId:'channel-a'})
+    const stale = await command({kind:'preview',revision:3,ask})
     employeeVersion++
-    await expect(command({kind:'submit',revision:2,token:stale.preview!.token})).rejects.toThrow('成员配置已变化')
+    await expect(command({kind:'submit',revision:3,token:stale.preview!.token})).rejects.toThrow('成员配置已变化')
     employeeVersion--
-    const {preview} = await command({kind:'preview', revision:2, ask})
+    const {preview} = await command({kind:'preview', revision:3, ask})
     expect(preview!.contexts.map(c=>c.channelId)).toEqual(['channel-a','channel-b'])
     expect(preview!.contexts.map(c=>c.historyRounds)).toEqual([[],[]])
     expect(preview!.contexts[0]!.evidenceRefs).toEqual(preview!.contexts[1]!.evidenceRefs)
@@ -531,7 +532,7 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     expect(preview!.prompt).toContain('51/75')
     expect(preview!.prompt).not.toContain('987654')
     expect(preview!.prompt).not.toContain('无关正文')
-    const send = {kind:'submit' as const,revision:2,token:preview!.token}
+    const send = {kind:'submit' as const,revision:3,token:preview!.token}
     const first = await command(send)
     expect(first.room.rounds[0]!.replies).toHaveLength(2)
     await expect(command(send)).rejects.toThrow()
@@ -599,7 +600,12 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     service.closeWorkbenchBrowser(event,id)
     const reopened = await service.openWorkbenchBrowser(event,options)
     const recovered = await service.workspaceRoom(event,reopened.sessionId,{kind:'read'})
-    expect(recovered.room).toEqual(adopted)
+    const beforeReplay=captureSequence
+    await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'approve',revision:recovered.room.revision,
+      operationId:recovered.room.operations[0]!.id})).rejects.toThrow('申请无效')
+    expect(captureSequence).toBe(beforeReplay)
+    expect(recovered.room.filterGrants).toBeUndefined()
+    expect(recovered.room).toEqual({...adopted,filterGrants:undefined,revision:adopted.revision+1})
     expect(calls).toHaveLength(5)
     service.closeWorkbenchBrowser(event,reopened.sessionId)
   } finally { picked=old; server.stop(true) }
@@ -689,3 +695,68 @@ test('G68 同一预览核对 PDF、源码与 SQLite，撤销插件后不能提�
     picked=old
   }
 },15000)
+
+test('G68/G72 断开 MCP 立即撤销已选摘录，迟到的两份回复不能落入协同历史',async()=>{
+  const event={sender:{id:984}} as unknown as IpcMainInvokeEvent
+  const {sessionId:id}=await service.openWorkbenchBrowser(event,{
+    projectId:'mcp-lease',workspaceId:'workspace-a',bounds:{x:0,y:0,width:800,height:600},
+  })
+  const connector=await import('./workbench-connector')
+  let active=true
+  let released=0
+  const connect=spyOn(connector,'connectResourceList').mockImplementation(async()=>({
+    choices:[{id:randomUUID(),label:'报告'}],
+    check:()=>{if(!active)throw Error('连接已撤权')},
+    read:async()=>({kind:'connector',label:'本机指标',snapshot:(await controller.captureSnapshot()).snapshot,
+      rows:[{location:'第 1 行',text:'受控摘录3344'},{location:'第 2 行',text:'未选行9999'}]}),
+    release:()=>{released++},
+  }))
+  const received=Promise.withResolvers<void>()
+  const release=Promise.withResolvers<void>()
+  const calls:string[]=[]
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req){
+    calls.push(await req.text())
+    if(calls.length===2)received.resolve()
+    await release.promise
+    return Response.json({id:'qa',model:'model-a',created:1,object:'chat.completion',
+      choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({message:'迟到的结果',citations:[1]})}}]})
+  }})
+  endpoint='http://127.0.0.1:'+server.port+'/v1'
+  const cmd=(c:import('@gravitas/shared').RoomCommand)=>service.workspaceRoom(event,id,c)
+  try {
+    const [resource]=await service.listWorkbenchResources(event,id,'qa')
+    const reading=await service.readWorkbenchSource(event,id,{kind:'connector',resourceId:resource!.id})
+    const picks=[{snapshotId:reading!.snapshot.snapshotId,row:0}]
+    const {snapshot}=service.compareWorkbenchSources(event,id,picks)
+    const ask={snapshotId:snapshot.snapshotId,modelId:'model-a',channelId:'channel-a',audience:'independent' as const,question:'核对'}
+    const preview=async()=>(await cmd({kind:'preview',revision:0,ask})).preview!
+    const first=await preview()
+    active=false
+    await expect(cmd({kind:'submit',revision:0,token:first.token})).rejects.toThrow('已撤权')
+    expect(calls).toHaveLength(0)
+    active=true
+    await cmd({kind:'submit',revision:0,token:(await preview()).token})
+    await received.promise
+    service.workbenchData(event,id,'disconnect')
+    service.workbenchData(event,id,'disconnect')
+    expect(released).toBe(1)
+    expect(()=>service.compareWorkbenchSources(event,id,picks)).toThrow('移除')
+    release.resolve()
+    let {room}=await cmd({kind:'read'})
+    for(let i=0;i<100 && room.rounds[0]!.replies.some(m=>m.state==='working');i++){
+      await Bun.sleep(10)
+      room=(await cmd({kind:'read'})).room
+    }
+    expect(room.rounds[0]!.replies.map(m=>m.failure)).toEqual(['access','access'])
+    expect(room.evidence[0]).toMatchObject({adapter:'mcp',allowArchive:false,text:''})
+    expect(JSON.stringify(room)).not.toMatch(/受控摘录3344|未选行9999|迟到的结果/)
+    expect(calls.every(c=>c.includes('受控摘录3344')&&!c.includes('未选行9999'))).toBe(true)
+    await expect(cmd({kind:'preview',revision:room.revision,ask:{...ask,archiveRoundId:room.rounds[0]!.id}})).rejects.toThrow()
+    expect(calls).toHaveLength(2)
+  } finally {
+    release.resolve()
+    server.stop(true)
+    service.closeWorkbenchBrowser(event,id)
+    connect.mockRestore()
+  }
+},12000)

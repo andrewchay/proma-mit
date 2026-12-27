@@ -787,9 +787,10 @@ export function buildSnapshotDomExpression(includeSelection = false): string {
     let hash = 2166136261;
     for (let index = 0; index < state.length; index += 1) hash = Math.imul(hash ^ state.charCodeAt(index), 16777619) >>> 0;
     return JSON.stringify({ url: location.href, title: document.title, text: full.slice(0, 16000), selection,
-      labels: [...document.querySelectorAll('select[aria-label]')].filter(el => !el.multiple && !el.disabled && !el.form && el.getClientRects().length)
+      labels: [...document.querySelectorAll('select[aria-label]')].filter(el => !el.multiple && !el.form && !el.matches(':disabled')
+        && !el.closest('[hidden],[inert],[aria-hidden="true"]') && el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) && el.getClientRects().length)
         .map(el => [el.getAttribute('aria-label'), el.selectedOptions[0]?.label])
-        .filter(([k,v]) => /^(月份|日期|季度|年份|统计周期|Month|Year|Quarter)$/i.test(k) && v && v.length <= 40)
+        .filter(([k,v]) => /^(月份|日期|季度|年份|统计周期|地区|区域|渠道|分类|Month|Year|Quarter|Region|Channel|Category)$/i.test(k) && v && v.length <= 40)
         .map(([k,v]) => k + '：' + v),
       filters: JSON.stringify(controls),
       login: [...document.querySelectorAll('input[type=password]')].some(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'),
@@ -823,7 +824,7 @@ export function buildRoomFilterExpression(page: PageFingerprint, filter: string,
       || now.fullHash !== ${JSON.stringify(page.fullHash)} || !now.labels.some(s => s.startsWith(name + '：'))) return 'cancelled';
     const matches = [...document.querySelectorAll('select')].filter(s => s.getAttribute('aria-label') === name);
     const field = matches[0];
-    if (matches.length !== 1 || field.form || field.multiple || field.matches(':disabled') || !field.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return 'cancelled';
+    if (matches.length !== 1 || field.form || field.multiple || field.closest('[hidden],[inert],[aria-hidden="true"]') || field.matches(':disabled') || !field.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return 'cancelled';
     const options = [...field.options].filter(o => o.label === next && !o.matches(':disabled') && !o.hidden);
     if (options.length !== 1 || options[0].selected) return 'cancelled';
     field.selectedIndex = options[0].index;

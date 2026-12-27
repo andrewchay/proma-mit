@@ -1,3 +1,4 @@
+import { correctedEvidence } from './workspace-room-correction'
 import { randomUUID } from 'node:crypto'
 import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, RoomRound, WorkspaceSession } from '@gravitas/shared'
 import { unresolvedReview } from './workspace-room-policy'
@@ -121,7 +122,7 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   if (proposed?.agent === ask.audience || (authorId && authorId === room.bindings[ask.audience]?.id)) throw new Error('请另一位成员复核')
   function cite(ids: string[]) {
     return ids.map(id => {
-      const old = room.evidence.find(s=>s.id===id)
+      const old = correctedEvidence(room,id)
       const index = sources.findIndex(s => (s.id === id && !room.outdated.includes(id)) || (room.outdated.includes(id) &&
         s.sourceId === old?.sourceId && s.location === old.location && !room.outdated.includes(s.id)))
       if (index < 0) throw new Error('请重新引用该段落的同版资料')
@@ -199,7 +200,7 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
         if (!proposed.reply.citations.includes(id)) throw new Error('改稿未保留原段引用')
         continue
       }
-      const previous = room.evidence.find(s=>s.id===id)
+      const previous = correctedEvidence(room,id)
       if (!previous || !room.evidence.some(s=>proposed.reply.citations.includes(s.id) &&
           s.sourceId === previous.sourceId && s.location === previous.location && !room.outdated.includes(s.id))) {
         throw new Error('改稿未引用已换版位置的最新证据')

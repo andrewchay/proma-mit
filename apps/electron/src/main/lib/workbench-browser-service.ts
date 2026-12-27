@@ -4,7 +4,7 @@
  */
 import { join } from 'node:path'
 import { getConfigDir } from './config-paths'
-import type { RoomCommand, RoomEvidence } from '@gravitas/shared'
+import { workbenchAdapters, type WorkbenchAdapter, type RoomCommand, type RoomEvidence } from '@gravitas/shared'
 import { roomDigest, roomKey, WorkspaceRoomStore } from './workspace-room'
 import { RoomService } from './workspace-room-service'
 import { createHash, randomUUID } from 'node:crypto'
@@ -150,17 +150,24 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
   const collaboration = roomService()
   if (command.kind === 'approve') {
     const { manualControl } = await import('./agent-runtime/tool-impls/controlled-interaction')
-    const page = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
+    // 冷启动按账本拒绝旧批准。空白标签没有可读取的现场，不能先等页面响应。
     const key = roomKey(assertOwner(event, id))
     const room = collaboration.request({ id:key, sessionId:id, provider:roomProvider, sources:() => [] }, {kind:'read'}).room
     const op = room.operations.find(o => o.id === command.operationId)
-    if (!op || manualControl('status')) throw new Error('操作已暂停或申请无效')
+    if (room.revision!==command.revision || room.paused || op?.state!=='pending' || manualControl('status')) throw new Error('操作已暂停或申请无效')
     if (!op.snapshotId) throw new Error('旧操作已过期，请重新申请')
-    const live = () => roomEvidence(event,id,op.snapshotId!).every(s =>
+    const context=room.rounds.find(r=>r.id===op.roundId)?.contexts?.find(c=>c.agent===op.actor)
+    const grant=room.filterGrants?.[op.actor]
+    if (!context || !grant || grant.session!==roomDigest(id) || context.providerFingerprint!==grant.fingerprint ||
+        context.modelId!==grant.modelId || context.channelId!==grant.channelId) throw new Error('请重新授权成员并申请操作')
+    const live = () => roomProvider({channelId:grant.channelId,modelId:grant.modelId,question:'',snapshotId:'',audience:op.actor}).fingerprint===grant.fingerprint &&
+      roomEvidence(event,id,op.snapshotId!).every(s =>
       room.observed.some(v=>v.sourceId===s.sourceId && v.version===s.version))
     if (!live()) throw new Error('引用已变化，请重新申请')
     const member = room.bindings[op.actor]
     if (member && roomDigest(member) !== roomDigest(resolveRoomEmployee(scope.workspaceId,member.id))) throw new Error('成员配置已变化，请重新绑定')
+    const page = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
+    if (manualControl('status') || !live()) throw new Error('现场已变化，请重新申请')
     const target = pageTarget(id, page)
     return collaboration.approve(key, command.revision, op.id, target, current =>
       browserController.applyRoomFilter(id, page, op.filter, op.value, () =>
@@ -235,20 +242,27 @@ function roomEvidence(event: IpcMainInvokeEvent, id: string, snapshotId: string)
   if (!frozen || frozen.browserSessionId !== id || frozen.ownerId !== event.sender.id ||
       Date.now() - frozen.snapshot.capturedAt > 600_000) throw new Error('当前引用不可用，请重新读取')
   frozen.checkSources?.()
-  const material = (snapshot: Snapshot, title: string, location: string, text: string): RoomEvidence => {
+  const material = (snapshot: Snapshot, title: string, location: string, text: string, adapter: WorkbenchAdapter): RoomEvidence => {
+    const policy = workbenchAdapters[adapter]
+    if (!policy?.read || !policy.select) throw new Error('来源不允许共享摘录')
     const { version, capturedAt, missingReasons: gaps } = snapshot
     const sourceId = sourceIdentity(snapshot)
-    const filters = frozenSnapshots.get(snapshot.snapshotId)?.labels
-    const allowArchive = !snapshot.sourceId.startsWith('sqlite-')
-    return { allowArchive, filters, id: roomDigest([sourceId, version, location, text]), sourceId, version, title, location, text, capturedAt, gaps }
+    const filters = policy.action === 'filter' ? frozenSnapshots.get(snapshot.snapshotId)?.labels : undefined
+    return { adapter, allowArchive:policy.archive, filters, id: roomDigest([sourceId, version, location, text]), sourceId, version, title, location, text, capturedAt, gaps }
   }
-  if (!frozen.picks) return [material(frozen.snapshot, frozen.source, frozen.snapshot.missingReasons.join('，') || '当前页', frozen.text)]
+  if (!frozen.picks) return [material(frozen.snapshot, frozen.source, frozen.snapshot.missingReasons.join('，') || '当前页', frozen.text,'webpage')]
   return frozen.picks.map(pick => {
     const entry = scope.readings?.get(pick.snapshotId)
     const row = entry?.reading.rows[pick.row]
-    if (!entry || !row || entry.link) throw new Error('资料已失效或属于受限连接，请改用本机资料')
-    const { snapshot, label } = entry.reading
-    return material(snapshot, label, row.location, row.text)
+    if (!entry || !row) throw new Error('资料已失效，请重新读取')
+    const { snapshot, label, kind } = entry.reading
+    if (kind !== 'connector') return material(snapshot,label,row.location,row.text,kind)
+    if (snapshot.sourceId.startsWith('sqlite-') && scope.dataPlugin && !scope.dataPlugin.signal.aborted) {
+      return material(snapshot,label,row.location,row.text,'sqlite')
+    }
+    if (!entry.link) throw new Error('连接已失效，请重新授权')
+    entry.link.check()
+    return material(snapshot,label,row.location,row.text,'mcp')
   })
 }
 
@@ -640,7 +654,7 @@ export async function readWorkbenchSource(event: IpcMainInvokeEvent, id: string,
     link.check()
   } else throw new Error('请选择已授权的资料来源')
   assertOwner(event, id)
-  if (request.kind === 'file' || request.kind === 'sqlite') observeRoom(scope,reading.snapshot)
+  if (request.kind === 'file' || request.kind === 'sqlite' || request.kind === 'connector') observeRoom(scope,reading.snapshot)
   if (verifyId) {
     const original = readings.get(verifyId)?.reading
     if (!original || Date.now() - original.snapshot.capturedAt >= 600_000) throw new Error('原文件已移除或过期')
@@ -742,10 +756,17 @@ export async function workbenchVideoImpact(event: IpcMainInvokeEvent, id: string
   return result
 }
 
-export function workbenchData(event: IpcMainInvokeEvent, id: string, action: 'load' | 'unload' | 'status') {
+export function workbenchData(event: IpcMainInvokeEvent, id: string, action: 'load' | 'unload' | 'status' | 'disconnect') {
   const scope = assertOwner(event, id)
   if (action === 'load') scope.dataPlugin ??= new AbortController()
-  else if (action === 'unload') {
+  else if (action === workbenchAdapters.mcp.unload) {
+    // 使在途列表和读取失效。最后一份摘录移除后再释放旧连接租约。
+    scope.listing = undefined
+    const previous = scope.connection
+    for (const [key, item] of scope.readings ?? []) if (item.link) dropReading(scope,id,key)
+    scope.connection = undefined
+    previous?.release()
+  } else if (action === workbenchAdapters.sqlite.unload) {
     scope.dataPlugin?.abort()
     scope.dataPlugin = undefined
     for (const [key, item] of scope.readings ?? []) {

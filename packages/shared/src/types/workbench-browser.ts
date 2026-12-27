@@ -191,3 +191,13 @@ export interface WorkbenchWatch {
   location: string
   impacts: WorkbenchVideoImpact[]
 }
+
+/** 内置资料插件的能力上限。声明只来自应用，外部服务不能通过资源元数据提权。 */
+export const workbenchAdapters = {
+  webpage: { name:'网页', version:1, read:true, select:true, observe:true, action:'filter', archive:true, unload:'close' },
+  file: { name:'文件', version:1, read:true, select:true, observe:false, action:'none', archive:true, unload:'remove' },
+  sqlite: { name:'SQLite', version:1, read:true, select:true, observe:false, action:'none', archive:false, unload:'unload' },
+  mcp: { name:'MCP', version:1, read:true, select:true, observe:false, action:'none', archive:false, unload:'disconnect' },
+} as const
+
+export type WorkbenchAdapter = keyof typeof workbenchAdapters

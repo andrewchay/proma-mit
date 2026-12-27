@@ -1,3 +1,4 @@
+import { applyCorrection, planCorrection } from './workspace-room-correction'
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
 import { memberInstruction, responseGuidance, ratioChecks, explicitRejection, unresolvedReview, unsupportedReview, RoomCitationError, RoomOutputLimitError } from './workspace-room-policy'
@@ -34,12 +35,15 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   }
   const members = agents.map(agent => {
     const employee = room.bindings[agent]
-    if (employee && (!access.employee || roomDigest(employee) !== roomDigest(access.employee(employee.id)))) {
+    if (employee && (!access.employee || roomDigest([employee]) !== roomDigest([access.employee(employee.id)]))) {
       throw new Error('成员配置已变化，请重新绑定')
     }
     const {channelId,modelId} = employee ?? ask
     const provider = access.provider({...ask,channelId,modelId})
-    return {agent, employee, channelId, modelId, provider}
+    const grant = room.filterGrants?.[agent]
+    const grantId = grant && grant.session === roomDigest(access.sessionId) && grant.fingerprint === provider.fingerprint &&
+      grant.modelId === modelId && grant.channelId === channelId ? grant.nonce : undefined
+    return {agent, employee, channelId, modelId, provider, grantId}
   })
   const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint)
   const calculations = sources.flatMap(({text}, i) => {
@@ -59,14 +63,14 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   }, null, 2)
   if (Buffer.byteLength(prompt) > 64 * 1024) throw new Error('资料过长，请缩小选区')
   const target = ask.archiveRoundId ? undefined : access.target?.(ask.snapshotId)
-  const requests = members.map(({agent, employee, channelId, modelId, provider}) => {
+  const requests = members.map(({agent, employee, channelId, modelId, provider, grantId}) => {
     const context: RoomContextManifest = {
       agent, employee, providerFingerprint:provider.fingerprint, destination:provider.destination, channelId, modelId,
       system:memberInstruction(agent, ask.edit, calculations.length > 0, sources.length), promptDigest:roomDigest(prompt),
       evidenceRefs:sources.map(s=>s.id), historyRounds:history.map(r=>r.roundId),
       tools:[], retrieval:false, privateMemory:false,
     }
-    return {agent,provider,context}
+    return {agent,provider,context,grantId}
   })
   const contexts = requests.map(req => req.context)
   const destination = contexts.map(c => (c.employee?.name ?? (c.agent === 'analyst' ? '分析员' : '复核员')) + ' → ' + c.destination).join(' / ')
@@ -101,6 +105,7 @@ function parseReply(raw: string, sources: RoomEvidence[], reviewing: boolean) {
 }
 
 export class RoomService {
+  private correctionTokens = new Map<string,{token:string; digest:string; expires:number}>()
   private reviews = new Map<string, { ask: RoomAsk; digest: string; token: string; expires: number }>()
   private opened = new Map<string,string>()
   private initiators = new Map<string,string>()
@@ -118,14 +123,28 @@ export class RoomService {
     this.reviews.delete(sessionId)
     const id=this.opened.get(sessionId)
     this.opened.delete(sessionId)
-    if (!id || this.initiators.get(id)!==sessionId) return
-    this.initiators.delete(id)
-    this.active.get(id)?.abort()
+    this.correctionTokens.delete(sessionId)
+    if (!id) return
     try {
+      if (this.initiators.get(id)!==sessionId) {
+        const state=this.store.read(id)
+        if (Object.values(state.filterGrants ?? {}).some(g=>g.session===roomDigest(sessionId))) {
+          this.store.change(id,state.revision,r=>{
+            for (const agent of ['analyst','reviewer'] as const) if(r.filterGrants?.[agent]?.session===roomDigest(sessionId)) delete r.filterGrants[agent]
+          })
+        }
+        return
+      }
+      this.initiators.delete(id)
+      this.active.get(id)?.abort()
       const room=this.store.read(id)
-      if (room.rounds.at(-1)?.replies.some(m=>m.state==='working') ||
+      if (room.filterGrants || room.rounds.at(-1)?.replies.some(m=>m.state==='working') ||
         room.operations.some(o=>o.state==='pending' || o.state==='dispatched')) {
-        this.store.change(id, room.revision, takeControl)
+        this.store.change(id, room.revision, r=>{
+          if (r.rounds.at(-1)?.replies.some(m=>m.state==='working') ||
+              r.operations.some(o=>o.state==='pending'||o.state==='dispatched')) takeControl(r)
+          else delete r.filterGrants
+        })
       }
     } catch {
       // 不能让一个损坏的协同文件阻止浏览器释放控制权。重启时仍按原记录核对。
@@ -189,6 +208,22 @@ export class RoomService {
       return { room: paused }
     }
     if (!('revision' in cmd) || room.revision !== cmd.revision) throw new Error('协同现场已更新，请刷新')
+    if (cmd.kind === 'correct') {
+      if (typeof cmd.reason!=='string' || !cmd.reason.trim() || cmd.reason.length>240) throw new Error('请填写纠错理由，最多 240 字')
+      const plan = planCorrection(room,cmd.evidenceId,access.sources(cmd.snapshotId))
+      const digest = roomDigest([id,sessionId,cmd.revision,cmd.snapshotId,cmd.reason,plan])
+      if (cmd.token===undefined) {
+        const token = randomUUID()
+        this.correctionTokens.set(sessionId,{token,digest,expires:Date.now()+120_000})
+        return {room, correction:{...plan,operations:plan.operations.length,token}}
+      }
+      const preview = this.correctionTokens.get(sessionId)
+      this.correctionTokens.delete(sessionId)
+      if (!preview || preview.token!==cmd.token || preview.expires<=Date.now() || preview.digest!==digest) {
+        throw new Error('纠错范围已变化，请重新预览')
+      }
+      return {room:this.store.change(id,cmd.revision,r=>applyCorrection(r,plan,cmd.reason.trim())),notice:'已纠正引用，请用新选区改写受影响段落并重新复核'}
+    }
     if (cmd.kind === 'taskDraft') {
       const {agent,roundId} = cmd
       const round = room.rounds.find(item=>item.id===roundId)
@@ -215,6 +250,29 @@ export class RoomService {
       access.taskDecide(link,confirm)
       return {room:saved}
     }
+    if (cmd.kind === 'permission') {
+      const {agent,allow} = cmd
+      if ((agent!=='analyst' && agent!=='reviewer') || typeof allow!=='boolean') throw new Error('成员权限无效')
+      if (allow && (room.paused || room.rounds.some(r=>r.replies.some(m=>m.state==='working')) ||
+          room.operations.some(op=>op.state==='dispatched'||op.state==='unknown'))) throw new Error('请先完成核对并恢复协同')
+      const member=room.bindings[agent]
+      const {channelId,modelId}=member ?? cmd
+      if (allow && member && roomDigest([access.employee?.(member.id)])!==roomDigest([member])) throw new Error('成员配置已变化，请重新绑定')
+      const grant = allow ? {channelId,modelId,session:roomDigest(sessionId),nonce:randomUUID(),
+        fingerprint:access.provider({channelId,modelId,audience:agent,question:'',snapshotId:''}).fingerprint} : undefined
+      this.reviews.delete(sessionId)
+      return {room:this.store.change(id,room.revision,r=>{
+        const grants = r.filterGrants ??= {}
+        if (grant) grants[agent]=grant
+        else delete grants[agent]
+        for (const op of r.operations) if (op.actor===agent) {
+          if (op.state==='pending') op.state='cancelled'
+          if (op.state==='dispatched') op.state='unknown'
+        }
+        logRoom(r,'user',(member?.name ?? (agent==='analyst'?'分析员':'复核员')) +
+          (allow?' · 本次允许申请切换筛选，每次仍需批准':' · 已撤销筛选申请权限，已派发动作请核对'))
+      })}
+    }
     if (cmd.kind === 'bind') {
       if (cmd.agent !== 'analyst' && cmd.agent !== 'reviewer') throw new Error('未知成员')
       if (room.rounds.some(r=>r.replies.some(m=>m.state === 'working')) || room.operations.some(o=>o.state === 'dispatched')) {
@@ -225,6 +283,7 @@ export class RoomService {
       if (member && room.bindings[cmd.agent === 'analyst' ? 'reviewer' : 'analyst']?.id === member.id) throw new Error('同一员工不能兼任分析与复核')
       this.reviews.delete(sessionId)
       return {room:this.store.change(id,cmd.revision,r=>{
+        if (r.filterGrants) delete r.filterGrants[cmd.agent]
         if (member) r.bindings[cmd.agent] = member
         else delete r.bindings[cmd.agent]
         for (const op of r.operations) if (op.state === 'pending') op.state = 'cancelled'
@@ -277,6 +336,13 @@ export class RoomService {
         if (controller.signal.aborted) return
         failure = 'access'
         access.checkAccess?.()
+        if (plan.sources.some(s=>s.allowArchive===false)) {
+          const active=access.sources(review.ask.snapshotId)
+          if (active.length!==plan.sources.length || active.some((s,i)=>s.version!==plan.sources[i]?.version ||
+              s.sourceId!==plan.sources[i]?.sourceId || s.location!==plan.sources[i]?.location || s.text!==plan.sources[i]?.text)) {
+            throw new Error('资料授权已变化')
+          }
+        }
         const employee=context.employee
         if (employee && roomDigest([access.employee?.(employee.id)]) !== roomDigest([employee])) throw new Error('成员已变化')
         failure = 'format'
@@ -308,6 +374,11 @@ export class RoomService {
           // 盲审不能在另一份判断缺失时抢先发布动作意图。
           if (!sealed(r.rounds.at(-1)!) && !review.ask.edit && plan.target && !plan.sources.some(s=>r.outdated.includes(s.id))) {
             for (const [actor, proposal] of proposals) {
+              const request=plan.requests.find(req=>req.agent===actor)
+              if (!request?.grantId || request.grantId!==r.filterGrants?.[actor]?.nonce) {
+                logRoom(r,actor,'只读成员，未创建筛选申请',roundId)
+                continue
+              }
               proposeFilter(r, roundId, actor, plan.target, proposal.label, proposal.value, review.ask.snapshotId)
             }
             proposals.clear()

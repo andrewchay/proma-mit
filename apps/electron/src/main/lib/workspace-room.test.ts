@@ -189,9 +189,10 @@ for (const phase of ['pending','dispatched','changed'] as const) {
         message:'切换筛选',citations:[1],filter:{label:'月份',value:'十一月'},
       })}),
     }
+    service.request(access,{kind:'permission',agent:'analyst',allow:true,revision:0,modelId:'one',channelId:'c'})
     const ask={question:'下月情况',channelId:'c',modelId:'one',snapshotId:'snap',audience:'analyst' as const}
-    const {preview}=service.request(access,{kind:'preview',revision:0,ask})
-    service.request(access,{kind:'submit',revision:0,token:preview!.token})
+    const {preview}=service.request(access,{kind:'preview',revision:1,ask})
+    service.request(access,{kind:'submit',revision:1,token:preview!.token})
     await Bun.sleep(0)
     const {room}=service.request({...access,sessionId:'s2'},{kind:'read'})
     service.close('s2')
@@ -439,3 +440,78 @@ test('人工另存保留原稿，旧稿批准不可转用，禁止重复另存�
   expect(html).toContain('用户编辑 · 已交叉复核')
   expect(html).not.toContain('成员原文')
 })
+
+test('同版纠错按原始引用预览，确认绑定选区和理由，阻止旧证据再用且不影响旁证', () => {
+  const id=key('remap')
+  const service=new RoomService(store)
+  const old={...sheet,allowArchive:true}
+  const next={...old,id:'z',text:'51/78',location:'B3'}
+  const access={id,sessionId:'s',sources:()=>[next],provider:()=>{throw Error('纠错无需模型')}}
+  const original=store.change(id,0,r=>{
+    beginRound(r,'核对','analyst','模拟',[old,page])
+    const round=r.rounds[0]!
+    Object.assign(round.replies[0]!,{state:'done',message:'结果',citations:[old.id]})
+    updateReport(r,{kind:'append',roundId:round.id,agent:'analyst',revision:0})
+    r.taskLinks.push({taskId:'t',title:'复核',agent:'analyst',roundId:round.id,evidenceRefs:[old.id]})
+    proposeFilter(r,round.id,'analyst','web','地区','西区')
+  })
+  const cmd={kind:'correct' as const,revision:original.revision,evidenceId:old.id,snapshotId:'new',reason:'引用了表头下一行'}
+  for (const bad of [old,{...next,version:'2'},page,{...next,allowArchive:false}]) {
+    expect(()=>service.request({...access,sources:()=>[bad]},cmd)).toThrow()
+  }
+  const preview=()=>service.request(access,cmd).correction!
+  const plan=preview()
+  expect(plan).toMatchObject({conclusions:1,tasks:1,paragraphs:[1],operations:1})
+  expect(store.read(id).revision).toBe(original.revision)
+  expect(()=>service.request(access,{...cmd,token:plan.token,reason:'变更'})).toThrow('重新预览')
+  expect(()=>service.request(access,{...cmd,token:plan.token})).toThrow('重新预览')
+  const {room}=service.request(access,{...cmd,token:preview().token})
+  expect(room.outdated).toEqual([old.id])
+  expect(room.operations[0]!.state).toBe('cancelled')
+  expect(()=>selectedEvidence(room,old)).toThrow('已纠正')
+  expect(selectedEvidence(room,page)).toEqual(page)
+  expect(()=>renderRoomReport(room,room.reports[0]!.artifactId,1)).toThrow()
+  expect(new WorkspaceRoomStore(root).read(id).corrections?.[0]?.to).toBe(next.id)
+})
+
+for (const phase of ['readonly','working','pending','dispatched','changed-model'] as const) {
+  test('按成员限制筛选，撤权不接受迟到回执 · '+phase,async()=>{
+    const id=key('permission-'+phase)
+    const service=new RoomService(store)
+    const wait=Promise.withResolvers<void>()
+    const access={id,sessionId:'owner',sources:()=>[{...page,filters:['地区：北区']}],target:()=> 'v',
+      provider:()=>({fingerprint:'fp',destination:'测试',run:async()=>{
+        await wait.promise
+        return JSON.stringify({message:'核对',citations:[1],filter:{label:'地区',value:'南区'}})
+      }})}
+    const revision=()=>store.read(id).revision
+    const grant=(allow:boolean)=>service.request(access,{kind:'permission',revision:revision(),agent:'analyst',allow,channelId:'c',modelId:'m'})
+    if (phase!=='readonly') grant(true)
+    const ask={question:'地区',channelId:'c',modelId:phase==='changed-model'?'m2':'m',snapshotId:'s',audience:'independent' as const}
+    const {preview}=service.request(access,{kind:'preview',revision:revision(),ask})
+    service.request(access,{kind:'submit',revision:revision(),token:preview!.token})
+    if (phase==='working') grant(false)
+    wait.resolve()
+    await Bun.sleep(0)
+    const ops=store.read(id).operations
+    if (phase!=='pending' && phase!=='dispatched') {
+      expect(ops).toHaveLength(0)
+      return
+    }
+    expect(ops.map(o=>o.actor)).toEqual(['analyst'])
+    const op=ops[0]!
+    const gate=Promise.withResolvers<'verified'>()
+    const approval=phase==='dispatched' ? service.approve(id,revision(),op.id,'v',()=>gate.promise) : undefined
+    grant(false)
+    gate.resolve('verified')
+    await approval
+    expect(store.read(id).operations[0]!.state).toBe(approval?'unknown':'cancelled')
+    if (approval) {
+      expect(()=>grant(true)).toThrow('核对')
+      service.request(access,{kind:'reconcile',revision:revision(),operationId:op.id})
+    }
+    grant(true)
+    await expect(service.approve(id,revision(),op.id,'v',async()=>'verified')).rejects.toThrow()
+    expect(new WorkspaceRoomStore(root).read(id).filterGrants).toBeUndefined()
+  })
+}

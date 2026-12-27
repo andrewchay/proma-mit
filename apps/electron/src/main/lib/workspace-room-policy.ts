@@ -25,7 +25,7 @@ export function memberInstruction(agent: RoomAgent, edit?: RoomEdit, numeric = f
       : !edit && !numeric && agent === 'reviewer'
         ? '只输出 JSON 对象，填写 message（判断和具体理由）、citations（支持判断的所有材料 index 整数数组）、dissent（布尔值，正文不同意、指出错误或不建议采纳时必须为 true，同意原声明时为 false）。不要输出内部推理。'
         : '严格输出 JSON，格式为 {"message":"核对结果","citations":[1],"dissent":false}。按实际结果填写。citations 只填材料 index 整数，列全数字和口径的来源。不要输出内部推理。',
-    edit ? '' : '仅当当前网页有 filters 且确需切换日期时，可附加 filter 对象，含 label 和 value，仅提出申请。',
+    edit ? '' : '仅当当前网页有 filters 且确需切换日期、地区、渠道或分类时，可附加 filter 对象，含 label 和 value，仅提出申请。',
   ].join('\n')
 }
 

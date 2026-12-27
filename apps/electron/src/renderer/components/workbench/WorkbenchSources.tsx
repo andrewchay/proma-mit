@@ -1,3 +1,4 @@
+import { workbenchAdapters } from '@gravitas/shared'
 import { PageWatch } from './WorkbenchControls'
 import { WorkbenchStoryboard } from './WorkbenchStoryboard'
 import * as React from 'react'
@@ -104,9 +105,9 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
         })}>只读数据库</button>
       </div>
       {data && <div className="space-y-2 rounded-lg bg-card p-2">
-        <p>SQLite 只读插件 · v1 · 本机独立线程，仅读取手动选取的静态副本。卸载后本窗口保留引用名称和版本，不能再发送。</p>
+        <p>{workbenchAdapters.sqlite.name} 只读插件 · v{workbenchAdapters.sqlite.version} · 本机独立线程，仅读取手动选取的静态副本。卸载后本窗口保留引用名称和版本，不能再发送。</p>
         <button type="button" className="text-primary" onClick={() => void run(async () => {
-          const next = await api.data(sessionId, data.enabled ? 'unload' : 'load')
+          const next = await api.data(sessionId, data.enabled ? workbenchAdapters.sqlite.unload : 'load')
           setData(next)
           if (!next.enabled) replace(items.filter(item => !item.document.snapshot.sourceId.startsWith('sqlite-')))
         })}>{data.enabled ? '卸载并撤销引用' : '启用只读插件'}</button>
@@ -135,7 +136,13 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
         .map(item => ({ snapshotId: item.snapshotId, row: item.row, label: item.document.rows[item.row]!.text.slice(0, 80) }))} />
       {servers && <div className="space-y-2 rounded-lg bg-card p-2">
         {servers.length === 0 ? <p>当前工作区没有启用的 MCP 服务。</p> : <>
-          <p>使用工作区已配置的服务账号，独立于浏览器登录。仅读取你选择的文字资源。</p>
+          <p>使用工作区服务账号，独立于浏览器登录。{workbenchAdapters.mcp.name} · v{workbenchAdapters.mcp.version}，只读选取的文字，不调用工具。协同不保存原文，结论可能复述摘录。</p>
+          <button className="text-primary" onClick={()=>void run(async()=>{
+            await api.data(sessionId,workbenchAdapters.mcp.unload)
+            setResource(''); setResources(null); setServer('')
+            replace(items.filter(i=>i.document.kind!=='connector'||i.document.snapshot.sourceId.startsWith('sqlite-')))
+            setNotice('已断开 MCP，重新使用前请重新连接并选取资料')
+          })}>断开 MCP 并撤销引用</button>
           <select aria-label="MCP 服务" className={selectStyle} value={server} onChange={e => { setServer(e.target.value); setResources(null); setResource('') }}>
             <option value="">选择当前工作区的服务</option>
             {servers.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}

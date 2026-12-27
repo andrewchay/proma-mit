@@ -123,6 +123,8 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
       await ui.getByLabel(index===0?'分析员':'复核员',{exact:true}).selectOption(member.id)
       await ui.getByText(member.name+' · 就绪').waitFor()
     }
+    await click('允许分析员申请切换筛选')
+    await ui.getByRole('button',{name:'撤销分析员申请切换筛选'}).waitFor()
     await ui.getByLabel('协同问题').fill('分母一致吗？')
     await send()
     await ui.getByText('分母存在差异',{exact:true}).waitFor()

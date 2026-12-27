@@ -21,6 +21,7 @@ export interface RoomEvidence {
   gaps: string[]
   filters?: string[]
   /** 连接器摘录仅限本次授权，缺少标记的旧档案默认不允许重新外发。 */
+  adapter?: import('./workbench-browser').WorkbenchAdapter
   allowArchive?: boolean
 }
 
@@ -150,6 +151,9 @@ export interface WorkspaceSession {
   id: string
   revision: number
   goal: string
+  /** 只在发起浏览会话内有效，冷启动清除。 */
+  filterGrants?: Partial<Record<RoomAgent,{session:string;channelId:string;modelId:string;fingerprint:string;nonce:string}>>
+  corrections?: {from:string; to:string; reason:string; at:number}[]
   bindings: Partial<Record<RoomAgent, RoomEmployee>>
   members: ('user' | RoomAgent)[]
   paused: boolean
@@ -175,6 +179,8 @@ export interface RoomAsk {
 }
 
 export type RoomCommand =
+  | { kind:'permission'; agent:RoomAgent; allow:boolean; channelId:string; modelId:string; revision:number }
+  | { kind:'correct'; evidenceId:string; snapshotId:string; reason:string; revision:number; token?:string }
   | { kind:'exportReport'; artifactId:string; version:number; revision:number }
   | { kind:'locate'; evidenceId:string; revision:number }
   | { kind: 'read' | 'pause' }
@@ -199,6 +205,8 @@ export interface RoomPreview {
 }
 
 export interface RoomResult {
+  correction?: {token:string; from:RoomEvidence; to:RoomEvidence; conclusions:number; tasks:number; paragraphs:number[]; operations:number;
+    affectedReplies:{round:number; agent:RoomAgent}[]; affectedTasks:string[]}
   notice?: string
   projectTasks?: RoomTaskView[]
   room: WorkspaceSession

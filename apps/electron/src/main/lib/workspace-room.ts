@@ -17,6 +17,7 @@ function blank(id: string): WorkspaceSession {
 }
 
 function stopPending(room: WorkspaceSession) {
+  delete room.filterGrants
   for (const round of room.rounds) for (const reply of round.replies) {
     if (reply.state === 'working') reply.state = 'interrupted'
   }
@@ -59,7 +60,7 @@ export class WorkspaceRoomStore {
     room.changes ??= []
     room.reports ??= []
     if (!this.opened.has(id)) {
-      if (room.rounds.some(r => r.replies.some(m => m.state === 'working')) ||
+      if (room.filterGrants || room.rounds.some(r => r.replies.some(m => m.state === 'working')) ||
         room.operations.some(op => op.state === 'pending' || op.state === 'dispatched')) {
         stopPending(room)
         logRoom(room, 'system', '重启恢复，未完工作已中断，已派发操作待核对')
@@ -125,7 +126,9 @@ export function selectedEvidence(room: WorkspaceSession, source: RoomEvidence) {
   const head = room.observed.find(v=>v.sourceId === source.sourceId)
   if (!head) return source
   if (head.version !== source.version) throw new Error('资料已换版，请重新选择当前版本')
-  return head.generation ? {...source,id:roomDigest([source.id,head.generation])} : source
+  const selected = head.generation ? {...source,id:roomDigest([source.id,head.generation])} : source
+  if (room.outdated.includes(selected.id)) throw new Error('引用已纠正，请重新选取')
+  return selected
 }
 
 export function archivedEvidence(room: WorkspaceSession, roundId: string) {
@@ -145,7 +148,11 @@ export function beginRound(room: WorkspaceSession, question: string, audience: R
   for (const source of sources) {
     if (!source.text.trim() || !source.version || !source.sourceId) throw new Error('引用无效')
     observeRevision(room, source.sourceId, source.version)
-    if (!room.evidence.some(item => item.id === source.id)) room.evidence.push(source)
+    if (room.outdated.includes(source.id)) throw new Error('引用已纠正，请重新选取')
+    if (!room.evidence.some(item => item.id === source.id)) {
+      // 受限原文仅存在于本次授权的选区和预览中，不进入历史证据。
+      room.evidence.push(source.allowArchive === false ? {...source,text:''} : source)
+    }
   }
   room.focus = sources.map(source => source.id)
   for (const op of room.operations) if (op.state === 'pending') op.state = 'cancelled'

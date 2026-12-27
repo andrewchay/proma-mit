@@ -152,3 +152,14 @@ browserTest('已批准同版月份仅切换一次，换页或登录表单不得�
     expect(await page.evaluate<string>(buildRoomFilterExpression(await capture(), '月份', '十一月'))).toBe('cancelled')
   }
 })
+
+browserTest('地区、渠道和分类仅在可见可操作的原生选择框中切换',async()=>{
+  for (const label of ['地区','渠道','分类','Region','Category','Channel']) {
+    for (const attr of ['','inert','hidden']) {
+      await page.setContent('<div '+attr+'><select aria-label="'+label+'"><option>甲</option><option>乙</option></select></div>')
+      const snapshot={...JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression())),
+        filterEpoch:await page.evaluate<string>(buildRoomFilterEpochExpression())}
+      expect(await page.evaluate<string>(buildRoomFilterExpression(snapshot,label,'乙'))).toBe(attr?'cancelled':'verified')
+    }
+  }
+})

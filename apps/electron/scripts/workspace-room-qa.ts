@@ -14,8 +14,8 @@ select{font:inherit;padding:6px}b{display:block;font-size:38px;margin:18px 0}</s
   fetch('/count',{method:'POST'})
 }</script>`
 
-export function writeExample(directory:string) {
-  const file = join(directory,'metrics.xlsx')
+export function writeExample(directory:string,correction=false) {
+  const file = join(directory,correction?'correction.xlsx':'metrics.xlsx')
   const zip = new AdmZip()
   const ns = 'http://schemas.openxmlformats.org'
   const sheets = ns+'/spreadsheetml/2006/main'
@@ -33,7 +33,8 @@ export function writeExample(directory:string) {
     <sheets><sheet name="十一月" sheetId="1" r:id="rId1"/></sheets></workbook>`))
   zip.addFile('xl/_rels/workbook.xml.rels',Buffer.from(link('worksheet','worksheets/sheet1.xml')))
   zip.addFile('xl/worksheets/sheet1.xml',Buffer.from(`<worksheet xmlns="${sheets}"><sheetData>
-    <row r="2"><c r="B2" t="inlineStr"><is><t>十一月留存 51/75</t></is></c></row>
+    <row r="2"><c r="B2" t="inlineStr"><is><t>十一月留存 ${correction?'51/57':'51/75'}</t></is></c></row>
+    ${correction?'<row r="3"><c r="B3" t="inlineStr"><is><t>十一月留存 51/75</t></is></c></row>':''}
     </sheetData></worksheet>`))
   writeFileSync(file,zip.toBuffer(),{flag:'wx',mode:0o600})
   return file
@@ -56,8 +57,10 @@ export function startExample(port:number) {
     async fetch(req, server) {
       const url=new URL(req.url)
       if(url.host!=='127.0.0.1:'+server.port) return new Response(null,{status:403})
-      if(req.method==='GET' && url.pathname==='/') {
-        return new Response(dashboard,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})
+      if(req.method==='GET' && (url.pathname==='/' || url.pathname==='/unknown')) {
+        // 模拟网页在收到事件后卸载控件。事件已发生，应用不可擅自重派。
+        const html=url.pathname==='/' ? dashboard : dashboard.replace("fetch('/count'", "e.target.remove(); fetch('/count'")
+        return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})
       }
       if(req.method==='POST' && url.pathname==='/count' && req.headers.get('origin')===url.origin) {
         console.log('本机筛选变更次数',++changes)
@@ -94,6 +97,8 @@ export function startExample(port:number) {
 
 if(import.meta.main) {
   const server=startExample(59994)
-  const file=writeExample(mkdtempSync(join(tmpdir(),'gravitas-g76-')))
+  const directory=mkdtempSync(join(tmpdir(),'gravitas-g76-'))
+  const file=writeExample(directory)
+  console.log('纠错指标表',writeExample(directory,true),'待核对看板',server.url.href+'unknown')
   console.log('合成看板',server.url.href,'\n指标表',file,'\n仅供本机验收，按 Ctrl+C 退出。')
 }

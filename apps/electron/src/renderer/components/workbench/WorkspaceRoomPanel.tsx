@@ -43,12 +43,18 @@ interface Props {
 }
 
 export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, channelId:currentChannel, modelId:currentModel, choices=[] }: Props) {
+  const [fix,updateFix] = useRoomField<{id:string;reason:string;snapshotId:string} | undefined>(undefined)
   const [picked,setPicked] = useRoomField('')
   const selected = choices.find(c=>JSON.stringify([c.channelId,c.modelId])===picked)
   const channelId = picked ? selected?.channelId : currentChannel
   const modelId = picked ? selected?.modelId : currentModel
   const [employees, setEmployees] = useRoomField<Pick<AgentEmployeeResult,'id'|'name'|'modelId'>[]>([])
   const [result, setResult] = useRoomField<RoomResult | null>(null)
+  function setFix(next: typeof fix) {
+    updateFix(next)
+    setResult(old=>old?.correction ? {...old,correction:undefined} : old)
+  }
+  const correction = fix?.snapshotId===snapshot?.snapshotId ? result?.correction : undefined
   const [audience, setAudience] = useRoomField<RoomAudience>('independent')
   const [editingDraft, setManual] = useRoomField<{draftId:string; text:string; revision:number} | undefined>(undefined)
   const [task, setTask] = useRoomField<{agent:RoomAgent; roundId:string; title:string} | undefined>(undefined)
@@ -113,9 +119,13 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
       if (receipt && next.notice) setFeedback({id:receipt,text:next.notice})
       setPreviewKey(next.preview ? key : '')
       if (command.kind === 'reviseDraft') { setManual(undefined); setEdit(undefined) }
+      if (command.kind==='correct' && next.notice) {
+        setFix(undefined); setHistoryPick(undefined); setFeedback({id:command.evidenceId,text:next.notice})
+      }
       if (command.kind === 'taskDraft') setTask(undefined)
       if (command.kind === 'submit') { setQuestion(''); setEdit(undefined) }
     } catch (cause) {
+      if (command.kind==='correct') setResult(old=>old ? {...old,correction:undefined} : old)
       if (receipt) setFeedback({id:receipt,text:String(cause)})
       else setError(String(cause))
       setPreviewKey('')
@@ -150,6 +160,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         <p>仅列出本工作区可用且指定了模型的 AI SDK 员工。按各自渠道只读核对，不载入私人记忆、技能或自定义提示。</p>
         {(['analyst','reviewer'] as const).map(agent => {
           const selected = room.bindings?.[agent]
+          const grant = room.filterGrants?.[agent]
           return <label key={agent} className="block">{labels[agent]}
             <select aria-label={labels[agent]} className="w-full rounded-md bg-card p-2" value={selected?.id ?? ''} disabled={busy || running}
               onChange={e => void act({kind:'bind',revision:room.revision,agent,employeeId:e.target.value || null})}>
@@ -157,6 +168,12 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
               {selected && !employees.some(e=>e.id===selected.id) && <option value={selected.id}>{selected.name} · 待核对</option>}
               {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.name} · {employee.modelId}</option>)}
             </select>
+            <button type="button" className={btn} disabled={busy || (!grant && (room.paused || running || (!selected && (!channelId || !modelId))))}
+              onClick={()=>void act({kind:'permission',agent,allow:!grant,modelId:selected?.modelId ?? modelId ?? '',
+                channelId:selected?.channelId ?? channelId ?? '',revision:room.revision})}>
+              {grant ? '撤销' : '允许'}{labels[agent]}申请切换筛选
+            </button>
+            {grant && <span>仅本次 · {grant.modelId} · 每次仍需批准</span>}
             {selected && <button className={btn} disabled={busy || running}
               onClick={() => void act({kind:'bind',revision:room.revision,agent,employeeId:selected.id})}>重新绑定</button>}
           </label>
@@ -195,7 +212,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           <p className="break-words">{preview.destination} · {preview.agents.length} 次只读调用</p>
           {preview.contexts?.map(c => <Manifest key={c.agent} context={c}/>)}
           <pre aria-label="协同发送内容" className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans">{preview.prompt}</pre>
-          <p>确认后本机保存本轮资料、引用和结论。各成员分别调用模型，可能产生费用。</p>
+          <p>确认后本机保存本轮引用和结论。受控摘录原文不入档，结论可能包含资料内容。各成员分别调用模型，可能产生费用。</p>
         </>}
         <div className="flex items-center gap-2">
           <button className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40"
@@ -335,8 +352,28 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           {m.citations.map(id => {
             const item = room.evidence.find(s => s.id === id)
             return item && <details key={id}>
-              <summary className="cursor-pointer break-words text-primary">{room.outdated.includes(id) && '已换版 · '}{item.title} · {item.location} · {item.version.slice(0, 10)}</summary>
-              <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words">{item.text}</p>
+              <summary className="cursor-pointer break-words text-primary">{room.outdated.includes(id) && (room.corrections?.some(c=>c.from===id)?'已纠正 · ':'已换版 · ')}{item.title} · {item.location} · {item.version.slice(0, 10)}</summary>
+              <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words">{item.text || '受控来源 · 原文未存档，请重新授权并读取'}</p>
+              {room.corrections?.filter(c=>c.from===id).map(c=><p key={c.to}>已纠正至 {room.evidence.find(s=>s.id===c.to)?.location} · {c.reason}</p>)}
+              {item.allowArchive && !room.outdated.includes(id) && <button className={btn} disabled={busy || running || room.paused}
+                onClick={()=>setFix({id,reason:'',snapshotId:snapshot?.snapshotId ?? ''})}>纠正引用</button>}
+              {fix?.id===id && !room.outdated.includes(id) && <div className="space-y-2">
+                <p>先在资料对照中引用同版正确行，再预览影响。旧记录保留，相关结论需重审。</p>
+                <input value={fix.reason} maxLength={240} className="w-full rounded bg-muted p-2" aria-label="纠错理由"
+                  placeholder="说明错在哪里" onChange={e=>setFix({...fix,reason:e.target.value,snapshotId:snapshot?.snapshotId ?? ''})}/>
+                {correction?.from.id===id && <p>改为 {correction.to.location} · {correction.to.text}
+                  <br/>涉及结论 {correction.conclusions} 条，待办 {correction.tasks} 项，操作 {correction.operations} 项，
+                  报告段落 {correction.paragraphs.join('、') || '无'}
+                  <br/>{correction.affectedReplies.map(r=>'第 '+r.round+' 轮 '+labels[r.agent]).join('、')}
+                  {!!correction.tasks && <> · {correction.affectedTasks.join('、')}</>}</p>}
+                <button className={btn} disabled={busy || !snapshot || !fix.reason.trim()} onClick={()=>{
+                  if (fix.snapshotId!==snapshot?.snapshotId) setFix({...fix,snapshotId:snapshot!.snapshotId})
+                  void act({
+                  kind:'correct',evidenceId:id,snapshotId:snapshot!.snapshotId,reason:fix.reason,revision:room.revision,
+                  token:correction?.from.id===id ? correction.token : undefined,
+                })}}>{correction?.from.id===id?'确认纠正':'预览纠错影响'}</button>
+                <button className={btn} onClick={()=>setFix(undefined)}>取消纠错</button>
+              </div>}
               {item.sourceId?.startsWith('page-') && item.text.length<=1000 && !room.outdated.includes(id) &&
                 <button className={btn} disabled={busy} onClick={()=>void act({kind:'locate',evidenceId:id,revision:room.revision})}>定位网页原文</button>}
               {feedback && feedback.id===id && <p role="status">{feedback.text}</p>}

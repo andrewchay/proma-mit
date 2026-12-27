@@ -12,8 +12,13 @@ test('G76 可重复运行的本机看板、工作簿与无外发模型回复',as
     const doc=await readPickedFile(writeExample(dir))
     expect(doc.rows[0]?.location).toBe('十一月!B2')
     expect(doc.rows[0]?.text).toBe('十一月留存 51/75')
+    const correction=await readPickedFile(writeExample(dir,true))
+    expect(correction.rows.map(row=>[row.location,row.text])).toEqual([
+      ['十一月!B2','十一月留存 51/57'],['十一月!B3','十一月留存 51/75'],
+    ])
     const url='http://127.0.0.1:'+server.port
     expect(await (await fetch(url)).text()).toContain('十月留存 43/67')
+    expect(await (await fetch(url+'/unknown')).text()).toContain('e.target.remove()')
     expect((await fetch(url+'/v1/models')).status).toBe(401)
     const headers={authorization:'Bearer qa-local-fixture-no-real-key'}
     expect((await fetch(url+'/v1/models',{headers})).status).toBe(200)

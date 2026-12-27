@@ -54,8 +54,9 @@ buildSync({
         console.log(JSON.stringify(room))
         return
       }
-      const {preview} = service.request(access,{kind:'preview',revision:0,ask:{audience:'independent',question:'分析',snapshotId:'s',channelId:'c',modelId:'m'}})
-      service.request(access,{kind:'submit',revision:0,token:preview.token})
+      service.request(access,{kind:'permission',agent:'analyst',allow:true,revision:0,modelId:'m',channelId:'c'})
+      const {preview} = service.request(access,{kind:'preview',revision:1,ask:{audience:'independent',question:'分析',snapshotId:'s',channelId:'c',modelId:'m'}})
+      service.request(access,{kind:'submit',revision:1,token:preview.token})
       if (phase==='model') return
       await new Promise(resolve=>setImmediate(resolve))
       const room = store.read(id)
@@ -92,6 +93,7 @@ for (const phase of ['model','pending','dispatched']) {
     expect(room.members).toEqual(['user','analyst','reviewer'])
     expect(room.rounds).toHaveLength(1)
     expect(room.evidence[0]?.text).toBe('43/67')
+    expect(room.filterGrants).toBeUndefined()
     expect(room.rounds[0]!.replies[1]!.state).toBe(phase==='model' ? 'interrupted' : 'done')
     if (phase!=='model') expect(room.operations[0]!.state).toBe(phase==='pending' ? 'cancelled' : 'unknown')
     expect(readFileSync(join(profile,'external'),'utf8')).toBe('analyst\nreviewer\n' + (phase==='dispatched' ? 'change\n' : ''))

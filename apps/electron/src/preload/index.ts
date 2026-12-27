@@ -338,7 +338,7 @@ export interface ElectronAPI {
     storyboard: (id: string, input: import('@gravitas/shared').WorkbenchStoryboardInput) => Promise<{ id: string; title: string }>
     compare: (id: string, picks: import('@gravitas/shared').WorkbenchPick[]) => Promise<import('@gravitas/shared').WorkbenchComparison>
     remove: (id: string, snapshotId: string) => Promise<void>
-    data: (id: string, action: 'load' | 'unload' | 'status') => Promise<import('@gravitas/shared').WorkbenchDataStatus>
+    data: (id: string, action: 'load' | 'unload' | 'status' | 'disconnect') => Promise<import('@gravitas/shared').WorkbenchDataStatus>
     watch: (id: string, action: import('@gravitas/shared').WorkbenchWatchAction) => Promise<import('@gravitas/shared').WorkbenchWatch | null>
     control: (action: 'take' | 'return' | 'status') => Promise<boolean>
     resources: (id: string, server?: string) => Promise<import('@gravitas/shared').WorkbenchResource[]>
