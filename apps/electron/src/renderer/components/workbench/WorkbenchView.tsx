@@ -1,3 +1,4 @@
+import {WorkCheck} from './WorkCheck'
 import { WorkspaceRoomLauncher } from './WorkspaceRoomLauncher'
 import { WorkbenchControl } from './WorkbenchControls'
 import { WorkbenchCapabilityApproval } from './WorkbenchCapabilityApproval'
@@ -135,6 +136,7 @@ export function WorkbenchView(): React.ReactElement {
   const [pendingFilter, setPendingFilter] = useAtom(pendingFilterAtom)
   const [recentFilter, setRecentFilter] = useAtom(recentFilterAtom)
   const [roomEntry,setRoomEntry] = useAtom(activeRoomEntryAtom)
+  const [checking,setChecking]=useAtom(useMemo(()=>atom(false),[]))
   const [browserOpen, setBrowserOpen] = useAtom(workbenchBrowserOpenAtom)
   const setView = useSetAtom(activeViewAtom)
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
@@ -238,6 +240,8 @@ export function WorkbenchView(): React.ReactElement {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-muted-foreground">{date.format(new Date())}</span>
+          <button className="rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground"
+            aria-expanded={checking} onClick={()=>setChecking(!checking)}>{checking?'收起工作检查':'检查当前工作'}</button>
           <WorkbenchControl />
           {!browserOpen && <WorkspaceRoomLauncher onStart={entry=>{setRoomEntry(entry);setBrowserOpen(true)}}
             onProjects={()=>setView('projects')}/>}
@@ -251,6 +255,10 @@ export function WorkbenchView(): React.ReactElement {
           </button>
         </div>
       </header>
+      {checking && <WorkCheck agents={agents} open={id=>{
+        const agent=agents.find(a=>a.id===id)
+        if (agent) openSession('agent',id,agent.title)
+      }}/>}
       {capabilityApproval && <WorkbenchCapabilityApproval key={capabilityApproval.id} approval={capabilityApproval}
         onClose={() => setCapabilityApproval(null)} onResolved={() => void loadCapabilityApprovals()} />}
       {browserOpen && <WorkbenchBrowserPanel entry={roomEntry} onClose={() => {setRoomEntry(null);setBrowserOpen(false)}} />}

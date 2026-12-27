@@ -80,7 +80,16 @@ beforeAll(async () => {
       onOwnerManagementChanged: () => () => {},
       onProjectActivityChanged: () => () => {},
     }
+    window.auditRequests=[]
     window.electronAPI = {
+      listAgentTraces:async()=>({runs:[{traceId:'t',calls:[],startedAt:1,toolCount:1,assetCount:0}]}),
+      listPendingUnknownActionsForReview:async()=>[{sessionId:'agent-1'},{sessionId:'different'}],
+      getAgentRetryReview:async()=>null,
+      getAgentTraceReview:async()=>({ready:true,traceFingerprint:'abc',messages:[],assets:[],tools:[{id:'t',name:'read',outcome:'error'}]}),
+      checkAgentWork:async input=>{
+        window.auditRequests.push(input)
+        return input.token ? {review:'未核实原始报表',destination:'模拟'} : {token:'nonce',destination:'模拟',prompt:'示例问题',system:'复核'}
+      },
       getSettings: async () => ({}), updateSettings: async () => ({}),
       createAgentSession: async () => ({id:'agent-new',title:'当前页问答',workspaceId:'ws',updatedAt:400,createdAt:400}),
       sendAgentMessage: async input => { agentQuestions.push(input) },
@@ -522,3 +531,21 @@ browserTest('G63 从工作台恢复上次项目和身份，空白承载页不访
   await click('项目协同')
   await page.getByRole('region',{name:'选择协同项目'}).getByRole('button',{name:/联测项目.*协作环境.*第二身份/}).waitFor()
 })
+
+browserTest('从工作台检查本机记录，用户明确确认后才派发独立复核',async()=>{
+  await renderWorkbenchFixture(1,1280)
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  await click('打开工作台')
+  await click('检查当前工作')
+  await page.locator("li").filter({hasText:/1 个动作待人工核对/}).waitFor()
+  await page.locator("li").filter({hasText:/1 次工具调用失败/}).waitFor()
+  expect(await page.evaluate<number>('window.auditRequests.length')).toBe(0)
+  await page.getByLabel('复核模型').selectOption({index:1})
+  await click('预览复核内容')
+  await page.getByText(/示例问题/).waitFor()
+  expect(await page.evaluate('window.auditRequests[0].token')).toBeUndefined()
+  await click('确认发送并复核')
+  await page.getByText('未核实原始报表').waitFor()
+  expect(await page.evaluate<string>('window.auditRequests[1].token')).toBe('nonce')
+  await click('回到原会话')
+},15000)

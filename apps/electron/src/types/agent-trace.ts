@@ -1,5 +1,6 @@
 export const AGENT_TRACE_IPC = {
   LIST: 'agent-trace:list',
+  CHECK: 'agent-trace:check',
   AUTHORIZE_NEXT: 'agent-trace:authorize-next',
   EXPORT_ORIGINAL: 'agent-trace:export-original',
   REVIEW: 'agent-trace:review',
@@ -108,3 +109,14 @@ export interface TraceReviewEvidence {
   tools: TraceToolEvidence[]
   reviews: TraceReviewReceipt[]
 }
+
+export interface WorkCheckRequest {
+  sessionId:string
+  traceId:string
+  modelId:string
+  channelId:string
+  token?:string
+}
+export type WorkCheckResult =
+  | {token:string;destination:string;prompt:string;system:string}
+  | {review:string;destination:string}

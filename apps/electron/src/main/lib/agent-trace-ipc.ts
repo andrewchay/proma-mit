@@ -1,3 +1,5 @@
+import { WorkChecks } from './agent-work-check'
+import type { WorkCheckRequest } from '../../types/agent-trace'
 import { writeFile } from 'node:fs/promises'
 import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { AGENT_TRACE_IPC, type TraceReviewInput } from '../../types/agent-trace'
@@ -35,6 +37,17 @@ export function registerAgentTraceIpc(): void {
     return session
   }
 
+  const checks=new WorkChecks()
+  ipcMain.handle(AGENT_TRACE_IPC.CHECK,async(event,input:WorkCheckRequest)=>{
+    const {sessionId,traceId}=input
+    const guard=()=>{
+      requireReviewSession(event,sessionId)
+      if (isAgentSessionActive(sessionId)) throw new Error('本轮还在运行，请完成后再复核')
+    }
+    guard()
+    const {roomProvider}=await import('./workspace-room-model')
+    return checks.check(input,()=>getTraceReviewEvidence(requireReviewSession(event,sessionId),traceId),roomProvider,guard)
+  })
   ipcMain.handle(AGENT_TRACE_IPC.REVIEW, (event, sessionId: string, traceId: string) => getTraceReviewEvidence(requireReviewSession(event, sessionId), traceId))
   ipcMain.handle(AGENT_TRACE_IPC.SAVE_REVIEW, async (event, sessionId: string, traceId: string, input: TraceReviewInput) => {
     const session = requireReviewSession(event, sessionId)

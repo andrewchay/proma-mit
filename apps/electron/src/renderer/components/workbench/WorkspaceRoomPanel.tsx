@@ -1,3 +1,5 @@
+import {Feedback} from './Feedback'
+import {roomFeedback} from './work-check'
 import { outdatedReportRefs, isRestrictedAdapter, workbenchAdapters, type WorkspaceSession } from '@gravitas/shared'
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
@@ -75,7 +77,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const archive = historyPick?.frozenId === snapshot?.snapshotId && historyPick
     ? room?.rounds.find(r => r.id === historyPick.roundId) : undefined
   const key = JSON.stringify([archive?.id, edit, question, audience, snapshot?.snapshotId, channelId, modelId])
-  const pendingRecheck=result?.preview?.recheck ? result.preview : undefined
+  const pendingRecheck=key===previewKey && result?.preview?.recheck ? result.preview : undefined
   const preview = !pendingRecheck && key === previewKey ? result?.preview : undefined
   const api = window.electronAPI.workbenchBrowser
   const last = room?.rounds.at(-1)
@@ -160,6 +162,17 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           {room.paused ? '恢复协同' : '我来接管'}
         </button>
       </div>
+      <Feedback data={roomFeedback(room)}/>
+      {!room.rounds.length&&<section aria-label="开始协同" className="space-y-1 rounded-lg bg-card p-3">
+        <strong>第一次双人核对</strong>
+        <p>1 · {snapshot?'已选择资料，请确认选区。':'请先读取网页或在资料对照中选择资料。'}</p>
+        <p>2 · {(['analyst','reviewer'] as const).map(agent=>{
+          const bound=room.bindings?.[agent]
+          return labels[agent]+' '+(bound?employees.some(e=>e.id===bound.id&&e.modelId===bound.modelId)?bound.modelId:'请重新绑定':
+            modelId&&channelId?'临时席位 '+modelId:'待选模型')
+        }).join(' · ')}</p>
+        <p>3 · 输入问题，预览每位成员收到的内容。确认后才会调用模型，双方交卷后可以讨论。</p>
+      </section>}
       {report && affected.size>0 && <section aria-label="待复核报告" className="space-y-1 rounded-xl border border-amber-600/50 p-3">
         <strong>第 {report.version} 版报告需重新复核</strong>
         <p>请选取新版资料，改写受影响的段落并交叉复核。原转交不会自动续用。</p>

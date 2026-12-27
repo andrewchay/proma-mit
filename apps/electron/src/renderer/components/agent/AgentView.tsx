@@ -20,6 +20,7 @@ import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
 import { Bot, CornerDownLeft, Square, Settings, Paperclip, FolderPlus, X, Copy, Check, Brain, Map as MapIcon, Sparkles, Box, ChevronDown, Target, Network, ShieldCheck, Pencil } from 'lucide-react'
 import { AgentMessages } from './AgentMessages'
+import {SessionCheck} from '../workbench/WorkCheck'
 import { AgentRetryReviewPanel } from './AgentRetryReviewPanel'
 import { OwnerEmployeeSessionReadOnly } from './OwnerEmployeeSessionReadOnly'
 import { OwnerPlanningSessionNotice } from './OwnerPlanningSessionNotice'
@@ -2482,6 +2483,7 @@ function InteractiveAgentView({ sessionId }: { sessionId: string }): React.React
         )}
 
         {/* 消息区域 */}
+        {sessionMeta&&<SessionCheck key={sessionId} session={sessionMeta}/>}
         <AgentRetryReviewPanel sessionId={sessionId} />
         <AgentMessages
           sessionId={sessionId}

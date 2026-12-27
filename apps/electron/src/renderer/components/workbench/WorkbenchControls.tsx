@@ -15,7 +15,7 @@ export function WorkbenchControl() {
     return () => { disposed = true }
   }, [api, setHeld])
   if (held === null || !api?.control) return null
-  return <button type="button" aria-pressed={held} title="暂停所有 Agent 的桌面和网页操作，保留待核对动作"
+  return <div className="flex flex-col items-start gap-1"><button type="button" aria-pressed={held} title="暂停所有 Agent 的桌面和网页操作，保留待核对动作"
     className="rounded-md px-2 py-1 text-xs text-primary hover:bg-muted aria-pressed:bg-amber-500/15"
     onClick={async () => {
       try {
@@ -23,7 +23,9 @@ export function WorkbenchControl() {
         setHeld(current)
         toast.success(current ? '已接管。网页与桌面工具暂停，重启后仍生效。' : '已交还控制。结果未知的操作仍需核对。')
       } catch { toast.error('切换失败，请核对接管状态') }
-    }}>{held ? '已接管 · 交还控制' : '接管网页与桌面'}</button>
+    }}>{held ? '我正在操作 · 交还控制' : '暂停 Agent 操作网页与桌面'}</button>
+    {held && <span role="status" className="max-w-72 text-xs text-amber-700 dark:text-amber-300">请直接操作原网页或桌面。交还后才允许 Agent 操作，旧动作不会自动重试。</span>}
+  </div>
 }
 
 interface Target { snapshotId: string; row: number; label: string }
