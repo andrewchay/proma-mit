@@ -738,6 +738,13 @@ function SessionStatePersistenceInitializer(): null {
           }
         : migrateLegacyTabState(settings.tabState, validSessionIds)
 
+      // 仅当没有有效的启动目标时进入首页，不抢占深链或旧会话。
+      const destination = restored?.mode === 'agent'
+        ? agentSessions.some(item => item.id === restored.agentSessionId)
+        : conversations.some(item => item.id === restored?.conversationId)
+      if (!destination && initial.view === 'conversations' && !initial.scratch && !initial.chat && !initial.agent) {
+        store.set(activeViewAtom, 'workbench')
+      }
       if (!restored) { canPersistRef.current = true; return }
 
       // 分别恢复两种模式的最近会话；失效的会话不恢复。

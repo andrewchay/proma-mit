@@ -1179,7 +1179,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
           <TooltipTrigger asChild>
             <button
               type="button"
-              aria-label="打开工作台"
+              aria-label="打开首页"
               aria-current={activeView === 'workbench' ? 'page' : undefined}
               onClick={() => setActiveView('workbench')}
               className={cn('size-10 flex items-center justify-center rounded-xl titlebar-no-drag',
@@ -1188,7 +1188,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
               <LayoutDashboard size={17} />
             </button>
           </TooltipTrigger>
-          <TooltipContent side="right">工作台</TooltipContent>
+          <TooltipContent side="right">首页</TooltipContent>
         </Tooltip>
 
         {/* 模式切换 */}
@@ -1563,7 +1563,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
             activeView === 'workbench' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted')}
         >
           <LayoutDashboard size={16} />
-          工作台
+          首页
         </button>
       </div>
 

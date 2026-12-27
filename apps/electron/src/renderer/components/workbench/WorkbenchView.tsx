@@ -24,7 +24,7 @@ import { cn } from '../../lib/utils'
 import { buildProjectViewModel, projectStatusLabels } from '../projects/project-owner-workbench-model'
 import { useOwnerWorkbench } from '../projects/use-owner-workbench'
 import {
-  nextWorkbenchFollowUp, pendingWorkbenchItems, recentWorkbenchActivity, recentWorkbenchItems,
+  homeFocus, nextWorkbenchFollowUp, pendingWorkbenchItems, recentWorkbenchActivity, recentWorkbenchItems,
   type PendingWorkbenchItem, type RecentWorkbenchItem, type WorkbenchItem, type WorkbenchTarget,
 } from './workbench-model'
 import {
@@ -221,6 +221,7 @@ export function WorkbenchView(): React.ReactElement {
     : [...recent.conversations.slice(0, 3), ...recent.files.slice(0, 3)].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
   const activity = recentWorkbenchActivity(projects, recent.fileActivity)
   const next = nextWorkbenchFollowUp(projects)
+  const focus = homeFocus(projects, pending, next?.project.id)
   const projectLoading = projectSource.status === 'idle' || projectSource.status === 'loading' || projects.some(row => row.status === 'loading')
   const pendingLoading = projectLoading || (mediaVisible && ['idle', 'loading'].includes(approvalSource.status))
   const capabilityLoading = capabilityApprovalsAvailable && ['idle', 'loading'].includes(capabilityApprovalSource.status)
@@ -235,7 +236,7 @@ export function WorkbenchView(): React.ReactElement {
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-7">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 id="workbench-title" className="text-3xl font-semibold tracking-tight">工作台</h1>
+          <h1 id="workbench-title" className="text-3xl font-semibold tracking-tight">首页</h1>
           <p className="mt-1 text-sm text-muted-foreground">查看待处理事项、最近工作和项目下一步。</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -265,6 +266,26 @@ export function WorkbenchView(): React.ReactElement {
       {errors.length > 0 && <p role="status" className="rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive">
         部分来源读取失败（{errors.join('、')}），已显示可用记录。
       </p>}
+      {!browserOpen && !checking && <section aria-label="项目焦点"
+        className="relative isolate overflow-hidden rounded-2xl bg-[#174b40] px-6 py-5 text-white">
+        <svg viewBox="0 0 420 200" aria-hidden className="pointer-events-none absolute -right-8 top-0 -z-10 h-full opacity-25">
+          {Array.from({length: 18}, (_,i) => <ellipse key={i} cx="265" cy="114" rx="152" ry={38+i*3}
+            transform={`rotate(${i*5-64} 265 114)`} fill="none" stroke="#8ee5bd" />)}
+        </svg>
+        <div className="text-xs font-medium tracking-wide text-emerald-100">{focus?.label ?? '项目总览'}</div>
+        <h2 className="mt-2 break-words text-2xl font-semibold">{focus?.row.project.title ??
+          (projectLoading ? '正在读取项目…' : projectSource.status === 'error' ? '未能读取项目' : '开始新的工作')}</h2>
+        <p className="mt-1 line-clamp-2 max-w-2xl break-words text-sm text-white/85">
+          {focus ? focus.reason || projectStatusLabels[focus.row.status] : '从项目管理创建或打开项目，也可以在下方继续最近的对话。'}
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2 text-xs font-medium">
+          {focus && <button className="rounded-lg bg-white px-3 py-2 text-[#174b40] hover:bg-emerald-50"
+            onClick={() => openTarget(focus.target)}>{'focus' in focus.target ? '处理这件事' : '打开项目 Owner'}</button>}
+          <button className="rounded-lg border border-white/40 bg-[#174b40] px-3 py-2 hover:bg-white/10"
+            onClick={() => { navigateOwner(null); setView('projects') }}>全部项目</button>
+          <button className="rounded-lg px-3 py-2 hover:bg-white/10" onClick={() => setView('conversations')}>回到对话</button>
+        </div>
+      </section>}
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(15rem,18rem)]">
         <div className="min-w-0 space-y-5">
           <Section title="需要你处理" count={pending.length}>

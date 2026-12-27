@@ -178,3 +178,20 @@ export function recentWorkbenchActivity(projects: ProjectViewModel[], files: Wor
   })
   return [...projectActivity, ...files].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, 5)
 }
+
+export function homeFocus(rows: ProjectViewModel[], pending: PendingWorkbenchItem[], scheduledId?: string) {
+  const available = rows.filter(({project}) => project.archivedAt == null && project.status !== 'cancelled')
+  const byId = new Map(available.map(row => [row.project.id, row]))
+  for (const item of pending) {
+    if (item.target.kind !== 'project') continue
+    const row = byId.get(item.target.projectId)
+    if (row) return { row, target: item.target, reason: item.title, label: '需要你处理' }
+  }
+  const active = available.filter(row => row.project.status !== 'completed')
+  const scheduled = active.find(row => row.project.id === scheduledId)
+  const row = scheduled ?? active.sort((a,b) => b.project.updatedAt - a.project.updatedAt)[0]
+  if (!row) return null
+  return { row, target: { kind: 'project' as const, projectId: row.project.id },
+    reason: row.next || row.current || row.project.description,
+    label: scheduled ? '下一次跟进' : '最近的项目' }
+}

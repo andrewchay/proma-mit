@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { AgentSessionMeta, OwnerWorkbenchSnapshot, WorkspaceFileEvent } from '@gravitas/shared'
 import { buildProjectViewModel, type WorkbenchProject } from '../projects/project-owner-workbench-model'
-import { nextWorkbenchFollowUp, pendingWorkbenchItems, recentWorkbenchActivity, recentWorkbenchItems } from './workbench-model'
+import { homeFocus, nextWorkbenchFollowUp, pendingWorkbenchItems, recentWorkbenchActivity, recentWorkbenchItems } from './workbench-model'
 
 const project: WorkbenchProject = { id: 'p1', title: '资料复核', status: 'active', description: '', createdAt: 1, updatedAt: 2 }
 const session: AgentSessionMeta = { id: 's1', title: '整理报告', createdAt: 1, updatedAt: 30, workspaceId: 'ws1' }
@@ -116,4 +116,19 @@ test('未来跟进与当前计划并存时保留正在推进的动作及等待�
   })
   expect(render('ready', 'execute')).toMatchObject({ status: 'ready', next: '执行当前步骤' })
   expect(render('waiting', 'await_local_resources')).toMatchObject({ status: 'waiting', next: '等待本机资源恢复' })
+})
+
+test('首页保留待决策定位，其次选跟进和最近项目，忽略归档和取消', () => {
+  const first = buildProjectViewModel(project, { snapshot: {
+    projectId: project.id, planChanges: [], decisions: [{ id: 'q', title: '选择范围', taskId: 't' }], errors: [],
+  } })
+  const rows = [first, { ...first, project: { ...project, id: 'p2', updatedAt: 10 } }]
+  const pending = pendingWorkbenchItems([first], [])
+  expect(pending[0]?.target).toBe(homeFocus(rows, pending, 'p2')?.target)
+  expect(homeFocus(rows, [], 'p1')?.row).toBe(first)
+  expect(homeFocus(rows, [])?.row.project.id).toBe('p2')
+  expect(rows[0]).toBe(first)
+  expect(homeFocus([{ ...first, project: { ...project, archivedAt: 1 } },
+    { ...first, project: { ...project, status: 'cancelled' } }], pending)).toBeNull()
+  expect(homeFocus([], [])).toBeNull()
 })
