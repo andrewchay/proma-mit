@@ -569,12 +569,15 @@ test('W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重�
     const edit = {version:1,paragraphId:report.reports[0]!.paragraphs[0]!.id}
     const rewrite = await command({kind:'preview',revision:report.revision,ask:{...ask,edit,audience:'analyst',question:'改写'}})
     expect(rewrite.preview!.prompt).not.toContain('解释分母')
+    expect(JSON.parse(rewrite.preview!.prompt).reportTask.peerFeedback).toEqual({message:'分母发生变化', references:[1,2]})
     await command({kind:'submit',revision:report.revision,token:rewrite.preview!.token})
     const drafted = await complete()
     const review = {...edit,draftId:drafted.rounds.at(-1)!.id}
     await expect(command({kind:'preview',revision:drafted.revision,ask:{...ask,edit:review,audience:'analyst'}})).rejects.toThrow('另一位')
     const check = await command({kind:'preview',revision:drafted.revision,ask:{...ask,edit:review,audience:'reviewer'}})
     expect(check.preview!.prompt).toContain('43/67 和 51/75 的分母不同')
+    expect(check.preview!.prompt).not.toContain('分母发生变化')
+    expect(JSON.parse(check.preview!.prompt).history).toEqual([])
     await command({kind:'submit',revision:drafted.revision,token:check.preview!.token})
     const reviewed = await complete()
     const adopt = {kind:'adopt' as const,revision:reviewed.revision,reviewId:reviewed.rounds.at(-1)!.id}

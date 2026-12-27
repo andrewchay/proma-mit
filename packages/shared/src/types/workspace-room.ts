@@ -24,12 +24,17 @@ export interface RoomEvidence {
   allowArchive?: boolean
 }
 
+export type RoomFailure = 'limit' | 'unchanged' | 'unsupported' | 'format' | 'citation' | 'access' | 'provider'
+
 export interface RoomReply {
+  failure?: RoomFailure
   agent: RoomAgent
   state: 'working' | 'done' | 'failed' | 'interrupted'
   message?: string
   citations: string[]
   dissent?: boolean
+  /** 正文明确拒绝，结构化标记未提出异议。不得由此批准改稿。 */
+  verdictConflict?: boolean
   approvesEdit?: boolean
 }
 

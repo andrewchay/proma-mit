@@ -50,7 +50,7 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
   if (ask.edit === undefined) return undefined
   if (!ask.edit || (ask.audience !== 'analyst' && ask.audience !== 'reviewer')) throw new Error('请指定一位成员')
   const part = paragraph(room, ask.edit)
-  const original = answer(room, part.roundId, part.agent, true).reply
+  const {round, reply:original} = answer(room, part.roundId, part.agent, true)
   const proposal = ask.edit.draftId ? draft(room, ask.edit) : undefined
   const proposed = proposal?.reply
   const authorId = proposal?.round.contexts?.[0]?.employee?.id
@@ -64,10 +64,18 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
       return index + 1
     })
   }
+  // 只有原段所在的公开双人轮次可提供异议。改稿复核不继承讨论、私聊或他人的评判。
+  const peer = !proposed && round.audience === 'independent' && !round.edit
+    ? round.replies.find(m => m.agent !== part.agent && m.state === 'done' && m.message && m.dissent && m.citations.length)
+    : undefined
+  const peerFeedback = peer && round.evidence.every(id => !room.outdated.includes(id) && sources.some(s => s.id === id))
+    ? {message:peer.message, references:cite(peer.citations)} : undefined
   return {
     originalOutdated: original.citations.some(id => room.outdated.includes(id)),
-    instruction: proposed ? '根据原始材料独立复核草稿，明确是否同意采用' : '仅改写指定段落，保留可核对的引用',
-    version: ask.edit.version, paragraphId: part.id, original: original.message, references: cite(original.citations),
+    instruction: proposed ? '按原始材料独立复核 draft，明确是否同意采用' : '仅改写指定段落，核实异议并保留原段与更正所需的引用',
+    // 本地版本和段落 ID 由 ask 绑定，不把随机标识符交给模型。
+    original: proposed ? undefined : original.message, references: cite(original.citations),
+    peerFeedback,
     draft: proposed?.message, draftReferences: proposed && cite(proposed.citations),
   }
 }
@@ -93,7 +101,11 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
     const old = paragraph(room, edit)
     const original = answer(room, old.roundId, old.agent, true)
     const proposed = draft(room, edit)
-    for (const id of original.reply.citations.filter(id=>room.outdated.includes(id))) {
+    for (const id of original.reply.citations) {
+      if (!room.outdated.includes(id)) {
+        if (!proposed.reply.citations.includes(id)) throw new Error('改稿未保留原段引用')
+        continue
+      }
       const previous = room.evidence.find(s=>s.id===id)
       if (!previous || !room.evidence.some(s=>proposed.reply.citations.includes(s.id) &&
           s.sourceId === previous.sourceId && s.location === previous.location && !room.outdated.includes(s.id))) {

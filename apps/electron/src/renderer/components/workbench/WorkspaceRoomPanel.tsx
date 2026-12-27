@@ -1,9 +1,18 @@
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
-import type { AgentEmployeeResult, RoomContextManifest, RoomAudience, RoomAgent, RoomEdit, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
+import type { RoomFailure, AgentEmployeeResult, RoomContextManifest, RoomAudience, RoomAgent, RoomEdit, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
 
 export const labels = { user: '我', analyst: '分析员', reviewer: '复核员', system: '系统', independent: '独立分析与复核', discussion: '全体讨论' }
 const status = { working: '核对中', interrupted: '已中断', done: '已交卷', failed: '调用失败或引文无效' }
+const failureText: Record<RoomFailure, string> = {
+  limit: '模型输出达到上限，未收到完整答卷。请缩小问题范围或换用其他模型。',
+  unchanged: '改稿与原文相同，未生成新版本。请明确需要修改的内容。',
+  unsupported: '复核意见缺少可检查的依据。请重新复核。',
+  format: '答卷格式无效，未发布本轮结论。',
+  citation: '引文缺失或超出范围，改稿须保留原段和异议的依据。',
+  access: '工作区权限或成员配置已变化，请重新确认绑定。',
+  provider: '未收到模型答复，请检查渠道和连接。',
+}
 const operationStatus = { pending: '待批准', dispatched: '已派发', unknown: '结果未知，请核对页面', reconciled: '已人工核对', verified: '已核对控件，请重新读取指标', cancelled: '已取消' }
 const btn = 'rounded-md bg-background px-2 py-1 text-primary shadow-sm disabled:opacity-50'
 export function useRoomField<T>(initial: T) {
@@ -265,8 +274,9 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           <p className="text-muted-foreground">两位成员交卷后再公开结果。若有中断，请重新预览并发起独立复核。</p>}
         {round.replies.map(m => <div key={m.agent} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
           {round.contexts?.filter(c=>c.agent===m.agent).map(c=><Manifest key={c.agent} context={c}/>)}
-          <strong>{labels[m.agent]} · {status[m.state]}</strong>
-          {m.dissent && <span className="ml-2 text-amber-600">有异议</span>}
+          <strong>{labels[m.agent]} · {m.failure ? '未交卷' : status[m.state]}</strong>
+          {m.failure && <p role="alert" className="text-destructive">{failureText[m.failure]}</p>}
+          {m.dissent && <span className="ml-2 text-amber-600">{m.verdictConflict ? '正文与标记不一致，按异议待核对' : '有异议'}</span>}
           <p className="whitespace-pre-wrap break-words">{m.message}</p>
           {m.citations.some(id=>room.outdated.includes(id)) && <span className="text-amber-600">引用已换版，待复核</span>}
           {m.state === 'done' && !m.citations.some(id => room.outdated.includes(id)) && <>

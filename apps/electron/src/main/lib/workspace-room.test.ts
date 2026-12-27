@@ -1,3 +1,4 @@
+import { ratioChecks, RoomOutputLimitError } from './workspace-room-policy'
 import { renderRoomReport } from './workspace-room-delivery'
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { RoomService } from './workspace-room-service'
@@ -225,4 +226,115 @@ test('离线报告绑定成果编号和当前版本，正文与来源仅作文�
   expect(html).toContain('&lt;img src=x&gt;')
   expect(html).not.toMatch(/<script|<img|私有原始摘录|不公开问题/)
   expect(html).toContain("default-src 'none'")
+})
+
+test('输出到顶、非法答卷、错误引文及请求失败分别记账，未公开回复不写入历史',async()=>{
+  const failures = {
+    limit: () => {throw new RoomOutputLimitError('内部信息')},
+    format: () => JSON.stringify({message:'内部信息',citations:[1],dissent:'false'}),
+    citation: () => JSON.stringify({message:'内部信息',citations:[3]}),
+    provider: () => {throw new Error('内部信息')},
+  }
+  for (const [reason,run] of Object.entries(failures)) {
+    const service=new RoomService(store)
+    const access={
+      id:key('failure-'+reason),sessionId:'failed',sources:()=>[page],
+      provider:()=>({fingerprint:'test',destination:'本机',run:async(agent:string)=>agent==='analyst'
+        ? JSON.stringify({message:'封存的结论',citations:[1],dissent:false}) : run()}),
+    }
+    const ask={question:'核验',audience:'independent' as const,channelId:'c',modelId:'m',snapshotId:'s'}
+    const {preview}=service.request(access,{kind:'preview',revision:0,ask})
+    service.request(access,{kind:'submit',revision:0,token:preview!.token})
+    await Bun.sleep(0)
+    const {room}=service.request(access,{kind:'read'})
+    expect(room.rounds[0]!.replies[1]).toMatchObject({state:'failed',failure:reason})
+    expect(JSON.stringify(room)).not.toContain('封存的结论')
+    expect(JSON.stringify(store.read(access.id))).not.toContain('内部信息')
+  }
+})
+
+test('仅用已选原文计算明确比例，无效分母、日期与不相关分数不参与', () => {
+  expect(ratioChecks('留存 100 人，其中 40 人，120 人中 60 人')).toEqual([
+    '100 人，其中 40 人 → 40/100 ≈ 40%', '120 人中 60 人 → 60/120 ≈ 50%', '如口径可比，第二项减第一项为 10 个百分点',
+  ])
+  expect(ratioChecks('转化 10/100 与 0/20')?.at(-1)).toContain('-10 个百分点')
+  expect(ratioChecks('留存 2026/12/27，2/0，-1/5，1/2.5，120/100')).toBeUndefined()
+  expect(ratioChecks('页码 5/7')).toBeUndefined()
+  expect(ratioChecks('续费 ' + '1/3 '.repeat(50))).toHaveLength(12)
+})
+
+test('改稿只使用同版公开异议，复制原文或丢失更正依据时不生成提案', async () => {
+  const id = key('revision')
+  const service = new RoomService(store)
+  let output = { message:'原 文', citations:[1,2] }
+  const access = { id, sessionId:'s', sources:()=>[page,sheet], provider:()=>({
+    fingerprint:'mock', destination:'mock', run:async()=>JSON.stringify(output),
+  }) }
+  const room = store.change(id,0,r=>{
+    const roundId = beginRound(r,'核对','independent','mock',[page,sheet])
+    const [first,second] = r.rounds[0]!.replies
+    Object.assign(first!,{message:'原文',citations:[page.id],state:'done'})
+    Object.assign(second!,{message:'表中有更新',dissent:true,citations:[sheet.id],state:'done'})
+    updateReport(r,{kind:'append',revision:0,agent:'analyst',roundId})
+  })
+  const edit = {version:1,paragraphId:room.reports[0]!.paragraphs[0]!.id}
+  const ask = {question:'改稿',channelId:'c',modelId:'m',snapshotId:'s',audience:'analyst' as const,edit}
+  expect(reportTask(room,ask,[sheet,page])?.peerFeedback).toEqual({message:'表中有更新',references:[1]})
+  expect(reportTask(room,ask,[page])?.peerFeedback).toBeUndefined()
+  expect(reportTask({...room,outdated:[sheet.id]},ask,[page,sheet])?.peerFeedback).toBeUndefined()
+  async function attempt() {
+    const revision = store.read(id).revision
+    const {preview} = service.request(access,{kind:'preview',ask,revision})
+    service.request(access,{kind:'submit',revision,token:preview!.token})
+    await Bun.sleep(0)
+    const result = store.read(id)
+    expect(result.changes).toHaveLength(0)
+    expect(result.reports).toHaveLength(1)
+    return result.rounds.at(-1)!.replies[0]!.failure
+  }
+  expect(await attempt()).toBe('unchanged')
+  output = {message:'已修改',citations:[1]}
+  expect(await attempt()).toBe('citation')
+  output = {message:'已修改',citations:[2]}
+  expect(await attempt()).toBe('citation')
+})
+
+test('仅复述模板的批准不会通过，正文明确否决时保留原句和冲突提示并拦截采用', async () => {
+  const id = key('empty-approval')
+  const service = new RoomService(store)
+  const room = store.change(id,0,r=>{
+    const roundId = beginRound(r,'核对','analyst','mock',[page,sheet])
+    Object.assign(r.rounds[0]!.replies[0]!,{message:'原文',citations:[page.id],state:'done'})
+    updateReport(r,{kind:'append',revision:0,agent:'analyst',roundId})
+    beginRound(r,'改稿','analyst','mock',[page,sheet])
+    const round = r.rounds[1]!
+    round.edit = {version:1,paragraphId:r.reports[0]!.paragraphs[0]!.id}
+    Object.assign(round.replies[0]!,{message:'修订稿',citations:[page.id,sheet.id],state:'done'})
+    recordEdit(r)
+  })
+  const draft = room.rounds[1]!
+  const ask = {question:'检查',channelId:'c',modelId:'m',snapshotId:'s',audience:'reviewer' as const,
+    edit:{...draft.edit!,draftId:draft.id}}
+  async function review(message:string,citations=[1,2]) {
+    const access = { id, sessionId:'s', sources:()=>[page,sheet], provider:()=>({
+      fingerprint:'mock', destination:'mock', run:async()=>JSON.stringify({message,citations,approvesEdit:true,dissent:false}),
+    }) }
+    const revision = store.read(id).revision
+    const {preview} = service.request(access,{kind:'preview',ask,revision})
+    const prompt = JSON.parse(preview!.prompt)
+    expect(prompt.reportTask.original).toBeUndefined()
+    expect(preview!.prompt).not.toContain(draft.edit!.paragraphId)
+    expect(prompt.reportTask.draft).toBe('修订稿')
+    service.request(access,{kind:'submit',revision,token:preview!.token})
+    await Bun.sleep(0)
+    const result = store.read(id)
+    const last = result.rounds.at(-1)!
+    expect(()=>updateReport(result,{kind:'adopt',revision:result.revision,reviewId:last.id})).toThrow()
+    return last.replies[0]!
+  }
+  expect(await review('核对结果')).toMatchObject({state:'failed',failure:'unsupported'})
+  expect(await review('同意采用。')).toMatchObject({state:'failed',failure:'unsupported'})
+  const veto = '两期基数缺失。\n判断：不能直接使用。'
+  expect(await review(veto)).toMatchObject({state:'done',message:veto,verdictConflict:true,dissent:true,approvesEdit:false})
+  expect(await review('引用一致，对照两期结果无误',[1])).toMatchObject({state:'done',approvesEdit:false})
 })

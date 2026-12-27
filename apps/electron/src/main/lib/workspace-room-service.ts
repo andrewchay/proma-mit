@@ -1,7 +1,7 @@
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
-import { memberInstruction } from './workspace-room-policy'
-import type { RoomContextManifest, RoomTaskLink, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
+import { memberInstruction, responseGuidance, ratioChecks, explicitRejection, unsupportedReview, RoomCitationError, RoomOutputLimitError } from './workspace-room-policy'
+import type { RoomFailure, RoomContextManifest, RoomTaskLink, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
 import { sealed, archivedEvidence, observeRevision, selectedEvidence, dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
 
 export interface RoomAccess {
@@ -16,7 +16,7 @@ export interface RoomAccess {
   provider(ask: RoomAsk): {
     destination: string
     fingerprint: string
-    run(agent: RoomAgent, prompt: string, signal: AbortSignal): Promise<string>
+    run(agent: RoomAgent, prompt: string, signal: AbortSignal, system: string): Promise<string>
   }
 }
 
@@ -42,19 +42,27 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
     return {agent, employee, channelId, modelId, provider}
   })
   const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint)
+  const calculations = sources.flatMap(({text}, i) => {
+    const ratios = ratioChecks(text)
+    return ratios ? [{index:i + 1, ratios}] : []
+  })
+  const task = reportTask(room, ask, sources)
   const prompt = JSON.stringify({
     question: ask.question,
     archived: ask.archiveRoundId ? '用户主动选择的历史摘录，不代表实时数据，禁止提出操作' : undefined,
     materials: sources.map(({ title, text, version, location, gaps, filters }, i) => ({ index: i + 1, title, location, version, text, gaps, filters })),
-    reportTask: reportTask(room, ask, sources),
+    reportTask: task,
     history,
+    算术复算: calculations.length ? calculations : undefined,
+    作答要求: responseGuidance(ask.edit, calculations.length > 0, calculations.some(c =>
+      c.ratios.length >= 4 && sources[c.index - 1]!.text.includes('组'))),
   }, null, 2)
   if (Buffer.byteLength(prompt) > 64 * 1024) throw new Error('资料过长，请缩小选区')
   const target = ask.archiveRoundId ? undefined : access.target?.(ask.snapshotId)
   const requests = members.map(({agent, employee, channelId, modelId, provider}) => {
     const context: RoomContextManifest = {
       agent, employee, providerFingerprint:provider.fingerprint, destination:provider.destination, channelId, modelId,
-      system:memberInstruction(agent), promptDigest:roomDigest(prompt),
+      system:memberInstruction(agent, ask.edit, calculations.length > 0), promptDigest:roomDigest(prompt),
       evidenceRefs:sources.map(s=>s.id), historyRounds:history.map(r=>r.roundId),
       tools:[], retrieval:false, privateMemory:false,
     }
@@ -63,7 +71,10 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const contexts = requests.map(req => req.context)
   const destination = contexts.map(c => (c.employee?.name ?? (c.agent === 'analyst' ? '分析员' : '复核员')) + ' → ' + c.destination).join(' / ')
   const digest = roomDigest([target,access.id,access.sessionId,room.revision,sources,ask,prompt,contexts,requests.map(r=>r.provider.fingerprint)])
-  return { prompt, digest, requests, contexts, destination, sources, agents, target }
+  const required = task && !ask.edit?.draftId
+    ? [...task.references, ...(task.peerFeedback?.references ?? [])].map(i => sources[i - 1]!.id)
+    : []
+  return { prompt, digest, requests, contexts, destination, sources, agents, target, required, original:task?.original }
 }
 
 function parseReply(raw: string, sources: RoomEvidence[]) {
@@ -71,14 +82,21 @@ function parseReply(raw: string, sources: RoomEvidence[]) {
     message: string; citations: number[]; dissent?: boolean; approvesEdit?: boolean; filter?: { label: string; value: string }
   }
   if (!data || typeof data.message !== 'string' || !data.message.trim() || data.message.length > 8000 ||
-      !Array.isArray(data.citations) || !data.citations.length || data.citations.some(i => !Number.isInteger(i) || !sources[i - 1])) {
-    throw new Error('无法核实引文')
+      (data.dissent !== undefined && typeof data.dissent !== 'boolean')) throw new Error('交卷格式无效')
+  if (!Array.isArray(data.citations) || !data.citations.length || data.citations.some(i => !Number.isInteger(i) || !sources[i - 1])) {
+    throw new RoomCitationError()
   }
   const f = data.filter
   const filter = f && typeof f.label === 'string' && typeof f.value === 'string' && f.value.length <= 40 &&
     !/[\x00-\x1f\u202a-\u202e]/.test(f.value) && f.value.trim() &&
     sources.some(s => s.filters?.some(label => label.startsWith(f.label + '：'))) ? f : undefined
-  return { filter, approvesEdit: data.approvesEdit === true && data.dissent === false, message: data.message, dissent: data.dissent === true, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))] }
+  const conflict = data.dissent !== true && explicitRejection(data.message)
+  return {
+    filter, message: data.message, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))],
+    approvesEdit: data.approvesEdit === true && data.dissent === false && !conflict,
+    dissent: data.dissent === true || conflict,
+    ...(conflict ? {verdictConflict:true} : {}),
+  }
 }
 
 export class RoomService {
@@ -153,7 +171,7 @@ export class RoomService {
     const result = this.handle(access,cmd)
     // 存储层已独立落盘，但交给渲染层的副本只展示状态，不能提前取得单方结论。
     for (const round of result.room.rounds) if (sealed(round)) {
-      round.replies=round.replies.map(({agent,state})=>({agent,state,citations:[]}))
+      round.replies=round.replies.map(({agent,state,failure})=>({agent,state,failure,citations:[]}))
     }
     return result
   }
@@ -252,14 +270,31 @@ export class RoomService {
     const proposals = new Map<RoomAgent, {label:string; value:string}>()
     void Promise.allSettled(plan.requests.map(async ({agent,provider,context}) => {
       let result: ReturnType<typeof parseReply> | undefined
+      let failure: RoomFailure = 'provider'
       try {
-        const answer = await provider.run(agent, plan.prompt, controller.signal)
+        const answer = await provider.run(agent, plan.prompt, controller.signal, context.system)
         if (controller.signal.aborted) return
+        failure = 'access'
         access.checkAccess?.()
         const employee=context.employee
         if (employee && roomDigest([access.employee?.(employee.id)]) !== roomDigest([employee])) throw new Error('成员已变化')
-        result = parseReply(answer, plan.sources)
-      } catch { /* 不把可能带渠道信息的供应商错误持久化 */ }
+        failure = 'format'
+        const parsed = parseReply(answer, plan.sources)
+        if (plan.required.some(id => !parsed.citations.includes(id))) throw new RoomCitationError()
+        if (plan.original && plan.original.replace(/\s/g, '') === parsed.message.replace(/\s/g, '')) {
+          failure = 'unchanged'
+          throw new Error('改稿与原文相同')
+        }
+        if (review.ask.edit?.draftId && parsed.approvesEdit && unsupportedReview(parsed.message)) {
+          failure = 'unsupported'
+          throw new Error('缺少复核依据')
+        }
+        result = parsed
+      } catch (cause) {
+        // 只保留分类，绝不写入供应商原始错误、内部思考或未通过校验的回复。
+        if (cause instanceof RoomOutputLimitError) failure = 'limit'
+        if (cause instanceof RoomCitationError) failure = 'citation'
+      }
       const current = this.store.read(id)
       if (controller.signal.aborted || current.paused || current.rounds.at(-1)?.id !== roundId) return
       this.store.change(id, current.revision, r => {
@@ -277,8 +312,11 @@ export class RoomService {
             proposals.clear()
           }
         }
-        else reply.state = 'failed'
-        logRoom(r, agent, result ? '已提交引用与结论' : '调用失败、权限变化或引文无效，未重试', roundId)
+        else {
+          reply.state = 'failed'
+          reply.failure = failure
+        }
+        logRoom(r, agent, result ? '已提交引用与结论' : '未完成交卷，未重试', roundId)
       })
     })).then(() => {
       if (this.active.get(id) === controller) this.active.delete(id)
