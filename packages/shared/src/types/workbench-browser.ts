@@ -44,6 +44,8 @@ export interface WorkbenchBrowserSnapshotResult {
 
 /** 预览仅返回主进程已冻结的本轮正文，不重新访问网页。 */
 export interface WorkbenchPreviewRequest {
+  /** 项目内续问绑定已有会话，旧入口确认后才创建会话。 */
+  agentSessionId?: string
   sessionId: string
   snapshotId: string
   channelId: string

@@ -38,6 +38,7 @@ function Manifest({context}: {context: RoomContextManifest}) {
 }
 
 interface Props {
+  invitation?: number
   workspaceId: string
   active: boolean
   sessionId: string
@@ -47,7 +48,7 @@ interface Props {
   choices?: {channelId:string;modelId:string;label:string}[]
 }
 
-export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, channelId:currentChannel, modelId:currentModel, choices=[] }: Props) {
+export function WorkspaceRoomPanel({ invitation = 0, workspaceId, active, sessionId, snapshot, channelId:currentChannel, modelId:currentModel, choices=[] }: Props) {
   const [fix,updateFix] = useRoomField<{id:string;reason:string;snapshotId:string} | undefined>(undefined)
   const [picked,setPicked] = useRoomField('')
   const selected = choices.find(c=>JSON.stringify([c.channelId,c.modelId])===picked)
@@ -74,6 +75,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const [previewKey, setPreviewKey] = useRoomField('')
   const room = result?.room
   const report = room?.reports?.at(-1)
+  const reportPanel = React.useRef<HTMLElement>(null)
   const affected = React.useMemo(()=>outdatedReportRefs(room),[room])
   const manual = editingDraft?.revision === room?.revision ? editingDraft : undefined
   const archive = historyPick?.frozenId === snapshot?.snapshotId && historyPick
@@ -84,6 +86,22 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
   const api = window.electronAPI.workbenchBrowser
   const last = room?.rounds.at(-1)
   const running = last?.replies.some(reply => reply.state === 'working')
+  const handledInvitation = React.useRef(invitation)
+  React.useLayoutEffect(() => {
+    if (!active || !room || invitation === handledInvitation.current) return
+    handledInvitation.current = invitation
+    if (busy || running || manual || edit) {
+      setError('请先完成当前协同或取消修订，再邀请两位成员独立核对。')
+      input.current?.closest('aside')?.scrollTo({ top: 0 })
+      return
+    }
+    setHistoryPick(undefined)
+    setAudience('independent')
+    setPreviewKey('')
+    setError('')
+    input.current?.focus()
+    input.current?.scrollIntoView({ block: 'center' })
+  }, [active, room, invitation, busy, running, manual, edit, setHistoryPick, setAudience, setPreviewKey, setError])
   React.useEffect(() => {
     if (!active) return
     let live = true
@@ -164,6 +182,18 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           {room.paused ? '恢复协同' : '我来接管'}
         </button>
       </div>
+      <nav aria-label="协同进度" className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg bg-card p-2 shadow-sm">
+        <button className={btn} onClick={() => input.current?.focus()}>向成员提问</button>
+        {last && <button className={btn} onClick={e => focusRoomRecord(e.currentTarget, last.id)}>
+          {running ? '成员处理中' : last.replies.some(m => m.state !== 'done') ? '查看中断' :
+            last.replies.some(m => m.dissent) ? '查看异议' : '查看最新判断'}
+        </button>}
+        {report && <button className={btn} onClick={() => {
+          reportPanel.current?.focus()
+          reportPanel.current?.scrollIntoView({ block: 'start' })
+        }}>报告 v{report.version} · {affected.size ? '待复核' :
+          report.paragraphs.every(p => p.reviewId) ? '已交叉复核' : '草稿'}</button>}
+      </nav>
       <Feedback data={roomFeedback(room)}/>
       {room.rounds.some(r=>r.audience==='independent'&&r.replies.some(m=>m.dissent))&&
         <details className="space-y-1">
@@ -307,7 +337,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
         {op.state === 'unknown' && <button className={btn} disabled={busy}
           onClick={() => void act({kind:'reconcile',operationId:op.id,revision:room.revision})}>已人工核对，不重发</button>}
       </div>)}
-      {report && <section aria-label="共同报告" className="space-y-2 rounded-xl bg-card p-3">
+      {report && <section aria-label="共同报告" tabIndex={-1} ref={reportPanel} className="scroll-mt-16 space-y-2 rounded-xl bg-card p-3">
         <strong>共同报告 · 第 {report.version} 版</strong>
         <div className="space-y-2 border-t pt-2">
           <p>全部段落交叉复核后可转交。受控来源不参与转交。</p>
@@ -419,7 +449,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           </div> : <details key={version.version}><summary>查看第 {version.version} 版</summary>{sections.map(s => s.block)}</details>
         })}
       </section>}
-      {[...room.rounds].reverse().map(round => <section tabIndex={-1} data-room-ref={round.id} key={round.id} className="space-y-2">
+      {[...room.rounds].reverse().map(round => <section tabIndex={-1} data-room-ref={round.id} key={round.id} className="scroll-mt-16 space-y-2">
         <p className="text-muted-foreground">{round.userEditOf ? '用户' : labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
         <p className="break-words font-medium">{round.question}</p>
         {round.recheck && <div className="space-y-1 rounded-lg bg-muted p-2">

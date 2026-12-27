@@ -24,6 +24,7 @@ import {SessionCheck} from '../workbench/WorkCheck'
 import { AgentRetryReviewPanel } from './AgentRetryReviewPanel'
 import { OwnerEmployeeSessionReadOnly } from './OwnerEmployeeSessionReadOnly'
 import { OwnerPlanningSessionNotice } from './OwnerPlanningSessionNotice'
+import { ProjectCitationCard, type CitationControls } from './ProjectCitation'
 import { AgentHeader } from './AgentHeader'
 import { ContextUsageBadge } from './ContextUsageBadge'
 import { PermissionBanner } from './PermissionBanner'
@@ -446,13 +447,14 @@ function GoalVerificationBadge({ goal }: { goal: AgentGoal }) {
 }
 
 interface AgentViewProps {
+  reference?: CitationControls
   sessionId: string
   /** 项目工作台发送前重新确认仍在同一项目和会话。 */
   verifyProject?: () => Promise<boolean>
 }
 
 /** 从侧边栏/历史标签进入Owner员工会话，也只允许监控。服务端状态未确认前不挂载输入。 */
-export function AgentView({ sessionId, verifyProject }: AgentViewProps): React.ReactElement {
+export function AgentView({ sessionId, verifyProject, reference }: AgentViewProps): React.ReactElement {
   const [access, setAccess] = React.useState<{ sessionId: string; readOnly: boolean; planningProjectId?: string } | null>(null)
   const [error, setError] = React.useState('')
   React.useEffect(() => {
@@ -467,10 +469,10 @@ export function AgentView({ sessionId, verifyProject }: AgentViewProps): React.R
   }, [sessionId])
   if (access?.sessionId !== sessionId) return <p role={error ? 'alert' : 'status'} className="p-6 text-sm">{error || '正在核对会话用途…'}</p>
   if (access.planningProjectId) return <OwnerPlanningSessionNotice projectId={access.planningProjectId} />
-  return access.readOnly ? <OwnerEmployeeSessionReadOnly sessionId={sessionId} /> : <InteractiveAgentView sessionId={sessionId} verifyProject={verifyProject} />
+  return access.readOnly ? <OwnerEmployeeSessionReadOnly sessionId={sessionId} /> : <InteractiveAgentView sessionId={sessionId} verifyProject={verifyProject} reference={reference} />
 }
 
-function InteractiveAgentView({ sessionId, verifyProject }: AgentViewProps): React.ReactElement {
+function InteractiveAgentView({ sessionId, verifyProject, reference }: AgentViewProps): React.ReactElement {
   const [persistedSDKMessages, setPersistedSDKMessages] = React.useState<SDKMessage[]>([])
   const [sessionGoals, setSessionGoals] = React.useState<AgentGoal[]>([])
   const [goalActionPending, setGoalActionPending] = React.useState(false)
@@ -1538,12 +1540,19 @@ function InteractiveAgentView({ sessionId, verifyProject }: AgentViewProps): Rea
 
   const checkingProject = React.useRef(false)
   /** 发送消息 */
-  const handleSend = React.useCallback(async (overrideText?: string): Promise<void> => {
+  const currentReference = React.useRef(reference)
+  React.useLayoutEffect(() => { currentReference.current = reference }, [reference])
+  const handleSend = React.useCallback(async (overrideText?: string, confirmedId?: string): Promise<void> => {
     const text = inputContent.trim()
     // 如果输入为空但有建议，使用建议内容；overrideText 用于点击指定建议条目时直接发送该条
     const effectiveText = overrideText ?? text ?? suggestion ?? ''
     if ((!effectiveText && pendingFiles.length === 0) || !agentChannelId || !hasAvailableModel) return
 
+    if (reference && !confirmedId) {
+      toast.info('请在输入框上方预览并确认本轮引用')
+      return
+    }
+    if (confirmedId && (!reference || reference.citation.invalid)) return
     if (verifyProject) {
       if (checkingProject.current) return
       checkingProject.current = true
@@ -1552,6 +1561,16 @@ function InteractiveAgentView({ sessionId, verifyProject }: AgentViewProps): Rea
       } finally {
         checkingProject.current = false
       }
+    }
+
+    if (reference?.citation !== currentReference.current?.citation) return
+    if (reference) {
+      if (streaming || pendingFiles.length || store.get(quotedSelectionMapAtom).has(sessionId)
+        || store.get(editingAgentUserMessageAtom).has(sessionId)) {
+        toast.info('只读引用需等待当前任务完成，并移除其他附件、文件选区或编辑状态')
+        return
+      }
+      if (store.get(agentSessionDraftAtomFamily(sessionId)).trim() !== effectiveText) return
     }
 
     // ===== 编辑重发分支 =====
@@ -1863,6 +1882,10 @@ function InteractiveAgentView({ sessionId, verifyProject }: AgentViewProps): Rea
     const input: AgentSendInput = {
       sessionId,
       userMessage: finalMessage,
+      ...(reference && confirmedId ? {
+        clientQueueId: confirmedId,
+        sourceSnapshot: { sessionId: reference.citation.sessionId, snapshotId: reference.citation.snapshotId },
+      } : {}),
       channelId: agentChannelId,
       modelId: agentModelId || undefined,
       agentRuntime: sessionAgentRuntime,
@@ -1896,7 +1919,13 @@ function InteractiveAgentView({ sessionId, verifyProject }: AgentViewProps): Rea
       setTimeout(() => { void refreshGoals() }, 0)
     }
 
-    window.electronAPI.sendAgentMessage(input).catch((error) => {
+    window.electronAPI.sendAgentMessage(input).then(() => reference?.remove()).catch((error) => {
+      if (reference) {
+        reference.invalidate()
+        setPersistedSDKMessages(previous => previous.filter(message => message !== tempUserSDKMsg))
+        if (!store.get(agentSessionDraftAtomFamily(sessionId))) setInputContent(effectiveText)
+        toast.error('引用发送失败，请重新读取并预览', { description: String(error) })
+      }
       console.error('[AgentView] 发送消息失败:', error)
       setStreamingStates((prev) => {
         const current = prev.get(sessionId)
@@ -1906,7 +1935,7 @@ function InteractiveAgentView({ sessionId, verifyProject }: AgentViewProps): Rea
         return map
       })
     }).finally(() => { void refreshGoals() })
-  }, [verifyProject, inputContent, pendingFiles, attachedDirs, attachedFileDirectories, sessionId, agentChannelId, agentModelId, sessionAgentRuntime, currentWorkspaceId, workspaces, streaming, suggestion, hasAvailableModel, store, setStreamingStates, setPendingFiles, setAgentStreamErrors, setPromptSuggestions, setInputContent, permissionMode, setInputHtmlContent, persistedSDKMessages, setEditingUserMessage, // 取消 draft 标记，让会话出现在侧边栏
+  }, [reference, verifyProject, inputContent, pendingFiles, attachedDirs, attachedFileDirectories, sessionId, agentChannelId, agentModelId, sessionAgentRuntime, currentWorkspaceId, workspaces, streaming, suggestion, hasAvailableModel, store, setStreamingStates, setPendingFiles, setAgentStreamErrors, setPromptSuggestions, setInputContent, permissionMode, setInputHtmlContent, persistedSDKMessages, setEditingUserMessage, // 取消 draft 标记，让会话出现在侧边栏
     setDraftSessionIds, refreshGoals])
 
   /** 停止生成 */
@@ -2545,6 +2574,9 @@ function InteractiveAgentView({ sessionId, verifyProject }: AgentViewProps): Rea
         {/* 输入区域 — 交互横幅显示时隐藏，由横幅替代 */}
         {!hasBannerOverlay && (
         <div className="px-2.5 pb-2.5 md:px-[18px] md:pb-[18px]" data-input-mode="agent">
+          {reference && <ProjectCitationCard {...reference} question={inputContent.trim()} agentSessionId={sessionId}
+            modelId={agentModelId} channelId={agentChannelId} runtime={sessionAgentRuntime} streaming={streaming}
+            confirm={id => handleSend(undefined, id)} />}
           <div
             className={cn(
               'rounded-[10px] border border-solid border-border/80 bg-muted/30 backdrop-blur-sm transition-all duration-200',
@@ -2690,7 +2722,7 @@ function InteractiveAgentView({ sessionId, verifyProject }: AgentViewProps): Rea
             <RichTextInput
               value={inputContent}
               onChange={setInputContent}
-              onSubmit={handleSend}
+              onSubmit={() => void handleSend()}
               onPasteFiles={handlePasteFiles}
               onPasteLongText={handlePasteLongText}
               longTextPasteThreshold={LONG_TEXT_ATTACHMENT_THRESHOLD}

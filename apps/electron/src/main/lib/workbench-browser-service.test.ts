@@ -52,7 +52,7 @@ mock.module('electron', () => ({ ...buildElectronMock(), BrowserWindow: { fromWe
   dialog: { showOpenDialog: async () => ({ filePaths: [picked] }) },
 }))
 mock.module('./agent-workspace-manager', () => ({ getAgentWorkspace: () => ({ id: 'workspace-a', slug: 'workspace-a' }), getWorkspaceMcpConfig: () => ({ servers: {} }) }))
-mock.module('./agent-session-manager', () => ({ getAgentSessionMeta: (sessionId: string) => ({ workspaceId: sessionId === 'agent-b' ? 'workspace-b' : 'workspace-a' }) }))
+mock.module('./agent-session-manager', () => ({ getAgentSessionMeta: (sessionId: string) => ({ projectId: sessionId.startsWith('studio-') ? 'studio' : undefined, ownerReadOnly: sessionId === 'studio-owner', workspaceId: sessionId === 'agent-b' ? 'workspace-b' : 'workspace-a' }) }))
 mock.module('./browser-engine/browser-controller', () => ({ browserController: controller }))
 const service = await import('./workbench-browser-service')
 
@@ -760,3 +760,48 @@ test('G68/G72 断开 MCP 立即撤销已选摘录，迟到的两份回复不能�
     connect.mockRestore()
   }
 },12000)
+
+test('项目选区只对已预览的普通会话生效，换版、换会话、重复提交均拒绝', async () => {
+  const event = { sender: { id: 910 } } as unknown as IpcMainInvokeEvent
+  const { sessionId } = await service.openWorkbenchBrowser(event, {
+    workspaceId: 'workspace-a', projectId: 'studio', bounds: { x: 0, y: 0, width: 800, height: 600 },
+  })
+  selection = '分子 43'
+  const request = { sessionId, agentSessionId: 'studio-a', channelId: 'channel-a', modelId: 'model-a', userMessage: '核对选区' }
+  const prepare = async () => {
+    const { snapshot } = await service.captureWorkbenchBrowserSnapshot(event, sessionId, 'selection')
+    const draft = { ...request, snapshotId: snapshot.snapshotId }
+    for (const agentSessionId of ['studio-owner', 'agent-1']) {
+      expect(() => service.previewWorkbenchSnapshot(event, { ...draft, agentSessionId })).toThrow('普通项目会话')
+    }
+    const preview = service.previewWorkbenchSnapshot(event, draft)
+    expect(preview.text).toBe(selection)
+    return { ...request, sessionId: 'studio-a', workspaceId: 'workspace-a', clientQueueId: preview.clientQueueId,
+      sourceSnapshot: { sessionId, snapshotId: snapshot.snapshotId } }
+  }
+  const input = await prepare()
+  await expect(service.resolveConfirmedSnapshot(event, { ...input, sessionId: 'studio-b' })).rejects.toThrow('目标会话')
+  const result = await service.resolveConfirmedSnapshot(event, input)
+  expect(result.runtimeInstruction).not.toContain('分母 67')
+  expect(result.disableTools).toBe(true)
+  await expect(service.resolveConfirmedSnapshot(event, input)).rejects.toThrow('已提交')
+  const stale = await prepare()
+  currentText = '分子 45，分母 67'
+  await expect(service.resolveConfirmedSnapshot(event, stale)).rejects.toThrow('已变化')
+  service.closeWorkbenchBrowser(event, sessionId)
+})
+
+test('独立交卷前重新核对网页版本，阻断旧选区并保留原讨论', async () => {
+  const event = { sender: { id: 911 } } as unknown as IpcMainInvokeEvent
+  const { sessionId } = await service.openWorkbenchBrowser(event, {
+    workspaceId: 'workspace-a', projectId: 'review-studio', bounds: { x: 0, y: 0, width: 800, height: 600 },
+  })
+  const { snapshot } = await service.captureWorkbenchBrowserSnapshot(event, sessionId)
+  const { room } = await service.workspaceRoom(event, sessionId, { kind: 'read' })
+  const { preview } = await service.workspaceRoom(event, sessionId, { kind: 'preview', revision: room.revision,
+    ask: { snapshotId: snapshot.snapshotId, channelId: 'channel-a', modelId: 'model-a', audience: 'independent', question: '核对' } })
+  currentText = '分子 46，分母 67'
+  await expect(service.workspaceRoom(event, sessionId, { kind: 'submit', revision: room.revision, token: preview!.token })).rejects.toThrow('已变化')
+  expect((await service.workspaceRoom(event, sessionId, { kind: 'read' })).room.rounds).toHaveLength(0)
+  service.closeWorkbenchBrowser(event, sessionId)
+})

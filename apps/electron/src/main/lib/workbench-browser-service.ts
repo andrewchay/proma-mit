@@ -43,6 +43,8 @@ interface FrozenBrowserSnapshot {
   roomTarget?: string
   labels?: string[]
   previewDigest?: string
+  previewSession?: string
+  pageRevision?: string
   consumedRequest?: string
   dependencies?: string[]
   picks?: WorkbenchPick[]
@@ -51,6 +53,7 @@ interface FrozenBrowserSnapshot {
 }
 
 type SessionScope = WorkbenchScope & {
+  pendingPage?: { token: string; snapshotId: string }
   recheck?:FileRecheck
   readings?: Map<string, LocalReading>
   connection?: ResourceLink
@@ -172,6 +175,28 @@ function refreshRoomLinks(scope:WorkbenchScope) {
 }
 let controlEpoch = 0
 
+type CapturedPage = Awaited<ReturnType<typeof browserController.captureSnapshot>>
+
+function pageRevision(page: CapturedPage) {
+  return roomDigest([page.tabId, page.generation, page.viewEpoch, page.filterEpoch,
+    page.snapshot.version, page.snapshot.filterDigest, page.login])
+}
+
+/** 直接网页引用在确认时复读并比对，不替换已预览的原文。多来源摘录走各自的版本与撤权检查。 */
+async function verifyCurrentPage(event: IpcMainInvokeEvent, id: string, snapshotId: string) {
+  const scope = assertOwner(event, id)
+  const frozen = frozenSnapshots.get(snapshotId)
+  if (!frozen || frozen.browserSessionId !== id || frozen.ownerId !== event.sender.id) throw new Error('当前引用已失效，请重新读取')
+  if (!frozen.pageRevision) return
+  const page = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
+  if (assertOwner(event, id) !== scope || frozen !== frozenSnapshots.get(snapshotId)) throw new Error('引用已失效，请重新读取')
+  if (pageRevision(page) !== frozen.pageRevision) {
+    observeRoom(scope, page.snapshot)
+    frozenSnapshots.delete(snapshotId)
+    throw new Error('页面、标签或筛选条件已变化，请重新读取并预览')
+  }
+}
+
 function pageTarget(id: string, page: Awaited<ReturnType<typeof browserController.captureSnapshot>>) {
   return roomDigest([id, page.tabId, page.generation, page.viewEpoch, page.filterEpoch, page.snapshot.version, controlEpoch])
 }
@@ -182,6 +207,9 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
   if (!scope.projectId) throw new Error('请先选择已绑定的项目再进入协同空间')
   const collaboration = roomService()
   if (command.kind==='read') refreshRoomLinks(scope)
+  if (command.kind === 'submit' && scope.pendingPage?.token === command.token) {
+    await verifyCurrentPage(event, id, scope.pendingPage.snapshotId)
+  }
   const projectScope={workspaceId:scope.workspaceId,projectId:scope.projectId,accountRef:scope.accountRef}
   let recheck:FileRecheck|undefined
   if (command.kind==='recheckFile') {
@@ -338,6 +366,11 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
     recheck:recheck?.base,
     sources: snapshotId => recheck && snapshotId===recheck.id ? recheck.sources : roomEvidence(event, id, snapshotId),
   }, request)
+  if (request.kind === 'preview' && result.preview) {
+    const { snapshotId, archiveRoundId } = request.ask
+    scope.pendingPage = !archiveRoundId && frozenSnapshots.get(snapshotId)?.pageRevision
+      ? { token: result.preview.token, snapshotId } : undefined
+  }
   if (recheck && result.preview) {
     const plan=recheck
     plan.token=result.preview.token
@@ -547,6 +580,7 @@ function rememberSnapshot(
   const scope = assertOwner(event, sessionId)
   observeRoom(scope, captured.snapshot)
   const frozen = {
+    pageRevision: pageRevision(captured),
     roomTarget: captured.labels?.length && !captured.login ? pageTarget(sessionId, captured) : undefined,
     labels: captured.login ? undefined : captured.labels,
     source: libraryPage(captured)?.title || '当前页',
@@ -569,10 +603,21 @@ function previewTarget(input: WorkbenchPreviewRequest, clientQueueId: string) {
   }
   const origin = new URL(channel.baseUrl).origin
   const digest = createHash('sha256').update(JSON.stringify([
-    input.sessionId, input.snapshotId, clientQueueId, input.channelId, channel.baseUrl,
+    input.sessionId, input.snapshotId, input.agentSessionId, clientQueueId, input.channelId, channel.baseUrl,
     channel.provider, channel.updatedAt, input.modelId, input.userMessage,
   ])).digest('hex')
   return { destination: channel.name + ' · ' + origin + ' · ' + input.modelId, digest }
+}
+
+function assertProjectChat(frozen: FrozenBrowserSnapshot, id: string) {
+  const session = getAgentSessionMeta(id)
+  if (!frozen.projectId || !session || session.projectId !== frozen.projectId || session.workspaceId !== frozen.workspaceId
+    || session.archived || session.parentSessionId || session.sourceDelegationId || session.sourceAutomationId
+    || session.ownerHandoff || session.ownerReadOnly || session.ownerPlanningProjectId
+    || !hasProjectWorkspaceBinding(frozen.projectId, frozen.workspaceId)) {
+    throw new Error('当前项目或对话不可用，请重新选择普通项目会话')
+  }
+  if (session.agentRuntime === 'claude') throw new Error('请使用支持只读快照的 Pi 或通用运行模式')
 }
 
 export function previewWorkbenchSnapshot(event: IpcMainInvokeEvent, input: WorkbenchPreviewRequest): WorkbenchPreview {
@@ -582,9 +627,19 @@ export function previewWorkbenchSnapshot(event: IpcMainInvokeEvent, input: Workb
   if (frozen.consumedRequest || Date.now() - frozen.snapshot.capturedAt > 10 * 60_000) throw new Error('快照已使用或过期，请重新读取')
   frozen.checkSources?.()
   const clientQueueId = randomUUID()
+  if (input.agentSessionId !== undefined) assertProjectChat(frozen, input.agentSessionId)
   const { destination, digest } = previewTarget(input, clientQueueId)
+  frozen.previewSession = input.agentSessionId
   frozen.previewDigest = digest
   return { clientQueueId, destination, source: frozen.source, text: frozen.text }
+}
+
+export async function resolveConfirmedSnapshot(event: IpcMainInvokeEvent, input: AgentSendInput) {
+  const ref = input.sourceSnapshot
+  if (ref && frozenSnapshots.get(ref.snapshotId)?.previewSession !== undefined) {
+    await verifyCurrentPage(event, ref.sessionId, ref.snapshotId)
+  }
+  return resolveWorkbenchSnapshotForAgent(event, input)
 }
 
 /** G46：只有原窗口可把冻结快照交给 Agent；正文始终由主进程注入。 */
@@ -612,7 +667,12 @@ export function resolveWorkbenchSnapshotForAgent(event: IpcMainInvokeEvent, inpu
     throw new Error('页面快照已被另一轮提问使用，请重新读取')
   }
   if (!input.channelId || !input.modelId || !frozen.previewDigest) throw new Error('请先预览本轮发送内容')
-  const { digest } = previewTarget({ ...reference, channelId: input.channelId, modelId: input.modelId, userMessage: input.userMessage }, input.clientQueueId)
+  if (frozen.previewSession !== undefined) {
+    if (input.sessionId !== frozen.previewSession) throw new Error('目标会话已变化，请重新预览')
+    assertProjectChat(frozen, input.sessionId)
+    if (frozen.consumedRequest) throw new Error('本轮已提交，请查看项目对话')
+  }
+  const { digest } = previewTarget({ ...reference, agentSessionId: frozen.previewSession, channelId: input.channelId, modelId: input.modelId, userMessage: input.userMessage }, input.clientQueueId)
   if (digest !== frozen.previewDigest) throw new Error('发送内容或目标已变化，请重新预览确认')
   frozen.consumedRequest = request
   const context = JSON.stringify({

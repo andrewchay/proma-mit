@@ -8,6 +8,7 @@ import { previewPanelOpenMapAtom } from '@/atoms/preview-atoms'
 import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
 import { useOpenSession } from '@/hooks/useOpenSession'
 import { useCreateSession } from '@/hooks/useCreateSession'
+import type { ProjectCitation } from '../agent/ProjectCitation'
 import { AgentView } from '../agent'
 import { PreviewPanel } from '../diff/PreviewPanel'
 import { SessionErrorBoundary } from '../tabs/SessionErrorBoundary'
@@ -128,6 +129,12 @@ function Desk({ scope, entry, page, setPage, refresh, owner }: {
   const workspace = useAtomValue(currentAgentWorkspaceIdAtom)
   const running = useAtomValue(agentRunningSessionIdsAtom)
   const [previews, setPreviews] = useAtom(previewPanelOpenMapAtom)
+  const [citation, cite] = useAtom(useMemo(() => atom<ProjectCitation | null>(null), []))
+  const pendingSource = useRef<ProjectCitation | null>(null)
+  const invalidate = useCallback((id: string) => {
+    if (pendingSource.current?.snapshotId === id) pendingSource.current = null
+    cite(old => old?.snapshotId === id ? { ...old, invalid: true } : old)
+  }, [cite])
   const [pinned, pin] = useAtom(useMemo(() => atom(''), []))
   const [error, setError] = useAtom(useMemo(() => atom(''), []))
   const [busy, setBusy] = useAtom(useMemo(() => atom(false), []))
@@ -161,9 +168,10 @@ function Desk({ scope, entry, page, setPage, refresh, owner }: {
     return false
   }
 
-  async function open(id?: string) {
+  async function open(id?: string, source?: ProjectCitation) {
     if (!entry || opening.current) return
     opening.current = true
+    pendingSource.current = source ?? null
     setBusy(true)
     setError('')
     const token = lifetime.current
@@ -179,10 +187,14 @@ function Desk({ scope, entry, page, setPage, refresh, owner }: {
         if (!found) throw new Error('会话已移除、归档或转移')
         store.set(agentSessionsAtom, fresh)
         openSession('agent', id, found.title, 'project-studio')
+        cite(null)
         pin(id)
       } else {
-        const created = await createAgent({ projectId, workspaceId: entry.workspaceId, destination: 'project-studio', shouldOpen: live })
-        if (created && live()) pin(created)
+        const created = await createAgent({ projectId, workspaceId: entry.workspaceId, destination: 'project-studio', shouldOpen: () => live() && (!source || pendingSource.current === source) })
+        if (created && live()) {
+          cite(source ?? null)
+          pin(created)
+        }
       }
     } catch (e) {
       if (live()) {
@@ -191,12 +203,13 @@ function Desk({ scope, entry, page, setPage, refresh, owner }: {
       }
     } finally {
       opening.current = false
+      pendingSource.current = null
       if (live()) setBusy(false)
     }
   }
   const hint = scope.entries.length ? '请先选择执行环境。' : '先为当前项目绑定执行环境，再开始协同。'
   return <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(380px,40%)] overflow-x-auto">
-    <section aria-label="项目内容区" className="relative min-h-0 min-w-0 overflow-auto p-5">
+    <section data-studio-content aria-label="项目内容区" className="relative min-h-0 min-w-0 overflow-auto p-5">
       {preview && chat && <div className="absolute inset-0 z-10 flex flex-col bg-background">
         <button className={action} onClick={() => setPreviews(old => new Map(old).set(chat.id, false))}>收起预览</button>
         <div className="min-h-0 flex-1"><PreviewPanel sessionId={chat.id}/></div>
@@ -218,7 +231,13 @@ function Desk({ scope, entry, page, setPage, refresh, owner }: {
         </button>)}
       </div>}
       {page === 'room' && <div hidden={!!preview}>
-        {entry ? <WorkbenchBrowserPanel entry={entry} onClose={() => setPage('overview')}/> : <p>{hint}</p>}
+        {entry ? <WorkbenchBrowserPanel entry={entry} onClose={() => setPage('overview')} chat={{
+          ready: !!chat, busy: busy || !!(chat && running.has(chat.id)), invalidate,
+          attach: source => {
+            if (chat) cite(source)
+            else void open(undefined, source)
+          },
+        }}/> : <p>{hint}</p>}
       </div>}
       {page === 'knowledge' && <ProjectKnowledgePanel projectId={projectId}/>}
       {page === 'bindings' && <ProjectWorkspacesPanel projectId={projectId} onBindingChange={refresh}/>}
@@ -236,11 +255,15 @@ function Desk({ scope, entry, page, setPage, refresh, owner }: {
       </header>
       {error && <div role="alert" className="p-3 text-sm text-destructive">{error}</div>}
       {chat ? <div className="min-h-0 flex-1" data-studio-session={chat.id}>
-        <SessionErrorBoundary key={chat.id} sessionId={chat.id}><AgentView verifyProject={verifyProject} sessionId={chat.id}/></SessionErrorBoundary>
+        <SessionErrorBoundary key={chat.id} sessionId={chat.id}><AgentView verifyProject={verifyProject} sessionId={chat.id}
+          reference={citation ? {
+            citation, invalidate: () => invalidate(citation.snapshotId),
+            remove: () => cite(old => old === citation ? null : old),
+          } : undefined}/></SessionErrorBoundary>
       </div> : <div className="m-auto max-w-sm space-y-4 p-6 text-center">
         <h3 className="text-lg font-semibold">{entry ? '在这里向 Agent 提问' : '选择项目执行环境'}</h3>
         <p className="text-sm leading-6 text-muted-foreground">{entry
-          ? '项目对话不会自动附加左侧页面。请在输入框添加文件或粘贴所需选区，独立复核请进入「网页与协同」。' : hint}</p>
+          ? '项目对话不会自动附加左侧页面。进入「网页与协同」，读取选区后可引用到对话，或邀请双人复核。' : hint}</p>
         {!entry && <button className={primary} onClick={() => setPage('bindings')}>管理执行环境</button>}
         {available[0] && <button disabled={busy} className={primary} onClick={() => void open(available[0]!.id)}>继续上次会话</button>}
         {entry && !available.length && <button disabled={busy} className={primary} onClick={() => void open()}>开始提问</button>}

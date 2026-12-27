@@ -1,3 +1,4 @@
+import type { ProjectCitation } from '../agent/ProjectCitation'
 import { WorkspaceRoomPanel } from './WorkspaceRoomPanel'
 import { WorkbenchSources } from './WorkbenchSources'
 import * as React from 'react'
@@ -20,24 +21,33 @@ function useField<T>(initial: T) {
 
 function clippedBounds(element: HTMLElement): WorkbenchBrowserBounds {
   const rect = element.getBoundingClientRect()
-  const left = Math.max(0, rect.left)
-  const top = Math.max(0, rect.top)
+  // 原生网页视图在渲染层上方，滚动项目内容时不能盖住返回和 Owner 入口。
+  const clip = element.closest('[data-studio-content]')?.getBoundingClientRect()
+  const left = Math.max(clip?.left ?? 0, rect.left)
+  const top = Math.max(clip?.top ?? 0, rect.top)
   return {
     x: left,
     y: top,
-    width: Math.max(0, Math.min(rect.right, window.innerWidth) - left),
-    height: Math.max(0, Math.min(rect.bottom, window.innerHeight) - top),
+    width: Math.max(0, Math.min(rect.right, clip?.right ?? window.innerWidth, window.innerWidth) - left),
+    height: Math.max(0, Math.min(rect.bottom, clip?.bottom ?? window.innerHeight, window.innerHeight) - top),
   }
 }
 
-export function WorkbenchBrowserPanel({ onClose, entry }: { onClose: () => void; entry?:RoomEntry|null }): React.ReactElement {
+interface ProjectChat {
+  ready: boolean
+  busy: boolean
+  attach: (citation: ProjectCitation) => void
+  invalidate: (snapshotId: string) => void
+}
+
+export function WorkbenchBrowserPanel({ onClose, entry, chat }: { onClose: () => void; entry?:RoomEntry|null; chat?: ProjectChat }): React.ReactElement {
   const workspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
-  if (entry) return <RoomBrowser entry={entry} onClose={onClose}/>
+  if (entry) return <RoomBrowser chat={chat} entry={entry} onClose={onClose}/>
   if (!workspaceId) return <p>请先选择 Agent 工作区，以隔离浏览分区。<button onClick={onClose}>关闭浏览</button></p>
   return <ScopedBrowser key={workspaceId} workspaceId={workspaceId} onClose={onClose} />
 }
 
-function RoomBrowser({entry,onClose}:{entry:RoomEntry;onClose:()=>void}) {
+function RoomBrowser({entry,onClose,chat}:{chat?: ProjectChat;entry:RoomEntry;onClose:()=>void}) {
   const {projectId,workspaceId,accountRef} = entry
   const scope = React.useMemo(()=>({projectId,workspaceId,accountRef}),[projectId,workspaceId,accountRef])
   return <div className="space-y-2">
@@ -45,7 +55,7 @@ function RoomBrowser({entry,onClose}:{entry:RoomEntry;onClose:()=>void}) {
       <p className="truncate"><strong>{entry.project}</strong> · {entry.workspace} · {accountRef ? '第二身份' : '默认身份'}</p>
       <button className="shrink-0 text-primary" onClick={onClose}>退出协同</button>
     </div>
-    <BrowserContent scope={scope} onClose={onClose} startRoom/>
+    <BrowserContent scope={scope} onClose={onClose} chat={chat} startRoom/>
   </div>
 }
 
@@ -86,7 +96,7 @@ function ScopedBrowser({ workspaceId, onClose }: { workspaceId: string; onClose:
   </div>
 }
 
-function BrowserContent({ scope, onClose, startRoom=false }: { scope: WorkbenchScope; onClose: () => void; startRoom?:boolean }) {
+function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: ProjectChat; scope: WorkbenchScope; onClose: () => void; startRoom?:boolean }) {
   const api = window.electronAPI?.workbenchBrowser
   const { workspaceId } = scope
   const channelId = useAtomValue(agentChannelIdAtom)
@@ -94,7 +104,13 @@ function BrowserContent({ scope, onClose, startRoom=false }: { scope: WorkbenchS
   const { createAgent } = useCreateSession()
   const [session, setSession] = useField<WorkbenchBrowserSessionState | null>(null)
   const [snapshot, setSnapshot] = useField<Snapshot | null>(null)
-  const [showRoom, setShowRoom] = useField(startRoom)
+  const [showRoom, setShowRoom] = useField(startRoom && !chat)
+  const [invitation, invite] = useField(0)
+  const invalidate = chat?.invalidate
+  const snapshotId = snapshot?.snapshotId
+  React.useLayoutEffect(() => () => {
+    if (snapshotId) invalidate?.(snapshotId)
+  }, [invalidate, snapshotId])
   const [showSources, setShowSources] = useField(false)
   const comparing = snapshot?.sourceId.startsWith('comparison-') ?? false
   const [excerpt, setExcerpt] = useField('')
@@ -444,20 +460,32 @@ function BrowserContent({ scope, onClose, startRoom=false }: { scope: WorkbenchS
       <button disabled={!scope.projectId} aria-pressed={showRoom} className="rounded-md bg-primary/10 px-2 py-1 aria-pressed:bg-primary aria-pressed:text-primary-foreground"
         onClick={() => { setShowRoom(!showRoom); setShowSources(false) }}>{showRoom ? '收起协同' : '双人协同'}</button>
       <button aria-pressed={showSources} className="rounded-md bg-primary/10 px-2 py-1" onClick={() => { setShowSources(!showSources); setShowRoom(false) }}>{showSources ? '收起对照' : '资料对照'}</button>
-      <button disabled={busy || !activeTab} onClick={() => void capture('selection')}>只问选中文字</button>
+      <button disabled={busy || !activeTab} onClick={() => void capture('selection')}>{chat ? '读取选区' : '只问选中文字'}</button>
       <button disabled={busy || !activeTab} onClick={() => void capture('region')}>框选文字</button>
       {picking && <span>在页面上拖框选取文字，Esc 取消</span>}
       <button type="button" onClick={() => void saveEvidence()} disabled={busy || !activeTab}>保存选区证据</button>
       {evidence && <button type="button" onClick={() => void locateEvidence()} disabled={busy}>回跳证据</button>}
     </div>}
     {error && <p role="alert" className="bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>}
-    {snapshot && !showRoom && <>
+    {snapshot && (chat || !showRoom) && <>
       <p role="status" className="bg-primary/5 px-3 py-2 text-xs text-primary">
-        {comparing ? '已引用对照摘录' : excerpt ? '本轮只发送选中文字' : '已读取当前页'} · {snapshot.coverage === 'complete' ? '完整范围' : snapshot.missingReasons.join('，')} · {snapshot.snapshotId.slice(0, 8)}
+        {comparing ? '已引用对照摘录' : excerpt ? (chat ? '已选择文字' : '本轮只发送选中文字') : '已读取当前页'} · {snapshot.coverage === 'complete' ? '完整范围' : snapshot.missingReasons.join('，')} · {snapshot.snapshotId.slice(0, 8)}
         <button className="ml-3 underline" onClick={() => { setSnapshot(null); setExcerpt('') }}>移除引用</button>
       </p>
+      {chat && session && <div className="flex flex-wrap items-center gap-2 p-2 text-xs">
+        <button className="rounded-lg bg-[#19614f] px-3 py-2 font-medium text-white disabled:opacity-50"
+          disabled={busy || chat.busy} onClick={() => chat.attach({ sessionId: session.sessionId, snapshotId: snapshot.snapshotId,
+            version: snapshot.version, range: comparing ? '资料摘录' : excerpt ? '网页选区' : '当前页' })}>
+          {chat.ready ? '引用到项目对话' : '新建对话并引用'}
+        </button>
+        <button className="rounded-lg bg-primary/10 px-3 py-2 text-primary" onClick={() => {
+          setShowRoom(true)
+          setShowSources(false)
+          invite(n => n + 1)
+        }}>邀请双人复核</button>
+      </div>}
       {excerpt && !preview && <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap break-words px-3 py-1 text-sm">{excerpt}</blockquote>}
-      {preview && <div className="space-y-1 border-t border-border/40 bg-muted/30 px-3 py-2 text-xs">
+      {!chat && <>{preview && <div className="space-y-1 border-t border-border/40 bg-muted/30 px-3 py-2 text-xs">
         <p className="break-words">来源 · {preview.source}　接收方 · {preview.destination}</p>
         <p>确认后将发送你的问题、以下文字和本轮快照标识、版本、时间及范围。</p>
         <pre aria-label="待发送的网页文字" className="max-h-36 overflow-auto whitespace-pre-wrap break-words font-sans">{preview.text}</pre>
@@ -468,15 +496,15 @@ function BrowserContent({ scope, onClose, startRoom=false }: { scope: WorkbenchS
         <input aria-label={comparing ? '关于资料的问题' : '关于当前页的问题'} disabled={busy} value={question} onChange={event => setQuestion(event.target.value)}
           placeholder="例如：这里怎么算的？" className="h-8 min-w-48 flex-1 rounded-md bg-background px-2 text-xs outline-none ring-1 ring-border focus:ring-ring" />
         <button type="submit" disabled={busy} className="rounded-md bg-primary px-2.5 py-1.5 text-xs text-primary-foreground disabled:opacity-50">{preview ? '确认发送' : comparing ? '预览资料提问' : '提问当前页'}</button>
-      </form>
+      </form></>}
     </>}
-    <div className={session && (showSources || showRoom) ? 'grid min-w-0 grid-cols-1 gap-1 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,40%)]' : ''}>
-    <div ref={contentRef} aria-label="浏览器内容区域" className="grid h-[560px] min-h-80 place-items-center bg-muted/20 text-sm text-muted-foreground">
+    <div className={!chat && session && (showSources || showRoom) ? 'grid min-w-0 grid-cols-1 gap-1 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,40%)]' : ''}>
+    <div ref={contentRef} aria-label="浏览器内容区域" className={`grid place-items-center bg-muted/20 text-sm text-muted-foreground ${chat && (showSources || showRoom) ? 'h-60' : 'h-[560px] min-h-80'}`}>
       {!session && <p>浏览在独立内存分区中进行，关闭后释放标签视图。</p>}
       {session && !activeTab && <p>当前没有打开的标签。</p>}
     </div>
     {session && <div className={showRoom ? 'min-w-0' : 'hidden'}>
-      <WorkspaceRoomPanel workspaceId={workspaceId} key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
+      <WorkspaceRoomPanel invitation={invitation} workspaceId={workspaceId} key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
         channelId={channelId} modelId={modelId}
         choices={channels.filter(c=>c.enabled).flatMap(c=>c.models.filter(m=>m.enabled).map(m=>({
           channelId:c.id,modelId:m.id,label:c.name+' · '+m.id,
