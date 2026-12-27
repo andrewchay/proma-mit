@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, WorkspaceSession } from '@gravitas/shared'
-import { sealed, logRoom } from './workspace-room'
+import { unresolvedReview } from './workspace-room-policy'
+import { sealed, logRoom, roomDigest } from './workspace-room'
 
 function paragraph(room: WorkspaceSession, edit: RoomEdit) {
   const report = room.reports.at(-1)
@@ -23,6 +24,10 @@ function openChange(room: WorkspaceSession, draftId?: string) {
   return change
 }
 
+export function priorDissent(room: WorkspaceSession, draftId: string) {
+  return room.rounds.some(r => r.edit?.draftId === draftId && r.replies[0]?.state === 'done' && r.replies[0]?.dissent)
+}
+
 export function recordEdit(room: WorkspaceSession) {
   const round = room.rounds.at(-1)!
   const edit = round.edit
@@ -33,6 +38,11 @@ export function recordEdit(room: WorkspaceSession) {
       changeSet:{paragraphId:edit.paragraphId,replacementRoundId:round.id}, evidenceRefs:[...reply.citations],reviewDecisions:[]})
   } else {
     const change = openChange(room, edit.draftId)
+    // 同一份稿件重新询问可能得到相反结果。历史异议须经新稿处理，不能被一次通过覆盖。
+    if (reply.approvesEdit && !reply.dissent && priorDissent(room, edit.draftId)) {
+      reply.verdictConflict = true
+      reply.dissent = true
+    }
     reply.approvesEdit = !!reply.approvesEdit && !reply.dissent && change.evidenceRefs.every(id => reply.citations.includes(id))
     change.reviewDecisions.push({actor:reply.agent,at:Date.now(),reviewId:round.id,decision:reply.approvesEdit ? 'approved' : 'rejected'})
   }
@@ -46,7 +56,39 @@ function draft(room: WorkspaceSession, edit: RoomEdit) {
   return answer(room, round.id, round.replies[0]!.agent)
 }
 
-export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEvidence[]) {
+/** 仅原作者可在预览后复用所选驳回意见，复核下一稿时不可带入。 */
+function retryFeedback(room: WorkspaceSession, ask: RoomAsk, sources: RoomEvidence[], fingerprint?: string) {
+  const edit = ask.edit
+  if (!edit?.retryReviewId) return
+  const review = room.rounds.find(r => r.id === edit.retryReviewId)
+  const draftId = review?.edit?.draftId
+  const verdict = review?.replies[0]
+  if (!review || !draftId || edit.draftId || !verdict?.message || verdict.state !== 'done' ||
+      verdict.approvesEdit || !verdict.dissent || room.rounds.findLast(r => r.edit?.draftId === draftId) !== review) {
+    throw new Error('请选择最新的未通过复核意见')
+  }
+  const previous = draft(room, {...edit, draftId})
+  const author = previous.round.contexts?.[0]
+  if (previous.reply.agent !== ask.audience || !author || !fingerprint || author.providerFingerprint !== fingerprint ||
+      roomDigest([author.employee]) !== roomDigest([room.bindings[previous.reply.agent]])) {
+    throw new Error('原作者或模型已变化，请重新改写')
+  }
+  if ([review,previous.round].some(r => r.evidence.length !== sources.length ||
+      r.evidence.some((id,i) => sources[i]?.id !== id || room.outdated.includes(id)))) {
+    throw new Error('请使用上次改稿及复核时的同版资料和顺序')
+  }
+  return {
+    draft: previous.reply.message,
+    feedback: verdict.message,
+    references: [...new Set([...previous.reply.citations,...verdict.citations])].map(id => {
+      const index = sources.findIndex(s => s.id === id)
+      if (index < 0) throw new Error('上次复核引用不全')
+      return index + 1
+    }),
+  }
+}
+
+export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEvidence[], fingerprint?: string) {
   if (ask.edit === undefined) return undefined
   if (!ask.edit || (ask.audience !== 'analyst' && ask.audience !== 'reviewer')) throw new Error('请指定一位成员')
   const part = paragraph(room, ask.edit)
@@ -70,14 +112,15 @@ export function reportTask(room: WorkspaceSession, ask: RoomAsk, sources: RoomEv
     : undefined
   // 禁止缩小选区后绕开已公开的反证。换版时仅要求重新绑定资料，不复述旧意见。
   const peerRefs = peer && cite(peer.citations)
-  const peerFeedback = peer && round.evidence.every(id => !room.outdated.includes(id) && sources.some(s => s.id === id))
-    ? {message:peer.message, references:peerRefs!} : undefined
+  const peerFeedback = peer && peerRefs && round.evidence.every(id => !room.outdated.includes(id) && sources.some(s => s.id === id))
+    ? {message:peer.message, references:peerRefs} : undefined
   return {
     originalOutdated: original.citations.some(id => room.outdated.includes(id)),
-    instruction: proposed ? '按原始材料独立复核 draft，明确是否同意采用' : '仅改写指定段落，核实异议并保留原段与更正所需的引用',
+    instruction: ask.edit.retryReviewId ? '根据原始材料核实 retry.feedback，重写 retry.draft，修正所有错误和遗漏。只给最终正文。' : proposed ? '按原始材料独立复核 draft，明确是否同意采用' : '仅改写指定段落，核实异议并保留原段与更正所需的引用',
     // 本地版本和段落 ID 由 ask 绑定，不把随机标识符交给模型。
     original: proposed ? undefined : original.message, references: cite(original.citations),
     peerFeedback,
+    retry: retryFeedback(room, ask, sources, fingerprint),
     // 不共享已失效意见的文字，但必须用同一位置的最新证据复核原异议。
     revisitReferences: peerFeedback ? undefined : peerRefs,
     draft: proposed?.message, draftReferences: proposed && cite(proposed.citations),
@@ -117,7 +160,8 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
       }
     }
     const check = answer(room, review.id, review.replies[0]!.agent).reply
-    if (!check.approvesEdit || check.dissent || check.agent === proposed.reply.agent ||
+    // 旧版本可能已将有保留的答复保存为通过，采用时也要检查。
+    if (!check.approvesEdit || priorDissent(room, edit.draftId) || !check.message || unresolvedReview(check.message) || check.agent === proposed.reply.agent ||
         proposed.reply.citations.some(id => !check.citations.includes(id))) throw new Error('尚未通过独立复核或引用不全')
     openChange(room, edit.draftId).reviewDecisions.push({actor:'user',decision:'accepted',at:Date.now(),reviewId:review.id})
     parts = parts.map(p => p.id === old.id ? {

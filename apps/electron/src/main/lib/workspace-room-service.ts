@@ -1,6 +1,6 @@
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
-import { memberInstruction, responseGuidance, ratioChecks, explicitRejection, unsupportedReview, RoomCitationError, RoomOutputLimitError } from './workspace-room-policy'
+import { memberInstruction, responseGuidance, ratioChecks, explicitRejection, unresolvedReview, unsupportedReview, RoomCitationError, RoomOutputLimitError } from './workspace-room-policy'
 import type { RoomFailure, RoomContextManifest, RoomTaskLink, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
 import { sealed, archivedEvidence, observeRevision, selectedEvidence, dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
 
@@ -46,7 +46,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
     const ratios = ratioChecks(text)
     return ratios ? [{index:i + 1, ratios}] : []
   })
-  const task = reportTask(room, ask, sources)
+  const task = reportTask(room, ask, sources, members[0]?.provider.fingerprint)
   const prompt = JSON.stringify({
     question: ask.question,
     archived: ask.archiveRoundId ? '用户主动选择的历史摘录，不代表实时数据，禁止提出操作' : undefined,
@@ -72,12 +72,12 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const destination = contexts.map(c => (c.employee?.name ?? (c.agent === 'analyst' ? '分析员' : '复核员')) + ' → ' + c.destination).join(' / ')
   const digest = roomDigest([target,access.id,access.sessionId,room.revision,sources,ask,prompt,contexts,requests.map(r=>r.provider.fingerprint)])
   const required = task && !ask.edit?.draftId
-    ? [...task.references, ...(task.peerFeedback?.references ?? task.revisitReferences ?? [])].map(i => sources[i - 1]!.id)
+    ? [...task.references, ...(task.retry?.references ?? []), ...(task.peerFeedback?.references ?? task.revisitReferences ?? [])].map(i => sources[i - 1]!.id)
     : []
-  return { prompt, digest, requests, contexts, destination, sources, agents, target, required, original:task?.original }
+  return { prompt, digest, requests, contexts, destination, sources, agents, target, required, originals: [task?.original,task?.retry?.draft] }
 }
 
-function parseReply(raw: string, sources: RoomEvidence[]) {
+function parseReply(raw: string, sources: RoomEvidence[], reviewing: boolean) {
   const data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as {
     message: string; citations: number[]; dissent?: boolean; approvesEdit?: boolean; filter?: { label: string; value: string }
   }
@@ -90,7 +90,8 @@ function parseReply(raw: string, sources: RoomEvidence[]) {
   const filter = f && typeof f.label === 'string' && typeof f.value === 'string' && f.value.length <= 40 &&
     !/[\x00-\x1f\u202a-\u202e]/.test(f.value) && f.value.trim() &&
     sources.some(s => s.filters?.some(label => label.startsWith(f.label + '：'))) ? f : undefined
-  const conflict = data.dissent !== true && explicitRejection(data.message)
+  const conflict = data.dissent !== true && (explicitRejection(data.message) ||
+    (reviewing && data.approvesEdit === true && unresolvedReview(data.message)))
   return {
     filter, message: data.message, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))],
     approvesEdit: data.approvesEdit === true && data.dissent === false && !conflict,
@@ -279,9 +280,9 @@ export class RoomService {
         const employee=context.employee
         if (employee && roomDigest([access.employee?.(employee.id)]) !== roomDigest([employee])) throw new Error('成员已变化')
         failure = 'format'
-        const parsed = parseReply(answer, plan.sources)
+        const parsed = parseReply(answer, plan.sources, !!review.ask.edit?.draftId)
         if (plan.required.some(id => !parsed.citations.includes(id))) throw new RoomCitationError()
-        if (plan.original && plan.original.replace(/\s/g, '') === parsed.message.replace(/\s/g, '')) {
+        if (plan.originals.some(original => original && original.replace(/\s/g, '') === parsed.message.replace(/\s/g, ''))) {
           failure = 'unchanged'
           throw new Error('改稿与原文相同')
         }

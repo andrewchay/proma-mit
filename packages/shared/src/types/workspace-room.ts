@@ -43,6 +43,8 @@ export interface RoomEdit {
   paragraphId: string
   /** 复核时绑定已交卷的改稿轮次。 */
   draftId?: string
+  /** 仅在用户明确选择按驳回意见再次改写时提供。 */
+  retryReviewId?: string
 }
 
 export interface RoomParagraph {

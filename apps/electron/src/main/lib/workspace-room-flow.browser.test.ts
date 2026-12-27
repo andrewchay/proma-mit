@@ -73,8 +73,10 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     prompts.push(prompt)
     const reviewer = req.messages[0]!.content.includes('复核员')
     const task = JSON.parse(prompt).reportTask
-    const message = task ? task.draft ? '复算通过' : '口径不同，需分列 43/67、51/75' : reviewer ? '分母存在差异' : '表面上升 3.8 个百分点'
-    const content = JSON.stringify({message,citations:[1,2],dissent:reviewer && !task,approvesEdit:!!task?.draft,
+    const reject = task?.draft === '建议合并两期'
+    const message = task?.draft ? (reject ? '漏掉分母差异' : '复算通过') :
+      task ? (task.retry ? '口径不同，需分列 43/67、51/75' : '建议合并两期') : reviewer ? '分母存在差异' : '表面上升 3.8 个百分点'
+    const content = JSON.stringify({message,citations:[1,2],dissent:reject || (reviewer && !task),approvesEdit:!!task?.draft && !reject,
       filter:task ? undefined : {label:'月份',value:'十一月'}})
     return Response.json({id:'local',created:1,model:'mock',object:'chat.completion',choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content}}]})
   }})
@@ -153,6 +155,13 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await send()
     await click('请另一位成员复核')
     await send()
+    await click('按复核意见再改')
+    await send()
+    expect(JSON.parse(prompts[4]!).reportTask.retry).toEqual({draft:'建议合并两期',feedback:'漏掉分母差异',references:[1,2]})
+    await click('请另一位成员复核')
+    await send()
+    expect(prompts[5]).not.toContain('漏掉分母差异')
+    expect(prompts[5]).not.toContain('建议合并两期')
     await click('采用修订')
     await ui.getByText('共同报告 · 第 2 版').waitFor()
     await click('导出 HTML 报告')
@@ -167,7 +176,7 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await ui.getByText('查看第 1 版').click()
     expect(await ui.getByLabel('共同报告').innerText()).toContain('表面上升')
     expect(await changes()).toBe(1)
-    expect(prompts).toHaveLength(4)
+    expect(prompts).toHaveLength(6)
     await click('确认加入项目待办')
     await ui.getByText('复查统计口径 · 已加入项目').waitFor()
     expect(db.listTasks(project.id)).toHaveLength(1)
@@ -178,8 +187,8 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await send()
     await ui.getByText('本轮基于历史摘录').waitFor()
     await ui.getByText('复核同事 · 已交卷').waitFor()
-    expect(prompts).toHaveLength(5)
-    expect(prompts[4]).toContain('用户主动选择的历史摘录')
+    expect(prompts).toHaveLength(7)
+    expect(prompts[6]).toContain('用户主动选择的历史摘录')
     expect(await changes()).toBe(1)
     expect(await ui.getByRole('button',{name:'批准切换'}).count()).toBe(0)
     const recovered=await service.workspaceRoom(event,reopened.sessionId,{kind:'read'})
@@ -201,7 +210,7 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await expect(service.workspaceRoom(event,reopened.sessionId,{kind:'preview',revision:updated.revision+1,ask:{
       archiveRoundId:recovered.room.rounds[0]!.id,snapshotId:'',channelId:'local',modelId:'mock',question:'旧版本',audience:'discussion',
     }})).rejects.toThrow('换版')
-    expect(prompts).toHaveLength(5)
+    expect(prompts).toHaveLength(7)
     service.closeWorkbenchBrowser(event,reopened.sessionId)
     expect(service.listWorkbenchRooms()[0]?.updatedAt).toBeGreaterThan(0)
     binding.unbindWorkspaceFromProject(project.id,'ws')

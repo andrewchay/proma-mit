@@ -119,7 +119,7 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
     setEdit(task)
     setAudience(agent)
     setPreviewKey('')
-    setQuestion(task.draftId ? '请独立核对修订与全部引用，明确能否采用。' : '请改写这段，补上统计口径与计算依据。')
+    setQuestion(task.retryReviewId ? '请按复核意见再次核实并改写，列出关键计算与决策，保留全部引用。限160字。' : task.draftId ? '请独立核对修订与全部引用，明确能否采用。' : '请改写这段，补上统计口径与计算依据。')
     input.current?.focus()
   }
 
@@ -171,10 +171,10 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
           <p>已选历史摘录 · {new Date(archive.at).toLocaleString()} · 本轮不可操作网页</p>
           <button className={btn} onClick={() => {setHistoryPick(undefined); setPreviewKey('')}}>取消历史引用</button>
         </div> : <p className="text-muted-foreground">{snapshot ? '共享当前引用 · ' + snapshot.version.slice(0, 10) : '请读取当前页、选中文字，或在资料对照中选择「引用到提问」。'}</p>}
-         {edit && <p>报告第 {edit.version} 版 · {edit.draftId ? '独立复核改稿' : '改写所选段落'}
+         {edit && <p>报告第 {edit.version} 版 · {edit.retryReviewId ? '按复核意见再改' : edit.draftId ? '独立复核改稿' : '改写所选段落'}
           <button className={btn} onClick={() => {setEdit(undefined); setQuestion(''); setPreviewKey('')}}>取消修订</button>
         </p>}
-        <select disabled={!!edit?.draftId} aria-label="参与成员"  className="w-full rounded-md bg-muted px-2 py-1.5" value={audience}
+        <select disabled={!!edit?.draftId || !!edit?.retryReviewId} aria-label="参与成员"  className="w-full rounded-md bg-muted px-2 py-1.5" value={audience}
           onChange={e => { setAudience(e.target.value as RoomAudience); setPreviewKey('') }}>
           {!edit && <><option value="independent">分析员 + 复核员 · 独立交卷</option>
           <option value="discussion">全体讨论 · 共享本版已发表结论</option></>}
@@ -297,12 +297,17 @@ export function WorkspaceRoomPanel({ workspaceId, active, sessionId, snapshot, c
             {round.edit && round.edit.version === report?.version && !room.changes?.find(c => c.draftId === (round.edit?.draftId ?? round.id))?.reviewDecisions.some(d => d.actor === 'user') && (!round.edit.draftId ?
               <><button className={btn} disabled={busy || running || room.paused}
                 onClick={() => void act({kind:'discard',revision:room.revision,draftId:round.id})}>拒绝改稿</button>
+              {!room.rounds.some(r => r.edit?.draftId === round.id && r.replies[0]?.dissent) &&
               <button className={btn} disabled={busy || running || room.paused}
-                onClick={() => startEdit({...round.edit!,draftId:round.id},m.agent === 'analyst' ? 'reviewer' : 'analyst')}>请另一位成员复核</button></> :
+                onClick={() => startEdit({version:round.edit!.version,paragraphId:round.edit!.paragraphId,draftId:round.id},m.agent === 'analyst' ? 'reviewer' : 'analyst')}>请另一位成员复核</button>}</> :
               m.approvesEdit && !m.dissent ?
                 <button className={btn} disabled={busy || running || room.paused}
                   onClick={() => void act({kind:'adopt',revision:room.revision,reviewId:round.id})}>采用修订</button> :
-                <span>未通过独立复核</span>)}
+                <><span>未通过独立复核</span>
+                  {m.dissent && room.rounds.findLast(r => r.edit?.draftId === round.edit!.draftId)?.id === round.id &&
+                    <button className={btn} disabled={busy || running || room.paused}
+                      onClick={() => startEdit({version:round.edit!.version,paragraphId:round.edit!.paragraphId,retryReviewId:round.id},
+                        m.agent === 'analyst' ? 'reviewer' : 'analyst')}>按复核意见再改</button>}</>)}
           </>}
           {m.citations.map(id => {
             const item = room.evidence.find(s => s.id === id)

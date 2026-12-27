@@ -1,4 +1,4 @@
-import { ratioChecks, RoomOutputLimitError } from './workspace-room-policy'
+import { ratioChecks, RoomOutputLimitError, unresolvedReview } from './workspace-room-policy'
 import { renderRoomReport } from './workspace-room-delivery'
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { RoomService } from './workspace-room-service'
@@ -308,6 +308,15 @@ test('改稿只使用同版公开异议，复制原文或丢失更正依据时�
   expect(await attempt()).toBe('citation')
 })
 
+test('批准语中的保留意见和已核对的补证建议分开处理', () => {
+  for (const message of ['候选稿仍需核实净额。','数字无误，但需要重新核对计算。','口径一致，尚待确认。','草稿无计算错误。候选稿结论错误。']) {
+    expect(unresolvedReview(message)).toBe(true)
+  }
+  for (const message of ['草稿无计算错误。','无需确认。公式无误。','已核实，不需要重新核对。','草稿建议补齐名单后再审批，依据充分。']) {
+    expect(unresolvedReview(message)).toBe(false)
+  }
+})
+
 test('仅复述模板的批准不会通过，正文明确否决时保留原句和冲突提示并拦截采用', async () => {
   const id = key('empty-approval')
   const service = new RoomService(store)
@@ -343,6 +352,16 @@ test('仅复述模板的批准不会通过，正文明确否决时保留原句�
   }
   expect(await review('核对结果')).toMatchObject({state:'failed',failure:'unsupported'})
   expect(await review('同意采用。')).toMatchObject({state:'failed',failure:'unsupported'})
+  const reservation = '草稿公式逻辑正确，但需确认‘超出部分’是否包含在‘已回款’中。'
+  expect(await review(reservation)).toMatchObject({state:'done',message:reservation,verdictConflict:true,dissent:true,approvesEdit:false})
+  const legacy = store.read(id)
+  const prior = legacy.rounds.at(-1)!
+  Object.assign(prior.replies[0]!,{dissent:false,approvesEdit:true,verdictConflict:false})
+  expect(()=>updateReport(legacy,{kind:'adopt',revision:legacy.revision,reviewId:prior.id})).toThrow('尚未通过')
+  const oldReport = legacy.reports[0]!
+  oldReport.paragraphs[0]!.roundId = draft.id
+  oldReport.paragraphs[0]!.reviewId = prior.id
+  expect(()=>renderRoomReport(legacy,oldReport.artifactId,oldReport.version)).toThrow('未决问题')
   const veto = '两期基数缺失。\n判断：不能直接使用。'
   expect(await review(veto)).toMatchObject({state:'done',message:veto,verdictConflict:true,dissent:true,approvesEdit:false})
   expect(await review('引用一致，对照两期结果无误',[1])).toMatchObject({state:'done',approvesEdit:false})
