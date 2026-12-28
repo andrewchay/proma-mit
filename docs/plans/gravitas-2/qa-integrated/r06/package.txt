@@ -1,0 +1,2 @@
+GRAVITAS_QA_MCP_ISOLATION_OK: 并发调用、异常退出、重连及原会话复用通过
+GRAVITAS_PACKAGED_PI_OK: app.asar 依赖、Pi 纯文本、本地 MCP 调用均通过

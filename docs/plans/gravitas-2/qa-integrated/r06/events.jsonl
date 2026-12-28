@@ -1,0 +1,21 @@
+{"version":"0.14.213","fingerprint":"c2af4d0880fffe43d273ac8eec42b7254d1bbb92f1be7563773061999e479cb4","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":291,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"name":"actualhome","boxes":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"name":"actualwork","boxes":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]]}
+{"draftAcrossPages":true,"idx":0}
+{"session":1,"restart":false,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"draftAcrossPages":true,"idx":1}
+{"session":0,"restart":false,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"studio":"two distinct sessions"}
+{"firstScreen":true}
+{"located":true,"incidents":1}
+{"restored":true,"sameRevision":4}
+{"watches":["unknown","overdue","recovered","timeout","other-progress","late-ignored","paused","expired","unavailable"],"revision":4}
+{"reference":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":false,"text":429,"theme":false,"font":"-apple-system, \"system-ui\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"},"home":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"injected":[[0,0,1440,59],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"work":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]]}
+{"distinctFrames":true}
+{"q16":"switch","first":[100],"later":[101,102],"executions":0}
+{"version":"0.14.213","fingerprint":"c2af4d0880fffe43d273ac8eec42b7254d1bbb92f1be7563773061999e479cb4","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":9395,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"q16":"restart","first":[100],"later":[101,102],"executions":0}
+{"session":1,"restart":true,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"studio":"reopened"}
