@@ -1,3 +1,4 @@
+import { enabledDevModulesAtom, isViewVisible } from '../../atoms/dev-gate'
 import { settingsOpenAtom, settingsTabAtom } from '../../atoms/settings-tab'
 import {WorkCheck} from './WorkCheck'
 import { WorkspaceRoomLauncher } from './WorkspaceRoomLauncher'
@@ -142,6 +143,7 @@ export function WorkbenchView(): React.ReactElement {
   const enterStudio = useSetAtom(enterStudioAtom)
   const openSettings = useSetAtom(settingsOpenAtom)
   const selectSettings = useSetAtom(settingsTabAtom)
+  const modules = useAtomValue(enabledDevModulesAtom)
   const setView = useSetAtom(activeViewAtom)
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
   const navigateApproval = useSetAtom(newMediaApprovalNavigationAtom)
@@ -290,6 +292,8 @@ export function WorkbenchView(): React.ReactElement {
             onClick={() => openTarget(focus.target)}>{'focus' in focus.target ? '处理这件事' : '打开项目 Owner'}</button>}
           <button className="rounded-lg border border-white/40 bg-[#174b40] px-3 py-2 hover:bg-white/10"
             onClick={() => { navigateOwner(null); setView('projects') }}>全部项目</button>
+          {isViewVisible('knowledge', modules) && <button className="rounded-lg px-3 py-2 hover:bg-white/10" onClick={() => setView('knowledge')}>全部知识库</button>}
+          <button className="rounded-lg px-3 py-2 hover:bg-white/10" onClick={() => setView('calendar')}>全部日程</button>
           <button className="rounded-lg px-3 py-2 hover:bg-white/10" onClick={() => setView('conversations')}>回到对话</button>
         </div>
       </section>}

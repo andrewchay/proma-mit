@@ -245,6 +245,12 @@ export function listOwnerScheduledFollowUps(projectId: string, taskId?: string):
     ORDER BY (state IN ('scheduled','queued')) DESC, rowid DESC LIMIT 12`).all(projectId, taskId ?? '') as FollowUpRow[]).map(view)
 }
 
+/** 只读项目日程，含任务级跟进。不要在渲染时调用对账或派发。 */
+export function activeProjectFollowUps(projectId: string): OwnerScheduledFollowUp[] {
+  return (getProjectDb().prepare(`SELECT * FROM project_owner_followups WHERE project_id=?
+    AND state IN ('scheduled','queued') ORDER BY due_at, rowid`).all(projectId) as FollowUpRow[]).map(view)
+}
+
 export function getNextOwnerProjectFollowUp(projectId: string): OwnerScheduledFollowUp | undefined {
   const row = getProjectDb().prepare(`SELECT * FROM project_owner_followups
     WHERE project_id=? AND state IN ('scheduled','queued')

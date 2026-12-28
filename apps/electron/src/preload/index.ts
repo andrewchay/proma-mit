@@ -2061,6 +2061,9 @@ export interface ElectronAPI {
     }
     // --- 项目管理 ---
     project: {
+      studioLibrary: (request: import('@gravitas/shared').StudioLibraryRequest) => Promise<import('@gravitas/shared').StudioPassage[]>
+      studioAgenda: (projectId: string) => Promise<import('@gravitas/shared').StudioDeadline[]>
+      studioApps: (request: import('@gravitas/shared').StudioAppsRequest) => Promise<import('@gravitas/shared').StudioDomain[]>
       projectInsights: (request: import('@gravitas/shared').ProjectInsightRequest) => Promise<import('@gravitas/shared').ProjectInsights>
       getChain: (projectId: string) => Promise<import('@gravitas/shared').ProjectChain>
       updateChain: (projectId: string, revision: number, command: import('@gravitas/shared').ProjectChainCommand) => Promise<import('@gravitas/shared').ProjectChain>
@@ -5114,6 +5117,9 @@ const electronAPI: ElectronAPI = {
     // --- 项目管理 ---
     project: {
       listProjects: (includeArchived) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_PROJECTS, includeArchived),
+      studioLibrary: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_LIBRARY, request),
+      studioAgenda: projectId => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_AGENDA, projectId),
+      studioApps: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_APPS, request),
       projectInsights: (request) => ipcRenderer.invoke(PROJECT_CHAIN_IPC.INSIGHTS, request),
       getChain: (projectId) => ipcRenderer.invoke(PROJECT_CHAIN_IPC.GET, projectId),
       updateChain: (projectId, revision, command) => ipcRenderer.invoke(PROJECT_CHAIN_IPC.APPLY, projectId, revision, command),

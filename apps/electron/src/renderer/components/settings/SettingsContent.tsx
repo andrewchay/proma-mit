@@ -28,6 +28,7 @@ import { WorkspaceMembersSettings } from './WorkspaceMembersSettings'
 import { VerifierSettings } from './VerifierSettings'
 import { AutomationSettings } from './AutomationSettings'
 import { CalendarSyncSettings } from './CalendarSyncSettings'
+import { StudioDomains } from '../workbench/StudioDomains'
 import { SystemHealth } from './SystemHealth'
 
 type Props = { id: SettingsTab; workspace?: AgentWorkspace; open: (tab: SettingsTab) => void }
@@ -46,6 +47,7 @@ function Catalog({ workspace, open }: Omit<Props, 'id'>) {
         : '请在项目工作台选择已绑定的执行环境，或在 Agent 模式下选择工作区。'}</p>
       <button className="mt-3 rounded-lg bg-[#19614f] px-3 py-2 text-xs font-medium text-white" onClick={() => open('health')}>检查连接状态</button>
     </section>
+    <StudioDomains/>
     {catalog.map(([group, ids]) => <section key={group}>
       <h3 className="mb-2 text-sm font-semibold">{group}</h3>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2">

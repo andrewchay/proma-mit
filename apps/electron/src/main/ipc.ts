@@ -202,6 +202,7 @@ import type {
   ResolvedFileUrl,
 } from '@gravitas/shared'
 import { CONFIG_VERSION_IPC_CHANNELS } from '@gravitas/shared'
+import { PROJECT_CHAIN_IPC } from '@gravitas/shared'
 import { PROJECT_IPC_CHANNELS } from '@gravitas/shared'
 import {
   getBoundLocalWorkspaceRoot,
@@ -4932,6 +4933,14 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // ===== 工作模块（项目管理 / 日程管家 / 日历同步） =====
   const { registerWorkModuleIpcHandlers } = require('./lib/work-module-ipc-handlers') as { registerWorkModuleIpcHandlers: () => void }
   registerWorkModuleIpcHandlers()
+
+  const studio = require('./lib/project-studio-service') as typeof import('./lib/project-studio-service')
+  ipcMain.handle(PROJECT_CHAIN_IPC.STUDIO_LIBRARY, (_, request) => {
+    if (!isDevModuleEnabled('knowledge')) throw new Error('当前版本未开放知识库')
+    return studio.studioLibrary(request)
+  })
+  ipcMain.handle(PROJECT_CHAIN_IPC.STUDIO_AGENDA, (_, projectId) => studio.studioAgenda(projectId))
+  ipcMain.handle(PROJECT_CHAIN_IPC.STUDIO_APPS, (_, request) => studio.studioApps(request, isDevModuleEnabled))
 
   // ===== Project ↔ AgentWorkspace 多对多绑定（仅授权，不自动共享资料） =====
   ipcMain.handle(PROJECT_IPC_CHANNELS.BIND_WORKSPACE, (_, projectId: string, workspaceId: string) =>

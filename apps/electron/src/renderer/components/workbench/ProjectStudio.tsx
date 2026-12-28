@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { RoomEntry } from '@gravitas/shared'
-import { ArrowLeft, ArrowUpRight, CalendarClock, ChartNoAxesCombined, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, CalendarDays, CalendarClock, ChartNoAxesCombined, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
 import { settingsOpenAtom, settingsTabAtom, studioSettingsScopeAtom } from '@/atoms/settings-tab'
 import { activeViewAtom, studioProjectIdAtom } from '@/atoms/active-view'
 import { agentRunningSessionIdsAtom, agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
@@ -13,7 +13,9 @@ import type { ProjectCitation } from '../agent/ProjectCitation'
 import { AgentView } from '../agent'
 import { PreviewPanel } from '../diff/PreviewPanel'
 import { SessionErrorBoundary } from '../tabs/SessionErrorBoundary'
-import { ProjectKnowledgePanel } from '../projects/ProjectKnowledgePanel'
+import { enabledDevModulesAtom, isViewVisible } from '@/atoms/dev-gate'
+import { StudioAgenda, StudioLibrary } from './StudioResources'
+import { StudioDomains, StudioModule, studioModuleAtom } from './StudioDomains'
 import { ProjectWorkspacesPanel } from '../projects/ProjectWorkspacesPanel'
 import { projectSessions } from '../projects/project-sessions'
 import { StudioInsights } from './StudioInsights'
@@ -25,7 +27,7 @@ const pages = [
   ['overview', '项目概览', LayoutDashboard], ['room', '网页与协同', Globe],
   ['owner', 'Owner 跟进', CalendarClock], ['tasks', '任务与成果', ListChecks],
   ['insights', '分析与内观', ChartNoAxesCombined],
-  ['knowledge', '项目知识库', BookOpen], ['bindings', '执行环境', Settings2],
+  ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '执行环境', Settings2],
 ] as const
 type Page = typeof pages[number][0]
 const action = 'rounded-lg px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50'
@@ -50,6 +52,9 @@ export default function ProjectStudio() {
 
 function Studio({ projectId }: { projectId: string }) {
   const setView = useSetAtom(activeViewAtom)
+  const modules = useAtomValue(enabledDevModulesAtom)
+  const target = useAtomValue(studioModuleAtom)
+  const showModule = target?.projectId === projectId
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
   const [page, setPage] = useAtom(useMemo(() => atom<Page>('overview'), []))
   const [selection, select] = useAtom(useMemo(() => atom<string | null>(null), []))
@@ -95,7 +100,9 @@ function Studio({ projectId }: { projectId: string }) {
     navigateOwner({ projectId, at: Date.now() })
     setView('projects')
   }
-  return <main aria-label="项目工作台" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+  return <main aria-label="项目工作台" className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
+    {scope && <StudioModule projectId={projectId}/>}
+    <div className={showModule && scope ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
     <header className="flex shrink-0 items-center gap-2 border-b py-2 pl-24 pr-5">
       <button className={action} onClick={() => setView('workbench')}><ArrowLeft className="mr-1 inline" size={14}/>首页</button>
       <span className="text-muted-foreground">/</span>
@@ -109,7 +116,7 @@ function Studio({ projectId }: { projectId: string }) {
       <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
         <nav aria-label="项目内容" className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-muted/30 p-2 xl:w-44 xl:flex-col xl:items-stretch xl:border-b-0 xl:border-r xl:p-3">
           <div className="hidden p-2 text-xs font-medium text-muted-foreground xl:block">项目工作台</div>
-          {pages.map(([id, text, Icon]) => <button key={id} aria-pressed={page === id}
+          {pages.map(([id, text, Icon]) => isViewVisible(id, modules) && <button key={id} aria-pressed={page === id}
             className="flex items-center gap-2 rounded-lg p-2 text-sm hover:bg-muted aria-pressed:bg-emerald-600/10 aria-pressed:font-medium aria-pressed:text-emerald-800 dark:aria-pressed:text-emerald-300"
             onClick={() => setPage(id)}><Icon size={16}/>{text}</button>)}
           {!!scope.entries.length && <label className="mt-auto block min-w-0 p-1 text-xs text-muted-foreground">
@@ -126,6 +133,7 @@ function Studio({ projectId }: { projectId: string }) {
         <Desk key={entry ? keyOf(entry) : 'unbound'} entry={entry} page={page} setPage={setPage}
           scope={scope} refresh={refresh}/>
       </div>}
+    </div>
   </main>
 }
 
@@ -137,6 +145,7 @@ function Desk({ scope, entry, page, setPage, refresh }: {
   refresh: () => Promise<void>
 }) {
   const { id: projectId, title, description } = scope.project
+  const modules = useAtomValue(enabledDevModulesAtom)
   const sessions = useAtomValue(agentSessionsAtom)
   const current = useAtomValue(currentAgentSessionIdAtom)
   const workspace = useAtomValue(currentAgentWorkspaceIdAtom)
@@ -234,12 +243,13 @@ function Desk({ scope, entry, page, setPage, refresh }: {
           <p className="whitespace-pre-wrap break-words text-sm leading-6">{description || '在右侧向 Agent 提问，或打开项目 Owner 查看目标和待办。'}</p>
           <button className="mt-4 rounded-lg bg-white px-3 py-2 text-xs text-[#174b40]" onClick={() => setPage('tasks')}>查看待办与交付物</button>
         </div>
+        <StudioDomains compact/>
         <h3 className="font-semibold">开始工作</h3>
-        {pages.slice(1).map(([id, label, Icon], index) => <button key={id} onClick={() => setPage(id)}
+        {pages.slice(1).map(([id, label, Icon], index) => isViewVisible(id, modules) && <button key={id} onClick={() => setPage(id)}
           className="flex w-full items-center gap-3 border-b pb-4 text-left hover:text-primary">
           <Icon size={18}/><span className="flex-1 text-sm font-medium">{label}
             <span className="mt-1 block text-xs font-normal text-muted-foreground">
-              {['打开资料，邀请分析和复核成员', '查看等待条件、预算与执行记录', '查看项目待办，逐版核对、纠正和验收', '从退回记录复盘，验证改进并管理版本', '查看项目可检索的知识库', '管理工作区绑定，查看文件变化和协作记录'][index]}
+              {['打开资料，邀请分析和复核成员', '查看等待条件、预算与执行记录', '查看项目待办，逐版核对、纠正和验收', '从退回记录复盘，验证改进并管理版本', '检索关联资料并核对索引原文', '查看任务期限、文件等待和定时跟进', '管理工作区绑定，查看文件变化和协作记录'][index]}
             </span></span><ArrowUpRight size={16}/>
         </button>)}
       </div>}
@@ -254,7 +264,8 @@ function Desk({ scope, entry, page, setPage, refresh }: {
       </div>}
       {(page === 'owner' || page === 'tasks') && <StudioOwner key={page} projectId={projectId} page={page} setPage={setPage}/>}
       {page === 'insights' && <StudioInsights key={projectId} projectId={projectId} tasks={() => setPage('tasks')}/>}
-      {page === 'knowledge' && <ProjectKnowledgePanel projectId={projectId}/>}
+      {page === 'knowledge' && isViewVisible('knowledge', modules) && <StudioLibrary projectId={projectId} room={() => setPage('room')}/>}
+      {page === 'agenda' && <StudioAgenda projectId={projectId} go={setPage}/>}
       {page === 'bindings' && <ProjectWorkspacesPanel projectId={projectId} onBindingChange={refresh}/>}
     </section>
     <aside aria-label="项目对话" className="flex min-h-0 min-w-0 flex-col overflow-hidden border-l bg-card">
