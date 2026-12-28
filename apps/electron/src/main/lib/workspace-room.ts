@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { RoomWatchHealth, RoomRound, RoomAgent, RoomAudience, RoomEvidence, RoomOperation, WorkspaceSession, WorkbenchScope } from '@gravitas/shared'
+import type { RoomTransfer, RoomWatchHealth, RoomRound, RoomAgent, RoomAudience, RoomEvidence, RoomOperation, WorkspaceSession, WorkbenchScope } from '@gravitas/shared'
 import { outdatedReportRefs } from '@gravitas/shared'
 import { writeFileAtomic } from '@gravitas/shared/utils/node'
 
@@ -42,6 +42,17 @@ export class WorkspaceRoomStore {
     if (room.transfers?.some(t=>t.state==='watching'&&t.fileWatch&&['active','changed','unavailable'].includes(t.fileWatch.status))) {
       this.idle.delete(room.id)
     } else this.idle.add(room.id)
+    if (!room.transfers?.some(t=>t.fileWatch)) return
+    // 只在首次加载或业务变更时更新。首页查索引和心跳，无需反序列化协同正文。
+    const active=room.paused ? [] : (room.transfers??[]).flatMap(t=>
+        t.state==='watching' && t.fileWatch?.status==='active' ? [{id:t.fileWatch.id,expiresAt:t.fileWatch.expiresAt}] : [])
+    const path=join(this.directory,'health','index',room.id+'.json')
+    try {
+      if (active.length) {
+        const stamp=statSync(this.path(room.id)).mtimeMs
+        writeFileAtomic(path,JSON.stringify({stamp,active}))
+      } else rmSync(path,{force:true})
+    } catch { console.warn('[协同] 文件巡检索引暂不可用') }
   }
 
   // 同一主进程独占写入。未跟进的会话首次检查后跳过，避免每分钟重读历史。
@@ -89,20 +100,36 @@ export class WorkspaceRoomStore {
     } catch { console.warn('[协同] 本次巡检状态未能保存') }
   }
 
+  private healthFor(roomId:string,rule:Pick<NonNullable<RoomTransfer['fileWatch']>,'id'|'expiresAt'|'status'>,paused:boolean):RoomWatchHealth {
+    const h=this.heartbeat(roomId,rule.id)
+    const state=rule.status!=='active' ? rule.status : Date.now()>=rule.expiresAt ? 'expired'
+      : paused ? 'paused' : h.gapFrom && !h.gapTo ? 'timeout' : !h.nextDue ? 'unknown'
+      : Date.now()>h.nextDue+60_000 ? 'overdue' : 'ok'
+    if (state==='overdue') {h.gapFrom=h.nextDue;delete h.gapTo}
+    if (state!=='ok' && state!=='overdue') delete h.nextDue
+    return {...h,state}
+  }
+
   watchHealth(room:WorkspaceSession) {
     const result:Record<string,RoomWatchHealth>={}
-    for (const transfer of room.transfers??[]) {
-      const rule=transfer.fileWatch
-      if (!rule) continue
-      const h=this.heartbeat(room.id,rule.id)
-      const state=rule.status!=='active' ? rule.status : Date.now()>=rule.expiresAt ? 'expired'
-        : room.paused ? 'paused' : h.gapFrom && !h.gapTo ? 'timeout' : !h.nextDue ? 'unknown'
-        : Date.now()>h.nextDue+60_000 ? 'overdue' : 'ok'
-      if (state==='overdue') {h.gapFrom=h.nextDue;delete h.gapTo}
-      if (state!=='ok' && state!=='overdue') delete h.nextDue
-      result[rule.id]={...h,state}
+    for (const {fileWatch} of room.transfers??[]) {
+      if (fileWatch) result[fileWatch.id]=this.healthFor(room.id,fileWatch,room.paused)
     }
     return result
+  }
+
+  // 旧索引不得在暂停、停止或换版后继续显示。只返回当前需处理的授权编号。
+  watchIssue(roomId:string,stamp:number):string|undefined {
+    try {
+      if (!/^[a-f0-9]{64}$/.test(roomId)) return
+      const index=JSON.parse(readFileSync(join(this.directory,'health','index',roomId+'.json'),'utf8'))
+      if (index.stamp!==stamp || !Array.isArray(index.active)) return
+      for (const {id,expiresAt} of index.active) {
+        if (!/^[a-f0-9-]{36}$/.test(id) || !Number.isSafeInteger(expiresAt)) continue
+        const {state}=this.healthFor(roomId,{id,expiresAt,status:'active'},false)
+        if (state==='timeout'||state==='overdue') return id
+      }
+    } catch { /* 没有巡检索引的旧项目在首次核对后加入。 */ }
   }
 
   private path(id: string) {

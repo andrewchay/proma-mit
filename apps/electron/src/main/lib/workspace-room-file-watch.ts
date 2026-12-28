@@ -167,7 +167,15 @@ export class RoomFileWatches {
     try {
       const result=await Promise.race([until,this.probeGroup(scope,id,before,()=>current && Date.now()<deadline)])
       if (result==='timeout') {
-        if (this.active(scope,id)?.room.revision===before.room.revision) this.store.recordWatch(before.room.id,id,'timeout')
+        if (this.active(scope,id)?.room.revision===before.room.revision) {
+          this.store.recordWatch(before.room.id,id,'timeout')
+          const health=this.store.watchHealth(before.room)[id]
+          if (health?.state==='timeout' && health.gapFrom) {
+            const {appendOwnerManagementMessage}=require('./project-owner-management-store') as typeof import('./project-owner-management-store')
+            const content='第 '+before.link.version+' 版报告的文件检查超时，期间是否换版未知。请从工作台的「检查中断」打开这条跟进。'
+            appendOwnerManagementMessage({projectId:scope.projectId,eventId:'room-'+id+'-timeout-'+health.gapFrom,role:'assistant',kind:'reply',content})
+          }
+        }
         return
       }
       return result

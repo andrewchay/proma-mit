@@ -7,6 +7,7 @@ export interface RoomEntry {
   accountRef?: 'secondary'
   updatedAt?: number
   needsReview?:boolean
+  watchIssue?:string
 }
 
 export type RoomAgent = 'analyst' | 'reviewer'

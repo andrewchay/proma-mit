@@ -3,7 +3,7 @@ import {outdatedReportRefs} from '@gravitas/shared'
 import {recheckInputs,prepareFileRecheck} from './workspace-room-recheck'
 import {RoomFileWatches} from './workspace-room-file-watch'
 import {digest} from './workbench-file-source'
-import {readFileSync,writeFileSync,symlinkSync,existsSync,mkdtempSync,rmSync} from 'node:fs'
+import {statSync,readFileSync,writeFileSync,symlinkSync,existsSync,mkdtempSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import type {RoomEvidence,RoomTransferCommand} from '@gravitas/shared'
@@ -546,4 +546,26 @@ test('Q15 一个项目超时不阻塞其他项目，迟到旧读取不得改写�
   expect(a.store.watchHealth(a.read())[id]).toEqual(restored)
   expect(a.link().state).toBe('watching')
   expect(b.link().state).toBe('watching')
+})
+
+test('Q15 同一中断跨重启只入账一次，恢复后新事故可再次提醒，暂停立即撤下',async()=>{
+  const f=await watching()
+  await f.start()
+  const stamp=()=>statSync(join(root,f.id+'.json')).mtimeMs
+  const issue=()=>f.store.watchIssue(f.id,stamp())
+  const id=f.link().fileWatch!.id
+  const timeout=()=>new RoomFileWatches(new WorkspaceRoomStore(root),f.dir,()=>{},()=>new Promise(()=>{}),10).sweep([f.scope])
+  const rev=f.read().revision
+  await timeout()
+  expect(issue()).toBe(id)
+  await timeout()
+  expect(f.messages()).toHaveLength(2)
+  expect(f.read().revision).toBe(rev)
+  await f.w.sweep([f.scope])
+  expect(issue()).toBeUndefined()
+  await timeout()
+  expect(f.messages()).toHaveLength(3)
+  expect(issue()).toBe(id)
+  f.store.change(f.id,rev,r=>{r.paused=true})
+  expect(issue()).toBeUndefined()
 })

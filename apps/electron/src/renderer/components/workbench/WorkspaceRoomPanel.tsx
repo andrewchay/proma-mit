@@ -19,6 +19,21 @@ const failureText: Record<RoomFailure, string> = {
   access: '工作区权限或成员配置已变化，请重新确认绑定。',
   provider: '未收到模型答复，请检查渠道和连接。',
 }
+export const roomWatchTarget=atom<string|null>(null)
+
+function WatchStatus({health}:{health?:import('@gravitas/shared').RoomWatchHealth}) {
+  const time=(at?:number)=>at?new Date(at).toLocaleString():'未知'
+  const labels={unknown:'尚无检查记录',ok:'核对正常',overdue:'检查中断，文件变化未知',timeout:'检查超时，文件变化未知',
+    expired:'授权已到期',paused:'已暂停',changed:'发现换版',stopped:'检查已停止',unavailable:'原件无法核验'}
+  return <div className="space-y-1" data-watch-state={health?.state??'unknown'}>
+    <p>{labels[health?.state??'unknown']} · 最近成功 {time(health?.lastSuccess)}</p>
+    {health?.nextDue && health.state==='ok' && <p>下次计划 {time(health.nextDue)}</p>}
+    {health?.gapFrom && <p className="text-amber-700 dark:text-amber-300">
+      未覆盖时段 {time(health.gapFrom)} 至 {health.gapTo?time(health.gapTo):'现在'}
+    </p>}
+  </div>
+}
+
 const operationStatus = { pending: '待批准', dispatched: '已派发', unknown: '结果未知，请核对页面', reconciled: '已人工核对', verified: '已核对控件，请重新读取指标', cancelled: '已取消' }
 const btn = 'rounded-md bg-background px-2 py-1 text-primary shadow-sm disabled:opacity-50'
 export function useRoomField<T>(initial: T) {
@@ -112,6 +127,8 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
     requestAnimationFrame(()=>input.current?.focus())
   }
   const [fix,updateFix] = useRoomField<{id:string;reason:string;snapshotId:string} | undefined>(undefined)
+  const [target,setTarget]=useAtom(roomWatchTarget)
+  const targetRef=React.useRef<HTMLDivElement>(null)
   const [picked,setPicked] = useRoomField('')
   const selected = choices.find(c=>JSON.stringify([c.channelId,c.modelId])===picked)
   const channelId = picked ? selected?.channelId : currentChannel
@@ -136,6 +153,12 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
   const [feedback,setFeedback]=useRoomField<{id:string;text:string}|null>(null)
   const [previewKey, setPreviewKey] = useRoomField('')
   const room = result?.room
+  React.useEffect(()=>{
+    if (!active || !target || !room || !targetRef.current) return
+    targetRef.current.focus()
+    targetRef.current.scrollIntoView({block:'center'})
+    setTarget(null)
+  },[active,target,room,setTarget])
   const report = room?.reports?.at(-1)
   const reportPanel = React.useRef<HTMLElement>(null)
   const affected = React.useMemo(()=>outdatedReportRefs(room),[room])
@@ -190,8 +213,9 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
         const next = await api.room(sessionId, { kind: 'read' })
         if (live) setResult(old => {
           if (!old || old.room.revision < next.room.revision) return next
-          if (old.room.revision === next.room.revision && JSON.stringify(old.projectTasks) !== JSON.stringify(next.projectTasks)) {
-            return {...old,projectTasks:next.projectTasks}
+          if (old.room.revision === next.room.revision && (JSON.stringify(old.projectTasks) !== JSON.stringify(next.projectTasks)
+            || JSON.stringify(old.watchHealth)!==JSON.stringify(next.watchHealth))) {
+            return {...old,projectTasks:next.projectTasks,watchHealth:next.watchHealth}
           }
           return old
         })
@@ -449,15 +473,17 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
               {transfer.destination==='owner'?'确认交给 Owner':'确认保存分镜'}</button>
             <button className={btn} onClick={()=>setResult(old=>old?{...old,transferPreview:undefined}:old)}>取消转交</button>
           </div>}
-          {room.transfers?.map(t=><div tabIndex={-1} data-room-ref={t.id} key={t.id} className="break-words">
+          {room.transfers?.map(t=><div tabIndex={-1} data-room-ref={t.id} key={t.id} className="break-words"
+            ref={t.fileWatch?.id===target?targetRef:undefined}>
             {t.destination==='owner'?'项目 Owner':'本机分镜'} · 第 {t.version} 版 · {{
               pending:'待核对回执',watching:'跟进变化中',saved:'已保存',changed:'来源或报告已变更，需重新复核',
               cancelled:'已停止',blocked:'Owner 或目标已变化，需重新确认',
             }[t.state]} {t.topicId}
+            {t.fileWatch && <WatchStatus health={result?.watchHealth?.[t.fileWatch.id]}/>}
             {t.destination==='owner' && t.state==='watching' && room.evidence.some(e=>e.adapter==='file' && t.evidenceRefs.includes(e.id)) &&
               <div className="mt-1 space-y-1 rounded-lg bg-muted/50 p-2">
                 {t.fileWatch?.status==='active' ? <>
-                  <p>{room.paused?'已暂停':'每分钟核对'} · {(t.fileWatch.sourceIds??[t.fileWatch.sourceId]).map(id=>room.evidence.find(e=>e.sourceId===id)?.title).join('、')}
+                  <p>{room.paused?'已暂停':'计划每分钟核对'} · {(t.fileWatch.sourceIds??[t.fileWatch.sourceId]).map(id=>room.evidence.find(e=>e.sourceId===id)?.title).join('、')}
                     {' · 至 '}{new Date(t.fileWatch.expiresAt).toLocaleString()}</p>
                   {t.fileWatch.warnedAt&&<p role="status">授权即将到期。要继续跟进，请停止检查并重新选择原件。</p>}
                   <button className={btn} disabled={busy || room.paused}

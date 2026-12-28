@@ -35,7 +35,7 @@ process.env.PROMA_ALLOW_MULTI_INSTANCE='1'
       const {checkDesktop}=await import('../../../../scripts/stable-qa/check.mjs')
       await checkDesktop(getMainWindow(),'__RUN__')
     } catch(e) {
-      require('node:fs').appendFileSync('__RUN__/status','FAIL '+String(e.stack).slice(0,600)+'\\n')
+      require('node:fs').appendFileSync('__RUN__/status','FAIL '+String(e instanceof Error ? e.stack : e).slice(0,600)+'\\n')
     } finally { app.quit() }
   },3600)
 """)
@@ -43,6 +43,7 @@ Path(entry).write_text(s.replace('__RUN__',d))
 PY
 build=$(bun -e 'console.log(require("./package.json").scripts["build:main"].replace("src/main/index.ts",process.argv[1]))' "$entry")
 PATH="../../node_modules/.bin:$PATH" sh -c "$build" > "$qa/build" 2>&1
+rm -f "$entry"
 npm_config_user_agent="bun/$(bun -v)" CSC_IDENTITY_AUTO_DISCOVERY=false ../../node_modules/.bin/electron-builder --mac --arm64 --dir --config electron-builder.qa.yml \
   -c.electronDist="$PWD/../../node_modules/electron/dist" -c.npmRebuild=false -c.directories.output="$out" -c.appId="com.gravitas.stable-audit.a$tag" > "$qa/pack" 2>&1
 app="$PWD/$out/mac-arm64/Gravitas Stable QA.app"

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { RoomEntry } from '@gravitas/shared'
 import { listAgentWorkspaces } from './agent-workspace-manager'
 import { getProjectDb } from './project-sqlite-store'
-import { roomKey } from './workspace-room'
+import { roomKey, WorkspaceRoomStore } from './workspace-room'
 
 /** 仅检查记录的固定前缀。正文内的同名字段不能产生待办。 */
 function pendingReview(path:string) {
@@ -31,6 +31,7 @@ export function roomEntries(directory:string):RoomEntry[] {
     files = new Set()
   }
   const entries:RoomEntry[]=[]
+  const store=new WorkspaceRoomStore(directory)
   for (const row of rows) {
     const workspace=workspaces.get(row.workspaceId)
     if (!workspace) continue
@@ -38,7 +39,8 @@ export function roomEntries(directory:string):RoomEntry[] {
       const item = {...row, workspace, accountRef}
       const name = roomKey(item) + '.json'
       const updatedAt = files.has(name) ? statSync(join(directory,name),{throwIfNoEntry:false})?.mtimeMs : undefined
-      if (updatedAt || !accountRef) entries.push({...item,updatedAt,...(updatedAt && pendingReview(join(directory,name))?{needsReview:true}:{})})
+      const watchIssue=updatedAt && store.watchIssue(roomKey(item),updatedAt)
+      if (updatedAt || !accountRef) entries.push({...item,updatedAt,...(watchIssue?{watchIssue}:{}),...(updatedAt && pendingReview(join(directory,name))?{needsReview:true}:{})})
     }
   }
   return entries.sort((a,b)=>(b.updatedAt ?? 0)-(a.updatedAt ?? 0))

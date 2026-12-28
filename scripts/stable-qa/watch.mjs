@@ -1,3 +1,6 @@
+import {createAgentWorkspace} from '../../apps/electron/src/main/lib/agent-workspace-manager'
+import {bindWorkspaceToProject} from '../../apps/electron/src/main/lib/project-workspace-bindings'
+import {getProjectDb} from '../../apps/electron/src/main/lib/project-sqlite-store'
 import assert from 'node:assert/strict'
 import {readFileSync,writeFileSync,rmSync} from 'node:fs'
 import {WorkspaceRoomStore,roomKey,beginRound} from '../../apps/electron/src/main/lib/workspace-room'
@@ -7,12 +10,16 @@ import {transferRoomReport} from '../../apps/electron/src/main/lib/workspace-roo
 import {digest} from '../../apps/electron/src/main/lib/workbench-file-source'
 
 // 通过实际 Owner、SQLite、文件授权和磁盘读取验证。只替换一个卡住的探针和时钟样本。
-export async function checkWatches(dir,ids,log) {
-  const root=dir+'/rooms'
+export async function checkWatches(dir,ids,log,wc,shot) {
+  const root=dir+'/profile/owner-config/workspace-rooms'
   const store=new WorkspaceRoomStore(root)
-  const grants=dir+'/grants'
+  const grants=dir+'/profile/owner-config/workspace-file-grants'
   const watcher=new RoomFileWatches(store,grants,()=>{})
-  const scopes=ids.map(projectId=>({workspaceId:'qa',projectId}))
+  const scopes=ids.map((projectId,i)=>{
+    const workspaceId=createAgentWorkspace('核对环境'+i).id
+    bindWorkspaceToProject(projectId,workspaceId)
+    return {workspaceId,projectId}
+  })
   const read=i=>store.read(roomKey(scopes[i]))
   const watch=i=>read(i).transfers[0].fileWatch.id
   const state=i=>store.watchHealth(read(i))[watch(i)]
@@ -54,11 +61,45 @@ export async function checkWatches(dir,ids,log) {
   await stalled.sweep(scopes)
   assert.equal(state(0).state,'timeout')
   assert(state(1).lastSuccess>last)
+  const incidents=()=>getProjectDb().prepare("SELECT COUNT(*) AS n FROM project_owner_management_messages WHERE project_id=? AND event_id LIKE 'room-%-timeout-%'").get(ids[0]).n
+  await stalled.sweep(scopes)
+  assert.equal(incidents(),1)
+  const run=js=>wc.executeJavaScript(js,true)
+  const sleep=n=>new Promise(resolve=>setTimeout(resolve,n))
+  const until=async js=>{
+    for(let i=0;i<60;i++){
+      try { if(await run(js)) return } catch {}
+      await sleep(200)
+    }
+    await shot('unexpected',wc)
+    log({fail:js,screen:await run('document.body.innerText.slice(0,1200)')})
+    throw Error('未找到 '+js)
+  }
+  const click=async labels=>{
+    const selector='Array.from(document.querySelectorAll("button")).find(b=>b.offsetWidth&&'+JSON.stringify(labels)+'.some(l=>b.getAttribute("aria-label")===l||b.textContent.trim()===l))'
+    await until('!!'+selector)
+    await run(selector+'.click();true')
+  }
+  await run("window.electronAPI.updateSettings({themeMode:'light',onboardingCompleted:true,tutorialBannerDismissed:true}).then(()=>true)")
+  const loaded=new Promise(resolve=>wc.once('did-finish-load',resolve))
+  wc.reload()
+  await loaded
+  await sleep(1000)
+  await click(['打开工作台','工作台','首页'])
+  await until('document.body.innerText.includes("检查中断")')
+  await shot('attention',wc)
+  await click(['检查中断 · 1'])
+  await until(`document.querySelector('[data-watch-state="timeout"]')?.closest('[data-room-ref]')===document.activeElement`)
+  await shot('located',wc)
+  log({located:true,incidents:incidents()})
   await watcher.sweep(scopes)
   wait.resolve('late')
   await new Promise(resolve=>setTimeout(resolve,30))
   assert.equal(state(0).state,'ok')
   assert.equal(read(0).revision,revision)
+  await until(`document.querySelector('[data-watch-state="ok"]')?.innerText.includes('未覆盖时段')`)
+  await shot('restored',wc)
+  log({restored:true,sameRevision:revision})
   store.change(roomKey(scopes[0]),revision,r=>{r.paused=true})
   assert.equal(state(0).state,'paused')
   store.change(roomKey(scopes[0]),read(0).revision,r=>{r.transfers[0].fileWatch.expiresAt=1})
