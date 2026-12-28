@@ -19,7 +19,7 @@ import type { readEditorialFirstFrame } from './editorial-first-frame'
 import { assertStoryboardEvidence, createEditorialTopic, editorialHash, getEditorialTopicView, requireEditorialVersion } from './editorial-topics'
 import type { EditorialStoryboardRecord } from './editorial-topics'
 import {
-  editorialVideoPath, fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId,
+  assertVideoBase, editorialVideoPath, fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId,
   type EditorialVideoRecord, type EditorialVideoVersionRecord,
 } from './editorial-video-versions'
 import { editorialNarrationPath, renderEditorialNarration, snapshotNarration } from './editorial-narration'
@@ -323,6 +323,7 @@ export async function generateEditorialVideo(
         if (!current || current.scriptHash !== editorialHash(draft?.douyinScript ?? '') || editorialHash(current.storyboard) !== sourceHash) {
           throw new Error('生成期间脚本或分镜已修改，请用新版本制作')
         }
+        await assertVideoBase(copy.draftId, previous)
         const assetId = randomUUID()
         const video: EditorialVideoRecord = {
           id: copy.draftId, assetId, sourceHash: editorialHash(storyboard), sha256, shotHashes,

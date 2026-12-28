@@ -85,3 +85,12 @@ export async function fileDigest(path: string): Promise<string> {
   for await (const chunk of createReadStream(path)) hash.update(chunk)
   return hash.digest('hex')
 }
+
+/** 在草稿锁内、落盘前复核派发时的成片。脚本相同也可能已经重导出。 */
+export async function assertVideoBase(draftId: string, base?: EditorialVideoRecord): Promise<void> {
+  const current = await getNewMediaRecord<EditorialVideoRecord>('editorial-video', draftId)
+  if (!!current !== !!base || current?.assetId !== base?.assetId || current?.sha256 !== base?.sha256
+    || current?.sourceHash !== base?.sourceHash) {
+    throw new Error('生成期间成片已换版，迟到结果不能覆盖当前版本')
+  }
+}
