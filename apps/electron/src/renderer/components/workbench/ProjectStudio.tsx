@@ -329,6 +329,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
     else if (available[0] && !draft.trim()) void open(available[0].id)
     else void open()
   }
+  const record = page === 'owner' ? '项目 Owner' : ''
   const primaryText = !entry ? '管理执行环境' : draft.trim() ? '带入新对话编辑' : available[0] ? '继续上次会话' : '开始提问'
   const welcome = <div className="gv-log gv-scroll">
           <div className="gv-day truncate">今天　 ·　 {title}</div>
@@ -340,18 +341,20 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
         </div>
   return <ProjectThread><div className="gv-desk" data-compose={team ? 'team' : 'agent'}>
     <section data-studio-content aria-label="项目内容区" className="relative flex min-h-0 min-w-0 flex-col">
-      <div className="gv-tabs" aria-label="项目资料标签">
+      {record ? <div className="gv-tabs gv-back">
+        <button className="gv-button" onClick={()=>setPage('overview')}>返回工作台</button> / {record}
+      </div> : <div className="gv-tabs" aria-label="项目资料标签">
         <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>setPage('overview')}><TabIcon/>项目看板</button>
         {scope.board.docs.map(item=><button className="gv-button" key={item.documentId} title={item.location} aria-pressed={page==='document' && item===doc} onClick={()=>showDocument(item.documentId)}>
           <TabIcon doc={item}/><span className="max-w-36 truncate">{filename(item).replace(/\.[^.]+$/,'')}</span></button>)}
         {page==='room' && <span className="gv-button" aria-current="page"><Globe size={15}/>网页与协同</span>}
         <button className="gv-button" aria-label="打开资料与网页" onClick={()=>setPage('room')}><Plus size={18}/></button>
-      </div>
+      </div>}
       {preview && chat && <div className="absolute inset-0 z-10 flex flex-col bg-background">
         <button className={action} onClick={() => setPreviews(old => new Map(old).set(chat.id, false))}>收起预览</button>
         <div className="min-h-0 flex-1"><PreviewPanel sessionId={chat.id}/></div>
       </div>}
-      <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(page==='overview'||page==='document'?'':' p-5')}>
+      <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(record||page==='overview'||page==='document'?'':' p-5')}>
       {page==='overview' && <StudioBoard data={scope.board} description={description} tasks={()=>setPage('tasks')} ask={ask}/>}
       {page==='document' && <DocumentPage projectId={projectId} doc={doc} library={()=>setPage('knowledge')} ask={ask}/>}
       {page === 'room' && <div hidden={!!preview}>
@@ -364,7 +367,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
           },
         }}/> : <p>{hint}</p>}
       </div>}
-      {(page === 'owner' || page === 'tasks') && <StudioOwner key={page} projectId={projectId} page={page} setPage={setPage}/>}
+      {(page === 'owner' || page === 'tasks') && <StudioOwner title={title} names={scope.board.members} members={members} key={page} projectId={projectId} page={page} setPage={setPage}/>}
       {page === 'insights' && <StudioInsights key={projectId} projectId={projectId} tasks={() => setPage('tasks')}/>}
       {page === 'knowledge' && isViewVisible('knowledge', modules) && <StudioLibrary projectId={projectId} room={() => setPage('room')}/>}
       {page === 'agenda' && <StudioAgenda projectId={projectId} go={setPage}/>}
