@@ -115,14 +115,16 @@ function Studio({ projectId }: { projectId: string }) {
   const [menu, toggle] = useAtom(useMemo(() => atom(false), []))
   const [selected, choose] = useAtom(useMemo(() => atom<string|null>(null), []))
   const doc = scope?.board.docs.find(d => d.documentId === selected)
-  const go = (next: Page) => {toggle(false);setPage(next)}
+  const [team, showTeam] = useAtom(useMemo(() => atom(false), []))
+  const go = (next: Page) => {toggle(false);showTeam(false);setPage(next)}
+  const members = () => { go(entry ? 'room' : 'bindings'); showTeam(!!entry) }
   const showDocument = (id: string) => { choose(id); go('document') }
   const configure = (tab: 'apps'|'channels'|'health'|'profile') => {
     toggle(false)
     selectSettings(tab)
     openSettings(true)
   }
-  const nav = (id: Page, text: string, Icon: typeof Globe) => <button className="gv-button" aria-pressed={page===id}
+  const nav = (id: Page, text: string, Icon: typeof Globe) => <button className="gv-button" aria-pressed={page===id || (id==='overview' && (page==='room' || page==='document'))}
     onClick={()=>go(id)}><Icon size={16}/>{text}</button>
   return <main aria-label="项目工作台" className="gv-shell relative">
     {scope && <StudioModule projectId={projectId}/>}
@@ -155,8 +157,8 @@ function Studio({ projectId }: { projectId: string }) {
             <TabIcon doc={item}/><span className="truncate">{filename(item)}</span></button>)}
           {scope.board.libraryError && <small className="gv-caption">未能加载资料索引</small>}
           {knowledge && !scope.board.docs.length && nav('knowledge','资料与知识库',BookOpen)}
-          <div className="gv-label flex items-center justify-between">项目成员<button title="进入网页与协同" aria-label="邀请成员" className="cursor-pointer" onClick={()=>go('room')}><Plus size={14}/></button></div>
-          <button className="gv-button" title="进入网页与协同" onClick={()=>go('room')}><span className="gv-face"><Bot size={16}/></span>项目助手</button>
+          <div className="gv-label flex items-center justify-between">项目成员<button title="进入网页与协同" aria-label="邀请成员" className="cursor-pointer" onClick={members}><Plus size={14}/></button></div>
+          <button className="gv-button" title="进入网页与协同" onClick={members}><span className="gv-face"><Bot size={16}/></span>项目助手</button>
           {scope.board.members.slice(0,4).map((name,i)=><button key={i} className="gv-button" onClick={()=>go('tasks')}>
             <span className="gv-face">{name[0]}</span><span className="truncate">{name}</span><small className="gv-caption">负责人</small></button>)}
           <div className="gv-foot"><div>
@@ -172,13 +174,16 @@ function Studio({ projectId }: { projectId: string }) {
           </div></div>
         </nav>
         <Desk key={entry ? keyOf(entry) : 'unbound'} entry={entry} page={page} setPage={go}
-          scope={scope} refresh={refresh} doc={doc} showDocument={showDocument} configure={configure}/>
+          team={team && page==='room' && !!entry} showTeam={showTeam} members={members} scope={scope} refresh={refresh} doc={doc} showDocument={showDocument} configure={configure}/>
       </div>}
     </div>
   </main>
 }
 
-function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configure }: {
+function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configure, team, showTeam, members }: {
+  team: boolean
+  showTeam: (open:boolean) => void
+  members: () => void
   doc?: StudioPassage
   showDocument: (id: string) => void
   configure: (tab: 'channels') => void
@@ -285,6 +290,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
   }
   const hint = scope.entries.length ? '请先选择执行环境。' : '先为当前项目绑定执行环境，再开始协同。'
   const [draft, edit] = useAtom(useMemo(() => atom(''), []))
+  const [roomHost, setRoomHost] = useAtom(useMemo(() => atom<HTMLDivElement|null>(null), []))
   const [history, showHistory] = useAtom(useMemo(() => atom(false), []))
   const model = useAtomValue(agentModelIdAtom)
   const context = page === 'document' && doc ? filename(doc) : page==='overview' ? '项目看板' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'
@@ -337,19 +343,21 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
         <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>setPage('overview')}><TabIcon/>项目看板</button>
         {scope.board.docs.map(item=><button className="gv-button" key={item.documentId} title={item.location} aria-pressed={page==='document' && item===doc} onClick={()=>showDocument(item.documentId)}>
           <TabIcon doc={item}/><span className="max-w-36 truncate">{filename(item).replace(/\.[^.]+$/,'')}</span></button>)}
+        {page==='room' && <span className="gv-button" aria-current="page"><Globe size={15}/>网页与协同</span>}
         <button className="gv-button" aria-label="打开资料与网页" onClick={()=>setPage('room')}><Plus size={18}/></button>
       </div>
       {preview && chat && <div className="absolute inset-0 z-10 flex flex-col bg-background">
         <button className={action} onClick={() => setPreviews(old => new Map(old).set(chat.id, false))}>收起预览</button>
         <div className="min-h-0 flex-1"><PreviewPanel sessionId={chat.id}/></div>
       </div>}
-      <div key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(page==='overview'||page==='document'?'':' p-5')}>
+      <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(page==='overview'||page==='document'?'':' p-5')}>
       {page==='overview' && <StudioBoard data={scope.board} description={description} tasks={()=>setPage('tasks')} ask={ask}/>}
       {page==='document' && <DocumentPage projectId={projectId} doc={doc} library={()=>setPage('knowledge')} ask={ask}/>}
       {page === 'room' && <div hidden={!!preview}>
         {entry ? <WorkbenchBrowserPanel entry={entry} onClose={() => setPage('overview')} chat={{
-          ready: !!chat, busy: busy || !!(chat && running.has(chat.id)), invalidate,
+          roomHost, team, showTeam, ready: !!chat, busy: busy || !!(chat && running.has(chat.id)), invalidate,
           attach: source => {
+            showTeam(false)
             if (chat) cite(source)
             else void open(undefined, source)
           },
@@ -364,14 +372,18 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
     </section>
     <aside aria-label="项目对话" className="gv-chat">
       <header className="gv-chathead">
-        <MessagesSquare size={16}/><strong className="mr-auto">项目对话</strong>
+        <MessagesSquare size={16}/><strong className="mr-auto">{team ? '双人协同' : '项目对话'}</strong>
+        {team ? <button className="gv-button gv-link" onClick={()=>showTeam(false)}><ArrowLeft size={15}/>返回项目对话</button> : <>
         {chat && <button className="gv-button gv-link" onClick={() => openSession('agent', chat.id, chat.title)}>完整对话</button>}
-        <button className="gv-faces" aria-label="项目成员与复核" title="网页与协同" onClick={()=>setPage('room')}>
+        <button className="gv-faces" aria-label="项目成员与复核" title="打开双人协同" onClick={members}>
           <span className="gv-face"><Bot size={16}/></span>
           {scope.board.members.slice(0,2).map((name,i)=><span className="gv-face" title={name} key={i}>{name[0]}</span>)}
         </button>
         <button className="gv-button" aria-label="会话历史" aria-expanded={history} onClick={()=>showHistory(!history)}><History size={17}/></button>
+        </>}
       </header>
+      <div ref={setRoomHost} className="gv-team" hidden={!team}/>
+      <div hidden={team} className={team ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
       {history && <div className="flex flex-wrap items-center gap-2 border-b p-2">
         {entry && <button disabled={busy} className={primary} onClick={() => void open()}>新建对话</button>}
         {entry && available.length > 0 && <select className="min-w-0 flex-1 rounded-md bg-muted p-2 text-xs"
@@ -401,7 +413,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
             <textarea aria-label="起草项目问题" value={draft} disabled={busy || !entry} onChange={e=>edit(e.target.value)} placeholder={entry?'直接提问，或邀请成员复核…':hint}/>
             <div className="flex items-center gap-1">
               <button className="gv-button" onClick={()=>setPage('room')}><Plus size={17}/>资料</button>
-              <button className="gv-button" onClick={()=>setPage('room')}>@ 成员</button>
+              <button className="gv-button" onClick={members}>@ 成员</button>
               <button className="gv-button min-w-0 text-emerald-700 dark:text-emerald-300" onClick={()=>configure('channels')}><span className="truncate">{model || '模型'}</span></button>
               <button className="gv-button gv-send ml-auto" title="在新对话中编辑，确认后再发送" aria-label="带入新对话" disabled={busy || !entry || !draft.trim()} onClick={()=>void open()}><ArrowUp size={18}/></button>
             </div>
@@ -409,6 +421,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
           <div className="gv-day" role="status">草稿会带入新对话，确认后再发送</div>
         </div>
       </>}
+      </div>
     </aside>
   </div>
 }

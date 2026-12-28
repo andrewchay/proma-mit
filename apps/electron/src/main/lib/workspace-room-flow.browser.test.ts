@@ -36,15 +36,17 @@ function testHost(page: Page, cdp: CDPSession, workbook: string) {
     BrowserWindow:{fromWebContents:()=>host},dialog:{showOpenDialog:async()=>({filePaths:[workbook]}),showSaveDialog:async()=>{duringSave();return {filePath:workbook+'.html'}}}}))
 }
 
-async function mount(page:Page, sessionId:string, snapshot:Snapshot | null) {
+async function mount(page:Page, sessionId:string, snapshot:Snapshot | null, embedded=false) {
   const bundle = await build({
     stdin:{resolveDir:sourceRoot,loader:'tsx',contents:`
       import React from 'react'
       import {createRoot} from 'react-dom/client'
       import {WorkspaceRoomPanel} from './renderer/components/workbench/WorkspaceRoomPanel'
       window.electronAPI={paa:{agentEmployees:{list:window.readEmployees}},workbenchBrowser:{room:window.callRoom}}
-      createRoot(document.getElementById('room')).render(<WorkspaceRoomPanel active workspaceId="ws"
+      const root = createRoot(document.getElementById('room'))
+      window.activateRoom = active => root.render(<WorkspaceRoomPanel active={active} embedded={${embedded}} workspaceId="ws"
         channelId="local" modelId="mock" snapshot={${JSON.stringify(snapshot)}} sessionId={${JSON.stringify(sessionId)}} />)
+      window.activateRoom(true)
     `},
     bundle:true,platform:'browser',write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},
   })
@@ -120,7 +122,7 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     ui.setDefaultTimeout(4500)
     await ui.exposeFunction('readEmployees',()=>db.listAgentEmployees())
     await ui.exposeFunction('callRoom',(sessionId:string,cmd:RoomCommand)=>service.workspaceRoom(event,sessionId,cmd))
-    await mount(ui,id,combined.snapshot)
+    await mount(ui,id,combined.snapshot,true)
     const click=(name:string)=>ui.getByRole('button',{name,exact:true}).first().click()
     const send=async()=>{await click('预览协同请求');await click('确认发给成员')}
     await ui.getByText('成员设置 · 绑定 AI 员工').click()
@@ -133,10 +135,24 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await click('允许分析员申请切换筛选')
     await ui.getByRole('button',{name:'撤销分析员申请切换筛选'}).waitFor()
     await ui.getByLabel('协同问题').fill('分母一致吗？')
+    await click('预览协同请求')
+    const evidence = ui.getByLabel('双方收到的证据')
+    await evidence.waitFor()
+    expect(await evidence.innerText()).toContain('43/67')
+    expect(await evidence.innerText()).not.toContain('未选保密信息')
+    await ui.getByText('查看完整发送内容与上下文清单').click()
+    const body = await ui.getByLabel('协同发送内容').innerText()
+    await ui.evaluate('window.activateRoom(false)')
+    await evidence.waitFor({state:'detached'})
+    await ui.evaluate('window.activateRoom(true)')
+    await ui.getByRole('button',{name:'预览协同请求'}).waitFor()
+    expect(await ui.getByRole('button',{name:'确认发给成员'}).count()).toBe(0)
+    expect(prompts).toHaveLength(0)
     await send()
     await ui.getByText('分母存在差异',{exact:true}).waitFor()
     expect(prompts).toHaveLength(2)
     expect(prompts[0]).toBe(prompts[1])
+    expect(prompts[0]).toBe(body)
     for (const privateText of ['未选保密信息','987654','私有判断不允许发送']) expect(prompts[0]).not.toContain(privateText)
     const changes=()=>dashboard.evaluate<number>('window.changes')
     expect(await changes()).toBe(0)

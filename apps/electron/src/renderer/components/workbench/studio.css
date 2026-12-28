@@ -217,3 +217,38 @@
 .gv-thread .is-assistant > div:first-child > div:nth-child(2) { flex-direction:row; align-items:center; gap:8px; height:auto }
 .gv-thread .is-assistant > div:first-child span { color:var(--gv-muted) }
 .gv-reference .gv-primary { position:sticky; bottom:0 }
+.gv-chat .gv-thread { padding-right:38px }
+.gv-team { flex:1; min-height:0 }
+.gv-collab { height:100%; padding:14px 16px 20px; font-size:12px; line-height:1.7; overflow-wrap:anywhere; background:var(--gv-canvas); color:var(--gv-fg) }
+.gv-collab [aria-label=协同进度] { top:-14px; margin-inline:-16px; padding:8px 16px; border-bottom:1px solid var(--gv-line); border-radius:0; box-shadow:none }
+.gv-collab [aria-label=协同进度] button { background:var(--gv-mint); color:var(--gv-green); box-shadow:none }
+.gv-collab [aria-label=开始协同],.gv-collab .gv-room-form,.gv-collab [data-seat] { background:var(--gv-paper); border:1px solid var(--gv-line); border-radius:13px; box-shadow:none }
+.gv-collab [aria-label=开始协同] strong { font-size:14px }
+.gv-collab .gv-room-form { padding:12px; border-color:var(--gv-border) }
+.gv-collab .gv-room-form select,.gv-collab .gv-room-form textarea { background:var(--gv-bg); color:var(--gv-fg); border:1px solid var(--gv-border); border-radius:8px; min-width:0; font-size:13px }
+.gv-collab .gv-room-form textarea { min-height:68px; padding:9px }
+.gv-collab .gv-room-form button.bg-primary { flex:1; background:#176a4e; color:white; padding:8px 12px; border-radius:8px; font-size:13px }
+.gv-collab .gv-room-form pre { padding:10px; background:var(--gv-bg); border-radius:8px; line-height:1.75 }
+.gv-collab .gv-room-question { margin-left:auto; width:fit-content; max-width:94%; padding:9px 13px; font-size:14px; background:var(--gv-mint); border-radius:13px 13px 3px 13px }
+.gv-member-line { display:flex; gap:8px; align-items:center; font-size:13px }
+.gv-collab [data-seat=reviewer] .gv-face { background:#ffe7d8; color:#994b21 }
+.gv-collab [data-seat=analyst] .gv-face { background:#e1eafd; color:#405594 }
+.gv-collab [data-seat][data-dissent=true] { border-color:#bf862d70 }
+.gv-collab .gv-room-answer { font-size:14px; line-height:1.85 }
+.gv-collab summary,.gv-collab button { cursor:pointer }
+.gv-collab button:disabled { cursor:default }
+.gv-desk [aria-label=工作台浏览器] button[aria-pressed=true] { color:white; background:#176a4e }
+.gv-tabs .gv-button[aria-current=page] { border-color:var(--gv-green); color:var(--gv-green); font-weight:570; cursor:default }
+.gv-confirmation { scroll-margin-top:60px }
+.gv-blind { display:grid; gap:8px; font-size:12px }
+.gv-blind strong { font-size:16px }
+.gv-blind .gv-member-line { padding-block:5px; border-bottom:1px solid var(--gv-line) }
+.gv-blind .gv-member-line div div { color:var(--gv-muted); font-size:12px }
+.gv-blind [data-role=analyst] .gv-face { background:#e1eafd; color:#405594 }
+.gv-blind [data-role=reviewer] .gv-face { background:#ffe7d8; color:#994b21 }
+.gv-blind .gv-scroll { max-height:150px; padding:10px 12px; border-radius:11px; border:1px solid var(--gv-line); font-size:13px }
+.gv-blind .gv-pill { margin-block:4px }
+.gv-blind > p { color:var(--gv-green); background:var(--gv-hover); border-radius:10px; padding:9px 11px }
+.gv-blind summary,.gv-collab button.text-primary,.gv-collab [data-seat] summary { color:var(--gv-green) }
+.gv-collab button.text-primary { border-radius:6px; box-shadow:none; background:var(--gv-bg) }
+.gv-collab button.text-primary:hover:not(:disabled) { background:var(--gv-mint) }

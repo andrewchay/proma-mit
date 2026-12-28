@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import type { ProjectCitation } from '../agent/ProjectCitation'
 import { WorkspaceRoomPanel } from './WorkspaceRoomPanel'
 import { WorkbenchSources } from './WorkbenchSources'
@@ -22,7 +23,7 @@ function useField<T>(initial: T) {
 function clippedBounds(element: HTMLElement): WorkbenchBrowserBounds {
   const rect = element.getBoundingClientRect()
   // 原生网页视图在渲染层上方，滚动项目内容时不能盖住返回和 Owner 入口。
-  const clip = element.closest('[data-studio-content]')?.getBoundingClientRect()
+  const clip = element.closest('[data-studio-viewport], [data-studio-content]')?.getBoundingClientRect()
   const left = Math.max(clip?.left ?? 0, rect.left)
   const top = Math.max(clip?.top ?? 0, rect.top)
   return {
@@ -34,6 +35,9 @@ function clippedBounds(element: HTMLElement): WorkbenchBrowserBounds {
 }
 
 interface ProjectChat {
+  roomHost: HTMLDivElement | null
+  team: boolean
+  showTeam: (open:boolean) => void
   ready: boolean
   busy: boolean
   attach: (citation: ProjectCitation) => void
@@ -104,7 +108,9 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
   const { createAgent } = useCreateSession()
   const [session, setSession] = useField<WorkbenchBrowserSessionState | null>(null)
   const [snapshot, setSnapshot] = useField<Snapshot | null>(null)
-  const [showRoom, setShowRoom] = useField(startRoom && !chat)
+  const [localRoom, setLocalRoom] = useField(startRoom && !chat)
+  const showRoom = chat ? chat.team : localRoom
+  const setShowRoom = chat ? chat.showTeam : setLocalRoom
   const [invitation, invite] = useField(0)
   const invalidate = chat?.invalidate
   const snapshotId = snapshot?.snapshotId
@@ -218,6 +224,9 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
     const observer = new ResizeObserver(update)
     observer.observe(target)
     if (target.parentElement) observer.observe(target.parentElement)
+    // 读取选区会增高上方工具栏。即使网页自身尺寸未变，原生视图也必须下移。
+    const panel = target.closest('[aria-label="工作台浏览器"]')
+    if (panel) observer.observe(panel)
     window.addEventListener('scroll', update, true)
     window.addEventListener('resize', update)
     update()
@@ -385,6 +394,11 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
     return void run(() => api.createTab(session.sessionId, url))
   }
 
+  const roomPanel = session && <WorkspaceRoomPanel embedded={!!chat} invitation={invitation} workspaceId={workspaceId} key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
+        channelId={channelId} modelId={modelId}
+        choices={channels.filter(c=>c.enabled).flatMap(c=>c.models.filter(m=>m.enabled).map(m=>({
+          channelId:c.id,modelId:m.id,label:c.name+' · '+m.id,
+        })))} />
   return <section aria-label="工作台浏览器" className="overflow-hidden rounded-2xl bg-card shadow-sm ring-1 ring-border/40">
     <div className="flex flex-wrap items-center gap-3 bg-muted/30 px-3 py-2 text-xs">
       {session && <>
@@ -499,17 +513,12 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
       </form></>}
     </>}
     <div className={!chat && session && (showSources || showRoom) ? 'grid min-w-0 grid-cols-1 gap-1 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,40%)]' : ''}>
-    <div ref={contentRef} aria-label="浏览器内容区域" className={`grid place-items-center bg-muted/20 text-sm text-muted-foreground ${chat && (showSources || showRoom) ? 'h-60' : 'h-[560px] min-h-80'}`}>
+    <div ref={contentRef} aria-label="浏览器内容区域" className={`grid place-items-center bg-muted/20 text-sm text-muted-foreground ${chat && showSources ? 'h-60' : 'h-[560px] min-h-80'}`}>
       {!session && <p>浏览在独立内存分区中进行，关闭后释放标签视图。</p>}
       {session && !activeTab && <p>当前没有打开的标签。</p>}
     </div>
-    {session && <div className={showRoom ? 'min-w-0' : 'hidden'}>
-      <WorkspaceRoomPanel invitation={invitation} workspaceId={workspaceId} key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
-        channelId={channelId} modelId={modelId}
-        choices={channels.filter(c=>c.enabled).flatMap(c=>c.models.filter(m=>m.enabled).map(m=>({
-          channelId:c.id,modelId:m.id,label:c.name+' · '+m.id,
-        })))} />
-    </div>}
+    {chat?.roomHost ? createPortal(roomPanel ?? <p className="gv-caption p-4" role="status">{error || '正在读取项目协同记录…'}</p>,chat.roomHost)
+      : !chat && <div className={showRoom ? 'min-w-0' : 'hidden'}>{roomPanel}</div>}
     {session && <div className={showSources ? 'min-w-0' : 'hidden'}>
       <WorkbenchSources key={session.sessionId} sessionId={session.sessionId} snapshot={comparing ? null : snapshot} busy={busy}
         onUse={result => { setSnapshot(result.snapshot); setExcerpt(result.text); setReview(null); setError(null) }}

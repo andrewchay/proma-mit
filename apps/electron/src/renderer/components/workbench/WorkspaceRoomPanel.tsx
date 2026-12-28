@@ -5,7 +5,7 @@ import {roomFeedback} from './work-check'
 import { outdatedReportRefs, isRestrictedAdapter, workbenchAdapters, type WorkspaceSession } from '@gravitas/shared'
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
-import type { RoomFailure, AgentEmployeeResult, RoomContextManifest, RoomAudience, RoomAgent, RoomEdit, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
+import type { RoomPreview, RoomFailure, AgentEmployeeResult, RoomContextManifest, RoomAudience, RoomAgent, RoomEdit, RoomCommand, RoomResult, Snapshot } from '@gravitas/shared'
 
 export const labels = { user: '我', analyst: '分析员', reviewer: '复核员', system: '系统', independent: '独立分析与复核', discussion: '全体讨论' }
 const status = { working: '核对中', interrupted: '已中断', done: '已交卷', failed: '调用失败或引文无效' }
@@ -37,7 +37,43 @@ function Manifest({context}: {context: RoomContextManifest}) {
   </details>
 }
 
+// 摘录只取自主进程生成的本轮请求，不能用此刻页面内容代替已冻结的资料。
+function IndependentPreview({ preview, children }: { preview: RoomPreview; children: React.ReactNode }) {
+  const evidence = React.useMemo(() => {
+    try {
+      const { materials, history, reportTask, archived } = JSON.parse(preview.prompt)
+      if (!Array.isArray(history) || history.length || reportTask ||
+        !Array.isArray(materials) || !materials.length || !materials.every(m =>
+          typeof m?.title === 'string' && typeof m.text === 'string' && typeof m.version === 'string')) return null
+      return { materials: materials as {title:string;text:string;version:string}[], archived: !!archived }
+    } catch { return null }
+  }, [preview.prompt])
+  if (!evidence || preview.contexts?.length !== 2 || preview.contexts.some(c => c.historyRounds.length)) return <>{children}</>
+  return <section className="gv-blind">
+    <strong>确认独立核对</strong>
+    {preview.contexts.map(c => <div key={c.agent} className="gv-member-line" data-role={c.agent}>
+      <span className="gv-face">{c.agent==='analyst'?'析':'核'}</span>
+      <div className="min-w-0 flex-1">
+        <b>{c.employee ? c.employee.name+' · ' : ''}{labels[c.agent]}</b>
+        <div>{c.destination}</div>
+      </div>
+      <span className="gv-pill">只读</span>
+    </div>)}
+    <div aria-label="双方收到的证据" className="gv-scroll">
+      <b>{evidence.archived ? '双方收到的历史摘录' : '双方收到相同的证据'}</b>
+      {evidence.materials.map((m,i) => <div key={i}>
+        <span className="gv-pill">{m.title} · {m.version.slice(0,8)}</span>
+        <p className="whitespace-pre-wrap">{m.text}</p>
+      </div>)}
+    </div>
+    <p>双方独立作答，交卷后公开。不会提供彼此的结论、聊天记录、私有记忆、工具或检索。</p>
+    <details><summary>查看完整发送内容与上下文清单</summary>{children}</details>
+    <span>共 {preview.agents.length} 次只读调用，可能产生费用。</span>
+  </section>
+}
+
 interface Props {
+  embedded?: boolean
   invitation?: number
   workspaceId: string
   active: boolean
@@ -48,7 +84,7 @@ interface Props {
   choices?: {channelId:string;modelId:string;label:string}[]
 }
 
-export function WorkspaceRoomPanel({ invitation = 0, workspaceId, active, sessionId, snapshot, channelId:currentChannel, modelId:currentModel, choices=[] }: Props) {
+export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, active, sessionId, snapshot, channelId:currentChannel, modelId:currentModel, choices=[] }: Props) {
   const [fix,updateFix] = useRoomField<{id:string;reason:string;snapshotId:string} | undefined>(undefined)
   const [picked,setPicked] = useRoomField('')
   const selected = choices.find(c=>JSON.stringify([c.channelId,c.modelId])===picked)
@@ -83,9 +119,21 @@ export function WorkspaceRoomPanel({ invitation = 0, workspaceId, active, sessio
   const key = JSON.stringify([archive?.id, edit, question, audience, snapshot?.snapshotId, channelId, modelId])
   const pendingRecheck=key===previewKey && result?.preview?.recheck ? result.preview : undefined
   const preview = !pendingRecheck && key === previewKey ? result?.preview : undefined
+  const confirmation = React.useRef<HTMLDivElement>(null)
+  React.useLayoutEffect(() => {
+    if (embedded && preview?.token) confirmation.current?.scrollIntoView({block:'start'})
+  }, [embedded, preview?.token])
   const api = window.electronAPI.workbenchBrowser
   const last = room?.rounds.at(-1)
   const running = last?.replies.some(reply => reply.state === 'working')
+  // 收起后保留问题和会话，离开时已确认过的上下文不能自动复用。
+  const activation = React.useRef(0)
+  React.useLayoutEffect(() => {
+    if (!active) {
+      activation.current++
+      setPreviewKey('')
+    }
+  }, [active, setPreviewKey])
   const handledInvitation = React.useRef(invitation)
   React.useLayoutEffect(() => {
     if (!active || !room || invitation === handledInvitation.current) return
@@ -138,12 +186,13 @@ export function WorkspaceRoomPanel({ invitation = 0, workspaceId, active, sessio
     setBusy(true)
     setFeedback(null)
     setError('')
+    const view = activation.current
     const receipt=command.kind==='checkOwnerFile'?command.id:command.kind==='locate'?command.evidenceId:command.kind==='exportReport'?command.artifactId:undefined
     try {
       const next = await api.room(sessionId, command)
       setResult(old => old && old.room.revision > next.room.revision ? old : next)
       if (receipt && next.notice) setFeedback({id:receipt,text:next.notice})
-      setPreviewKey(next.preview ? key : '')
+      setPreviewKey(view===activation.current && next.preview ? key : '')
       if (command.kind === 'reviseDraft') { setManual(undefined); setEdit(undefined) }
       if (command.kind==='correct' && next.notice) {
         setFix(undefined); setHistoryPick(undefined); setFeedback({id:command.evidenceId,text:next.notice})
@@ -172,7 +221,13 @@ export function WorkspaceRoomPanel({ invitation = 0, workspaceId, active, sessio
     input.current?.focus()
   }
 
-  return <aside aria-label="双人协同" className="h-[560px] space-y-3 overflow-auto bg-muted/35 p-3 text-xs">
+  const payload = preview && <>
+          <p className="break-words">{preview.destination} · {preview.agents.length} 次只读调用</p>
+          {preview.contexts?.map(c => <Manifest key={c.agent} context={c}/>)}
+          <pre aria-label="协同发送内容" className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans">{preview.prompt}</pre>
+  </>
+  return <aside aria-label="双人协同" className={embedded ? 'gv-collab gv-scroll space-y-3' : 'h-[560px] space-y-3 overflow-auto bg-muted/35 p-3 text-xs'}>
+    {!room && !error && <p role="status">正在核对项目和成员…</p>}
     {error && <p role="alert" className="break-words text-destructive">{error}</p>}
     {room && <>
       <div className="flex items-center gap-2">
@@ -273,7 +328,7 @@ export function WorkspaceRoomPanel({ invitation = 0, workspaceId, active, sessio
           })}
         </select>
       </label>}
-      <div className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
+      <div className="gv-room-form space-y-2 rounded-xl bg-card p-3 shadow-sm">
         {archive ? <div className="rounded-md bg-muted p-2">
           <p>已选历史摘录 · {new Date(archive.at).toLocaleString()} · 本轮不可操作网页</p>
           <button className={btn} onClick={() => {setHistoryPick(undefined); setPreviewKey('')}}>取消历史引用</button>
@@ -290,12 +345,11 @@ export function WorkspaceRoomPanel({ invitation = 0, workspaceId, active, sessio
         </select>
         <textarea ref={input} aria-label="协同问题" rows={2} className="w-full resize-y rounded-md bg-muted/50 p-2" value={question} maxLength={4000}
           placeholder="请核对这两个指标的统计口径和分母" onChange={e => { setQuestion(e.target.value); setPreviewKey('') }}/>
-        {preview && <>
-          <p className="break-words">{preview.destination} · {preview.agents.length} 次只读调用</p>
-          {preview.contexts?.map(c => <Manifest key={c.agent} context={c}/>)}
-          <pre aria-label="协同发送内容" className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans">{preview.prompt}</pre>
+        {preview && <div ref={confirmation} className="gv-confirmation space-y-2">
+          {embedded && audience==='independent' && !edit ?
+            <IndependentPreview preview={preview}>{payload}</IndependentPreview> : payload}
           <p>确认后本机保存本轮引用和结论。受控摘录原文不入档，结论可能包含资料内容。各成员分别调用模型，可能产生费用。</p>
-        </>}
+        </div>}
         <div className="flex items-center gap-2">
           <button className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40"
             disabled={busy || running || room.paused || (!snapshot && !archive) || !question.trim()}
@@ -451,7 +505,7 @@ export function WorkspaceRoomPanel({ invitation = 0, workspaceId, active, sessio
       </section>}
       {[...room.rounds].reverse().map(round => <section tabIndex={-1} data-room-ref={round.id} key={round.id} className="scroll-mt-16 space-y-2">
         <p className="text-muted-foreground">{round.userEditOf ? '用户' : labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
-        <p className="break-words font-medium">{round.question}</p>
+        <p className="gv-room-question break-words font-medium">{round.question}</p>
         {round.recheck && <div className="space-y-1 rounded-lg bg-muted p-2">
           <strong>换版核对 · 基于报告第 {round.recheck.version} 版</strong>
           {round.recheck.changes.map(c=>{
@@ -491,13 +545,18 @@ export function WorkspaceRoomPanel({ invitation = 0, workspaceId, active, sessio
               }}>就本轮追问{labels[agent]}</button>)}</>}
         {round.audience==='independent' && round.replies.some(m=>m.state!=='done') &&
           <p className="text-muted-foreground">两位成员交卷后再公开结果。若有中断，请重新预览并发起独立复核。</p>}
-        {round.replies.map(m => <div key={m.agent} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
-          {round.contexts?.filter(c=>c.agent===m.agent).map(c=><Manifest key={c.agent} context={c}/>)}
-          <strong>{round.userEditOf ? '用户编辑 · 返工由' + labels[m.agent] + '负责' :
-            labels[m.agent] + ' · ' + (m.failure ? '未交卷' : status[m.state])}</strong>
+        {round.replies.map(m => <div key={m.agent} data-seat={m.agent} data-dissent={!!m.dissent} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
+          {embedded && !round.userEditOf && <div className="gv-member-line">
+            <span className="gv-face">{m.agent==='analyst'?'析':'核'}</span>
+            <b>{round.contexts?.find(c=>c.agent===m.agent)?.employee?.name || labels[m.agent]}</b>
+            <span className="gv-pill">{m.failure ? '未交卷' : status[m.state]}</span>
+          </div>}
+          {(!embedded || round.userEditOf) && <strong>{round.userEditOf ? '用户编辑 · 返工由' + labels[m.agent] + '负责' :
+            labels[m.agent] + ' · ' + (m.failure ? '未交卷' : status[m.state])}</strong>}
           {m.failure && <p role="alert" className="text-destructive">{failureText[m.failure]}</p>}
           {m.dissent && <span className="ml-2 text-amber-600">{m.verdictConflict ? '正文与标记不一致，按异议待核对' : '有异议'}</span>}
-          <p className="whitespace-pre-wrap break-words">{m.message}</p>
+          <p className="gv-room-answer whitespace-pre-wrap break-words">{m.message}</p>
+          {round.contexts?.filter(c=>c.agent===m.agent).map(c=><Manifest key={c.agent} context={c}/>)}
           {m.citations.some(id=>room.outdated.includes(id)) && <span className="text-amber-600">引用已换版，待复核</span>}
           {m.state === 'done' && !m.citations.some(id => room.outdated.includes(id)) && <>
             {!round.edit && !room.taskLinks?.some(l=>l.roundId===round.id && l.agent===m.agent) &&
