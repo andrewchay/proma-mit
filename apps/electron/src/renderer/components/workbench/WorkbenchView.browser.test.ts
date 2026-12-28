@@ -186,7 +186,7 @@ beforeAll(async () => {
   `)
   await build({
     entryPoints: [entry], outfile: join(dir, 'entry.js'), bundle: true, platform: 'browser', jsx: 'automatic',
-    loader: { '.mp3': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl' },
+    loader: { '.md': 'text', '.mp3': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl' },
     nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')],
     alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent',
   })
@@ -548,4 +548,27 @@ browserTest('从工作台检查本机记录，用户明确确认后才派发独�
   await page.getByText('未核实原始报表').waitFor()
   expect(await page.evaluate<string>('window.auditRequests[1].token')).toBe('nonce')
   await click('回到原会话')
+},15000)
+
+browserTest('首页冷启动可在深色窄屏查旧入口，保留隐藏项和返回路径', async () => {
+  await renderWorkbenchFixture(1,720)
+  await page.addStyleTag({ path: join(dir,'entry.css') })
+  await page.evaluate("document.documentElement.classList.add('dark')")
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
+  await click('打开工作台')
+  await click('导航菜单')
+  await click('设置与账户')
+  await page.getByRole('button',{name:'高级与关于'}).waitFor()
+  expect(await page.locator('.gv-topic').evaluate(el=>getComputedStyle(el).display)).toBe('flex')
+  await click('高级与关于')
+  await click('查阅台账')
+  await page.getByRole('table',{name:'旧功能迁移台账'}).waitFor()
+  expect(await page.locator('.gv-migration tbody tr').count()).toBe(68)
+  await page.getByLabel('搜索旧功能').fill('Goals')
+  await click('Goals 目标')
+  await page.getByText('保留历史记录，未恢复独立入口。').waitFor()
+  expect(await page.getByRole('dialog').getByRole('button').count()).toBe(1)
+  await click('关闭详情')
+  await click('返回首页')
+  await page.getByText('功能索引',{exact:true}).first().waitFor({state:'attached'})
 },15000)

@@ -1,6 +1,7 @@
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
+import { StudioMigration } from './StudioMigration'
 import { StudioPreferences } from './StudioPreferences'
 import { StudioHealth } from './StudioHealth'
 import { StudioCatalog } from './StudioCatalog'
@@ -35,13 +36,13 @@ import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
 import { readWorkbenchProjects } from './workbench-model'
 
 const pages = [
-  ['domains','领域应用',LayoutGrid], ['prefs','设置与账户',SlidersHorizontal], ['health','系统健康',Activity], ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
+  ['ledger','迁移台账',BookOpen], ['domains','领域应用',LayoutGrid], ['prefs','设置与账户',SlidersHorizontal], ['health','系统健康',Activity], ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
   ['owner', '项目 Owner', CalendarClock], ['tasks', '任务与成果', ListChecks],
   ['insights', '项目分析', ChartNoAxesCombined],
   ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '项目设置', Settings2],
 ] as const
 type Page = typeof pages[number][0] | 'document'
-const globalPage = (page:Page) => ['prefs','health','catalog','people','models','agenda','knowledge','domains'].includes(page)
+const globalPage = (page:Page) => ['ledger','prefs','health','catalog','people','models','agenda','knowledge','domains'].includes(page)
 const action = 'rounded-lg px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50'
 const primary = 'rounded-lg bg-[#19614f] px-3 py-2 text-xs font-medium text-white hover:bg-[#114a3d] disabled:opacity-50'
 const keyOf = (row: RoomEntry) => JSON.stringify([row.workspaceId, row.accountRef ?? 'default'])
@@ -314,6 +315,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
   const [roomHost, setRoomHost] = useAtom(useMemo(() => atom<HTMLDivElement|null>(null), []))
   const [history, showHistory] = useAtom(useMemo(() => atom(false), []))
   const model = useAtomValue(agentModelIdAtom)
+  const jumpTab=useSetAtom(insightTab)
   const context = page === 'document' && doc ? filename(doc) : page==='overview' ? '项目看板' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'
   const canQuote = (page==='overview' && !scope.board.taskError) || (page==='document' && !!doc)
   const quoting = useRef(false)
@@ -376,6 +378,10 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
         <div className="min-h-0 flex-1"><PreviewPanel sessionId={chat.id}/></div>
       </div>}
       <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(config||record||page==='overview'||page==='document'?'':' p-5')}>
+      {page==='ledger' && <StudioMigration back={()=>setPage(resume)} jump={(next,id)=>{
+        setPage(next)
+        if(next==='insights')jumpTab(id===20?'问题与证据':id===21?'改进与评测':id===22?'版本与效果':'工作分析')
+      }}/>}
       {page==='prefs' && <StudioPreferences project back={()=>setPage(resume)} go={setPage}/>}
       {page==='health' && <StudioHealth project entry={entry} back={()=>setPage(resume)} models={()=>setPage('models')}/>}
       {page==='domains' && <StudioDomains back={()=>setPage('catalog')} tasks={()=>setPage('tasks')}/>}

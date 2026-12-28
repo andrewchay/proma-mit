@@ -5,7 +5,7 @@ import {settingsOpenAtom,settingsTabAtom} from '@/atoms/settings-tab'
 import {ConfigPage,ConfigRow} from './StudioConfig'
 
 type Group=typeof preferences[number]
-export function StudioPreferences({project,back,go}:{project?:boolean;back:()=>void;go:(page:'health'|'catalog')=>void}) {
+export function StudioPreferences({project,back,go}:{project?:boolean;back:()=>void;go:(page:'health'|'catalog'|'ledger')=>void}) {
   const [group,choose]=useAtom(useMemo(()=>atom<Group>(preferences[0]),[]))
   const [query,search]=useAtom(useMemo(()=>atom(''),[]))
   const tab=useSetAtom(settingsTabAtom)
@@ -23,6 +23,7 @@ export function StudioPreferences({project,back,go}:{project?:boolean;back:()=>v
       <section className="gv-panel"><h2>{group}</h2>
         {directory.filter(([,category])=>category===group).map(([id,,name,description])=>
           <ConfigRow key={id} name={name} detail={description}>{link(id,name)}</ConfigRow>)}
+        {group==='高级与关于' && <ConfigRow name="旧功能去哪了" detail="查阅逐项迁移台账"><button className="gv-button gv-link" onClick={()=>go('ledger')}>查阅台账</button></ConfigRow>}
       </section>
     </div>
     <div className="gv-actions">
