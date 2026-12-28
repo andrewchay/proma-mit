@@ -1,0 +1,87 @@
+import { lazy, Suspense, useEffect, useMemo } from 'react'
+import { atom, useAtom, useSetAtom } from 'jotai'
+import type { WorkSummary } from '@gravitas/shared'
+import { Activity, BookOpen, Bot, ChartLine, FileText, History, LayoutGrid, MessageSquare, PanelsTopLeft, SlidersHorizontal, SquareDashedKanban } from 'lucide-react'
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
+import { activeViewAtom, enterStudioAtom } from '@/atoms/active-view'
+import { settingsOpenAtom, settingsTabAtom } from '@/atoms/settings-tab'
+import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
+
+const Team = lazy(() => import('../projects/AgentTeamPanel').then(m => ({ default: m.AgentTeamPanel })))
+
+export function TeamButton() {
+  const [open, show] = useAtom(useMemo(() => atom(false), []))
+  return <Sheet open={open} onOpenChange={show}>
+    <button className="gv-button" onClick={() => show(true)}><Bot size={17}/>AI 员工</button>
+    <SheetContent aria-describedby={undefined} className="titlebar-no-drag w-[min(100%,48rem)] overflow-auto sm:max-w-none">
+      <SheetTitle>AI 员工团队</SheetTitle>
+      {open && <Suspense fallback="正在读取成员…"><Team/></Suspense>}
+    </SheetContent>
+  </Sheet>
+}
+
+export function HomeRail({ open, close, projects, knowledge }: {
+  open: boolean
+  close: () => void
+  projects: { id: string; title: string }[]
+  knowledge: boolean
+}) {
+  const view = useSetAtom(activeViewAtom)
+  const enter = useSetAtom(enterStudioAtom)
+  const clearOwner = useSetAtom(ownerConversationNavigationAtom)
+  const settings = useSetAtom(settingsOpenAtom)
+  const select = useSetAtom(settingsTabAtom)
+  function configure(tab: 'apps'|'health'|'profile') {
+    close()
+    select(tab)
+    settings(true)
+  }
+  return <nav aria-label="我的空间" className={'gv-rail gv-global' + (open ? ' gv-open' : '')}>
+    <div className="gv-identity"><span className="gv-tile"><PanelsTopLeft size={19}/></span><div><b>我的空间</b><small>本地工作区</small></div></div>
+    <button className="gv-button" aria-current="page" onClick={() => {close();document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
+    <button className="gv-button" aria-label="全部对话" onClick={() => view('conversations')}><MessageSquare size={16}/>对话</button>
+    <button className="gv-button" aria-label="全部项目" onClick={() => {clearOwner(null);view('projects')}}><LayoutGrid size={16}/>项目</button>
+    <TeamButton/>
+    <button className="gv-button" onClick={() => configure('apps')}><SquareDashedKanban size={16}/>应用与能力</button>
+    <button className="gv-button" onClick={() => view('analysis')}><ChartLine size={16}/>洞察与内观</button>
+    <div className="gv-label">资料与日程</div>
+    {knowledge && <button className="gv-button" aria-label="全部知识库" onClick={() => view('knowledge')}><FileText size={16}/>知识库</button>}
+    <button className="gv-button" aria-label="全部日程" onClick={() => view('calendar')}><History size={16}/>日程与自动化</button>
+    <div className="gv-label">最近项目</div>
+    {projects.slice(0,4).map(p => <button key={p.id} className="gv-button" onClick={() => enter(p.id)}><ChartLine size={16}/><span className="truncate">{p.title}</span></button>)}
+    <div className="gv-foot"><div>
+      <button className="gv-button" onClick={() => configure('health')}><Activity size={16}/>系统健康</button>
+      <button className="gv-button" onClick={() => configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
+      <button className="gv-button" onClick={() => {close();document.getElementById('studio-tools')?.scrollIntoView()}}><BookOpen size={16}/>功能索引</button>
+    </div></div>
+  </nav>
+}
+
+export function Ribbon() {
+  return <svg className="gv-rings" aria-hidden viewBox="0 0 350 280" fill="none">
+    <defs><linearGradient id="gv-orb" x1="0" x2="1" y1="1" y2="0"><stop stopColor="#68c49a" stopOpacity=".04"/><stop offset="1" stopColor="#c7f1c4" stopOpacity=".85"/></linearGradient></defs>
+    {Array.from({length:25},(_,i) => <ellipse key={i} cx="197" cy="140" rx={46+i*3.3} ry="131" transform={'rotate('+(75-i*3.6)+' 197 140)'} stroke="url(#gv-orb)" strokeWidth=".9"/>)}
+    <circle cx="197" cy="140" r="5" fill="#cdedbc"/><circle cx="310" cy="78" r="3" fill="#cdedbc"/>
+  </svg>
+}
+
+export function Week({ id, open }: { id?: string; open: () => void }) {
+  const [summary, set] = useAtom(useMemo(() => atom<WorkSummary|null>(null), []))
+  useEffect(() => {
+    let live = true
+    set(null)
+    if (id) void window.electronAPI?.paa?.project?.projectInsights?.({ projectId:id, kind:'read', period:'week' })
+      .then(data => { if (live && data.projectId === id && data.review) set(data.review.summary) })
+      .catch(() => { if (live) set(null) })
+    return () => { live = false }
+  },[id,set])
+  return <section className="gv-panel">
+    <h2>本周工作</h2>
+    <div className="gv-stats">
+      <div><small>执行投入</small>{summary ? +(summary.durationMs/3600000).toFixed(2) : '—'}<small> h</small></div>
+      <div><small>返工</small>{summary?.rejected ?? '—'}<small> 次</small></div>
+      <div title="仅计已上报的 Owner 费用"><small>模型费用</small>{summary?.ownerUsd == null ? '—' : '$'+summary.ownerUsd.toFixed(2)}</div>
+    </div>
+    <button className="gv-button gv-link" onClick={open}>{id ? '查看项目工作洞察' : '查看工作洞察'} →</button>
+  </section>
+}

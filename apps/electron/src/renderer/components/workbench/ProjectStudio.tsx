@@ -4,7 +4,7 @@ import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { RoomEntry } from '@gravitas/shared'
 import { ArrowUpRight, CalendarDays, CalendarClock, ChartNoAxesCombined, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
 import { settingsOpenAtom, settingsTabAtom, studioSettingsScopeAtom } from '@/atoms/settings-tab'
-import { activeViewAtom, studioProjectIdAtom } from '@/atoms/active-view'
+import { activeViewAtom, studioProjectIdAtom, studioStartAtom } from '@/atoms/active-view'
 import { agentRunningSessionIdsAtom, agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { previewPanelOpenMapAtom } from '@/atoms/preview-atoms'
 import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
@@ -57,7 +57,8 @@ function Studio({ projectId }: { projectId: string }) {
   const target = useAtomValue(studioModuleAtom)
   const showModule = target?.projectId === projectId
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
-  const [page, setPage] = useAtom(useMemo(() => atom<Page>('overview'), []))
+  const start = useAtomValue(studioStartAtom)
+  const [page, setPage] = useAtom(useMemo(() => atom<Page>(start), [start]))
   const [selection, select] = useAtom(useMemo(() => atom<string | null>(null), []))
   const [scope, setScope] = useAtom(useMemo(() => atom<Awaited<ReturnType<typeof readScope>> | null>(null), []))
   const [error, setError] = useAtom(useMemo(() => atom(''), []))

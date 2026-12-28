@@ -1,3 +1,7 @@
+import { StudioBar } from './StudioFrame'
+import { HomeRail, Ribbon, Week } from './StudioHome'
+import { useCreateSession } from '../../hooks/useCreateSession'
+import { Bot, ChartLine, Focus, History, LayoutGrid, Plus } from 'lucide-react'
 import { enabledDevModulesAtom, isViewVisible } from '../../atoms/dev-gate'
 import { settingsOpenAtom, settingsTabAtom } from '../../atoms/settings-tab'
 import {WorkCheck} from './WorkCheck'
@@ -238,18 +242,84 @@ export function WorkbenchView(): React.ReactElement {
     capabilityApprovalSource.status === 'error' ? '员工能力审批' : null,
   ].filter(Boolean)
 
-  return <main aria-labelledby="workbench-title" className="min-h-0 flex-1 overflow-y-auto bg-content-area">
-    <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-7">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 id="workbench-title" className="text-3xl font-semibold tracking-tight">首页</h1>
-          <p className="mt-1 text-sm text-muted-foreground">查看待处理事项、最近工作和项目下一步。</p>
+  const [menu, toggle] = useAtom(useMemo(() => atom(false), []))
+  const { createChat } = useCreateSession()
+  const project = focus?.row.project
+  const follow = focus?.row.snapshot?.followUp
+  const title = focus?.reason || project?.title
+  const knowledge = isViewVisible('knowledge', modules)
+  const insights = () => project ? enterStudio(project.id, 'insights') : setView('analysis')
+  const all = () => {navigateOwner(null); setView('projects')}
+  const attention: WorkbenchItem[] = pending.slice(0,2)
+  if (attention.length < 2 && next) attention.push({id:'next',title:next.followUp.check,source:next.project.title+' · '+dateTime.format(next.followUp.dueAt),target:{kind:'project',projectId:next.project.id,taskId:next.followUp.taskId}})
+  useEffect(() => {
+    if (browserOpen || checking || capabilityApproval) document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)
+  }, [browserOpen,checking,capabilityApproval])
+  const close = () => toggle(false)
+  return <div className="gv-shell relative">
+    <StudioBar title="首页" menu={() => toggle(!menu)} home={refresh} refresh={refresh}/>
+    <div className="gv-home">
+      {menu && <button aria-label="关闭导航" className="gv-veil" onClick={close}/>}
+      <HomeRail open={menu} close={close} projects={projects.map(row=>row.project)} knowledge={knowledge}/>
+      <main aria-labelledby="workbench-title" className="gv-scroll">
+      <article className="gv-article">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="grow"><div className="gv-over">个人空间　 /　 {date.format(new Date())}</div>
+            <h1 id="workbench-title" className="gv-heading">欢迎回来</h1></div>
+          <button className="gv-button gv-outline" onClick={()=>setView('calendar')}><History size={16}/>日程与自动化</button>
+          <button className="gv-button gv-outline" onClick={()=>void createChat({draft:true})}><Plus size={17}/>新对话</button>
         </div>
+      {checking && <WorkCheck agents={agents} open={id=>{
+        const agent=agents.find(a=>a.id===id)
+        if (agent) openSession('agent',id,agent.title)
+      }}/>}
+      {capabilityApproval && <WorkbenchCapabilityApproval key={capabilityApproval.id} approval={capabilityApproval}
+        onClose={() => setCapabilityApproval(null)} onResolved={() => void loadCapabilityApprovals()} />}
+      {browserOpen && <WorkbenchBrowserPanel entry={roomEntry} onClose={() => {setRoomEntry(null);setBrowserOpen(false)}} />}
+      {errors.length > 0 && <p role="status" className="rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        部分来源读取失败（{errors.join('、')}），已显示可用记录。
+      </p>}
+      {!browserOpen && !checking && <section aria-label="项目焦点" className="gv-hero">
+        <Ribbon/>
+        <div className="gv-over truncate">{project?.title ?? '项目总览'}　 ·　 {focus?.label ?? '个人空间'}</div>
+        <h2 className="gv-heading truncate">{title || (projectLoading ? '正在读取项目…' : projectSource.status === 'error' ? '未能读取项目' : '开始新的工作')}</h2>
+        <p className="line-clamp-2">{focus ? focus.row.project.description || (follow ? "下次跟进 · "+dateTime.format(follow.dueAt) : projectStatusLabels[focus.row.status]) : '创建或打开项目，也可以在下方继续最近的对话。'}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="gv-button" onClick={() => focus ? openTarget(focus.target) : all()}>{focus ? 'focus' in focus.target ? '处理这件事' : '打开 Owner 任务' : '全部项目'}　→</button>
+          <button className="gv-button" onClick={insights}><Focus size={16}/>查看内观</button>
+        </div>
+      </section>}
+      <div className="gv-columns">
+        <section className="gv-panel"><h2>需要你关注</h2>
+          {attention.map((item,i) => <div key={item.id} className="gv-row">
+            <span className={'gv-tile'+(i?' gv-amber':'')}>{i ? <Focus size={19}/> : <Bot size={19}/>}</span>
+            <div className="min-w-0 grow"><b className="block truncate" title={item.title}>{item.title}</b><small className="truncate">{item.source}</small></div>
+            <button className="gv-button gv-link" onClick={()=>openTarget(item.target)}>查看</button>
+          </div>)}
+          {attention.length === 0 && <Empty>{pendingLoading || capabilityLoading ? '正在读取待办…' : errors.length ? '部分来源未能读取。' : '暂时没有待处理事项。'}</Empty>}
+        </section>
+        <Week key={JSON.stringify([project?.id,projectRefresh])} id={project?.id} open={insights}/>
+      </div>
+      <section className="gv-panel"><h2>继续工作</h2>
+        <div className="gv-row">
+          <span className="gv-tile"><ChartLine size={19}/></span>
+          <div className="min-w-0 grow"><b className="block truncate">{project?.title ?? '我的项目'}</b><small>工作台　 /　 {focus ? projectStatusLabels[focus.row.status] : '创建或选择项目'}</small></div>
+          <button className="gv-button gv-outline" aria-label={project ? "打开项目工作台" : "选择项目"} onClick={()=>project ? enterStudio(project.id) : all()}>{project ? '打开工作台' : '选择项目'}</button>
+        </div>
+        {knowledge && <div className="gv-row"><span className="gv-tile gv-blue"><FileText size={19}/></span>
+          <div className="grow"><b>资料与知识库</b><small>{project ? '查看项目已绑定的资料' : '浏览知识库'}</small></div>
+          <button className="gv-button gv-link" onClick={()=>project ? enterStudio(project.id,'knowledge') : setView('knowledge')}>浏览</button>
+        </div>}
+        <div className="gv-row"><span className="gv-tile"><LayoutGrid size={19}/></span>
+          <div className="grow"><b>应用与能力</b><small>管理研究、新媒体和工具连接</small></div>
+          <button className="gv-button gv-link" onClick={()=>{selectSettings('apps');openSettings(true)}}>选择应用</button>
+        </div>
+      </section>
+      <section id="studio-tools" className="gv-panel my-5">
+        <h2>功能索引</h2>
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-xs text-muted-foreground">{date.format(new Date())}</span>
           <button className="rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground"
             aria-expanded={checking} onClick={()=>setChecking(!checking)}>{checking?'收起工作检查':'检查当前工作'}</button>
-          <button className="rounded-lg px-2 py-1 text-xs hover:bg-muted" onClick={() => { selectSettings('profile'); openSettings(true) }}>设置与账户</button>
           <WorkbenchControl />
           {!browserOpen && <WorkspaceRoomLauncher onStart={entry=>{setRoomEntry(entry);setBrowserOpen(true)}}
             onProjects={()=>setView('projects')}/>}
@@ -262,41 +332,7 @@ export function WorkbenchView(): React.ReactElement {
             <RefreshCw size={14} aria-hidden />刷新
           </button>
         </div>
-      </header>
-      {checking && <WorkCheck agents={agents} open={id=>{
-        const agent=agents.find(a=>a.id===id)
-        if (agent) openSession('agent',id,agent.title)
-      }}/>}
-      {capabilityApproval && <WorkbenchCapabilityApproval key={capabilityApproval.id} approval={capabilityApproval}
-        onClose={() => setCapabilityApproval(null)} onResolved={() => void loadCapabilityApprovals()} />}
-      {browserOpen && <WorkbenchBrowserPanel entry={roomEntry} onClose={() => {setRoomEntry(null);setBrowserOpen(false)}} />}
-      {errors.length > 0 && <p role="status" className="rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive">
-        部分来源读取失败（{errors.join('、')}），已显示可用记录。
-      </p>}
-      {!browserOpen && !checking && <section aria-label="项目焦点"
-        className="relative isolate overflow-hidden rounded-2xl bg-[#174b40] px-6 py-5 text-white">
-        <svg viewBox="0 0 420 200" aria-hidden className="pointer-events-none absolute -right-8 top-0 -z-10 h-full opacity-25">
-          {Array.from({length: 18}, (_,i) => <ellipse key={i} cx="265" cy="114" rx="152" ry={38+i*3}
-            transform={`rotate(${i*5-64} 265 114)`} fill="none" stroke="#8ee5bd" />)}
-        </svg>
-        <div className="text-xs font-medium tracking-wide text-emerald-100">{focus?.label ?? '项目总览'}</div>
-        <h2 className="mt-2 break-words text-2xl font-semibold">{focus?.row.project.title ??
-          (projectLoading ? '正在读取项目…' : projectSource.status === 'error' ? '未能读取项目' : '开始新的工作')}</h2>
-        <p className="mt-1 line-clamp-2 max-w-2xl break-words text-sm text-white/85">
-          {focus ? focus.reason || projectStatusLabels[focus.row.status] : '从项目管理创建或打开项目，也可以在下方继续最近的对话。'}
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2 text-xs font-medium">
-          {focus && <button className="rounded-lg bg-white px-3 py-2 text-[#174b40] hover:bg-emerald-50"
-            onClick={() => enterStudio(focus.row.project.id)}>打开项目工作台</button>}
-          {focus && <button className="rounded-lg bg-white px-3 py-2 text-[#174b40] hover:bg-emerald-50"
-            onClick={() => openTarget(focus.target)}>{'focus' in focus.target ? '处理这件事' : '打开项目 Owner'}</button>}
-          <button className="rounded-lg border border-white/40 bg-[#174b40] px-3 py-2 hover:bg-white/10"
-            onClick={() => { navigateOwner(null); setView('projects') }}>全部项目</button>
-          {isViewVisible('knowledge', modules) && <button className="rounded-lg px-3 py-2 hover:bg-white/10" onClick={() => setView('knowledge')}>全部知识库</button>}
-          <button className="rounded-lg px-3 py-2 hover:bg-white/10" onClick={() => setView('calendar')}>全部日程</button>
-          <button className="rounded-lg px-3 py-2 hover:bg-white/10" onClick={() => setView('conversations')}>回到对话</button>
-        </div>
-      </section>}
+      </section>
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(15rem,18rem)]">
         <div className="min-w-0 space-y-5">
           <Section title="需要你处理" count={pending.length}>
@@ -304,7 +340,7 @@ export function WorkbenchView(): React.ReactElement {
             {pendingShown.length > 0 ? <ItemRows items={pendingShown} onOpen={openTarget} />
               : <Empty>{pendingLoading || capabilityLoading ? '正在读取待办…' : errors.length > 0 ? '暂未读取到匹配的待办。' : '当前筛选下没有待办。'}</Empty>}
           </Section>
-          <Section title="继续工作">
+          <Section title="最近工作">
             <FilterButtons label="最近工作筛选" options={recentOptions} value={recentFilter} onChange={setRecentFilter} />
             {recentShown.length > 0 ? <ItemRows items={recentShown} onOpen={openTarget} />
               : <Empty>{recentFilter !== 'conversation' && fileSource.status === 'loading' ? '正在读取文件记录…' : '暂无匹配的会话或文件。'}</Empty>}
@@ -393,6 +429,8 @@ export function WorkbenchView(): React.ReactElement {
           </Section>
         </aside>
       </div>
+      </article>
+      </main>
     </div>
-  </main>
+  </div>
 }

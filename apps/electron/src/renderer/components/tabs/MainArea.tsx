@@ -58,7 +58,7 @@ export function MainArea(): React.ReactElement {
   // 工作模块页把「返回对话」「子视图切换」放在顶部这一带，若只逐个按钮补 titlebar-no-drag，
   // 新增模块时极易再次漏写（表现为按钮只剩贴着 50px 边界的那几个像素可点）。
   // 因此这里在模块分支整体声明 no-drag：模块页内全是交互内容，不需要从顶栏拖窗。
-  const workModulePanelClassName = cn(mainPanelClassName, 'titlebar-no-drag', activeView === 'project-studio' && 'rounded-none shadow-none')
+  const workModulePanelClassName = cn(mainPanelClassName, 'titlebar-no-drag', (activeView === 'project-studio' || activeView === 'workbench') && 'rounded-none shadow-none')
 
   const previewOpenMap = useAtomValue(previewPanelOpenMapAtom)
   const previewUsesRightWorkspace = useAtomValue(previewUsesRightWorkspaceAtom)

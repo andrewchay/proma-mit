@@ -50,7 +50,7 @@ export function AppShell({ contextValue }: AppShellProps): React.ReactElement {
   const activeView = useAtomValue(activeViewAtom)
   const currentSessionId = useAtomValue(currentAgentSessionIdAtom)
   const isPanelOpen = useAtomValue(currentSessionSidePanelOpenAtom)
-  const studio = activeView === 'project-studio'
+  const studio = activeView === 'project-studio' || activeView === 'workbench'
   const showRightPanel = appMode === 'agent' && !!currentSessionId && activeView !== 'projects' && activeView !== 'project-studio' && activeView !== 'workbench'
   const isWindows = React.useMemo(() => detectIsWindows(), [])
   const sidebarCollapsed = useAtomValue(sidebarCollapsedAtom)
@@ -162,12 +162,12 @@ export function AppShell({ contextValue }: AppShellProps): React.ReactElement {
 
       <div className="shell-bg relative h-screen w-screen flex overflow-hidden bg-gradient-to-br from-zinc-50 to-zinc-100 dark:from-zinc-950 dark:to-zinc-900">
         {/* 左侧边栏：可折叠、可拖宽。仅保留窗口边缘 padding（p-2 左右），右侧与主区无间隔 */}
-        <div hidden={activeView === 'project-studio'} className="p-2 pr-0 relative z-[60]">
+        <div hidden={studio} className="p-2 pr-0 relative z-[60]">
           <LeftSidebar width={clampedSidebarWidth} resizing={sidebarResizing} />
         </div>
 
         {/* 左侧拖拽手柄 — 位于侧边栏与主区之间（侧边栏展开时可用） */}
-        {activeView !== 'project-studio' && !sidebarCollapsed && (
+        {!studio && !sidebarCollapsed && (
           <div
             className={cn(
               'absolute z-[70] top-0 bottom-0 w-[8px] -translate-x-1/2 cursor-col-resize transition-colors',

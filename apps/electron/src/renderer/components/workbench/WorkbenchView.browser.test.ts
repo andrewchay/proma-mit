@@ -219,7 +219,7 @@ for (const count of [1, 10, 30]) {
       await page.getByText('当前视图：conversations').waitFor()
       const workbench = page.getByRole('button', { name: '打开工作台' })
       await workbench.click()
-      await page.getByText('检查回执', { exact: true }).waitFor()
+      await page.getByRole('region', { name: '接下来' }).getByText('检查回执', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'Owner 已交付成果' }).waitFor()
       const projects = page.getByRole('region', { name: '项目进展' })
       await projects.getByText(`项目 ${count - 1}`, { exact: true }).waitFor()
