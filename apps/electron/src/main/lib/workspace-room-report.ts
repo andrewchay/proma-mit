@@ -29,7 +29,7 @@ export function paragraphReferences(room: WorkspaceSession, part: RoomParagraph,
   const linked = review?.edit?.draftId === part.roundId && review.edit.paragraphId === part.id
   // 旧报告的复核不完整时仍允许用户发起返工，不能直接导出。
   if (forExport && (!linked ||
-      check?.state !== 'done' || check.agent === part.agent || !check.approvesEdit || check.dissent ||
+      check?.state !== 'done' || check.verificationGap || check.agent === part.agent || !check.approvesEdit || check.dissent ||
       !check.message || unresolvedReview(check.message) || priorDissent(room, part.roundId) ||
       citations.some(id => !check.citations.includes(id)))) {
     throw new Error('复核意见缺失或存在未决问题，请重新改写并复核该段')
@@ -58,6 +58,12 @@ export function recordEdit(room: WorkspaceSession) {
   } else {
     const change = openChange(room, edit.draftId)
     // 同一份稿件重新询问可能得到相反结果。历史异议须经新稿处理，不能被一次通过覆盖。
+    if (reply.verificationGap) {
+      reply.approvesEdit=false
+      change.reviewDecisions.push({actor:reply.agent,at:Date.now(),reviewId:round.id,decision:'not_verified'})
+      logRoom(room,'system','反例待核实，未执行额外动作',round.id)
+      return
+    }
     if (reply.approvesEdit && !reply.dissent && priorDissent(room, edit.draftId)) {
       reply.verdictConflict = true
       reply.dissent = true
@@ -249,6 +255,7 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
       proposed.reply.message!,proposed.reply.citations)
     if(issue) throw Error(issue)
     // 旧版本可能已将有保留的答复保存为通过，采用时也要检查。
+    if (check.verificationGap) throw Error('反例待核实，请补充只读依据再复核')
     if (!check.approvesEdit || priorDissent(room, edit.draftId) || !check.message || unresolvedReview(check.message) || check.agent === proposed.reply.agent ||
         proposed.reply.citations.some(id => !check.citations.includes(id))) throw new Error('尚未通过独立复核或引用不全')
     openChange(room, edit.draftId).reviewDecisions.push({actor:'user',decision:'accepted',at:Date.now(),reviewId:review.id})

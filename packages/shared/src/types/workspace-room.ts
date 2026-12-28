@@ -29,7 +29,13 @@ export interface RoomEvidence {
 
 export type RoomFailure = 'limit' | 'unchanged' | 'unsupported' | 'format' | 'citation' | 'access' | 'provider'
 
+export interface RoomVerificationGap {
+  need:'read'|'write'|'external'|'human'
+  reason:string
+}
+
 export interface RoomReply {
+  verificationGap?:RoomVerificationGap
   failure?: RoomFailure
   agent: RoomAgent
   state: 'working' | 'done' | 'failed' | 'interrupted'
@@ -59,7 +65,7 @@ export interface RoomParagraph {
 
 export interface RoomDecision {
   actor: 'user' | RoomAgent
-  decision: 'approved' | 'rejected' | 'accepted' | 'superseded'
+  decision: 'not_verified' | 'approved' | 'rejected' | 'accepted' | 'superseded'
   at: number
   reviewId?: string
 }

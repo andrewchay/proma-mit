@@ -1,3 +1,4 @@
+import {parseVerificationGap,supplementRefs} from './workspace-room-verification'
 import {isMonthlyRate,monthlyConflict} from './workbench-monthly-rate'
 import { isRestrictedAdapter } from '@gravitas/shared'
 import { applyCorrection, planCorrection } from './workspace-room-correction'
@@ -38,6 +39,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
       throw new Error((agent==='analyst'?'分析员':'复核员')+'无权读取选中的受控资料，请调整成员或选区')
     }
   }
+  const supplement=supplementRefs(room,ask.edit?.draftId,sources)
   let anchorId:string|undefined
   if (ask.audience==='discussion') {
     const last = room.rounds.findLast(round=>round.audience==='independent' &&
@@ -76,6 +78,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
     archived: access.recheck ? '文件为此次选取版本，其余材料是原报告的历史摘录，不代表实时状态。禁止提出操作。' : ask.archiveRoundId ? '用户主动选择的历史摘录，不代表实时数据，禁止提出操作' : undefined,
     materials: sources.map(({ title, text, version, location, gaps, filters }, i) => ({ index: i + 1, title, location, version, text, gaps, filters })),
     reportTask: task,
+    补验材料: supplement?.map(id=>sources.findIndex(s=>s.id===id)+1),
     history,
     算术复算: calculations.length ? calculations : undefined,
     作答要求: responseGuidance(ask.edit, calculations.length > 0, calculations.some(c =>
@@ -98,18 +101,19 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   const required = access.recheck || task?.recheckFindings ? sources.map(s=>s.id) : task && !ask.edit?.draftId
     ? [...task.references, ...(task.retry?.references ?? []), ...(task.peerFeedback?.references ?? task.revisitReferences ?? [])].map(i => sources[i - 1]!.id)
     : []
-  return { prompt, digest, requests, contexts, destination, sources, agents, target, required, originals: [task?.original,task?.retry?.draft] }
+  return { prompt, digest, requests, contexts, destination, sources, agents, target, required, supplement, originals: [task?.original,task?.retry?.draft] }
 }
 
 function parseReply(raw: string, sources: RoomEvidence[], reviewing: boolean) {
   const data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as {
-    message: string; citations: number[]; dissent?: boolean; approvesEdit?: boolean; filter?: { label: string; value: string }
+    verificationGap?: unknown; message: string; citations: number[]; dissent?: boolean; approvesEdit?: boolean; filter?: { label: string; value: string }
   }
   if (!data || typeof data.message !== 'string' || !data.message.trim() || data.message.length > 8000 ||
       (data.dissent !== undefined && typeof data.dissent !== 'boolean')) throw new Error('交卷格式无效')
   if (!Array.isArray(data.citations) || !data.citations.length || data.citations.some(i => !Number.isInteger(i) || !sources[i - 1])) {
     throw new RoomCitationError()
   }
+  const gap=reviewing?parseVerificationGap(data.verificationGap):undefined
   const f = data.filter
   const filter = f && typeof f.label === 'string' && typeof f.value === 'string' && f.value.length <= 40 &&
     !/[\x00-\x1f\u202a-\u202e]/.test(f.value) && f.value.trim() &&
@@ -117,10 +121,11 @@ function parseReply(raw: string, sources: RoomEvidence[], reviewing: boolean) {
   const conflict = data.dissent !== true && (explicitRejection(data.message) ||
     (reviewing && data.approvesEdit === true && unresolvedReview(data.message)))
   return {
-    filter, message: data.message, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))],
-    approvesEdit: data.approvesEdit === true && data.dissent === false && !conflict,
-    dissent: data.dissent === true || conflict,
-    ...(conflict ? {verdictConflict:true} : {}),
+    ...(gap ? {verificationGap:gap} : {}),
+    filter: gap ? undefined : filter, message: data.message, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))],
+    approvesEdit: !gap && data.approvesEdit === true && data.dissent === false && !conflict,
+    dissent: !gap && (data.dissent === true || conflict),
+    ...(conflict && !gap ? {verdictConflict:true} : {}),
   }
 }
 
@@ -406,6 +411,7 @@ export class RoomService {
         if (employee && roomDigest([access.employee?.(employee.id)]) !== roomDigest([employee])) throw new Error('成员已变化')
         failure = 'format'
         const parsed = parseReply(answer, plan.sources, !!review.ask.edit?.draftId)
+        if (plan.supplement && !plan.supplement.some(id=>parsed.citations.includes(id))) throw new RoomCitationError()
         if (plan.required.some(id => !parsed.citations.includes(id))) throw new RoomCitationError()
         if (plan.originals.some(original => original && original.replace(/\s/g, '') === parsed.message.replace(/\s/g, ''))) {
           failure = 'unchanged'
@@ -416,7 +422,7 @@ export class RoomService {
           throw new Error('缺少复核依据')
         }
         const issue=monthlyConflict(plan.sources,parsed.message,parsed.citations)
-        if (issue) {
+        if (issue && !parsed.verificationGap) {
           parsed.dissent=true
           parsed.verdictConflict=true
           parsed.approvesEdit=false

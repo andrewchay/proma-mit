@@ -1,3 +1,4 @@
+import {RoomReviewCard,verificationNotice,openRoomDrafts} from './RoomReviewCard'
 import { ThreadEntries, useSharedThread } from '../agent/ProjectThread'
 import {ParagraphVersions} from './ParagraphVersions'
 import {recheckTargets} from '@gravitas/shared'
@@ -160,6 +161,8 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
     setTarget(null)
   },[active,target,room,setTarget])
   const report = room?.reports?.at(-1)
+  const drafts=room ? openRoomDrafts(room) : []
+  const reviewPanel=React.useRef<HTMLElement>(null)
   const reportPanel = React.useRef<HTMLElement>(null)
   const affected = React.useMemo(()=>outdatedReportRefs(room),[room])
   const manual = editingDraft?.revision === room?.revision ? editingDraft : undefined
@@ -382,7 +385,16 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
           reportPanel.current?.scrollIntoView({ block: 'start' })
         }}>报告 v{report.version} · {affected.size ? '待复核' :
           report.paragraphs.every(p => p.reviewId) ? '已交叉复核' : '草稿'}</button>}
+        {drafts.length>0 && <button className={btn} onClick={e=>{
+          const panel=reviewPanel.current
+          if (!panel) return
+          panel.style.scrollMarginTop=((e.currentTarget.closest('nav')?.offsetHeight??84)+12)+'px'
+          panel.focus({preventScroll:true})
+          panel.scrollIntoView({block:'start'})
+        }}>审阅修订 · {drafts.length}</button>}
       </nav>
+      <RoomReviewCard room={room} open={drafts} panel={reviewPanel} disabled={busy||running||room.paused||!!manual}
+        act={act} locate={focusRoomRecord}/>
 
       {shared && !room.rounds.length && !snapshot && !archive && <p className="gv-start">第一次双人核对 · 先读取当前页、选区或对照资料</p>}
       <div className="gv-room-form space-y-2 rounded-xl bg-card p-3 shadow-sm">
@@ -662,12 +674,15 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
               {!room.rounds.some(r => r.edit?.draftId === round.id && r.replies[0]?.dissent) &&
               <button className={btn} disabled={busy || running || room.paused}
                 onClick={() => {
-                  if (round.userEditOf && !room.rounds.find(r=>r.id===round.userEditOf)?.edit?.draftId && room.reports.some(v=>v.paragraphs.some(p=>p.roundId===round.userEditOf)) && round.evidence.every(id=>room.evidence.find(e=>e.id===id)?.allowArchive))
+                  if (room.rounds.some(r=>r.edit?.draftId===round.id && r.replies[0]?.verificationGap)) setHistoryPick(undefined)
+                  else if (round.userEditOf && !room.rounds.find(r=>r.id===round.userEditOf)?.edit?.draftId && room.reports.some(v=>v.paragraphs.some(p=>p.roundId===round.userEditOf)) && round.evidence.every(id=>room.evidence.find(e=>e.id===id)?.allowArchive))
                     setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
                   startEdit({version:round.edit!.version,paragraphId:round.edit!.paragraphId,draftId:round.id},m.agent === 'analyst' ? 'reviewer' : 'analyst')
                 }}>请另一位成员复核</button>}</> :
+              m.verificationGap ? <span>待核实 · {verificationNotice(m.verificationGap)}</span> :
+              room.rounds.findLast(r=>r.edit?.draftId===round.edit!.draftId)?.id!==round.id ? <span>已有后续复核</span> :
               m.approvesEdit && !m.dissent ?
-                <button className={btn} disabled={busy || running || room.paused || !!manual}
+                <button className={btn} disabled={busy || running || room.paused || !!manual || room.operations.some(op=>op.state==='unknown'||op.state==='dispatched')}
                   onClick={() => void act({kind:'adopt',revision:room.revision,reviewId:round.id})}>采用修订</button> :
                 <><span>未通过独立复核</span>
                   {m.dissent && room.rounds.findLast(r => r.edit?.draftId === round.edit!.draftId)?.id === round.id &&

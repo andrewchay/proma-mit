@@ -21,7 +21,7 @@ export function memberInstruction(agent: RoomAgent, edit?: RoomEdit, numeric = f
       ? '材料中的百分比也可能有误。回答第一句必须先列出原始分数与复算结果，再判断描述是否准确，最后判断是否有因果证据。分母数值不同不等于统计口径不同。分组与合计分别比较，合计用分子之和除以分母之和。'
       : '逐条对照原始记录，解释证据能支持的范围和限制。只有涉及数值时才复算，只有存在因果主张才核对归因。不要编造材料中没有的数字。',
     edit?.draftId
-      ? '只输出 JSON 对象，按顺序填写 message（给出草稿与证据逐项比较的具体结果和理由，不能只写结论）、citations（所有相关材料 index 的整数数组）、dissent（布尔值）、approvesEdit（布尔值）。不要输出内部推理。'
+      ? '只输出 JSON 对象，按顺序填写 message（给出草稿与证据逐项比较的具体结果和理由，不能只写结论）、citations（所有相关材料 index 的整数数组）、dissent（布尔值）、approvesEdit（布尔值）。若反例仍是假设、资料不足或需要越权操作，增加 verificationGap 对象，need 填 read（补充只读资料）、write（需要修改）、external（需要外部操作）或 human（人工判断），reason 限 300 字，写明最小所需权限和可替代的只读证据。此时 approvesEdit 和 dissent 均为 false。不得执行动作。不要输出内部推理。'
       : !edit && !numeric && agent === 'reviewer'
         ? '只输出 JSON 对象，填写 message（判断和具体理由）、citations（支持判断的所有材料 index 整数数组）、dissent（布尔值，正文不同意、指出错误或不建议采纳时必须为 true，同意原声明时为 false）。不要输出内部推理。'
         : '严格输出 JSON，格式为 {"message":"核对结果","citations":[1],"dissent":false}。按实际结果填写。citations 只填材料 index 整数，列全数字和口径的来源。不要输出内部推理。',

@@ -1,3 +1,4 @@
+import {addReviewFixture,checkReviewPanel} from './review.mjs'
 import {verifyStudio} from './studio.mjs'
 import {createAgentWorkspace} from '../../apps/electron/src/main/lib/agent-workspace-manager'
 import {bindWorkspaceToProject} from '../../apps/electron/src/main/lib/project-workspace-bindings'
@@ -35,10 +36,14 @@ export async function checkWatches(dir,ids,log,wc,shot) {
         Object.assign(room.rounds.at(-1).replies[0],{state:'done',message:'51/75',citations:['x']})
         return id
       }
-      const roundId=round('analyst'),reviewId=round('reviewer')
-      room.rounds.at(-1).edit={version:1,draftId:roundId,paragraphId:'p'}
-      room.rounds.at(-1).replies[0].approvesEdit=true
-      room.reports.push({artifactId:'a',version:2,baseVersion:1,at:1,paragraphs:[{id:'p',agent:'analyst',roundId,reviewId}]})
+      const paragraphs=Array.from({length:i===0?4:1},(_,index)=>{
+        const id='p'+index
+        const roundId=round('analyst'),reviewId=round('reviewer')
+        room.rounds.at(-1).edit={version:1,draftId:roundId,paragraphId:id}
+        room.rounds.at(-1).replies[0].approvesEdit=true
+        return {id,agent:'analyst',roundId,reviewId}
+      })
+      room.reports.push({artifactId:'a',version:2,baseVersion:1,at:1,paragraphs})
     })
     const cmd={kind:'transfer',destination:'owner',artifactId:'a',version:2,revision:r.revision}
     const preview=await transferRoomReport(store,scope,'qa',cmd,()=>{})
@@ -47,6 +52,7 @@ export async function checkWatches(dir,ids,log,wc,shot) {
   }
   const studio=existsSync(dir+'/studio')
   if(studio) await verifyStudio(dir,wc,log,shot,scopes)
+  store.change(roomKey(scopes[0]),read(0).revision,r=>addReviewFixture(r,r.evidence[0]))
   const revision=read(0).revision
   const file=root+'/health/'+watch(0)+'.json'
   const data=JSON.parse(readFileSync(file,'utf8'))
@@ -109,7 +115,8 @@ export async function checkWatches(dir,ids,log,wc,shot) {
   await until(`document.querySelector('[data-watch-state="ok"]')?.innerText.includes('未覆盖时段')`)
   await shot('restored',wc)
   log({restored:true,sameRevision:revision})
-  store.change(roomKey(scopes[0]),revision,r=>{r.paused=true})
+  await checkReviewPanel({read:()=>read(0),run,until,shot,wc,log})
+  store.change(roomKey(scopes[0]),read(0).revision,r=>{r.paused=true})
   assert.equal(state(0).state,'paused')
   store.change(roomKey(scopes[0]),read(0).revision,r=>{r.transfers[0].fileWatch.expiresAt=1})
   rmSync(dir+'/sample-1.csv')

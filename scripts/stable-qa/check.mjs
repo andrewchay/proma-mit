@@ -1,3 +1,4 @@
+import {checkReview} from './review.mjs'
 import {checkMonthly} from './monthly.mjs'
 import {checkAdoption} from './adoption.mjs'
 import {checkDispatch,checkDispatchWindow} from './dispatch.mjs'
@@ -48,6 +49,8 @@ export async function checkDesktop(win,dir) {
   const checkpoint=dir+'/projects.json'
   await checkAdoption(dir,log)
   await checkMonthly(dir,log)
+  await checkReview(dir,log)
+  await checkReview(dir,log,'limited')
   if (existsSync(checkpoint)) {
     checkConversation(dir,log)
     checkDispatch(dir,log)

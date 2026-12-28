@@ -1,0 +1,60 @@
+PASS first
+PASS restart
+base + git diff --binary HEAD -- apps packages scripts | shasum -a 256
+7ffde20d286ab0b31fac6ac9aa03e40a3c31ea3d
+516be6049df8da6e832b9b892a64d8e32f3cb3cb8f7c16f30828ac761cbe5149  -
+GRAVITAS_QA_MCP_ISOLATION_OK: 并发调用、异常退出、重连及原会话复用通过
+GRAVITAS_PACKAGED_PI_OK: app.asar 依赖、Pi 纯文本、本地 MCP 调用均通过
+{"name":"home","expected":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"actual":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"matches":true}
+{"name":"work","expected":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"actual":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"matches":true}
+c3-document-parser
+ 5 pass
+ 0 fail
+ 6 expect() calls
+c3-file-preview-service
+ 1 pass
+ 0 fail
+ 5 expect() calls
+c3-workbench-browser-service
+ 23 pass
+ 3 fail
+ 145 expect() calls
+c3-workbench-file-source
+ 10 pass
+ 0 fail
+ 30 expect() calls
+c3-workspace-room
+ 26 pass
+ 0 fail
+ 186 expect() calls
+c3-workspace-room-adoption
+ 1 pass
+ 0 fail
+ 1 expect() calls
+c3-workspace-room-monthly
+ 3 pass
+ 0 fail
+ 13 expect() calls
+c3-workspace-room-recovery
+ 3 pass
+ 0 fail
+ 29 expect() calls
+c3-workspace-room-review
+ 4 pass
+ 0 fail
+ 11 expect() calls
+c3-workspace-room-transfer
+ 33 pass
+ 0 fail
+ 162 expect() calls
+error: Failed to start server. Is port 0 in use?
+    code: "EADDRINUSE"
+(fail) W1/W2 看板与 Excel 同版双人独立交卷，定向追问与关闭重开不重发 [3.32ms]
+error: Failed to start server. Is port 0 in use?
+    code: "EADDRINUSE"
+(fail) G68 同一预览核对 PDF、源码与 SQLite，撤销插件后不能提交，也不能复用受限历史 [0.48ms]
+error: Failed to start server. Is port 0 in use?
+    code: "EADDRINUSE"
+(fail) G68/G72 断开 MCP 立即撤销已选摘录，迟到的两份回复不能落入协同历史 [0.34ms]
+{"onDisk": ["not_verified", "not_verified", "not_verified"], "versions": 1, "operations": 0, "taskLinks": 0}
+{"onDisk": ["not_verified", "approved", "accepted"], "versions": 2, "operations": 0, "taskLinks": 0}
