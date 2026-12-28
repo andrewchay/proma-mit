@@ -57,6 +57,8 @@ export interface ProjectInsights {
   review?: {
     chain: ProjectChain
     summary: WorkSummary
+    runs: Array<{ id: string; title: string | null; at: number; durationMs: number }>
+    receipts: Array<{ at: number; verified: boolean; purpose?: string; amount: number | null }>
     pairs: Array<{ source: string; accepted?: string }>
   }
 }

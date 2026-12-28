@@ -1,3 +1,4 @@
+import { OwnerAuditConflictError, readOwnerAudit, saveOwnerAudit } from './project-owner-audit'
 import { decideOwnerConversationChange } from './project-owner-management-changes'
 import { sendOwnerManagementMessage, sendOwnerManagementMessageWithFiles } from './project-owner-management-conversation'
 import { ownerMessageFileReferences, withOwnerImportedFiles } from './project-owner-message-files'
@@ -33,7 +34,7 @@ function result<T>(operation: () => T): ProjectOwnerGoalResult<T> {
   try { return { ok: true, value: operation() } }
   catch (cause) {
     return { ok: false, error: {
-      code: cause instanceof ProjectOwnerGoalConflictError ? 'conflict' : 'failed',
+      code: cause instanceof ProjectOwnerGoalConflictError || cause instanceof OwnerAuditConflictError ? 'conflict' : 'failed',
       message: cause instanceof Error ? cause.message : '目标草案操作失败',
     } }
   }
@@ -91,6 +92,15 @@ export function registerProjectOwnerGoalIpcHandlers(ipc: GoalIpcRegistrar): void
     if (visit !== undefined && visit !== true) throw new Error('Owner 工作台访问参数无效')
     const workbench = require('./project-owner-workbench') as typeof import('./project-owner-workbench')
     return visit ? workbench.visitOwnerWorkbench(projectId as string) : workbench.readOwnerWorkbenchSnapshot(projectId as string)
+  }))
+  ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_AUDIT, (_, request) => result(() => {
+    const { projectId, kind } = requestFields(request, ['projectId', 'kind'])
+    return readOwnerAudit(projectId as string, kind)
+  }))
+  ipc.handle(PROJECT_IPC_CHANNELS.SAVE_OWNER_AUDIT, (_, request) => result(() => {
+    assertLocalActorEnabled()
+    const { projectId, kind, expectedRevision, data, legacy } = requestFields(request, ['projectId', 'kind', 'expectedRevision', 'data', 'legacy'])
+    return saveOwnerAudit(projectId as string, kind, expectedRevision, data, legacy)
   }))
   ipc.handle(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT, (_, request) => result(() => {
     const { projectId, detail, deliveryReference, messageId, taskId } = requestFields(request, ['projectId', 'detail', 'deliveryReference', 'messageId', 'taskId'])

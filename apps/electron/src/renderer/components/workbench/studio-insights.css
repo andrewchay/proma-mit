@@ -1,0 +1,33 @@
+.gv-insight .gv-topic { display:flex; align-items:center; gap:7px; margin:14px 0; flex-wrap:wrap }
+.gv-insight .gv-topic .gv-button { border:1px solid var(--gv-line); background:var(--gv-paper); color:var(--gv-green); padding:5px 9px; font-size:12px }
+.gv-insight .gv-topic .gv-button:hover { background:var(--gv-hover) }
+.gv-insight .gv-topic .gv-button[aria-pressed=true] { background:#1c694f; color:white }
+.gv-insight .gv-stats { margin:21px 0; grid-template-columns:repeat(3,minmax(0,1fr)); font-size:clamp(17px,1.9vw,27px) }
+.gv-insight .gv-stats small { margin-top:3px }
+.gv-insight .gv-metric-row { display:grid; grid-template-columns:minmax(55px,88px) minmax(45px,1fr) minmax(55px,auto); align-items:center; gap:10px; margin:14px 0; width:100%; padding:0 10px; min-height:34px; font-size:12px; text-align:left; cursor:pointer }
+.gv-insight .gv-metric-row:is(:hover,[aria-expanded=true]) { background:var(--gv-bg); color:var(--gv-green) }
+.gv-insight .gv-strip { height:9px; border-radius:4px; background:var(--gv-hover); overflow:hidden }
+.gv-insight .gv-strip i { display:block; height:100%; border-radius:inherit }
+.gv-insight .gv-call .gv-link { white-space:normal; text-align:left; max-width:100% }
+.gv-insight .gv-call h3 { font-weight:600; margin-bottom:5px }
+.gv-insight .gv-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:9px }
+.gv-insight .gv-toolbar .gv-topic { flex:1 }
+.gv-insight .gv-panel > .gv-topic { margin-top:19px }
+.gv-insight .gv-notice { margin:14px 0; padding:12px 14px; border-radius:9px; background:var(--gv-bg); color:var(--gv-green); font-size:13px }
+.gv-insight .gv-danger { background:color-mix(in srgb,#f8ad41 14%,var(--gv-paper)); color:color-mix(in srgb,#c56218 62%,var(--gv-fg)) }
+.gv-insight .gv-evidence { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr)); gap:10px }
+.gv-insight .gv-sample { border-bottom:1px solid var(--gv-line); padding:15px 0 }
+.gv-insight .gv-sample summary { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto }
+.gv-insight .gv-sample b { color:var(--gv-fg); font-size:14px }
+.gv-insight .gv-sample .gv-link { grid-row:1/3; grid-column:2 }
+.gv-insight .gv-row .gv-link[aria-pressed=true] { background:var(--gv-mint) }
+
+/* 内观使用全局导航。保留已挂载的项目对话，返回工作分析时恢复。 */
+.gv-lab .gv-desk { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
+.gv-lab .gv-desk > .gv-chat, .gv-lab [data-studio-content] > .gv-tabs { display:none }
+.gv-lab .gv-insight { overflow-wrap:anywhere }
+.gv-lab .gv-notice:not(.gv-danger) { background:color-mix(in srgb,var(--gv-mint) 60%,var(--gv-paper)) }
+.gv-lab .gv-candidate { min-height:196px }
+.gv-lab .gv-panel .gv-pill { background:var(--gv-mint); color:var(--gv-green) }
+.gv-lab .gv-box { background:var(--gv-paper) }
+.gv-lab .gv-sample summary { min-height:46px }

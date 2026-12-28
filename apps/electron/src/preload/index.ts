@@ -2138,6 +2138,8 @@ export interface ElectronAPI {
       saveOwnerManagerProfile: import('@gravitas/shared').OwnerManagementApi['saveOwnerManagerProfile']
       deleteOwnerManagerProfile: import('@gravitas/shared').OwnerManagementApi['deleteOwnerManagerProfile']
       getOwnerWorkbench: (request: { projectId: string; visit?: true }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerWorkbenchSnapshot>>
+      getOwnerAudit: import('@gravitas/shared').OwnerManagementApi['getOwnerAudit']
+      saveOwnerAudit: import('@gravitas/shared').OwnerManagementApi['saveOwnerAudit']
       getOwnerManagement: import('@gravitas/shared').OwnerManagementApi['getOwnerManagement']
       listOwnerReworkReplays: (request: { projectId: string }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerReworkReplay[]>>
       runOwnerReworkReplay: (request: { projectId: string }) => Promise<import('@gravitas/shared').ProjectOwnerGoalResult<import('@gravitas/shared').OwnerReworkReplay>>
@@ -5199,6 +5201,8 @@ const electronAPI: ElectronAPI = {
       saveOwnerManagerProfile: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_MANAGER_PROFILE, request),
       deleteOwnerManagerProfile: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.DELETE_OWNER_MANAGER_PROFILE, request),
       getOwnerWorkbench: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_WORKBENCH, request),
+      getOwnerAudit: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_AUDIT, request),
+      saveOwnerAudit: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.SAVE_OWNER_AUDIT, request),
       getOwnerManagement: (request) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.GET_OWNER_MANAGEMENT, request),
       listOwnerReworkReplays: request => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_OWNER_REWORK_REPLAYS, request),
       runOwnerReworkReplay: request => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.RUN_OWNER_REWORK_REPLAY, request),

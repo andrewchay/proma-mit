@@ -20,7 +20,8 @@ export function TeamButton() {
   </Sheet>
 }
 
-export function HomeRail({ open, close, projects, knowledge }: {
+export function HomeRail({ open, close, projects, knowledge, returnToProject }: {
+  returnToProject?: () => void
   open: boolean
   close: () => void
   projects: { id: string; title: string }[]
@@ -38,21 +39,27 @@ export function HomeRail({ open, close, projects, knowledge }: {
   }
   return <nav aria-label="我的空间" className={'gv-rail gv-global' + (open ? ' gv-open' : '')}>
     <div className="gv-identity"><span className="gv-tile"><PanelsTopLeft size={19}/></span><div><b>我的空间</b><small>本地工作区</small></div></div>
-    <button className="gv-button" aria-current="page" onClick={() => {close();document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
+    <button className="gv-button" aria-current={returnToProject ? undefined : 'page'} onClick={() => {close();if (returnToProject) return view('workbench');document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
     <button className="gv-button" aria-label="全部对话" onClick={() => view('conversations')}><MessageSquare size={16}/>对话</button>
     <button className="gv-button" aria-label="全部项目" onClick={() => {clearOwner(null);view('projects')}}><LayoutGrid size={16}/>项目</button>
     <TeamButton/>
     <button className="gv-button" onClick={() => configure('apps')}><SquareDashedKanban size={16}/>应用与能力</button>
-    <button className="gv-button" onClick={() => view('analysis')}><ChartLine size={16}/>洞察与内观</button>
+    <button className="gv-button" aria-current={returnToProject ? 'page' : undefined} onClick={() => {
+      if (!returnToProject) return view('analysis')
+      close()
+      document.querySelector('.gv-lab [data-studio-viewport]')?.scrollTo(0,0)
+    }}><ChartLine size={16}/>洞察与内观</button>
     <div className="gv-label">资料与日程</div>
     {knowledge && <button className="gv-button" aria-label="全部知识库" onClick={() => view('knowledge')}><FileText size={16}/>知识库</button>}
     <button className="gv-button" aria-label="全部日程" onClick={() => view('calendar')}><History size={16}/>日程与自动化</button>
     <div className="gv-label">最近项目</div>
-    {projects.slice(0,4).map(p => <button key={p.id} className="gv-button" onClick={() => enter(p.id)}><ChartLine size={16}/><span className="truncate">{p.title}</span></button>)}
+    {projects.slice(0,4).map(p => <button key={p.id} className="gv-button" onClick={returnToProject ?? (() => enter(p.id))}><ChartLine size={16}/><span className="truncate">{p.title}</span></button>)}
     <div className="gv-foot"><div>
+      {returnToProject && <button className="gv-button" onClick={() => view('analysis')}><ChartLine size={16}/>全部工作分析</button>}
       <button className="gv-button" onClick={() => configure('health')}><Activity size={16}/>系统健康</button>
       <button className="gv-button" onClick={() => configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
-      <button className="gv-button" onClick={() => {close();document.getElementById('studio-tools')?.scrollIntoView()}}><BookOpen size={16}/>功能索引</button>
+      {returnToProject ? <button className="gv-button" onClick={returnToProject}><PanelsTopLeft size={16}/>返回项目工作台</button>
+        : <button className="gv-button" onClick={() => {close();document.getElementById('studio-tools')?.scrollIntoView()}}><BookOpen size={16}/>功能索引</button>}
     </div></div>
   </nav>
 }

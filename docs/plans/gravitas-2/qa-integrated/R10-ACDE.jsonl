@@ -1,0 +1,69 @@
+{"version":"0.14.226","fingerprint":"da3e2e420fed868360370a1756540dd739ff6c53610b6200e05e6979b3bd072c","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":291,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"q22":"first","syntheticTarget":true,"clicks":1,"crossToolBlocked":true,"pending":1}
+{"q23":1,"batch":false,"requests":1,"reads":1,"ms":0,"modelCalls":0,"cost":0,"complete":true,"missing":[]}
+{"q23":1,"batch":true,"requests":1,"reads":1,"ms":45,"modelCalls":0,"cost":0,"complete":true,"missing":[]}
+{"q23":5,"batch":false,"requests":5,"reads":5,"ms":0,"modelCalls":0,"cost":0,"complete":true,"missing":[]}
+{"q23":5,"batch":true,"requests":1,"reads":5,"ms":38,"modelCalls":0,"cost":0,"complete":true,"missing":[]}
+{"q23":25,"batch":false,"requests":25,"reads":25,"ms":0,"modelCalls":0,"cost":0,"complete":true,"missing":[]}
+{"q23":25,"batch":true,"requests":3,"reads":25,"ms":120,"modelCalls":0,"cost":0,"complete":true,"missing":[]}
+{"q23":100,"batch":false,"requests":100,"reads":100,"ms":0,"modelCalls":0,"cost":0,"complete":true,"missing":[]}
+{"q23":100,"batch":true,"requests":9,"reads":100,"ms":376,"modelCalls":0,"cost":0,"complete":true,"missing":[]}
+{"q23":5,"batch":true,"fault":"omit","requests":1,"reads":5,"ms":37,"modelCalls":0,"cost":0,"complete":false,"missing":[3]}
+{"q23":25,"batch":true,"fault":"fail","requests":2,"reads":13,"ms":85,"modelCalls":0,"cost":0,"complete":false,"missing":[13,14,15,16,17,18,19,20,21,22,23,24,25]}
+{"q11":"adopt","q24":[{"difficulty":"routine","n":2,"baselineMisses":2,"candidateMisses":0,"falseAlarms":0},{"difficulty":"complex","n":3,"baselineMisses":1,"candidateMisses":0,"falseAlarms":0}],"simulated":true,"skipped":{"revoked":1,"duplicate":1,"incomplete":1},"decisions":["adopt"]}
+{"q12":{"autonomous":{"n":3,"d":5,"ratio":0.6},"firstPass":{"n":3,"d":4,"ratio":0.75},"corrections":1,"perHundred":20,"revoked":1,"unsubmitted":1,"unknownCost":1,"wrongClaims":{"n":1,"d":2,"ratio":0.5},"reviewCoverage":{"n":2,"d":4,"ratio":0.5}},"simulated":true}
+{"q13":"local","late":{"active":true,"head":"B","result":"unknown","pending":["r"],"follow":["A"],"readyForReview":false},"passed":{"active":true,"head":"B","result":"passed","pending":["r"],"follow":["A"],"readyForReview":false},"cancelled":{"active":false,"head":"B","result":"passed","pending":["r"],"follow":["A"],"readyForReview":false}}
+{"q25":"first","affected":["month","summary"],"shots":[{"index":1,"state":"changed"}],"simulatedProvider":true,"lateBlocked":true,"approvalReused":false}
+{"q08":"replaced","invalid":1,"retained":1,"version":2}
+{"q19":"sent","rounds":8,"history":4,"decision":"否，按订单号去重","promptMatchesPreview":true,"restrictedText":false,"actions":0}
+{"q20":"first","ranges":18,"summary":"新版非空文件完整覆盖 15/20，部分读取 3，未读 2","details":["未读 F19、F20","缺失位置（UTF-16，从 1 起） F16 缺 4001–4200，F17 缺 4001–4200，F18 缺 4001–4200"],"states":["执行中，近期有新增读取","执行中，至少 2 分钟未新增读取","等待用户审批"]}
+{"q09":"resolved","calls":3,"independent":1,"decision":["not_verified","approved","accepted"],"actions":0}
+{"q09":"limited","calls":4,"independent":1,"decision":["not_verified","not_verified","not_verified"],"actions":0}
+{"name":"actualhome","boxes":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"name":"actualwork","boxes":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]]}
+{"draftAcrossPages":true,"idx":0}
+{"session":1,"restart":false,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"draftAcrossPages":true,"idx":1}
+{"session":0,"restart":false,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"studio":"two distinct sessions"}
+{"firstScreen":true}
+{"located":true,"incidents":1}
+{"restored":true,"sameRevision":5}
+{"q10":["第 1 段 · 复核通过","第 2 段 · 不符合","第 3 段 · 未检查","第 4 段 · 待人工裁定"],"covered":false,"focus":"x","rejected":2,"remaining":3,"version":2}
+{"q19":"panel","decisions":3,"withdrawn":true}
+{"watches":["unknown","overdue","recovered","timeout","other-progress","late-ignored","paused","expired","unavailable"],"revision":5}
+{"q07":"rejected-both","q21":"reordered","source":"十一月成功率 51/79（月份 B3，成功数 C3，总数 A3）","absentRejected":true,"duplicateRejected":true,"version":2}
+{"q21":"old-index","stale":true,"affected":["month","summary"],"oldReceiptStillBlocked":true}
+{"q08":"history","old":2,"current":3,"crossProjectDenied":true,"unchanged":true}
+{"q02":"first","exit":0,"passed":["html.loads","counter.increment-reset"],"rejected":["缺少必需断言：counter.increment-reset","证据已过期（有效期 30 分钟）","输出被截断，不能作为成功依据","证据绑定的成果已变更，须重新验证"],"output":"7bcca010e2875688542feb65f89bc42ca396c5008962a80f5c17602c148daaa7"}
+{"q10":"attention","simulated":true,"statuses":["通过","不符合","未检查","待人工裁定"],"sameMessage":true}
+{"reference":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":false,"text":429,"theme":false,"font":"-apple-system, \"system-ui\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"},"home":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"injected":[[0,0,1440,59],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"work":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]]}
+{"distinctFrames":true}
+{"q16":"switch","first":[100],"later":[101,102],"executions":0}
+{"q17":"sent-without-receipt","received":1,"runReservations":1,"committedCostMicros":500000}
+{"extraAssignments":0,"executions":1,"q18":"claimed","runReservations":1,"committedCostMicros":180000,"status":"running","limits":{"starts24h":1,"cost24hMicros":180000,"perStartMicros":180000},"blockedBefore24h":true,"unresolvedHeld":true}
+{"version":"0.14.226","fingerprint":"da3e2e420fed868360370a1756540dd739ff6c53610b6200e05e6979b3bd072c","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":9495,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"q22":"restart","syntheticTarget":true,"clicks":0,"crossToolBlocked":true,"pending":1}
+{"q11":"rollback","q24":[{"difficulty":"routine","n":2,"baselineMisses":2,"candidateMisses":0,"falseAlarms":0},{"difficulty":"complex","n":3,"baselineMisses":1,"candidateMisses":0,"falseAlarms":0}],"simulated":true,"skipped":{"revoked":1,"duplicate":1,"incomplete":1},"decisions":["adopt","rollback"]}
+{"q12":{"autonomous":{"n":3,"d":5,"ratio":0.6},"firstPass":{"n":3,"d":4,"ratio":0.75},"corrections":1,"perHundred":20,"revoked":1,"unsubmitted":1,"unknownCost":1,"wrongClaims":{"n":1,"d":2,"ratio":0.5},"reviewCoverage":{"n":2,"d":4,"ratio":0.5}},"simulated":true}
+{"q13":"local","late":{"active":true,"head":"B","result":"unknown","pending":["r"],"follow":["A"],"readyForReview":false},"passed":{"active":true,"head":"B","result":"passed","pending":["r"],"follow":["A"],"readyForReview":false},"cancelled":{"active":false,"head":"B","result":"passed","pending":["r"],"follow":["A"],"readyForReview":false}}
+{"q25":"restart","affected":["month","summary"],"shots":[{"index":1,"state":"changed"}],"simulatedProvider":true,"lateBlocked":true,"approvalReused":false}
+{"q08":"reopened","oldApprovalRejected":true,"version":3,"unchangedSecond":true,"transfers":0}
+{"q19":"reopened","decisions":["suggest","confirm","withdraw"],"oldPromptBlocked":true}
+{"q20":"reopened","ranges":18,"summary":"新版非空文件完整覆盖 15/20，部分读取 3，未读 2","details":["未读 F19、F20","缺失位置（UTF-16，从 1 起） F16 缺 4001–4200，F17 缺 4001–4200，F18 缺 4001–4200"],"states":["执行中，近期有新增读取","执行中，至少 2 分钟未新增读取","等待用户审批"]}
+{"q09":"reopened","mode":"resolved","versions":2,"actions":0}
+{"q09":"reopened","mode":"limited","versions":1,"actions":0}
+{"q16":"restart","first":[100],"later":[101,102],"executions":0}
+{"q17":"reopened","state":"needs_reconcile","actual":null,"status":"stale","grantState":"paused","runReservations":1,"committedCostMicros":500000,"received":1,"lateRejected":true}
+{"extraAssignments":0,"executions":1,"q18":"reopened","runReservations":1,"committedCostMicros":180000,"status":"stale","limits":{"starts24h":1,"cost24hMicros":180000,"perStartMicros":180000},"blockedBefore24h":true,"unresolvedHeld":true}
+{"session":1,"restart":true,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"studio":"reopened"}
+{"q21":"reopened","percent":"64.56","version":2}
+{"q21":"reindexed","stale":true,"affected":["month","summary"],"oldReceiptStillBlocked":true}
+{"q08":"history-reopened","old":2,"current":3,"crossProjectDenied":true,"unchanged":true}
+{"q02":"restart","exit":0,"passed":["html.loads","counter.increment-reset"],"rejected":["缺少必需断言：counter.increment-reset","证据已过期（有效期 30 分钟）","输出被截断，不能作为成功依据","证据绑定的成果已变更，须重新验证"],"output":"7bcca010e2875688542feb65f89bc42ca396c5008962a80f5c17602c148daaa7"}
+{"q10":"attention-reopened","simulated":true,"statuses":["通过","不符合","未检查","待人工裁定"],"sameMessage":true}
+{"q08":"clicked","visible":true,"versions":[2,3,2]}
+{"q10":"visible","mixed":true}
