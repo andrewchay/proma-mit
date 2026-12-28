@@ -1,3 +1,5 @@
+import { verify,receipt } from './verify-impact'
+
 import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -167,3 +169,28 @@ test('Given 审计批次输出大量日志 When 收集测试结果 Then 统计�
   expect(parts[1]?.includes('0 fail')).toBe(true)
   expect(parts[2]?.trimEnd().endsWith('测试文件: 1，失败文件: 0')).toBe(true)
 }, 30_000)
+
+test('Q01 组件无同名测试时拒绝空选择，纯文档单独验证',()=>{
+  expect(verify(['src/missing.ts']).state).toBe('uncovered')
+  expect(verify([]).state).toBe('empty')
+  expect(verify(['AGENTS.md']).state).toBe('docs')
+})
+
+test('Q02 退出码为零仍核对逐项覆盖，全跳过、部分、失败、补齐分别判定',()=>{
+  const dir=mkdtempSync('impact-fixture-')
+  const file=dir+'/entry.test.ts'
+  const mapping={'src/noname.ts':[{file,names:['打开','恢复']}]}
+  const run=(body:string)=>{
+    writeFileSync(file,"import {test,expect} from 'bun:test'\n"+body)
+    return verify(['src/noname.ts'],mapping)
+  }
+  try {
+    expect(run("test.skip('打开',()=>{})").state).toBe('skipped')
+    const first="test('打开',()=>expect(1).toBe(1))\n"
+    expect(run(first).checks[0]).toMatchObject({state:'incomplete',missing:['恢复'],code:0,executed:1})
+    expect(run(first+"test('恢复',()=>expect(1).toBe(0))").state).toBe('failed')
+    expect(run(first+"test('恢复',()=>expect(1).toBe(1))").state).toBe('passed')
+    expect(run(first+"import {writeFileSync} from 'node:fs';writeFileSync(import.meta.path,'')").state).toBe('stale')
+    expect(receipt('<testsuites tests="1"><testcase','x',[],0).state).toBe('invalid')
+  } finally {rmSync(dir,{recursive:true,force:true})}
+})
