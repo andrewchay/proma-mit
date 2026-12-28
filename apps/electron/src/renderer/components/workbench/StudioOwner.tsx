@@ -46,7 +46,8 @@ interface Members {
   members: () => void
 }
 
-export function StudioOwner({ projectId, page, setPage, title, names, members }: Members & {
+export function StudioOwner({ projectId, page, setPage, title, names, members, agenda }: Members & {
+  agenda: () => void
   title: string
   projectId: string
   page: 'owner' | 'tasks'
@@ -100,21 +101,24 @@ export function StudioOwner({ projectId, page, setPage, title, names, members }:
     <button className={link} onClick={() => update(n => n + 1)}>刷新记录</button>
     <button className={link} onClick={() => setPage(page === 'owner' ? 'tasks' : 'owner')}>{page === 'owner' ? '查看任务与成果' : '查看 Owner 跟进'}</button>
   </footer>
-  return <article className={page === 'owner' ? 'gv-board gv-record' : 'space-y-4 break-words text-sm leading-6'}>
+  return <article className="gv-board gv-record">
     {page === 'owner' ? <>
       <div className="gv-over">项目 Owner　 /　 {title}</div>
       <h1 className="gv-heading">{data?.snapshot.objective || '项目 Owner'}</h1>
       <p className="gv-sub">{data?.view.manager ? '项目助手 · Owner 负责跟进' : '本项目的持续跟进与授权'}{action.message && <span role="status"> · {action.message}</span>}</p>
-    </> : <h1 className="gv-heading">任务与成果</h1>}
-    {page === 'tasks' && action.message && <p role="status">{action.message}</p>}
+    </> : <>
+      <div className="gv-over">{title}</div>
+      <h1 className="gv-heading">任务与成果</h1>
+    </>}
     {action.error && <p role="alert" className="text-destructive">{action.error}</p>}
 
     {error ? <p role="alert">项目记录读取失败 · {error} <button className={link} onClick={() => update(n => n + 1)}>重试</button></p>
       : !data ? <p role="status">正在核对项目记录…</p> : <>
         {data.snapshot.errors.length > 0 && <p role="alert">部分记录不可用 · {data.snapshot.errors.join(' · ')}</p>}
-        {page === 'tasks' ? <StudioTasks data={data} open={open} mutate={mutate} busy={action.busy}/>
+        {page === 'tasks' ? <StudioTasks message={action.message} owner={()=>setPage('owner')} data={data} open={open} mutate={mutate} busy={action.busy}/>
           : <FollowUp names={names} members={members} data={data} open={open} mutate={mutate} busy={action.busy} refresh={() => update(n => n + 1)}/>}
       </>}
+    {page === 'tasks' && <button className={link} onClick={agenda}>日程与自动化 →</button>}
     {actions}
   </article>
 }

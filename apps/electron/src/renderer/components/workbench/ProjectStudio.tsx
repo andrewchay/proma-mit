@@ -329,7 +329,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
     else if (available[0] && !draft.trim()) void open(available[0].id)
     else void open()
   }
-  const record = page === 'owner' ? '项目 Owner' : ''
+  const record = page === 'owner' ? '项目 Owner' : page === 'tasks' ? '任务与成果' : ''
   const primaryText = !entry ? '管理执行环境' : draft.trim() ? '带入新对话编辑' : available[0] ? '继续上次会话' : '开始提问'
   const welcome = <div className="gv-log gv-scroll">
           <div className="gv-day truncate">今天　 ·　 {title}</div>
@@ -367,7 +367,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
           },
         }}/> : <p>{hint}</p>}
       </div>}
-      {(page === 'owner' || page === 'tasks') && <StudioOwner title={title} names={scope.board.members} members={members} key={page} projectId={projectId} page={page} setPage={setPage}/>}
+      {(page === 'owner' || page === 'tasks') && <StudioOwner agenda={()=>setPage('agenda')} title={title} names={scope.board.members} members={members} key={page} projectId={projectId} page={page} setPage={setPage}/>}
       {page === 'insights' && <StudioInsights key={projectId} projectId={projectId} tasks={() => setPage('tasks')}/>}
       {page === 'knowledge' && isViewVisible('knowledge', modules) && <StudioLibrary projectId={projectId} room={() => setPage('room')}/>}
       {page === 'agenda' && <StudioAgenda projectId={projectId} go={setPage}/>}
