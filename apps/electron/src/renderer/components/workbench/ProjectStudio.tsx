@@ -1,7 +1,8 @@
+import { StudioBar } from './StudioFrame'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { RoomEntry } from '@gravitas/shared'
-import { ArrowLeft, ArrowUpRight, CalendarDays, CalendarClock, ChartNoAxesCombined, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
+import { ArrowUpRight, CalendarDays, CalendarClock, ChartNoAxesCombined, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
 import { settingsOpenAtom, settingsTabAtom, studioSettingsScopeAtom } from '@/atoms/settings-tab'
 import { activeViewAtom, studioProjectIdAtom } from '@/atoms/active-view'
 import { agentRunningSessionIdsAtom, agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
@@ -100,17 +101,14 @@ function Studio({ projectId }: { projectId: string }) {
     navigateOwner({ projectId, at: Date.now() })
     setView('projects')
   }
-  return <main aria-label="项目工作台" className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
+  return <main aria-label="项目工作台" className="gv-shell relative">
     {scope && <StudioModule projectId={projectId}/>}
     <div className={showModule && scope ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
-    <header className="flex shrink-0 items-center gap-2 border-b py-2 pl-24 pr-5">
-      <button className={action} onClick={() => setView('workbench')}><ArrowLeft className="mr-1 inline" size={14}/>首页</button>
-      <span className="text-muted-foreground">/</span>
-      <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{scope?.project.title ?? '项目工作台'}</h1>
+    <StudioBar project={scope?.project.title ?? '项目工作台'} title="工作台" home={() => setView('workbench')} refresh={() => void refresh()}>
       <button className={action} onClick={() => { selectSettings('apps'); openSettings(true) }}>应用与能力</button>
       {scope && <button className={action} onClick={owner}>项目 Owner <ArrowUpRight className="inline" size={14}/></button>}
       <button className={action} onClick={() => { navigateOwner(null); setView('projects') }}>全部项目</button>
-    </header>
+    </StudioBar>
     {!scope ? <div className="p-8 text-sm" role="status">{error || '正在确认项目与绑定…'}
       {error && <button className={action} onClick={() => void refresh()}>重试</button>}</div> :
       <div className="flex min-h-0 flex-1 flex-col xl:flex-row">

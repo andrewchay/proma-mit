@@ -23,7 +23,7 @@ import { activeViewAtom } from '@/atoms/active-view'
 import { sidebarCollapsedAtom } from '@/atoms/sidebar'
 import { sidebarWidthAtom } from '@/atoms/sidebar-atoms'
 import { WindowControls } from '@/components/WindowControls'
-import { detectIsWindows } from '@/lib/platform'
+import { detectIsMac, detectIsWindows } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 
 const MIN_RIGHT_PANEL_WIDTH = 220
@@ -50,6 +50,7 @@ export function AppShell({ contextValue }: AppShellProps): React.ReactElement {
   const activeView = useAtomValue(activeViewAtom)
   const currentSessionId = useAtomValue(currentAgentSessionIdAtom)
   const isPanelOpen = useAtomValue(currentSessionSidePanelOpenAtom)
+  const studio = activeView === 'project-studio'
   const showRightPanel = appMode === 'agent' && !!currentSessionId && activeView !== 'projects' && activeView !== 'project-studio' && activeView !== 'workbench'
   const isWindows = React.useMemo(() => detectIsWindows(), [])
   const sidebarCollapsed = useAtomValue(sidebarCollapsedAtom)
@@ -181,9 +182,10 @@ export function AppShell({ contextValue }: AppShellProps): React.ReactElement {
         {/* 中间容器：侧边栏展开时左侧无间隔；右侧面板打开时右侧无间隔 */}
         <div
           className={cn(
-            'flex-1 min-w-0 relative z-[60] p-2',
-            sidebarCollapsed || activeView === 'project-studio' ? 'pl-2' : 'pl-0',
-            showRightPanel && isPanelOpen ? 'pr-0' : 'pr-2'
+            'flex-1 min-w-0 relative z-[60]',
+            studio ? 'gv-host' : sidebarCollapsed ? 'p-2' : 'p-2 pl-0',
+            isWindows ? 'gv-win' : detectIsMac() && 'gv-mac',
+            studio || (showRightPanel && isPanelOpen) ? 'pr-0' : 'pr-2'
           )}
         >
           {/* 主内容区域（当前会话 / 工作模块） */}

@@ -1,0 +1,94 @@
+/* Gravitas-2.0.html 的尺寸与排版仅应用于新版界面，保留嵌入工具自身样式。 */
+.gv-shell {
+  --gv-fg: #202c28;
+  --gv-muted: #738079;
+  --gv-line: #e5eae6;
+  --gv-green: #126449;
+  --gv-bg: #f6f8f6;
+  --gv-canvas: #fafbf9;
+  --gv-paper: #fff;
+  --gv-hover: #eaf0ec;
+  --gv-mint: #dfede3;
+  --gv-border: #dce4dd;
+  --gv-global: clamp(200px,17vw,254px);
+  --gv-rail: clamp(194px,16vw,240px);
+  --gv-chat: clamp(345px,30vw,470px);
+  color: var(--gv-fg);
+  font: 14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  background: var(--gv-paper);
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dark .gv-shell {
+  --gv-fg:#e7f1ea;
+  --gv-muted:#a5b5ac;
+  --gv-line:#344339;
+  --gv-green:#82d9ae;
+  --gv-bg:#17221c;
+  --gv-canvas:#131d18;
+  --gv-paper:#1d2a23;
+  --gv-hover:#263c31;
+  --gv-mint:#294535;
+  --gv-border:#40564a;
+}
+.gv-bar {
+  height:51px; flex:none; display:flex; align-items:center; gap:13px; font-size:13px;
+  border-bottom:1px solid var(--gv-line); background:var(--gv-canvas); padding:0 18px;
+}
+.gv-mac .gv-bar { padding-left:94px }
+.gv-win .gv-bar { padding-right:135px }
+.gv-bar button { -webkit-app-region:no-drag }
+.gv-brand { display:flex; align-items:center; gap:9px; color:var(--gv-green); cursor:pointer }
+.gv-brand strong { font-size:18px; letter-spacing:-.7px }
+.gv-brand span { background:var(--gv-mint); border-radius:5px; padding:1px 5px; font-size:10px; font-weight:600 }
+.gv-divider { width:1px; height:16px; background:var(--gv-border); margin:0 5px }
+.gv-optional { color:var(--gv-muted) }
+.gv-button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:7px 10px;
+  cursor:pointer; border-radius:8px; font-size:13px; white-space:nowrap; transition:background .16s;
+}
+.gv-button svg { flex-shrink:0 }
+.gv-button:hover { background:var(--gv-hover) }
+.gv-button:disabled { opacity:.44; cursor:default }
+.gv-button:focus-visible,.gv-brand:focus-visible { outline:2px solid #3aa982; outline-offset:1px }
+.gv-button.gv-outline,.gv-guide { background:var(--gv-paper); border:1px solid var(--gv-border); box-shadow:0 1px 2px #152d2006 }
+.gv-button.gv-outline:hover,.gv-guide:hover { background:var(--gv-hover) }
+.gv-guide { gap:9px; padding:5px 10px }
+.gv-link { color:var(--gv-green); font-size:12px; padding:5px 7px }
+.gv-pill { display:inline-flex; align-items:center; gap:5px; padding:3px 8px; background:var(--gv-hover); color:var(--gv-muted); font-size:11px; line-height:1.6; border-radius:6px; white-space:nowrap }
+.gv-dialog { margin:auto; width:min(500px,94vw); color:var(--gv-fg); background:var(--gv-paper); border:0; border-radius:18px; padding:24px; box-shadow:0 26px 90px #001b0d30 }
+.gv-dialog::backdrop { background:#122c2042; backdrop-filter:blur(3px) }
+.gv-dialog h2 { font-size:18px; font-weight:600 }
+.gv-dialog p { font-size:13px; line-height:1.85; margin-top:16px }
+.gv-rail { display:flex; flex-direction:column; overflow:auto; background:var(--gv-bg); border-right:1px solid var(--gv-line); padding:8px 12px 12px; gap:2px; min-width:0 }
+.gv-rail .gv-button { justify-content:start; width:100%; gap:10px; text-align:left; min-height:31px; flex-shrink:0; padding-block:4px }
+.gv-rail .gv-button[aria-current=page],.gv-rail .gv-button[aria-pressed=true] { color:var(--gv-green); background:var(--gv-mint); font-weight:570 }
+.gv-label { color:var(--gv-muted); font-size:11px; letter-spacing:.4px; margin:9px 10px 6px; font-weight:540 }
+.gv-foot { margin-top:auto; padding-top:12px }
+.gv-foot>div { border-top:1px solid var(--gv-line); padding-top:10px }
+.gv-tile { display:inline-grid; place-items:center; border-radius:9px; width:34px; height:34px; flex-shrink:0; background:var(--gv-mint); color:var(--gv-green) }
+.gv-panel { border:1px solid var(--gv-line); padding:19px 21px; border-radius:13px; min-width:0; background:var(--gv-paper) }
+.gv-panel h2 { font-size:16px; font-weight:600; letter-spacing:-.25px; margin-bottom:5px }
+.gv-menu,.gv-veil { display:none }
+@media(max-width:1130px) {
+  .gv-shell { --gv-rail:182px; --gv-chat:328px }
+  .gv-rail { padding-inline:8px }
+  .gv-panel { padding:14px }
+}
+@media(max-width:970px) {
+  .gv-bar { gap:8px }
+  .gv-optional { display:none }
+  .gv-menu { display:flex }
+  .gv-rail { display:none }
+  .gv-rail.gv-open { display:flex; position:absolute; z-index:24; inset:51px auto 0 0; width:228px; box-shadow:10px 0 25px #16352320 }
+  .gv-veil { display:block; position:absolute; inset:51px 0 0; z-index:23; background:#17362426 }
+}
+@media(max-width:735px) {
+  .gv-brand strong,.gv-divider,.gv-brand span,.gv-guide { display:none }
+}
