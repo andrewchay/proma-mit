@@ -307,3 +307,12 @@
 .gv-record .gv-trail::before { content:""; position:absolute; left:-5px; top:20px; width:8px; height:8px; border-radius:50%; background:#38835f; box-shadow:0 0 0 4px var(--gv-mint) }
 .gv-record summary { cursor:pointer; color:var(--gv-green); font-size:12px }
 .gv-record .gv-sub { line-height:24px }
+
+.gv-choice[aria-pressed=true],.gv-step[data-done=true] { background:var(--gv-mint); color:var(--gv-green); font-weight:600 }
+.gv-step { width:27px; height:27px; border-radius:50%; display:inline-grid; place-items:center; flex-shrink:0; background:var(--gv-hover); font-size:12px }
+.gv-box { border:1px solid var(--gv-line); border-radius:12px; margin:14px 0; padding:15px }
+.gv-versions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr)); gap:12px }
+.gv-versions p { margin-top:5px; padding:12px; border-radius:8px; max-height:240px; overflow:auto; white-space:pre-wrap; background:var(--gv-bg) }
+.gv-sub .gv-choice { padding-block:2px }
+.gv-entry { width:100%; min-width:0; padding:10px 12px; border:1px solid var(--gv-border); background:var(--gv-paper); border-radius:9px }
+.gv-record .gv-button[aria-expanded] { scroll-margin-top:20px }
