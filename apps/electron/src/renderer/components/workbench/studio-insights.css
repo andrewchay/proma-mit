@@ -13,3 +13,21 @@
 .gv-insight .gv-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:9px }
 .gv-insight .gv-toolbar .gv-topic { flex:1 }
 .gv-insight .gv-panel > .gv-topic { margin-top:19px }
+.gv-insight .gv-notice { margin:14px 0; padding:12px 14px; border-radius:9px; background:var(--gv-bg); color:var(--gv-green); font-size:13px }
+.gv-insight .gv-danger { background:color-mix(in srgb,#f8ad41 14%,var(--gv-paper)); color:color-mix(in srgb,#c56218 62%,var(--gv-fg)) }
+.gv-insight .gv-evidence { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr)); gap:10px }
+.gv-insight .gv-sample { border-bottom:1px solid var(--gv-line); padding:15px 0 }
+.gv-insight .gv-sample summary { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto }
+.gv-insight .gv-sample b { color:var(--gv-fg); font-size:14px }
+.gv-insight .gv-sample .gv-link { grid-row:1/3; grid-column:2 }
+.gv-insight .gv-row .gv-link[aria-pressed=true] { background:var(--gv-mint) }
+
+/* 内观使用全局导航。保留已挂载的项目对话，返回工作分析时恢复。 */
+.gv-lab .gv-desk { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
+.gv-lab .gv-desk > .gv-chat, .gv-lab [data-studio-content] > .gv-tabs { display:none }
+.gv-lab .gv-insight { overflow-wrap:anywhere }
+.gv-lab .gv-notice:not(.gv-danger) { background:color-mix(in srgb,var(--gv-mint) 60%,var(--gv-paper)) }
+.gv-lab .gv-candidate { min-height:196px }
+.gv-lab .gv-panel .gv-pill { background:var(--gv-mint); color:var(--gv-green) }
+.gv-lab .gv-box { background:var(--gv-paper) }
+.gv-lab .gv-sample summary { min-height:46px }
