@@ -653,6 +653,13 @@ function migrate(database: SqliteCompat): void {
     );
     CREATE INDEX IF NOT EXISTS idx_owner_management_pending ON project_owner_management_events(project_id, consumed_at);
     CREATE INDEX IF NOT EXISTS idx_owner_management_unconsumed ON project_owner_management_events(project_id) WHERE consumed_at IS NULL;
+    CREATE TABLE IF NOT EXISTS project_owner_manual_audit (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('minutes', 'trials')),
+      revision INTEGER NOT NULL CHECK (revision > 0),
+      payload TEXT NOT NULL, integrity_hash TEXT NOT NULL,
+      PRIMARY KEY (project_id, kind)
+    );
     CREATE TABLE IF NOT EXISTS project_owner_management_messages (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, event_id TEXT NOT NULL,
       payload TEXT NOT NULL, integrity_hash TEXT NOT NULL
@@ -2374,6 +2381,7 @@ export function deleteProject(id: string): boolean {
     database.prepare(`DELETE FROM project_web_change_observations WHERE project_id = ?`).run(id)
     database.prepare(`DELETE FROM project_web_observation_feedback WHERE project_id = ?`).run(id)
     database.prepare(`DELETE FROM project_workspace_bindings WHERE project_id = ?`).run(id)
+    database.prepare(`DELETE FROM project_owner_manual_audit WHERE project_id = ?`).run(id)
     database.prepare(`DELETE FROM projects WHERE id = ?`).run(id)
   })
   tx()

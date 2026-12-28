@@ -10,8 +10,33 @@ const root = resolve(import.meta.dir, '../../../../../..')
 const renderer = join(root, 'apps/electron/src/renderer')
 const directory = mkdtempSync(join(tmpdir(), 'owner-navigation-browser-'))
 let context: BrowserContext | undefined
+const originalConfig = process.env.PROMA_TEST_CONFIG_DIR
+// 仅替代窗口传输层，页面实际调用主进程 IPC 处理器和临时项目数据库。
+async function auditPage() {
+  process.env.PROMA_TEST_CONFIG_DIR = directory
+  const { initProjectDb, createProject } = await import('../../../main/lib/project-sqlite-store')
+  const { registerProjectOwnerGoalIpcHandlers } = await import('../../../main/lib/project-owner-goal-ipc')
+  const { PROJECT_IPC_CHANNELS } = await import('@gravitas/shared')
+  await initProjectDb()
+  const page = await newPage()
+  const projects = new Map<string, string>()
+  const handlers = new Map<string, (event: unknown, request: unknown) => unknown>()
+  registerProjectOwnerGoalIpcHandlers({ handle: (name, handle) => handlers.set(name, handle) })
+  for (const [name, key] of [['getOwnerAudit', PROJECT_IPC_CHANNELS.GET_OWNER_AUDIT], ['saveOwnerAudit', PROJECT_IPC_CHANNELS.SAVE_OWNER_AUDIT]] as const) {
+    await page.exposeFunction(name, (request: { projectId: string }) => {
+      const alias = request.projectId
+      if (!projects.has(alias)) projects.set(alias, createProject({ title: alias, description: '' }).id)
+      return handlers.get(key)!({}, { ...request, projectId: projects.get(alias) })
+    })
+  }
+  return page
+}
 afterAll(async () => {
   await context?.close()
+  const { closeProjectDb } = await import('../../../main/lib/project-sqlite-store')
+  closeProjectDb()
+  if (originalConfig === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
+  else process.env.PROMA_TEST_CONFIG_DIR = originalConfig
   rmSync(directory, { recursive: true, force: true })
 })
 async function newPage() {
@@ -177,12 +202,12 @@ import {OwnerRunHistory} from ${JSON.stringify(join(renderer,'components/project
 import {OwnerDeliveryAudit} from ${JSON.stringify(join(renderer,'components/projects/OwnerDeliveryAudit.tsx'))}
 const projectId = location.hash || 'project-a'
 window.saved=[]
-window.electronAPI={paa:{agentEmployees:{
+window.electronAPI={paa:{project:{getOwnerAudit:window.getOwnerAudit,saveOwnerAudit:window.saveOwnerAudit},agentEmployees:{
   scanSampleContent:async text=>text.includes('触发错误')?Promise.reject(new Error('扫描失败')):[],
   reviewLearningSample:async (id,text)=>{window.saved.push([id,text]);return {id}},
 }}}
 const message={projectId,conversationId:'private-conversation',questionId:'private-question',content:'隐私正文'}
-const messages=[{...message,role:'assistant',kind:'clarification',id:'ask',createdAt:100},{...message,role:'user',kind:'answer',id:'private-answer',createdAt:200}]
+const messages=[{...message,role:'assistant',kind:'clarification',id:'ask',createdAt:100},{...message,role:'user',kind:'answer',id:'a'.repeat(64),createdAt:200}]
 const route={group:1,model:'private-model',purpose:'owner_planning',reportedUsd:null}
 const report={examined:1,truncated:false,invalid:0,unverified:0,late:1,failures:0,entries:[{at:300,recorded:'unknown',verified:true,unknownCost:true,lateUsage:{capturedAt:400,inputTokens:210,outputTokens:14},route}]}
 createRoot(document.getElementById('root')).render(<><OwnerRunHistory projectId={projectId} report={report} messages={messages}/>
@@ -193,7 +218,7 @@ createRoot(document.getElementById('root')).render(<><OwnerRunHistory projectId=
   const bundle = join(directory, 'history.js')
   await build({ entryPoints: [entry], outfile: bundle, bundle: true, platform: 'browser', jsx: 'automatic',
     absWorkingDir: root, nodePaths: [join(root, 'node_modules')], define: { 'process.env.NODE_ENV': '"test"' } })
-  const page = await newPage()
+  const page = await auditPage()
   page.setDefaultTimeout(4000)
   async function open(project = '') {
     await page.goto(pageUrl + project)
@@ -211,7 +236,11 @@ createRoot(document.getElementById('root')).render(<><OwnerRunHistory projectId=
     return JSON.parse(text)
   }
   try {
+    await page.goto(pageUrl)
+    await page.evaluate(() => localStorage.setItem('owner-reply-minutes:project-a', JSON.stringify({ ['a'.repeat(64)]: 1.25 })))
     const input = await open()
+    expect(await input.inputValue()).toBe('1.25')
+    expect(await page.evaluate(() => localStorage.getItem('owner-reply-minutes:project-a'))).toBeNull()
     await page.getByText(/已审核 2 条，覆盖 1 个项目，待审核 1 条/).waitFor()
     const review = page.getByRole('button', { name: '标记可用于评测' })
     const saved = () => page.evaluate(() => (window as unknown as { saved: string[][] }).saved)
@@ -238,7 +267,19 @@ createRoot(document.getElementById('root')).render(<><OwnerRunHistory projectId=
     await input.fill('2.5')
     await input.blur()
     await page.getByText(/已填合计 2.5/).waitFor()
+    await page.evaluate(() => localStorage.clear())
     expect(await (await open()).inputValue()).toBe('2.5')
+    await page.evaluate(async () => {
+      const api = window.electronAPI.paa.project
+      await api.saveOwnerAudit({ projectId: 'project-a', kind: 'minutes', expectedRevision: 2, data: { ['a'.repeat(64)]: 4 } })
+    })
+    await input.fill('7')
+    await input.blur()
+    await page.getByText(/已载入最新版本/).waitFor()
+    expect(await input.inputValue()).toBe('4')
+    await input.fill('2.5')
+    await input.blur()
+    await page.getByText(/已填合计 2.5/).waitFor()
     await page.getByText(/输入 210/).waitFor()
     await page.getByText('本项目模型记录').click()
     await page.getByText(/当前样本不足/).waitFor()
@@ -254,6 +295,7 @@ browserTest('人工对照绑定可核验回执，刷新保留，跨项目隔离�
   writeFileSync(entry, `
 import { createRoot } from 'react-dom/client'
 import { OwnerPairedTrials } from ${JSON.stringify(join(renderer, 'components/projects/OwnerPairedTrials.tsx'))}
+window.electronAPI={paa:{project:{getOwnerAudit:window.getOwnerAudit,saveOwnerAudit:window.saveOwnerAudit}}}
 const entries = [1,2].map(n=>({trialKey:String(n).repeat(64),verified:true,at:n*1000,recorded:'replied',unknownCost:true,
   route:{model:'private-model',purpose:'owner_planning',reportedUsd:null,group:1}}))
 createRoot(document.getElementById('root')).render(<OwnerPairedTrials projectId={location.hash} entries={entries}/>)
@@ -261,7 +303,7 @@ createRoot(document.getElementById('root')).render(<OwnerPairedTrials projectId=
   const bundle = join(directory, 'paired.js')
   await build({ entryPoints: [entry], outfile: bundle, bundle: true, platform: 'browser', jsx: 'automatic',
     absWorkingDir: root, nodePaths: [join(root, 'node_modules')], define: { 'process.env.NODE_ENV': '"test"' } })
-  const page = await newPage()
+  const page = await auditPage()
   page.setDefaultTimeout(3500)
   async function open(id: string, count: number) {
     await page.goto(pageUrl + '#' + id)
@@ -285,6 +327,7 @@ createRoot(document.getElementById('root')).render(<OwnerPairedTrials projectId=
     await page.getByLabel('候选回执').selectOption({ index: 2 })
     await page.getByText('保存人工对照').click()
     await page.getByText(/节省 2.5 分钟/).waitFor()
+    await page.evaluate(() => localStorage.clear())
     await open('paired-b', 0)
     await open('paired-a', 1)
     const next = page.waitForEvent('download')
@@ -294,6 +337,51 @@ createRoot(document.getElementById('root')).render(<OwnerPairedTrials projectId=
     expect(JSON.parse(text).groups[0]).toMatchObject({ n: 1, minutesSaved: 2.5, interventionsSaved: 1, beforeUsd: null })
     page.once('dialog', dialog => dialog.accept())
     await page.getByText('移除对照').click()
+    await page.getByText('人工配对对照 · 0 对').waitFor()
+    const legacy = JSON.stringify([{ kind: 'reminder', series: 1, matched: true,
+      before: { key: '1'.repeat(64), minutes: 2.5, count: 1, reason: 'clarify', passed: true, missed: false },
+      after: { key: '2'.repeat(64), minutes: 0, count: 0, reason: 'none', passed: true, missed: false } }])
+    await page.evaluate(raw => {
+      localStorage.setItem('owner-trials:v1:#paired-a', raw)
+      localStorage.setItem('owner-trials:v1:#legacy', raw)
+    }, legacy)
     await open('paired-a', 0)
+    await page.getByText(/旧缓存与项目记录不同/).waitFor()
+    await open('legacy', 1)
+    expect(await page.evaluate(() => localStorage.getItem('owner-trials:v1:#legacy'))).toBeNull()
+    await page.evaluate(() => localStorage.clear())
+    await open('legacy', 1)
+    await page.evaluate(() => localStorage.setItem('owner-trials:v1:#broken', '{'))
+    await page.goto(pageUrl + '#broken')
+    await page.reload()
+    await page.addScriptTag({ path: bundle })
+    await page.getByText(/旧版人工记录损坏/).waitFor()
+    expect(await page.evaluate(() => localStorage.getItem('owner-trials:v1:#broken'))).toBe('{')
   } finally { await page.close() }
 }, 20_000)
+
+browserTest('主窗口启动迁移未打开项目，坏缓存不阻塞其他项目，非人工记录不变', async () => {
+  const page = await auditPage()
+  try {
+    const bundle = await build({ stdin: {
+      contents: `import { migrateOwnerAudit } from './atoms/owner-manual-audit'
+        window.migrate = () => migrateOwnerAudit(window)`, resolveDir: renderer,
+    }, bundle: true, write: false, platform: 'browser', define: { 'process.env.NODE_ENV': '"test"' } })
+    await page.goto(pageUrl)
+    await page.addScriptTag({ content: bundle.outputFiles[0]!.text })
+    const result = await page.evaluate(async () => {
+      const bridge = window as unknown as { migrate(): Promise<void>; getOwnerAudit(input: object): Promise<unknown> }
+      localStorage.clear()
+      localStorage.setItem('unrelated', 'untouched')
+      localStorage.setItem('owner-trials:v1:other', 'broken')
+      localStorage.setItem('owner-reply-minutes:unopened', JSON.stringify({ ['b'.repeat(64)]: 3 }))
+      await Promise.all([bridge.migrate(), bridge.migrate()])
+      return {
+        keys: Object.keys(localStorage).sort(),
+        snapshot: await bridge.getOwnerAudit({ projectId: 'unopened', kind: 'minutes' }),
+      }
+    })
+    expect(result.keys).toEqual(['owner-trials:v1:other', 'unrelated'])
+    expect(result.snapshot).toEqual({ ok: true, value: { revision: 1, data: { ['b'.repeat(64)]: 3 } } })
+  } finally { await page.close() }
+}, 15_000)

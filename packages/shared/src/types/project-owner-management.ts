@@ -251,6 +251,28 @@ export interface OwnerReworkReport {
   }>
 }
 
+export interface OwnerTrialObservation {
+  key: string
+  count: number
+  reason: 'none' | 'clarify' | 'approve' | 'correction' | 'other'
+  minutes: number
+  passed: boolean
+  missed: boolean
+}
+export interface OwnerManualTrial {
+  kind: 'reminder' | 'policy' | 'model'
+  series: number
+  before: OwnerTrialObservation
+  after: OwnerTrialObservation
+  matched: true
+}
+export interface OwnerAuditData {
+  minutes: Record<string, number>
+  trials: OwnerManualTrial[]
+}
+export type OwnerAuditKind = keyof OwnerAuditData
+export type OwnerAuditSnapshot<K extends OwnerAuditKind> = { revision: number; data: OwnerAuditData[K] }
+
 export interface OwnerHistorySummary {
   examined: number
   truncated: boolean
@@ -350,6 +372,8 @@ export interface DecideOwnerConversationChangeRequest {
 export interface OwnerConversationChangeResult { changeId: string; action: 'apply' | 'dismiss'; goal?: ProjectOwnerGoalDraft }
 
 export interface OwnerManagementApi {
+  getOwnerAudit: <K extends OwnerAuditKind>(request: { projectId: string; kind: K }) => Promise<ProjectOwnerGoalResult<OwnerAuditSnapshot<K>>>
+  saveOwnerAudit: <K extends OwnerAuditKind>(request: { projectId: string; kind: K; expectedRevision: number; data: OwnerAuditData[K]; legacy?: true }) => Promise<ProjectOwnerGoalResult<OwnerAuditSnapshot<K>>>
   decideOwnerConversationChange: (request: DecideOwnerConversationChangeRequest) => Promise<ProjectOwnerGoalResult<OwnerConversationChangeResult>>
   sendOwnerManagementMessage: (request: SendOwnerManagementMessageRequest) => Promise<ProjectOwnerGoalResult<OwnerManagementMessage>>
   previewOwnerManagementDelegation: (request: OwnerManagementDelegationInput) => Promise<ProjectOwnerGoalResult<OwnerManagementDelegationPreview>>

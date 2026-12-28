@@ -1,22 +1,8 @@
-import type { OwnerHistorySummary } from '@gravitas/shared'
+import type { OwnerHistorySummary, OwnerTrialObservation as Observation, OwnerManualTrial as Trial } from '@gravitas/shared'
 
 export const kinds = { reminder: '提醒', policy: '验收策略', model: '模型配置' }
 export const reasons = { none: '无干预', clarify: '澄清', approve: '审批', correction: '纠错', other: '其他或多种' }
-export interface Observation {
-  key: string
-  count: number
-  reason: keyof typeof reasons
-  minutes: number
-  passed: boolean
-  missed: boolean
-}
-export interface Trial {
-  kind: keyof typeof kinds
-  series: number
-  before: Observation
-  after: Observation
-  matched: true
-}
+export type { OwnerTrialObservation as Observation, OwnerManualTrial as Trial } from '@gravitas/shared'
 
 type Entry = OwnerHistorySummary['entries'][number]
 type Run = Entry & Required<Pick<Entry, 'trialKey' | 'route'>>
