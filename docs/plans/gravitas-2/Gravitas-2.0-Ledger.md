@@ -170,6 +170,8 @@ Stable QA 0.14.220 macOS arm64 [首启与重开](qa-integrated/C4.jsonl)通过�
 
 **C6 · 2026-12-28**　承接 C 工作树的研发验收实现，补上人工、未检查与失效步骤不得误放的反例。0.14.223 首启与重开均实际执行页面加载与计数器交互，缺交互、截断、过期和成果换版均拒绝。四态通知为模拟记录，复开可定位。类型检查通过，未调用付费模型。 [隔离包记录](qa-integrated/C6.jsonl) · [对照](qa-integrated/C6.txt)
 
+**AC · 2026-12-28**　隔离 0.14.223 沿用 C6 同一包与同一组首启、重开记录，不重复计数。新增 node scripts/stable-qa/verify-coverage.mjs docs/plans/gravitas-2/qa-integrated/C6，逐项核对两次摘要、九区、会话恢复、等待、分轮、未知交接、限额、逐稿引用与补验，篡改额外派发数后拒绝。9 文件 216 项通过。扩展回归中 Electron 子进程异常退出及续验超时、Chromium 启动权限、Swift 沙箱和临时目录限制仍未通过，不能据此宣告全量通过。R06 兼容基线，未覆盖并行 R08–R10。 [隔离包记录](qa-integrated/C6.jsonl) · [对照](qa-integrated/C6.txt)
+
 ## 验证专项实施顺序
 
 2026-12-28 · 基线 `4f7226b3`。设计依据见[产品要求](Gravitas-2.0-PRD.md#可验证交付与纠错)、[架构](Gravitas-2.0-Architecture.md#验证与交付决定)和[验收用例](Verification-QA.md)。下列状态仅描述新增范围。单独追踪，不改 G01–G76 的分母、权重或得分，不代替前端分支的 R01–R03 逐屏验收。
