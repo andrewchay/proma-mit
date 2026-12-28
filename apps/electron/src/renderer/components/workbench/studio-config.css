@@ -25,3 +25,21 @@
 .gv-config .gv-summary small { font-size:12px; color:var(--gv-muted) }
 .gv-config .gv-tile.gv-warn,.gv-config .gv-pill.gv-warn { background:#ffead1; color:#903e18 }
 .gv-config input[type=search] { width:100%; min-width:0; padding:10px 13px; border-radius:9px; font-size:14px }
+.gv-config form input[type=search] { height:45px }
+.gv-config form:has(input[type=search]) { align-items:center }
+.gv-migration { overflow:auto; max-height:62vh }
+.gv-migration table { border-collapse:collapse; width:100% }
+.gv-migration :is(th,td) { text-align:left; white-space:normal; min-width:90px; padding:10px; font-size:12px; border-bottom:1px solid var(--gv-line) }
+.gv-migration th { position:sticky; top:0; z-index:1; font-weight:500; color:var(--gv-muted); background:var(--gv-bg) }
+.gv-migration td:first-child { min-width:47px; color:var(--gv-muted) }
+.gv-migration td:nth-child(3) { min-width:125px }
+.gv-migration td:last-child { min-width:165px }
+.gv-migration tbody tr,.gv-migration button { cursor:pointer }
+.gv-migration tbody tr:hover { background:var(--gv-hover) }
+.gv-config .gv-dialog { max-height:85vh; overflow:auto }
+@media(max-width:735px) {
+  .gv-lab .gv-record,.gv-home .gv-record { padding:17px 14px 38px }
+  .gv-config .gv-dialog { max-width:calc(100vw - 20px) }
+}
+.gv-migration::-webkit-scrollbar { width:5px; height:5px }
+.gv-migration::-webkit-scrollbar-thumb { background:#8294884a; border-radius:6px }

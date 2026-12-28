@@ -22,7 +22,7 @@ export const activeViewAtom = atom<ActiveView>('conversations')
 
 /** 只保留定位 ID。进入时重新验证项目与执行环境。 */
 export const studioProjectIdAtom = atom<string | null>(null)
-type StudioStart = 'people' | 'overview' | 'insights' | 'owner' | 'knowledge' | 'agenda'
+type StudioStart = 'people' | 'overview' | 'insights' | 'owner' | 'knowledge' | 'agenda' | 'bindings' | 'tasks' | 'room' | 'domains'
 export const studioStartAtom = atom<StudioStart>('overview')
 export const enterStudioAtom = atom(null, (_get, set, id: string, start: StudioStart = 'overview') => {
   set(studioStartAtom, start)

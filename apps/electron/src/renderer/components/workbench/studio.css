@@ -316,3 +316,18 @@
 .gv-sub .gv-choice { padding-block:2px }
 .gv-entry { width:100%; min-width:0; padding:10px 12px; border:1px solid var(--gv-border); background:var(--gv-paper); border-radius:9px }
 .gv-record .gv-button[aria-expanded] { scroll-margin-top:20px }
+
+/* 首页偏好、迁移台账和内观共用，首页不依赖项目模块加载。 */
+.gv-insight .gv-topic { display:flex; align-items:center; gap:7px; margin:14px 0; flex-wrap:wrap }
+.gv-insight .gv-topic .gv-button { border:1px solid var(--gv-line); background:var(--gv-paper); color:var(--gv-green); padding:5px 9px; font-size:12px }
+.gv-insight .gv-topic .gv-button:hover { background:var(--gv-hover) }
+.gv-insight .gv-topic .gv-button[aria-pressed=true] { background:#1c694f; color:white }
+
+.dark .gv-insight .gv-topic .gv-button[aria-pressed=true] { color:#14261c; background:#82bc9e }
+@media(min-width:600px) and (max-width:735px) {
+  .gv-bar:has(+ .gv-home) .gv-guide { display:inline-flex; font-size:11px }
+}
+@media(max-width:735px) {
+  .gv-home .gv-config .gv-row { padding-block:10px; gap:7px }
+  .gv-home .gv-config .gv-row b { font-size:13px }
+}
