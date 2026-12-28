@@ -26,7 +26,7 @@ import { PreviewPanel } from '../diff/PreviewPanel'
 import { SessionErrorBoundary } from '../tabs/SessionErrorBoundary'
 import { enabledDevModulesAtom, isViewVisible } from '@/atoms/dev-gate'
 import { StudioAgenda, StudioLibrary } from './StudioResources'
-import { StudioModule, studioModuleAtom } from './StudioDomains'
+import { StudioDomains, StudioModule, studioModuleAtom } from './StudioDomains'
 import { ProjectWorkspacesPanel } from '../projects/ProjectWorkspacesPanel'
 import { projectSessions } from '../projects/project-sessions'
 import { type InsightTab, StudioInsights } from './StudioInsights'
@@ -35,12 +35,13 @@ import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
 import { readWorkbenchProjects } from './workbench-model'
 
 const pages = [
-  ['prefs','设置与账户',SlidersHorizontal], ['health','系统健康',Activity], ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
+  ['domains','领域应用',LayoutGrid], ['prefs','设置与账户',SlidersHorizontal], ['health','系统健康',Activity], ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
   ['owner', '项目 Owner', CalendarClock], ['tasks', '任务与成果', ListChecks],
   ['insights', '项目分析', ChartNoAxesCombined],
   ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '项目设置', Settings2],
 ] as const
 type Page = typeof pages[number][0] | 'document'
+const globalPage = (page:Page) => ['prefs','health','catalog','people','models','agenda','knowledge','domains'].includes(page)
 const action = 'rounded-lg px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50'
 const primary = 'rounded-lg bg-[#19614f] px-3 py-2 text-xs font-medium text-white hover:bg-[#114a3d] disabled:opacity-50'
 const keyOf = (row: RoomEntry) => JSON.stringify([row.workspaceId, row.accountRef ?? 'default'])
@@ -77,7 +78,7 @@ function Studio({ projectId }: { projectId: string }) {
   const [page, setPage] = useAtom(useMemo(() => atom<Page>(start), [start]))
   const insightTab = useMemo(() => atom<InsightTab>('工作分析'), [])
   const [tab, setTab] = useAtom(insightTab)
-  const config = page==='prefs' || page==='health' || page==='catalog' || page==='people' || page==='models'
+  const config = globalPage(page)
   const lab = config || page === 'insights' && tab !== '工作分析'
   const [selection, select] = useAtom(useMemo(() => atom<string | null>(null), []))
   const [scope, setScope] = useAtom(useMemo(() => atom<Awaited<ReturnType<typeof readStudio>> | null>(null), []))
@@ -152,7 +153,7 @@ function Studio({ projectId }: { projectId: string }) {
       {error && <button className={action} onClick={() => void refresh()}>重试</button>}</div> :
       <div className={lab ? 'gv-home gv-lab' : 'gv-work'}>
         {menu && <button className="gv-veil" aria-label="关闭导航" onClick={()=>toggle(false)}/>}
-        {lab ? <HomeRail hub={go} current={config?page:undefined} onPeople={()=>go('people')} open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go(resume)}/> :
+        {lab ? <HomeRail resources={go} hub={go} current={config?page:undefined} onPeople={()=>go('people')} open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go(resume)}/> :
         <nav aria-label="项目内容" className={'gv-rail gv-local'+(menu?' gv-open':'')}>
           <button className="gv-button gv-caption" onClick={()=>{navigateOwner(null);setView('projects')}}><ArrowLeft size={16}/>返回全部项目</button>
           <button className="gv-button gv-caption" onClick={()=>setView('workbench')}><PanelsTopLeft size={16}/>首页</button>
@@ -348,7 +349,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
     else if (available[0] && !draft.trim()) void open(available[0].id)
     else void open()
   }
-  const config = page==='prefs' || page==='health' || page==='catalog' || page==='people' || page==='models'
+  const config = globalPage(page)
   const record = page === 'owner' ? '项目 Owner' : page === 'tasks' ? '任务与成果' : page === 'insights' ? '项目分析' : ''
   const primaryText = !entry ? '管理执行环境' : draft.trim() ? '带入新对话编辑' : available[0] ? '继续上次会话' : '开始提问'
   const welcome = <div className="gv-log gv-scroll">
@@ -377,7 +378,8 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
       <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(config||record||page==='overview'||page==='document'?'':' p-5')}>
       {page==='prefs' && <StudioPreferences project back={()=>setPage(resume)} go={setPage}/>}
       {page==='health' && <StudioHealth project entry={entry} back={()=>setPage(resume)} models={()=>setPage('models')}/>}
-      {page==='catalog' && <StudioCatalog health={()=>setPage('health')} entry={entry} project permissions={()=>setPage('people')} back={()=>setPage(resume)}/>}
+      {page==='domains' && <StudioDomains back={()=>setPage('catalog')} tasks={()=>setPage('tasks')}/>}
+      {page==='catalog' && <StudioCatalog domains={()=>setPage('domains')} health={()=>setPage('health')} entry={entry} project permissions={()=>setPage('people')} back={()=>setPage(resume)}/>}
       {page==='models' && <StudioModels projectId={projectId} entry={entry} people={()=>setPage('people')} owner={()=>setPage('owner')} back={()=>setPage(resume)}/>}
       {page==='people' && <StudioPeople entry={entry} title={title} configure={()=>setPage('models')} back={()=>setPage(resume)} assign={members} bindings={()=>setPage('bindings')}/>}
       {page==='overview' && <StudioBoard data={scope.board} description={description} tasks={()=>setPage('tasks')} ask={ask}/>}
@@ -394,8 +396,10 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
       </div>}
       {(page === 'owner' || page === 'tasks') && <StudioOwner agenda={()=>setPage('agenda')} title={title} names={scope.board.members} members={members} key={page} projectId={projectId} page={page} setPage={setPage}/>}
       {page === 'insights' && <StudioInsights tabAtom={insightTab} title={title} key={projectId} projectId={projectId} tasks={() => setPage('tasks')}/>}
-      {page === 'knowledge' && isViewVisible('knowledge', modules) && <StudioLibrary projectId={projectId} room={() => setPage('room')}/>}
-      {page === 'agenda' && <StudioAgenda projectId={projectId} go={setPage}/>}
+      {page === 'knowledge' && (isViewVisible('knowledge', modules)
+        ? <StudioLibrary docs={scope.board.docs} failed={scope.board.libraryError} show={showDocument} back={()=>setPage(resume)} projectId={projectId} room={() => setPage('room')}/>
+        : <button className="gv-button" onClick={()=>setPage(resume)}>资料不可用，返回工作台</button>)}
+      {page === 'agenda' && <StudioAgenda back={()=>setPage(resume)} projectId={projectId} go={setPage}/>}
       {page === 'bindings' && <ProjectWorkspacesPanel projectId={projectId} onBindingChange={refresh}/>}
       </div>
     </section>

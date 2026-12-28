@@ -19,10 +19,11 @@ export function TeamButton({ afterClose }: { afterClose?: () => void }) {
   </Sheet>
 }
 
-export function HomeRail({ open, close, projects, knowledge, hub, home, current, onPeople, returnToProject }: {
+export function HomeRail({ open, close, projects, knowledge, hub, home, current, resources, onPeople, returnToProject }: {
   home?: () => void
   hub: (page:'catalog'|'health'|'prefs') => void
   current?: string
+  resources?: (page:'agenda'|'knowledge')=>void
   onPeople?: () => void
   returnToProject?: () => void
   open: boolean
@@ -30,7 +31,13 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
   projects: { id: string; title: string }[]
   knowledge: boolean
 }) {
-  const [choosing,pick] = useAtom(useMemo(()=>atom(false),[]))
+  const [choosing,pick] = useAtom(useMemo(()=>atom<'people'|'knowledge'|'agenda'|null>(null),[]))
+  function browse(page:'knowledge'|'agenda') {
+    close()
+    if(resources)return resources(page)
+    if(!projects.length)return view(page==='agenda'?'calendar':'knowledge')
+    pick(page)
+  }
   const view = useSetAtom(activeViewAtom)
   const enter = useSetAtom(enterStudioAtom)
   const clearOwner = useSetAtom(ownerConversationNavigationAtom)
@@ -39,11 +46,11 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
     <button className="gv-button" aria-current={returnToProject || current ? undefined : 'page'} onClick={() => {close();if (returnToProject) return view('workbench');if(current) return home?.();document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
     <button className="gv-button" aria-label="全部对话" onClick={() => view('conversations')}><MessageSquare size={16}/>对话</button>
     <button className="gv-button" aria-label="全部项目" onClick={() => {clearOwner(null);view('projects')}}><LayoutGrid size={16}/>项目</button>
-    <button className="gv-button" aria-current={current==='people'?'page':undefined} onClick={()=>{close();if(onPeople) onPeople();else if(projects.length===1) enter(projects[0]!.id,'people');else pick(true)}}><Bot size={17}/>AI 员工</button>
-    {choosing && <Sheet open onOpenChange={pick}><SheetContent aria-describedby={undefined} className="titlebar-no-drag overflow-auto">
-      <SheetTitle>选择项目查看成员</SheetTitle>
-      {projects.map(p=><button className="block w-full rounded-lg p-3 text-left hover:bg-muted" key={p.id} onClick={()=>{pick(false);enter(p.id,'people')}}>{p.title}</button>)}
-      <TeamButton/>
+    <button className="gv-button" aria-current={current==='people'?'page':undefined} onClick={()=>{close();if(onPeople) onPeople();else if(projects.length===1) enter(projects[0]!.id,'people');else pick('people')}}><Bot size={17}/>AI 员工</button>
+    {choosing && <Sheet open onOpenChange={v=>{if(!v)pick(null)}}><SheetContent aria-describedby={undefined} className="titlebar-no-drag overflow-auto">
+      <SheetTitle>选择项目查看{choosing==='people'?'成员':choosing==='agenda'?'日程':'资料'}</SheetTitle>
+      {projects.map(p=><button className="block w-full rounded-lg p-3 text-left hover:bg-muted" key={p.id} onClick={()=>{pick(null);enter(p.id,choosing)}}>{p.title}</button>)}
+      {choosing==='people'?<TeamButton/>:<button className="gv-button gv-link" onClick={()=>view(choosing==='agenda'?'calendar':'knowledge')}>{choosing==='agenda'?'全部日程':'全部知识库'}</button>}
     </SheetContent></Sheet>}
     <button className="gv-button" aria-current={current==='catalog'?'page':undefined} onClick={()=>{close();hub('catalog')}}><SquareDashedKanban size={16}/>应用与能力</button>
     <button className="gv-button" aria-current={returnToProject && !current ? 'page' : undefined} onClick={() => {
@@ -52,8 +59,8 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
       document.querySelector('.gv-lab [data-studio-viewport]')?.scrollTo(0,0)
     }}><ChartLine size={16}/>洞察与内观</button>
     <div className="gv-label">资料与日程</div>
-    {knowledge && <button className="gv-button" aria-label="全部知识库" onClick={() => view('knowledge')}><FileText size={16}/>知识库</button>}
-    <button className="gv-button" aria-label="全部日程" onClick={() => view('calendar')}><History size={16}/>日程与自动化</button>
+    {knowledge && <button className="gv-button" aria-current={current==='knowledge'?'page':undefined} onClick={()=>browse('knowledge')}><FileText size={16}/>知识库</button>}
+    <button className="gv-button" aria-current={current==='agenda'?'page':undefined} onClick={()=>browse('agenda')}><History size={16}/>日程与自动化</button>
     <div className="gv-label">最近项目</div>
     {projects.slice(0,4).map(p => <button key={p.id} className="gv-button" onClick={returnToProject ?? (() => enter(p.id))}><ChartLine size={16}/><span className="truncate">{p.title}</span></button>)}
     <div className="gv-foot"><div>

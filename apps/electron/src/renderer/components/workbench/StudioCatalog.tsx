@@ -42,7 +42,7 @@ async function catalog(id?:string|null) {
   return {items:[feishu,ding,...mcp,...skills],name:workspace?.name}
 }
 
-export function StudioCatalog({entry,project,permissions,back,health}:{health:()=>void;entry?:RoomEntry;project?:boolean;permissions?:()=>void;back:()=>void}) {
+export function StudioCatalog({entry,project,permissions,back,health,domains}:{domains?:()=>void;health:()=>void;entry?:RoomEntry;project?:boolean;permissions?:()=>void;back:()=>void}) {
   const selected=useAtomValue(currentAgentWorkspaceIdAtom)
   const id=project?entry?.workspaceId:selected
   const [filter,choose]=useAtom(useMemo(()=>atom(0),[]))
@@ -77,6 +77,6 @@ export function StudioCatalog({entry,project,permissions,back,health}:{health:()
       <button className="gv-button gv-link" onClick={()=>open('apps')}><Blocks size={15}/>全部工具配置</button>
       <button className="gv-button gv-link" onClick={back}>{project?'返回工作台':'返回首页'}</button>
     </div>
-    {!filter && <StudioDomains/>}
+    {!filter && (domains?<ConfigRow name="领域应用" detail="固定到项目、起草待办或打开已有应用"><button className="gv-button gv-link" onClick={domains}>查看领域应用</button></ConfigRow>:<StudioDomains/>)}
   </ConfigPage>
 }
