@@ -1,6 +1,7 @@
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
+import { StudioHealth } from './StudioHealth'
 import { StudioCatalog } from './StudioCatalog'
 import { StudioModels } from './StudioModels'
 import { StudioPeople } from './StudioPeople'
@@ -33,7 +34,7 @@ import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
 import { readWorkbenchProjects } from './workbench-model'
 
 const pages = [
-  ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
+  ['health','系统健康',Activity], ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
   ['owner', '项目 Owner', CalendarClock], ['tasks', '任务与成果', ListChecks],
   ['insights', '项目分析', ChartNoAxesCombined],
   ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '项目设置', Settings2],
@@ -75,7 +76,7 @@ function Studio({ projectId }: { projectId: string }) {
   const [page, setPage] = useAtom(useMemo(() => atom<Page>(start), [start]))
   const insightTab = useMemo(() => atom<InsightTab>('工作分析'), [])
   const [tab, setTab] = useAtom(insightTab)
-  const config = page==='catalog' || page==='people' || page==='models'
+  const config = page==='health' || page==='catalog' || page==='people' || page==='models'
   const lab = config || page === 'insights' && tab !== '工作分析'
   const [selection, select] = useAtom(useMemo(() => atom<string | null>(null), []))
   const [scope, setScope] = useAtom(useMemo(() => atom<Awaited<ReturnType<typeof readStudio>> | null>(null), []))
@@ -124,7 +125,14 @@ function Studio({ projectId }: { projectId: string }) {
   const [selected, choose] = useAtom(useMemo(() => atom<string|null>(null), []))
   const doc = scope?.board.docs.find(d => d.documentId === selected)
   const [team, showTeam] = useAtom(useMemo(() => atom(false), []))
-  const go = (next: Page) => {toggle(false);showTeam(false);setTab('工作分析');setPage(next)}
+  const [resume, remember] = useAtom(useMemo(()=>atom<Page>('overview'),[]))
+  const go = (next: Page) => {
+    if (!config) remember(page)
+    toggle(false)
+    showTeam(false)
+    setTab('工作分析')
+    setPage(next)
+  }
   const members = () => { go(entry ? 'room' : 'bindings'); showTeam(!!entry) }
   const showDocument = (id: string) => { choose(id); go('document') }
   const configure = (tab: 'apps'|'channels'|'health'|'profile') => {
@@ -143,7 +151,7 @@ function Studio({ projectId }: { projectId: string }) {
       {error && <button className={action} onClick={() => void refresh()}>重试</button>}</div> :
       <div className={lab ? 'gv-home gv-lab' : 'gv-work'}>
         {menu && <button className="gv-veil" aria-label="关闭导航" onClick={()=>toggle(false)}/>}
-        {lab ? <HomeRail hub={go} current={config?page:undefined} onPeople={()=>go('people')} open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go('overview')}/> :
+        {lab ? <HomeRail hub={go} current={config?page:undefined} onPeople={()=>go('people')} open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go(resume)}/> :
         <nav aria-label="项目内容" className={'gv-rail gv-local'+(menu?' gv-open':'')}>
           <button className="gv-button gv-caption" onClick={()=>{navigateOwner(null);setView('projects')}}><ArrowLeft size={16}/>返回全部项目</button>
           <button className="gv-button gv-caption" onClick={()=>setView('workbench')}><PanelsTopLeft size={16}/>首页</button>
@@ -174,7 +182,7 @@ function Studio({ projectId }: { projectId: string }) {
             {nav('people','AI 员工',Bot)}
             {nav('catalog','应用与能力',LayoutGrid)}
             {nav('models','模型管理',Boxes)}
-            <button className="gv-button" onClick={()=>configure('health')}><Activity size={16}/>系统健康</button>
+            {nav('health','系统健康',Activity)}
             <button className="gv-button" onClick={()=>configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
             {knowledge && !!scope.board.docs.length && nav('knowledge','资料与知识库',BookOpen)}
             {nav('room','网页与协同', Globe)}
@@ -182,14 +190,14 @@ function Studio({ projectId }: { projectId: string }) {
             <button className="gv-button" onClick={owner}><ArrowUpRight size={16}/>完整 Owner 对话</button>
           </div></div>
         </nav>}
-        <Desk insightTab={insightTab} key={entry ? keyOf(entry) : 'unbound'} entry={entry} page={page} setPage={go}
+        <Desk resume={resume} insightTab={insightTab} key={entry ? keyOf(entry) : 'unbound'} entry={entry} page={page} setPage={go}
           team={team && page==='room' && !!entry} showTeam={showTeam} members={members} scope={scope} refresh={refresh} doc={doc} showDocument={showDocument} configure={configure}/>
       </div>}
     </div>
   </main>
 }
 
-function Desk({ insightTab, scope, entry, page, setPage, refresh, doc, showDocument, configure, team, showTeam, members }: {
+function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, showDocument, configure, team, showTeam, members }: {
   insightTab: PrimitiveAtom<InsightTab>
   team: boolean
   showTeam: (open:boolean) => void
@@ -199,6 +207,7 @@ function Desk({ insightTab, scope, entry, page, setPage, refresh, doc, showDocum
   configure: (tab: 'channels') => void
   scope: Awaited<ReturnType<typeof readStudio>>
   entry?: RoomEntry
+  resume: Page
   page: Page
   setPage: (page: Page) => void
   refresh: () => Promise<void>
@@ -338,7 +347,7 @@ function Desk({ insightTab, scope, entry, page, setPage, refresh, doc, showDocum
     else if (available[0] && !draft.trim()) void open(available[0].id)
     else void open()
   }
-  const config = page==='catalog' || page==='people' || page==='models'
+  const config = page==='health' || page==='catalog' || page==='people' || page==='models'
   const record = page === 'owner' ? '项目 Owner' : page === 'tasks' ? '任务与成果' : page === 'insights' ? '项目分析' : ''
   const primaryText = !entry ? '管理执行环境' : draft.trim() ? '带入新对话编辑' : available[0] ? '继续上次会话' : '开始提问'
   const welcome = <div className="gv-log gv-scroll">
@@ -365,9 +374,10 @@ function Desk({ insightTab, scope, entry, page, setPage, refresh, doc, showDocum
         <div className="min-h-0 flex-1"><PreviewPanel sessionId={chat.id}/></div>
       </div>}
       <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(config||record||page==='overview'||page==='document'?'':' p-5')}>
-      {page==='catalog' && <StudioCatalog entry={entry} project permissions={()=>setPage('people')} back={()=>setPage('overview')}/>}
-      {page==='models' && <StudioModels projectId={projectId} entry={entry} people={()=>setPage('people')} owner={()=>setPage('owner')} back={()=>setPage('overview')}/>}
-      {page==='people' && <StudioPeople entry={entry} title={title} configure={()=>setPage('models')} back={()=>setPage('overview')} assign={members} bindings={()=>setPage('bindings')}/>}
+      {page==='health' && <StudioHealth project entry={entry} back={()=>setPage(resume)} models={()=>setPage('models')}/>}
+      {page==='catalog' && <StudioCatalog health={()=>setPage('health')} entry={entry} project permissions={()=>setPage('people')} back={()=>setPage(resume)}/>}
+      {page==='models' && <StudioModels projectId={projectId} entry={entry} people={()=>setPage('people')} owner={()=>setPage('owner')} back={()=>setPage(resume)}/>}
+      {page==='people' && <StudioPeople entry={entry} title={title} configure={()=>setPage('models')} back={()=>setPage(resume)} assign={members} bindings={()=>setPage('bindings')}/>}
       {page==='overview' && <StudioBoard data={scope.board} description={description} tasks={()=>setPage('tasks')} ask={ask}/>}
       {page==='document' && <DocumentPage projectId={projectId} doc={doc} library={()=>setPage('knowledge')} ask={ask}/>}
       {page === 'room' && <div hidden={!!preview}>

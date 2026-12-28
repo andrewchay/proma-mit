@@ -22,7 +22,7 @@ export function TeamButton({ afterClose }: { afterClose?: () => void }) {
 
 export function HomeRail({ open, close, projects, knowledge, hub, home, current, onPeople, returnToProject }: {
   home?: () => void
-  hub: (page:'catalog') => void
+  hub: (page:'catalog'|'health') => void
   current?: string
   onPeople?: () => void
   returnToProject?: () => void
@@ -66,7 +66,7 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
     {projects.slice(0,4).map(p => <button key={p.id} className="gv-button" onClick={returnToProject ?? (() => enter(p.id))}><ChartLine size={16}/><span className="truncate">{p.title}</span></button>)}
     <div className="gv-foot"><div>
       {returnToProject && <button className="gv-button" onClick={() => view('analysis')}><ChartLine size={16}/>全部工作分析</button>}
-      <button className="gv-button" onClick={() => configure('health')}><Activity size={16}/>系统健康</button>
+      <button className="gv-button" aria-current={current==='health'?'page':undefined} onClick={()=>{close();hub('health')}}><Activity size={16}/>系统健康</button>
       <button className="gv-button" onClick={() => configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
       {returnToProject ? <button className="gv-button" onClick={returnToProject}><PanelsTopLeft size={16}/>返回项目工作台</button>
         : <button className="gv-button" onClick={() => {close();home?.();requestAnimationFrame(()=>document.getElementById('studio-tools')?.scrollIntoView())}}><BookOpen size={16}/>功能索引</button>}

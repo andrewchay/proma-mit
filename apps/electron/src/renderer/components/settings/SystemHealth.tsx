@@ -3,7 +3,7 @@ import { atom, useAtom } from 'jotai'
 import { ArrowRight, RefreshCw } from 'lucide-react'
 import type { AgentWorkspace } from '@gravitas/shared'
 import type { SettingsTab } from '@/atoms/settings-tab'
-import { boundedRead, mcpInventory } from './settings-scope'
+import { boundedRead, mcpInventory, probeService } from './settings-scope'
 
 type Open = (id: SettingsTab) => void
 const link = 'rounded-lg px-2 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50'
@@ -18,7 +18,7 @@ function bots(state: { bots: Record<string, { status: string }> }) {
   return '已连接 ' + connected + '/' + all.length + (errors ? ' · 异常 ' + errors : '')
 }
 
-const sources = [
+export const sources = [
   ['运行环境', 'about', async () => {
     const runtime = await window.electronAPI.getRuntimeStatus()
     if (!runtime) return '尚未完成检测'
@@ -60,21 +60,7 @@ function Service({ slug, server, edit }: { slug: string; server: Server; edit: (
     if (running.current || !enabled) return
     running.current = true
     set('检查中…')
-    try {
-      const api = window.electronAPI
-      const fresh = await boundedRead(() => api.getWorkspaceMcpConfig(slug))
-      const entry = Object.hasOwn(fresh.servers, name) && fresh.servers[name]
-      if (!entry || entry.type !== type || !entry.enabled) {
-        set('配置已变化，请刷新')
-      } else if (local) {
-        const result = await api.testMcpServer(name, { enabled, type, command: entry.command })
-        set(result.success ? '命令检查通过，未启动服务' : '命令检查失败，请核对路径')
-      } else {
-        const result = await api.connectMcpServer(slug, name)
-        set(result.status === 'connected' ? '本次连接成功' : result.status === 'authorization_required'
-          ? '需要授权，请在 MCP 配置中连接' : '连接失败，请检查服务地址或授权后重试')
-      }
-    } catch { set('检查失败，请核对配置后重试') }
+    try { set((await probeService(slug, server)).text) }
     finally { running.current = false }
   }
   return <div className={line}>

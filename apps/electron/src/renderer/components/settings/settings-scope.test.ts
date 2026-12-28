@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { directory, groups, preferences, searchSettings } from '../../atoms/settings-directory'
-import { boundedRead, mcpInventory, settingsWorkspaceId } from './settings-scope'
+import { boundedRead, mcpInventory, probeService, settingsWorkspaceId } from './settings-scope'
 
 test('七组偏好、应用与健康都有落点，旧设置入口不丢失', () => {
   expect(preferences.length).toBe(7)
@@ -47,4 +47,35 @@ test('单个来源挂起和同步抛错时，其他来源仍可读取', async ()
     boundedRead(async () => '已读取'),
   ])
   expect(outcomes.map(s => s.status)).toEqual(['rejected', 'rejected', 'fulfilled'])
+})
+
+test('诊断只检测指定命令，不传递参数或转发服务异常，停用和换类型后拒绝重试', async () => {
+  const local = { type: 'stdio', enabled: true, command: 'test-command', args: ['private'] } as const
+  const calls: unknown[] = []
+  let enabled = true
+  const api: Parameters<typeof probeService>[2] = {
+    getWorkspaceMcpConfig: async () => ({ servers: { sheet: { ...local, args: [...local.args], enabled } } }),
+    testMcpServer: async (...args) => { calls.push(args); return {success:true,message:'private'} },
+    connectMcpServer: async () => { calls.push('unexpected'); throw Error('private') },
+  }
+  const server = { name:'sheet', type:'stdio', enabled:true } as const
+  const result = await probeService('one',server,api)
+  expect(result.ok).toBe(true)
+  expect(result.text).not.toContain('private')
+  expect((await probeService('one',{...server,type:'http'},api)).ok).toBe(false)
+  enabled = false
+  expect((await probeService('one',server,api)).ok).toBe(false)
+  expect(calls).toEqual([['sheet',{ enabled:true,type:'stdio',command:'test-command' }]])
+})
+
+test('远程诊断只连接当前环境的单个服务，失败信息脱敏', async () => {
+  const calls: unknown[] = []
+  const result = await probeService('room',{ name:'remote',type:'http',enabled:true },{
+    getWorkspaceMcpConfig: async () => ({servers:{remote:{type:'http',enabled:true,url:'private'}}}),
+    testMcpServer: async () => { calls.push('unexpected'); throw Error('private') },
+    connectMcpServer: async (...args) => { calls.push(args); throw Error('private') },
+  })
+  expect(calls).toEqual([['room','remote']])
+  expect(result.ok).toBe(false)
+  expect(result.text).not.toContain('private')
 })

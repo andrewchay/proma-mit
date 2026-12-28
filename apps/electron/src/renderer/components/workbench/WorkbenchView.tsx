@@ -1,3 +1,4 @@
+import { StudioHealth } from './StudioHealth'
 import { StudioCatalog } from './StudioCatalog'
 import { StudioBar } from './StudioFrame'
 import { HomeRail, Ribbon, Week } from './StudioHome'
@@ -253,15 +254,15 @@ export function WorkbenchView(): React.ReactElement {
   useEffect(() => {
     if (browserOpen || checking || capabilityApproval) document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)
   }, [browserOpen,checking,capabilityApproval])
-  const [hub,setHub]=useAtom(useMemo(()=>atom<'catalog'|null>(null),[]))
+  const [hub,setHub]=useAtom(useMemo(()=>atom<'catalog'|'health'|null>(null),[]))
   const close = () => toggle(false)
   const home = () => {setHub(null);close()}
   return <div className="gv-shell relative">
-    <StudioBar title={hub?'应用与能力':'首页'} menu={() => toggle(!menu)} home={hub?home:refresh} refresh={refresh}/>
+    <StudioBar title={hub==='health'?'系统健康':hub?'应用与能力':'首页'} menu={() => toggle(!menu)} home={hub?home:refresh} refresh={refresh}/>
     <div className="gv-home">
       {menu && <button aria-label="关闭导航" className="gv-veil" onClick={close}/>}
       <HomeRail home={home} hub={setHub} current={hub ?? undefined} open={menu} close={close} projects={projects.map(row=>row.project)} knowledge={knowledge}/>
-      {hub ? <main className="gv-scroll"><StudioCatalog back={home}/></main> : <main aria-labelledby="workbench-title" className="gv-scroll">
+      {hub ? <main className="gv-scroll" key={hub}>{hub==='health'?<StudioHealth back={home}/>:<StudioCatalog health={()=>setHub('health')} back={home}/>}</main> : <main aria-labelledby="workbench-title" className="gv-scroll">
       <article className="gv-article">
         <div className="flex flex-wrap items-center gap-2">
           <div className="grow"><div className="gv-over">个人空间　 /　 {date.format(new Date())}</div>

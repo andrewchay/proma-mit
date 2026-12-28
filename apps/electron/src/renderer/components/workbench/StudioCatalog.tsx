@@ -42,7 +42,7 @@ async function catalog(id?:string|null) {
   return {items:[feishu,ding,...mcp,...skills],name:workspace?.name}
 }
 
-export function StudioCatalog({entry,project,permissions,back}:{entry?:RoomEntry;project?:boolean;permissions?:()=>void;back:()=>void}) {
+export function StudioCatalog({entry,project,permissions,back,health}:{health:()=>void;entry?:RoomEntry;project?:boolean;permissions?:()=>void;back:()=>void}) {
   const selected=useAtomValue(currentAgentWorkspaceIdAtom)
   const id=project?entry?.workspaceId:selected
   const [filter,choose]=useAtom(useMemo(()=>atom(0),[]))
@@ -73,7 +73,7 @@ export function StudioCatalog({entry,project,permissions,back}:{entry?:RoomEntry
     <div className="gv-call gv-info">{data?.name ?? '未选择执行环境'} · 同一环境的项目共用工具配置。启用连接不会授予操作权限。</div>
     <div className="gv-actions">
       {permissions && <button className="gv-button gv-outline" onClick={permissions}>管理项目权限</button>}
-      <button className="gv-button gv-link" onClick={()=>open('health')}>查看系统健康</button>
+      <button className="gv-button gv-link" onClick={health}>查看系统健康</button>
       <button className="gv-button gv-link" onClick={()=>open('apps')}><Blocks size={15}/>全部工具配置</button>
       <button className="gv-button gv-link" onClick={back}>{project?'返回工作台':'返回首页'}</button>
     </div>
