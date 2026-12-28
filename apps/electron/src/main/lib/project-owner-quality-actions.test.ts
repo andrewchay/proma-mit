@@ -1249,7 +1249,19 @@ test('Given质量判断在途且同方案安排已准备 When成果验收并交�
     const plan = plans.getProjectOwnerPlanDraft(f.project.id)!
     const arrangementLinks = () => (db.prepare("SELECT planning_task_id FROM project_owner_planning_links WHERE project_id=? AND json_extract(payload, '$.purpose')='owner_execution_assignment' ORDER BY rowid").all(f.project.id) as Array<{ planning_task_id: string }>).map(row => row.planning_task_id)
     const before = arrangementLinks()
-    assignment.prepareOwnerManagementAssignment({ id: `pre-delivery-arrangement:${randomUUID()}`, projectId: f.project.id, kind: 'team_changed', sourceRevision: plan.revision, createdAt: Date.now(), consumedAt: null })
+    const prepare = (kind: 'team_changed' | 'assignment_recheck') => {
+      const id = randomUUID()
+      assignment.prepareOwnerManagementAssignment({
+        id, projectId: f.project.id, kind, sourceRevision: plan.revision,
+        ...(kind === 'assignment_recheck' ? { sourceId: `manual-retry:${id}` } : {}),
+        createdAt: Date.now(), consumedAt: null,
+      })
+    }
+    // 已生成任务的方案应忽略迟到的团队变更。只用显式复查构造交付前待派发的安排。
+    expect(assignment.hasMaterializedOwnerPlan(f.project.id, undefined, plan.planFingerprint)).toBe(true)
+    prepare('team_changed')
+    expect(arrangementLinks()).toEqual(before)
+    prepare('assignment_recheck')
     const prepared = arrangementLinks()
     expect(prepared.length).toBe(before.length + 1)
     const pendingTaskId = prepared.at(-1)!
@@ -1261,10 +1273,11 @@ test('Given质量判断在途且同方案安排已准备 When成果验收并交�
     expect(traces.get(f.project.id)!.filter(item => item.role === 'owner_arrangement')).toHaveLength(0)
     expect(store.listAgentExecutionsByEntity('task', pendingTaskId)).toHaveLength(0)
 
-    assignment.prepareOwnerManagementAssignment({ id: `post-delivery-arrangement:${randomUUID()}`, projectId: f.project.id, kind: 'team_changed', sourceRevision: plan.revision, createdAt: Date.now(), consumedAt: null })
+    prepare('team_changed')
+    prepare('assignment_recheck')
     expect(arrangementLinks()).toEqual(prepared)
     expect(traces.get(f.project.id)!.filter(item => item.role === 'owner_arrangement')).toHaveLength(0)
-  } finally { f.stop() }
+  } finally { await f.stop() }
 }, 15000)
 
 test('Given账本中有已验收旧授权与较新未完成授权 WhenOwner恢复管理循环 Then旧批次仍先交付到同一对话', async () => {
