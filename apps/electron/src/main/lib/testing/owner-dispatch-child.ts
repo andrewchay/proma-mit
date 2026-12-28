@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { writeSync } from 'node:fs'
+import { existsSync, writeSync } from 'node:fs'
 import { closeProjectDb, getProjectDb, initProjectDb } from '../project-sqlite-store'
 import { reserveAndQueueAutonomousOwnerCommand } from '../project-owner-execution-command'
 import { claimOwnerCommandStart, recordOwnerCommandHandoffIntent, recordOwnerRuntimeStarted } from '../project-owner-execution-start'
@@ -23,6 +23,7 @@ async function run() {
   await initProjectDb()
   const db = getProjectDb()
   assert.equal(db.constructor.name, 'NativeSqliteCompat')
+  if (stage === 'initialize') return
   const queue = () => reserveAndQueueAutonomousOwnerCommand(subject, input)
   const commands = () => db.prepare(`SELECT c.state, c.id, c.execution_id, c.reserved_cost_micros, c.actual_cost_micros,
     e.status,e.session_id,g.state AS grantState FROM project_owner_execution_commands c
@@ -64,6 +65,12 @@ async function run() {
       return statement
     }
   }
+  // 两个独立连接均就绪后由父进程同时放行。
+  if (stage === 'race') {
+    writeSync(1, 'ARMED\n')
+    const flag = new Int32Array(new SharedArrayBuffer(4))
+    while (!existsSync(log + '.go')) Atomics.wait(flag, 0, 0, 2)
+  }
   const { executionId, commandId } = queue()
   checkpoint('queued')
   const session = randomUUID()
@@ -76,6 +83,10 @@ async function run() {
     execFileSync(process.execPath, ['-e', 'require("node:fs").appendFileSync(process.argv[1], process.argv[2]+"\\n")', log, commandId])
   }
   send()
+  if (stage === 'race') {
+    writeSync(1, 'ACCEPTED\n')
+    return
+  }
   if (stage === 'duplicate') {
     try { send() } catch (error) { assert.match(String(error), /交接意向状态已变化/) }
     return
@@ -85,4 +96,7 @@ async function run() {
   checkpoint('receipt')
   throw Error('未命中预期窗口')
 }
-run().finally(() => closeProjectDb())
+run().catch(error => {
+  if (stage !== 'race' || !/已有终态|24 小时|状态已变化|非释放命令|无法核验|已有活动|已有.*命令/.test(String(error))) throw error
+  writeSync(1, 'REJECTED ' + String(error) + '\n')
+}).finally(() => closeProjectDb())

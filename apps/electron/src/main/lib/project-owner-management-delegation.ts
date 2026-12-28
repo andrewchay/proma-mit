@@ -8,6 +8,7 @@ export function ownerPlanningOutputCeiling(modelId: string, provider: string): 8
 }
 
 /** 有界管理委托：复用Owner零工具出口，永久占用每次保守上界；无退款或未知状态自动重试。 */
+import { parseOwnerDispatchLimits, remainingOwnerDispatchMicros } from './project-owner-dispatch-window'
 import { createHash, randomUUID } from 'node:crypto'
 import type { OwnerInitialPlanningRecovery, OwnerManagementAttentionCheck, OwnerManagementDelegation, OwnerManagementDelegationInput, OwnerManagementDelegationPreview, OwnerManagementDelegationView, OwnerManagerProfile } from '@gravitas/shared'
 import { decideAttentionCarryover } from './project-owner-attention-carryover-policy'
@@ -71,7 +72,7 @@ function object(raw: unknown, fields: string[]): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).some(key => !fields.includes(key))) throw new Error('Owner管理委托字段无效')
   return raw as Record<string, unknown>
 }
-const fields = ['projectId', 'taskId', 'requestId', 'maxRequests', 'maxCostMicros', 'expiresAt', 'startApproval', 'autonomousExecution', 'autonomousWorkspaceEditVersion', 'initialPlanningRecovery']
+const fields = ['dispatchLimits', 'projectId', 'taskId', 'requestId', 'maxRequests', 'maxCostMicros', 'expiresAt', 'startApproval', 'autonomousExecution', 'autonomousWorkspaceEditVersion', 'initialPlanningRecovery']
 const MAX_MANAGEMENT_REQUESTS = 12
 function parse(raw: unknown): OwnerManagementDelegationInput {
   const value = object(raw, fields)
@@ -83,6 +84,7 @@ function parse(raw: unknown): OwnerManagementDelegationInput {
     || (value.autonomousWorkspaceEditVersion !== undefined && (value.autonomousWorkspaceEditVersion !== 1 || value.autonomousExecution !== true))
     || !Number.isSafeInteger(value.maxCostMicros) || Number(value.maxCostMicros) < 1 || Number(value.maxCostMicros) > 100_000_000
     || !Number.isSafeInteger(value.expiresAt)) throw new Error('Owner管理委托额度或期限无效')
+  const dispatchLimits = value.dispatchLimits === undefined ? undefined : parseOwnerDispatchLimits(value.dispatchLimits, Number(value.maxCostMicros))
   let startApproval: OwnerManagementDelegationInput['startApproval']
   if (value.startApproval !== undefined) {
     const approval = object(value.startApproval, ['expectedGoalRevision', 'expectedPlanRevision', 'planFingerprint', 'contextFingerprint'])
@@ -101,7 +103,7 @@ function parse(raw: unknown): OwnerManagementDelegationInput {
       || typeof receiptId !== 'string' || !/^[a-f0-9]{64}$/.test(receiptId)) throw new Error('首次规划恢复来源无效')
     initialPlanningRecovery = { delegationId, executionId, receiptId }
   }
-  return { ...(initialPlanningRecovery ? { initialPlanningRecovery } : {}), projectId: value.projectId as string, ...(typeof value.taskId === 'string' ? { taskId: value.taskId } : {}), requestId: value.requestId as string,
+  return { ...(dispatchLimits ? { dispatchLimits } : {}), ...(initialPlanningRecovery ? { initialPlanningRecovery } : {}), projectId: value.projectId as string, ...(typeof value.taskId === 'string' ? { taskId: value.taskId } : {}), requestId: value.requestId as string,
     maxRequests: Number(value.maxRequests), maxCostMicros: Number(value.maxCostMicros), expiresAt: Number(value.expiresAt), ...(value.autonomousExecution ? { autonomousExecution: true as const } : {}), ...(value.autonomousWorkspaceEditVersion === 1 ? { autonomousWorkspaceEditVersion: 1 as const } : {}), ...(startApproval ? { startApproval } : {}) }
 }
 function scope(projectId: string, taskId?: string, conversationEnabled = false, executionFollowupEnabled = false, fullDeliveryReviewEnabled = false, qualityDecisionEnabled = false, authorizedGoalRevision?: number) {
@@ -404,7 +406,10 @@ export function getOwnerManagementBudgetReservationRemaining(delegationId: strin
   const current = getOwnerManagementDelegation(delegation.projectId, delegation.taskId)
   if (!['active', 'exhausted'].includes(current.state) || current.delegation?.id !== delegationId) throw new Error(current.detail || '项目总预算授权已失效')
   assertOwnerBudgetCheckpointClear(delegation)
-  return Math.max(0, delegation.maxCostMicros - current.reservedCostMicros)
+  const remaining = Math.max(0, delegation.maxCostMicros - current.reservedCostMicros)
+  return delegation.dispatchLimits
+    ? Math.min(remaining, remainingOwnerDispatchMicros(delegation.projectId, delegation.dispatchLimits, Date.now()))
+    : remaining
 }
 /** 新目标修订必须有原问题→答复→目标的精确证据；人工改目标不能继承旧委托。 */
 function assertGoalLineage(delegation: OwnerManagementDelegation, currentRevision: number): void {

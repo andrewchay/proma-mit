@@ -12,7 +12,7 @@ process.env.PROMA_TEST_CONFIG_DIR = root
 mock.module('electron', () => buildElectronMock())
 mock.module('./agent-service', () => ({ isAgentSessionActive: () => false }))
 const store = await import('./project-sqlite-store')
-const { createOwnerExecutionFixture } = await import('./testing/owner-execution-fixture')
+const { createOwnerExecutionFixture, createLimitedOwnerFixture } = await import('./testing/owner-execution-fixture')
 const { stopAgentEmployeeHeartbeat } = await import('./agent-employee-service')
 afterAll(() => {
   stopAgentEmployeeHeartbeat()
@@ -57,9 +57,7 @@ function invoke(file: string, stage: string, input: string) {
 }
 
 test.skipIf(process.platform === 'win32')('Q17 原生 SQLite 强杀后独立对账，去掉交接保护时接收方必须检出重发', async () => {
-  buildSync({ entryPoints: [join(import.meta.dir, 'testing/owner-dispatch-child.ts')], outfile: entry,
-    bundle: true, platform: 'node', format: 'cjs', target: 'node24',
-    external: ['better-sqlite3', 'electron', 'original-fs', 'fsevents', 'playwright-core', 'chromium-bidi/lib/cjs/bidiMapper/BidiMapper', 'chromium-bidi/lib/cjs/cdp/CdpConnection'] })
+  buildChild()
   const mutant = join(root, 'without-dedup.cjs')
   const source = readFileSync(entry, 'utf8')
   const guard = ' AND handoff_intent_at IS NULL AND claimed_at<=?'
@@ -108,3 +106,59 @@ test.skipIf(process.platform === 'win32')('Q17 原生 SQLite 强杀后独立对�
     console.log('Q17', stage, row.state, recovery?.startBoundary, calls().length - offset)
   }
 }, 120_000)
+
+function buildChild() {
+  buildSync({ entryPoints: [join(import.meta.dir, 'testing/owner-dispatch-child.ts')], outfile: entry,
+    bundle: true, platform: 'node', format: 'cjs', target: 'node24',
+    external: ['better-sqlite3', 'electron', 'original-fs', 'fsevents', 'playwright-core', 'chromium-bidi/lib/cjs/bidiMapper/BidiMapper', 'chromium-bidi/lib/cjs/cdp/CdpConnection'] })
+}
+
+test.skipIf(process.platform === 'win32')('Q18 两进程抢同一委托及不同任务，共享的最后一次额度只能派发一次', async () => {
+  buildChild()
+  await store.initProjectDb()
+  const fixtures = [createLimitedOwnerFixture(), createLimitedOwnerFixture()]
+  await import('./project-file-change-observations')
+  await new Promise<void>(resolve => setImmediate(resolve))
+  store.closeProjectDb()
+  // 先把 Bun 导出的单文件测试库切到 WAL。竞争从两个已就绪的连接开始。
+  invoke(entry, 'initialize', '{}')
+  for (const [i, f] of fixtures.entries()) {
+    const offset = calls().length
+    const requests = [f.task, i === 0 ? f.task : f.tasks[1]!].map(task => JSON.stringify({
+      subject: f.subject, input: { grantId: f.grant.grantId, taskId: task.id,
+        role: 'executor', reworkOrdinal: 0, expectedRevalidationRevision: f.record.revision },
+    }))
+    rmSync(receiver + '.go', { force: true })
+    const children = requests.map(request => spawn(node, [entry, 'race', request, receiver], { env }))
+    const ready = new Set<number>()
+    try {
+      const results = await Promise.all(children.map((child, index) => new Promise<string>((resolve, reject) => {
+        let output = ''
+        child.stderr.on('data', value => { output += value })
+        child.stdout.on('data', value => {
+          output += value
+          if (output.includes('ARMED\n') && !ready.has(index)) {
+            ready.add(index)
+            if (ready.size === 2) writeFileSync(receiver + '.go', '1')
+          }
+        })
+        const timer = setTimeout(() => child.kill('SIGKILL'), 15_000)
+        child.once('error', reject)
+        child.once('close', code => {
+          clearTimeout(timer)
+          if (code !== 0) reject(Error(output.slice(-1000)))
+          else resolve(output)
+        })
+      })))
+      expect(results.filter(s => s.includes('ACCEPTED'))).toHaveLength(1)
+      expect(results.filter(s => s.includes('REJECTED'))).toHaveLength(1)
+      const result = JSON.parse(invoke(entry, 'recover', requests[results.findIndex(s => s.includes('ACCEPTED'))]!).split('RESULT ')[1]!.trim())
+      expect(result.after).toHaveLength(1)
+      expect(result.usage).toEqual({ runReservations: 1, committedCostMicros: 180_000 })
+      expect(calls().slice(offset)).toEqual([result.after[0].id])
+      console.log('Q18', i === 0 ? 'same' : 'different', 'received 1', results.join('\n').match(/REJECTED .*/)?.[0])
+    } finally {
+      for (const child of children) if (child.exitCode === null) child.kill('SIGKILL')
+    }
+  }
+}, 60_000)

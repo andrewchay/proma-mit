@@ -450,6 +450,8 @@ export interface OwnerInitialPlanningRecovery {
 }
 
 export interface OwnerManagementDelegationInput {
+  /** 本次授权的自动员工派工上限，按项目统计历史。缺省沿用原有预算。 */
+  dispatchLimits?: { starts24h: number; cost24hMicros: number; perStartMicros: number }
   projectId: string
   taskId?: string
   requestId: string

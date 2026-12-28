@@ -92,7 +92,7 @@ interface SqliteCompat {
   /** 兼容保留：sql.js 需要显式导出落盘；better-sqlite3 写操作即时落盘，此处为空操作 */
   persist(): void
   /** 返回一个执行函数（支持嵌套：内层直接执行，由外层统一提交/回滚） */
-  transaction(fn: () => void): () => void
+  transaction(fn: () => void, mode?: 'immediate'): () => void
   /** 外层事务未提交时禁止跨进程 Pilot 启动交接。 */
   isTransactionActive(): boolean
   close(): void
@@ -472,13 +472,14 @@ class NativeSqliteCompat implements SqliteCompat {
     this.database.exec(sql)
   }
 
-  transaction(fn: () => void): () => void {
+  transaction(fn: () => void, mode?: 'immediate'): () => void {
     return () => {
       if (this.isTransactionActive()) {
         fn()
         return
       }
-      this.database.exec('BEGIN')
+      // 对同一额度的读后写先取得写锁，避免两个进程同时读旧快照再争抢升级。
+      this.database.exec(mode === 'immediate' ? 'BEGIN IMMEDIATE' : 'BEGIN')
       this.inTransaction = true
       try {
         fn()

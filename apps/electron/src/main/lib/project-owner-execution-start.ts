@@ -90,11 +90,13 @@ export function claimOwnerCommandStart(executionId: string, commandId: string, e
   let result: { execution: AgentExecution } | undefined
   database.transaction(() => {
     assertOwnerCommandStartRecordLocked(executionId, commandId, expectedRevalidationRevision, sessionId, now)
-    const dispatch = database.prepare('SELECT c.project_id, c.grant_id, g.dispatch_mode FROM project_owner_execution_commands c JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id WHERE c.id=? AND c.execution_id=?').get(commandId, executionId) as { project_id: string; grant_id: string; dispatch_mode: string } | undefined
+    const dispatch = database.prepare('SELECT c.project_id, c.grant_id, c.reserved_cost_micros, g.dispatch_mode FROM project_owner_execution_commands c JOIN project_owner_execution_grants g ON g.id=c.grant_id AND g.project_id=c.project_id WHERE c.id=? AND c.execution_id=?').get(commandId, executionId) as { project_id: string; grant_id: string; reserved_cost_micros: number; dispatch_mode: string } | undefined
     if (dispatch?.dispatch_mode === 'autonomous') {
       const control = require('./project-owner-dispatch-control') as typeof import('./project-owner-dispatch-control')
       control.assertOwnerDispatchNotPaused(dispatch.project_id, dispatch.grant_id)
-      control.assertOwnerDispatchManagementCurrent(dispatch.project_id, dispatch.grant_id)
+      control.assertOwnerDispatchManagementCurrent(dispatch.project_id, dispatch.grant_id, undefined, {
+        commandId, reservedMicros: dispatch.reserved_cost_micros, now,
+      })
     }
     const claimedExecution = database.prepare("UPDATE agent_executions SET status='running', session_id=?, last_heartbeat_at=? WHERE id=? AND owner_command_id=? AND status='queued' AND session_id=''").run(sessionId, now, executionId, commandId)
     const claimedCommand = database.prepare("UPDATE project_owner_execution_commands SET state='running', updated_at=? WHERE id=? AND execution_id=? AND state='queued'").run(now, commandId, executionId)
@@ -103,7 +105,7 @@ export function claimOwnerCommandStart(executionId: string, commandId: string, e
     const current = store.getAgentExecution(executionId)
     if (!current || current.status !== 'running' || current.sessionId !== sessionId) throw new Error('Owner启动认领回读失败')
     result = { execution: current }
-  })()
+  }, 'immediate')()
   if (!result!) throw new Error('Owner启动认领未完成')
   return result!
 }
@@ -121,7 +123,7 @@ export function recordOwnerCommandHandoffIntent(executionId: string, commandId: 
     assertOwnerCommandStartRecordLocked(executionId, commandId, 0, sessionId, now)
     const updated = database.prepare('UPDATE project_owner_execution_start_attempts SET handoff_intent_at=? WHERE execution_id=? AND command_id=? AND session_id=? AND handoff_intent_at IS NULL AND claimed_at<=?').run(now, executionId, commandId, sessionId, now)
     if (updated.changes !== 1) throw new Error('Owner交接意向状态已变化')
-  })()
+  }, 'immediate')()
 }
 /** Runtime首条消息=启动事实成立；回执失败仅告警不中断（镜像pilot语义）。 */
 export function recordOwnerRuntimeStarted(executionId: string, commandId: string, projectId: string, sessionId: string, runnerName: string, startedAt: number, processId: number | null, now = Date.now()): void {
@@ -141,7 +143,7 @@ export function recordOwnerRuntimeStarted(executionId: string, commandId: string
       throw new Error('Owner启动回执与已认领交接记录不匹配')
     }
     database.prepare('INSERT INTO project_owner_execution_start_receipts(execution_id,command_id,project_id,session_id,runner_name,process_id,started_at,received_at) VALUES(?,?,?,?,?,?,?,?)').run(executionId, commandId, projectId, sessionId, runnerName.trim(), processId, startedAt, now)
-  })()
+  }, 'immediate')()
 }
 export function isOwnerStartProven(executionId: string, commandId: string): boolean {
   return Boolean(store.getProjectDb().prepare('SELECT 1 FROM project_owner_execution_start_receipts WHERE execution_id=? AND command_id=?').get(executionId, commandId))

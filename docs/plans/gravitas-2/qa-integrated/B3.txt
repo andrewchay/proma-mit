@@ -1,0 +1,10 @@
+PASS first
+PASS restart
+Q18 same received 1 REJECTED Error: Owner命令：任务已有未结命令
+Q18 different received 1 REJECTED Error: 过去 24 小时自动派工次数已满，排队名额已计入
+Q18 same received 1 REJECTED Error: Owner命令：任务已有未结命令
+Q18 different received 1 REJECTED Error: 过去 24 小时自动派工次数已满，排队名额已计入
+Q18 same received 1 REJECTED Error: Owner命令：任务已有未结命令
+Q18 different received 1 REJECTED Error: 过去 24 小时自动派工次数已满，排队名额已计入
+GRAVITAS_QA_MCP_ISOLATION_OK: 并发调用、异常退出、重连及原会话复用通过
+GRAVITAS_PACKAGED_PI_OK: app.asar 依赖、Pi 纯文本、本地 MCP 调用均通过

@@ -716,7 +716,7 @@ function reserveAndQueueOwnerCommandForMode(rawSubject: unknown, rawInput: unkno
     database.prepare('INSERT INTO project_owner_execution_command_links(command_id,project_id,execution_id,revalidation_revision,created_at,upstream_handoff_version,upstream_validation_handoff) VALUES(?,?,?,?,?,?,1)')
       .run(input.commandId, subject.projectId, queue.executionId, input.expectedRevalidationRevision, Date.now(), CURRENT_UPSTREAM_HANDOFF_VERSION)
     result = { commandId: input.commandId, executionId: queue.executionId }
-  })()
+  }, 'immediate')()
   if (!result) fail('命令排队未完成')
   return result
 }

@@ -19,8 +19,6 @@ const { getAgentWorkspaceCwd } = await import('./agent-workspace-manager')
 const boundary = await import('./controlled-provider-boundary')
 const { resolveAgentRuntimeBaseUrl } = await import('@gravitas/shared')
 const { saveProjectOwnerGoalDraft } = await import('./project-owner-goal-service')
-const { saveOwnerRuntimeBinding } = await import('./project-owner-runtime-binding')
-const management = await import('./project-owner-management-loop')
 const managementDelegation = await import('./project-owner-management-delegation')
 const plans = await import('./project-owner-plan-service')
 const prep = await import('./project-owner-execution-preparation')
@@ -1917,4 +1915,35 @@ test('Given认领前排队准备失败且无请求 When启动恢复 Then只恢�
     expect(stopModule.recoverUnclaimedOwnerCommandPreparations(Date.now(),executionId)).toBe(0)
     expect(db.prepare('SELECT state FROM project_owner_execution_commands WHERE id=?').get(commandId)).toEqual({state:proof==='empty'?'queued':'needs_reconcile'})
   }
+})
+
+test('Q18 跨午夜仍占名额，满 24 小时仅释放已结费用，未知用量不当作零', async () => {
+  const { createLimitedOwnerFixture } = await import('./testing/owner-execution-fixture')
+  const { remainingOwnerDispatchMicros, parseOwnerDispatchLimits } = await import('./project-owner-dispatch-window')
+  const f = createLimitedOwnerFixture()
+  const projectId = f.project.id
+  const limits = managementDelegation.getOwnerManagementDelegation(projectId).delegation!.dispatchLimits!
+  expect(limits).toEqual({ starts24h: 1, cost24hMicros: 180000, perStartMicros: 180000 })
+  for (const invalid of [{ starts24h: 0 }, { starts24h: 1.1 }, { perStartMicros: 180001 }, { cost24hMicros: 4000001 }, { extra: true }]) {
+    expect(() => parseOwnerDispatchLimits({ ...limits, ...invalid }, 4000000)).toThrow()
+  }
+  const input = { grantId: f.grant.grantId, role: 'executor', taskId: f.task.id, reworkOrdinal: 0, expectedRevalidationRevision: f.record.revision }
+  const { commandId, executionId } = command.reserveAndQueueAutonomousOwnerCommand(f.subject, input)
+  expect(settlement.readOwnerGrantUsage(input.grantId)).toEqual({ runReservations: 1, committedCostMicros: 180000 })
+  const day = 24 * 3600 * 1000
+  expect(() => remainingOwnerDispatchMicros(projectId, limits, Date.now() + 2 * day)).toThrow('次数已满')
+  expect(() => command.reserveAndQueueAutonomousOwnerCommand(f.subject, { ...input, taskId: f.tasks[1]!.id })).toThrow('次数已满')
+  const claimed = Date.now()
+  startModule.claimOwnerCommandStart(executionId, commandId, f.record.revision, randomUUID(), claimed)
+  const midnight = new Date(claimed).setHours(24, 0, 0, 0)
+  expect(() => remainingOwnerDispatchMicros(projectId, limits, midnight)).toThrow('次数已满')
+  expect(() => remainingOwnerDispatchMicros(projectId, limits, claimed + day - 1)).toThrow('次数已满')
+  stopModule.recoverInterruptedOwnerRuntimeExecutions(claimed + 1, executionId)
+  expect(() => remainingOwnerDispatchMicros(projectId, limits, claimed + day)).toThrow('费用额度已用尽')
+  expect(remainingOwnerDispatchMicros(projectId, { ...limits, cost24hMicros: 200000 }, claimed + day)).toBe(20000)
+  // 仅在隔离库构造已结算行，核对窗口边界，不伪造供应商回执。
+  store.getProjectDb().prepare("UPDATE project_owner_execution_commands SET state='settled',actual_cost_micros=50000 WHERE id=?").run(commandId)
+  expect(remainingOwnerDispatchMicros(projectId, { ...limits, starts24h: 2 }, claimed + day - 1)).toBe(130000)
+  expect(remainingOwnerDispatchMicros(projectId, limits, claimed + day)).toBe(180000)
+  expect(remainingOwnerDispatchMicros(projectId, { ...limits, perStartMicros: 30000 }, claimed + day)).toBe(30000)
 })

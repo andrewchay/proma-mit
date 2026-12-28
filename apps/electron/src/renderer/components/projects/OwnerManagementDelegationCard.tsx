@@ -3,6 +3,10 @@ import { atom, useAtomValue, useSetAtom } from 'jotai'
 import type { OwnerManagementAttentionCheck, OwnerManagementDelegationInput } from '@gravitas/shared'
 import { actOwnerDelegationAtom, editOwnerDelegationAtom, getOwnerDelegationEditor, loadOwnerDelegationAtom, ownerDelegationEditorsAtom } from '../../atoms/owner-management-delegation-atoms'
 const usd = (micros: number): string => `$${(micros / 1000000).toFixed(2)}`
+function DispatchSummary({ limits }: { limits: OwnerManagementDelegationInput['dispatchLimits'] }) {
+  if (!limits) return null
+  return <span className="text-xs">自动派工每 24 小时最多 {limits.starts24h} 次、{limits.cost24hMicros / 1e6} 美元，单次最多 {limits.perStartMicros / 1e6} 美元。</span>
+}
 const attentionReason: Record<OwnerManagementAttentionCheck['reason'], string> = {
   missing_execution: '找不到对应的执行记录', missing_outcome: '原请求没有保存可验证的处理结论',
   non_continueable_outcome: '原请求结论不是可继续的回应/澄清/提案', missing_receipt: '缺少原请求运行回执',
@@ -76,6 +80,7 @@ export function OwnerManagementDelegationCard({ projectId, taskId }: { projectId
   if (typeof window === 'undefined' || !window.electronAPI?.paa?.project?.previewOwnerManagementDelegation) return null
   if ((active || reserving) && current) return <p role="status" className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
     <span>{reserving ? 'Owner 请求已预留额度，完成后会重新核对可用预算。' : '项目管理授权有效。实际进度及需要处理的事项见项目概览。'}</span><span>Owner模型：{current.modelId}</span>
+    <DispatchSummary limits={current.dispatchLimits} />
     <button type="button" className="underline underline-offset-2" disabled={editor.busy} onClick={() => void act({ subject, action: 'revoke' })}>撤销授权</button>
   </p>
   return <section aria-label="Owner管理委托" className="space-y-3 rounded-2xl bg-primary/5 p-4 shadow-sm">
@@ -86,6 +91,7 @@ export function OwnerManagementDelegationCard({ projectId, taskId }: { projectId
       {(editor.view?.ownerModelBudget ?? null) && <p className="text-xs text-muted-foreground">Owner已结算 {usd(editor.view!.ownerModelBudget!.settledMicros)}、按用量计入上界 {usd(editor.view!.ownerModelBudget!.ratedUsageMicros ?? 0)}、未知费用保守占额 {usd(editor.view!.ownerModelBudget!.inFlightMicros)}；当前项目预算的 {Math.round(editor.view!.ownerModelBudget!.ratio * 100)}% 上限为 {usd(editor.view!.ownerModelBudget!.limitMicros)}。占额可能超过旧授权上限；不会自动放宽预算。</p>}
       <p className="text-xs text-muted-foreground">模型 {current.modelId} · 预算上限 {usd(current.maxCostMicros)} · 已预留 {usd(editor.view?.reservedCostMicros ?? 0)} · 有效至 {new Date(current.expiresAt).toLocaleString()}</p>
       <p className="text-xs text-muted-foreground">预留金额按保守上界计算，不是实际账单；预算用尽或请求/费用状态不明时会暂停核对，不自动重试。</p>
+      <DispatchSummary limits={current.dispatchLimits} />
       {stale && <button type="button" className="rounded-lg bg-background px-3 py-2 text-sm shadow-sm" disabled={editor.busy} onClick={() => void act({ subject, action: 'preview' })}>重新核对当前授权</button>}
       {needsRunReconciliation && <div className="space-y-3 rounded-lg bg-amber-500/10 p-3" role="alert"><p className="text-sm">{recovery ? '核对原请求后，可在下方确认新的规划请求。' : '当前不会处理新消息或重发模型请求。请先核对原请求是否已产生用量；刷新只读取本地最新状态，不会发送请求、释放预留或更改授权。'}</p>{attention && <div className="space-y-1 rounded-md bg-background/70 p-3 text-xs"><p className="font-medium">原请求核对信息</p>{attention.phase && <p>发生阶段：{phaseLabel[attention.phase]}</p>}<p>暂停原因：{attention.finishReason === 'length' ? '模型输出达到本次请求上限，未形成完整结果' : attentionReason[attention.reason]}</p><p>本地执行：{executionLabel[attention.executionStatus]} · Owner结论：{outcomeLabel[attention.outcomeState]}</p>{attention.outcomeDetail && <p>处理详情：{attention.outcomeDetail}</p>}<p>请求时间：{attention.requestStartedAt ? new Date(attention.requestStartedAt).toLocaleString() : '未知'}{attention.receiptCapturedAt ? ` · 回执时间：${new Date(attention.receiptCapturedAt).toLocaleString()}` : ''}</p>{attention.modelId && <p>模型：{attention.modelId}</p>}<p>模型用量：{attention.inputTokens !== null && attention.outputTokens !== null ? `输入 ${attention.inputTokens} / 输出 ${attention.outputTokens} tokens` : '未知或未报告'}</p><p>费用证据：{attention.costSource === 'runtime_reported' && attention.costUsd !== null ? `Runtime报告 ${usd(Math.round(attention.costUsd * 1000000))}（不是服务商账单核验）` : attention.costSource === 'unknown' ? '未知，尚无可信成本回执' : '没有成本回执'}</p><p>服务商请求编号：{attention.providerRequestId ?? '本地没有保存服务商请求编号'}{attention.providerResponseId ? ` · 响应编号：${attention.providerResponseId}` : ''}</p>{attention.lateUsage && <LateUsage usage={attention.lateUsage} />}<p>这些是应用本地保存的证据，不代表已确认账单。若要核对实际用量，可在服务商账单中按请求编号（如有）、模型与时间查找；{recovery ? '外部账单的核对结果可留作对照。' : '当前界面没有将外部账单核对结果写回并恢复授权的操作。'}</p></div>}<button type="button" className="rounded-lg bg-background px-3 py-2 text-sm shadow-sm" disabled={editor.busy || checkingRun} onClick={() => { setRunCheck({ subjectKey, status: 'checking' }); void load(subject).finally(() => setRunCheck({ subjectKey, status: 'done' })) }}>{checkingRun ? '正在读取本地状态…' : '重新读取上次请求状态'}</button>{checkingRun && <p role="status" aria-live="polite" className="text-xs">正在读取已保存的请求记录；不会联系模型或服务商。</p>}{runCheckDone && !checkingRun && !editor.error && <p role="status" aria-live="polite" className="text-xs">已重新读取本地状态；以上为当前保存的原请求证据，不会查询账单或解除暂停。</p>}</div>}
       {retryExecutionId && window.electronAPI.paa.project.retryOwnerQualityDecision && <section className="space-y-2" aria-label="继续成果验收">
@@ -119,6 +125,17 @@ export function OwnerManagementDelegationCard({ projectId, taskId }: { projectId
       <legend className="px-1 text-xs font-medium">项目总预算与管理范围</legend>
       <p className="text-xs leading-5 text-muted-foreground">这是{scope}Owner与团队共用的项目总模型费用上限，覆盖规划、员工执行、独立检查和后续跟进。确认一次后，Owner会在该额度内自主推进，不会逐步要求你批准普通计划或员工启动。</p>
       <div className="grid gap-3 sm:grid-cols-2">{([{ key: 'budgetUsd', label: '项目总模型费用上限（美元）', min: 0.01, max: 100, step: 0.01 }, { key: 'hours', label: '授权有效时间（小时）', min: 1, max: 168, step: 1 }] as const).map(item => <label key={item.key} className="block text-xs">{item.label}<input aria-label={item.label} className="mt-1 w-full rounded-lg bg-muted/50 p-2 text-sm" type="number" min={item.min} max={item.max} step={item.step} value={editor[item.key]} onChange={event => edit({ subject, patch: { [item.key]: event.target.value } })} /></label>)}</div>
+      <details className="space-y-2 text-xs">
+        <summary className="cursor-pointer">限制员工自动派工（可选）</summary>
+        <p>按项目滚动统计，跨午夜和重新授权都不清零。排队占用名额，未知费用保留预留。三项留空时仅沿用已有预算。</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {([{ key: 'starts24h', label: '24 小时次数' }, { key: 'cost24hUsd', label: '24 小时费用（美元）' },
+            { key: 'perStartUsd', label: '单次费用（美元）' }] as const).map(({ key, label }) =>
+            <label key={key}>{label}<input className="mt-1 w-full rounded-lg bg-muted/50 p-2 text-sm" type="text"
+              inputMode={key === 'starts24h' ? 'numeric' : 'decimal'} value={editor[key] ?? ''} disabled={editor.busy}
+              onChange={event => edit({ subject, patch: { [key]: event.target.value } })} /></label>)}
+        </div>
+      </details>
       {!editor.preview && editor.error && <button type="button" className="rounded-xl bg-background px-4 py-2 text-sm shadow-sm" disabled={editor.busy} onClick={() => void act({ subject, action: 'preview' })}>重新核对授权范围</button>}
       {exhausted && !budgetIncreaseEntered && <p className="text-xs text-muted-foreground">输入高于当前授权的项目费用上限后可预览。</p>}
       {budgetIncreaseEntered && editor.preview && <div className="space-y-3 rounded-xl bg-background p-3 text-sm">
@@ -133,6 +150,8 @@ export function OwnerManagementDelegationCard({ projectId, taskId }: { projectId
             <p>系统在项目总额下按单次费用上界做内部预留；每次管理请求最多预留 {usd(editor.preview.perRequestCeilingMicros)}。预留不是实际账单。额度用尽、余额不足或请求/费用状态不明时会暂停核对，不自动重试；只有确实需要扩大额度或资料范围时才回来询问。</p>
           </div>
         </details>
+        <DispatchSummary limits={editor.preview.dispatchLimits} />
+        {!editor.preview.dispatchLimits && current?.dispatchLimits && <p role="alert">本次确认将移除原有的自动派工限制，项目总预算仍有效。</p>}
         {editor.preview.recoveryBudget && <p>历史预留 {usd(editor.preview.recoveryBudget.reservedMicros)} · 本次最多预留 {usd(editor.preview.perRequestCeilingMicros)} · 预留后项目预算余额 {usd(editor.preview.recoveryBudget.remainingMicros)}</p>}
         <button type="button" className="rounded-xl bg-primary px-4 py-2 text-sm text-primary-foreground" onClick={() => void act({ subject, action: 'confirm' })}>{editor.preview.initialPlanningRecovery ? '授权并重新规划一次' : '确认范围，让 Owner 自主推进'}</button>
       </div>}

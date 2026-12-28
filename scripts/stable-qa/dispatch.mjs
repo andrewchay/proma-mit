@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {existsSync,writeFileSync,readFileSync,appendFileSync} from 'node:fs'
-import {createOwnerExecutionFixture} from '../../apps/electron/src/main/lib/testing/owner-execution-fixture'
+import {createOwnerExecutionFixture,createLimitedOwnerFixture} from '../../apps/electron/src/main/lib/testing/owner-execution-fixture'
 import {getProjectDb} from '../../apps/electron/src/main/lib/project-sqlite-store'
-import {previewOwnerExecutionCommandAck,reserveAndQueueOwnerCommand} from '../../apps/electron/src/main/lib/project-owner-execution-command'
+import {previewOwnerExecutionCommandAck,reserveAndQueueOwnerCommand,reserveAndQueueAutonomousOwnerCommand} from '../../apps/electron/src/main/lib/project-owner-execution-command'
 import {claimOwnerCommandStart,recordOwnerCommandHandoffIntent,recordOwnerRuntimeStarted} from '../../apps/electron/src/main/lib/project-owner-execution-start'
 import {readOwnerGrantUsage} from '../../apps/electron/src/main/lib/project-owner-execution-settlement'
 import {recoverInterruptedOwnerRuntimeExecutions} from '../../apps/electron/src/main/lib/project-owner-execution-stop'
+import {remainingOwnerDispatchMicros} from '../../apps/electron/src/main/lib/project-owner-dispatch-window'
+import {getOwnerManagementDelegation} from '../../apps/electron/src/main/lib/project-owner-management-delegation'
 
 // 使用安装包自身的启动恢复扫描。合成接收方不走网络，故意不返回启动回执。
 export function checkDispatch(dir,log) {
@@ -46,4 +48,30 @@ export function checkDispatch(dir,log) {
   assert.deepEqual(readOwnerGrantUsage(grantId),usage)
   assert.equal(readFileSync(receiver,'utf8'),commandId+'\n')
   log({q17:'reopened',...row,...usage,received:1,lateRejected:true})
+}
+
+
+export function checkDispatchWindow(dir,log) {
+  const file=dir+'/window.json'
+  const again=existsSync(file)
+  if (!again) {
+    const f=createLimitedOwnerFixture()
+    const input={grantId:f.grant.grantId,taskId:f.task.id,role:'executor',reworkOrdinal:0,expectedRevalidationRevision:f.record.revision}
+    const q=reserveAndQueueAutonomousOwnerCommand(f.subject,input)
+    assert.equal(reserveAndQueueAutonomousOwnerCommand(f.subject,input).executionId,q.executionId)
+    assert.throws(()=>reserveAndQueueAutonomousOwnerCommand(f.subject,{...input,taskId:f.tasks[1].id}),/次数已满/)
+    const claimed=Date.now()
+    claimOwnerCommandStart(q.executionId,q.commandId,f.record.revision,randomUUID(),claimed)
+    writeFileSync(file,JSON.stringify({projectId:f.project.id,grantId:f.grant.grantId,claimed,executionId:q.executionId}))
+  }
+  const {projectId,grantId,claimed,executionId}=JSON.parse(readFileSync(file,'utf8'))
+  const limits=getOwnerManagementDelegation(projectId).delegation.dispatchLimits
+  assert.deepEqual(limits,{starts24h:1,cost24hMicros:180000,perStartMicros:180000})
+  const usage=readOwnerGrantUsage(grantId)
+  assert.deepEqual(usage,{runReservations:1,committedCostMicros:180000})
+  assert.throws(()=>remainingOwnerDispatchMicros(projectId,limits,claimed+86400000-1),/次数已满/)
+  assert.throws(()=>remainingOwnerDispatchMicros(projectId,limits,claimed+86400000),/费用额度已用尽/)
+  const status=getProjectDb().prepare('SELECT status FROM agent_executions WHERE id=?').get(executionId).status
+  assert.equal(status,again?'stale':'running')
+  log({q18:again?'reopened':'claimed',...usage,status,limits,blockedBefore24h:true,unresolvedHeld:true})
 }

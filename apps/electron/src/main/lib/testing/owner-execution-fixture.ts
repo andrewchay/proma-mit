@@ -1,5 +1,5 @@
 /** 通过正式授权与物化接口创建合成任务，供隔离验收和测试共用。 */
-import type { ProviderType } from '@gravitas/shared'
+import type { OwnerManagementDelegationInput, ProviderType } from '@gravitas/shared'
 import { randomUUID } from 'node:crypto'
 import * as policy from '../project-pilot-policy'
 import * as store from '../project-sqlite-store'
@@ -17,7 +17,7 @@ import * as materialization from '../project-owner-task-materialization'
 import * as revalidation from '../project-owner-execution-revalidation'
 import * as grantIssue from '../project-owner-execution-grant-issue'
 
-export function createOwnerExecutionFixture(modelId = 'glm-5.3-flash', dispatchMode: 'manual' | 'autonomous' = 'manual', withDependentTask = false, baseUrl = 'https://example.invalid', splitRoleEmployee = false, provider: ProviderType = 'openai', maxRework = 0, maxRuns?: number, maxCostMicros = 1000000, roleBudgetCapMicros?: number, independentTasks = false, taskScopedGoal = false) {
+export function createOwnerExecutionFixture(modelId = 'glm-5.3-flash', dispatchMode: 'manual' | 'autonomous' = 'manual', withDependentTask = false, baseUrl = 'https://example.invalid', splitRoleEmployee = false, provider: ProviderType = 'openai', maxRework = 0, maxRuns?: number, maxCostMicros = 1000000, roleBudgetCapMicros?: number, independentTasks = false, taskScopedGoal = false, dispatchLimits?: OwnerManagementDelegationInput['dispatchLimits']) {
   const project = store.createProject({ title: 'StageB fixture', description: '' })
   const goalTask = taskScopedGoal ? store.createTask(project.id, { title: '单任务目标主体', description: '目标来源任务' }) : undefined
   const workspace = createAgentWorkspace(`owner-stageb-${randomUUID()}`)
@@ -31,7 +31,7 @@ export function createOwnerExecutionFixture(modelId = 'glm-5.3-flash', dispatchM
     const owner = employee('Owner')
     saveOwnerRuntimeBinding(project.id, 0, { ownerName: 'Owner', carrierId: owner.id, workspaceId: workspace.id, changeReason: '测试' })
     management.reconcileOwnerManagement(project.id)
-    const delegationInput = { projectId: project.id, ...(goalTask ? { taskId: goalTask.id } : {}), requestId: randomUUID(), maxRequests: 6, maxCostMicros: 4_000_000, expiresAt: Date.now() + 6 * 3600000 }
+    const delegationInput = { ...(dispatchLimits ? { dispatchLimits } : {}), projectId: project.id, ...(goalTask ? { taskId: goalTask.id } : {}), requestId: randomUUID(), maxRequests: 6, maxCostMicros: 4_000_000, expiresAt: Date.now() + 6 * 3600000 }
     const delegationPreview = managementDelegation.previewOwnerManagementDelegation(delegationInput)
     managementDelegation.confirmOwnerManagementDelegation({ input: delegationInput, previewHash: delegationPreview.previewHash })
   }
@@ -56,4 +56,10 @@ export function createOwnerExecutionFixture(modelId = 'glm-5.3-flash', dispatchM
   const ip = grantIssue.previewOwnerExecutionGrantIssue(subject, issueInput), grant = grantIssue.confirmOwnerExecutionGrantIssue(subject, { input: issueInput, preview: ip, confirmedFingerprint: ip.approvalFingerprint })
   const tasks = store.listTasks(project.id).filter(item => item.ownerStepLinkId), task = tasks[0]!
   return { project, subject, record, batch, grant, task, tasks, workspace, channel, executor, secondExecutor, reviewer, goalTask }
+}
+
+/** 两个可独立开始的任务，共享一个自动启动名额。 */
+export function createLimitedOwnerFixture() {
+  return createOwnerExecutionFixture(undefined, 'autonomous', true, undefined, false, undefined, 0,
+    undefined, 1_000_000, undefined, true, false, { starts24h: 1, cost24hMicros: 180_000, perStartMicros: 180_000 })
 }

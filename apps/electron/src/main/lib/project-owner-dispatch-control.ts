@@ -1,3 +1,4 @@
+import { remainingOwnerDispatchMicros } from './project-owner-dispatch-window'
 import { getOwnerManager } from './project-owner-management-store'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
 import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
@@ -33,12 +34,18 @@ export function assertOwnerDispatchNotPaused(projectId: string, grantId: string)
 }
 
 /** 已预留命令也必须受原项目管理授权约束，不能继承新授权。 */
-export function assertOwnerDispatchManagementCurrent(projectId: string, grantId: string, qualityRetryExecutionId?: string): void {
+export function assertOwnerDispatchManagementCurrent(projectId: string, grantId: string, qualityRetryExecutionId?: string, claim?: { commandId: string; reservedMicros: number; now: number }): void {
   const grant = store.getProjectDb().prepare('SELECT task_id, owner_management_delegation_id FROM project_owner_execution_grants WHERE project_id=? AND id=?').get(projectId, grantId) as { task_id: string | null; owner_management_delegation_id: string | null } | undefined
   if (!grant?.owner_management_delegation_id) throw new Error('自主执行未绑定可核验的项目管理授权')
   const { assertOwnerQualityRetryBudget, getOwnerManagementDelegation } = require('./project-owner-management-delegation') as typeof import('./project-owner-management-delegation')
   const management = getOwnerManagementDelegation(projectId, grant.task_id ?? undefined)
   if (management.delegation?.id !== grant.owner_management_delegation_id) throw new Error('原项目管理授权已变化或失效，不能继续派工')
+  if (claim && management.delegation.dispatchLimits) {
+    const available = remainingOwnerDispatchMicros(projectId, management.delegation.dispatchLimits, claim.now, claim.commandId)
+    if (!Number.isSafeInteger(claim.reservedMicros) || claim.reservedMicros <= 0 || claim.reservedMicros > available) {
+      throw new Error('当前自动派工额度不足以覆盖本次预留，请先核对过去 24 小时的用量')
+    }
+  }
   if (qualityRetryExecutionId) {
     // 只为用户已确认的原成果续验开放浏览器检查，队列等待后重新核对授权范围和额度。
     if (getOwnerManager(projectId)?.status !== 'active' || management.state !== 'attention'
