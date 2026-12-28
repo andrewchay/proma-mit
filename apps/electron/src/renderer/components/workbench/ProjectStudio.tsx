@@ -1,7 +1,11 @@
+import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
+import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
+import { TeamButton } from './StudioHome'
+import { boardData, DocumentPage, filename, StudioBoard, TabIcon } from './StudioBoard'
 import { StudioBar } from './StudioFrame'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
-import type { RoomEntry } from '@gravitas/shared'
+import type { RoomEntry, StudioPassage } from '@gravitas/shared'
 import { ArrowUpRight, CalendarDays, CalendarClock, ChartNoAxesCombined, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
 import { settingsOpenAtom, settingsTabAtom, studioSettingsScopeAtom } from '@/atoms/settings-tab'
 import { activeViewAtom, studioProjectIdAtom, studioStartAtom } from '@/atoms/active-view'
@@ -16,7 +20,7 @@ import { PreviewPanel } from '../diff/PreviewPanel'
 import { SessionErrorBoundary } from '../tabs/SessionErrorBoundary'
 import { enabledDevModulesAtom, isViewVisible } from '@/atoms/dev-gate'
 import { StudioAgenda, StudioLibrary } from './StudioResources'
-import { StudioDomains, StudioModule, studioModuleAtom } from './StudioDomains'
+import { StudioModule, studioModuleAtom } from './StudioDomains'
 import { ProjectWorkspacesPanel } from '../projects/ProjectWorkspacesPanel'
 import { projectSessions } from '../projects/project-sessions'
 import { StudioInsights } from './StudioInsights'
@@ -25,12 +29,12 @@ import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
 import { readWorkbenchProjects } from './workbench-model'
 
 const pages = [
-  ['overview', '项目概览', LayoutDashboard], ['room', '网页与协同', Globe],
-  ['owner', 'Owner 跟进', CalendarClock], ['tasks', '任务与成果', ListChecks],
-  ['insights', '分析与内观', ChartNoAxesCombined],
-  ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '执行环境', Settings2],
+  ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
+  ['owner', '项目 Owner', CalendarClock], ['tasks', '任务与成果', ListChecks],
+  ['insights', '项目分析', ChartNoAxesCombined],
+  ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '项目设置', Settings2],
 ] as const
-type Page = typeof pages[number][0]
+type Page = typeof pages[number][0] | 'document'
 const action = 'rounded-lg px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50'
 const primary = 'rounded-lg bg-[#19614f] px-3 py-2 text-xs font-medium text-white hover:bg-[#114a3d] disabled:opacity-50'
 const keyOf = (row: RoomEntry) => JSON.stringify([row.workspaceId, row.accountRef ?? 'default'])
@@ -51,22 +55,28 @@ export default function ProjectStudio() {
   return id ? <Studio key={id} projectId={id} /> : <button onClick={() => setView('workbench')}>返回首页</button>
 }
 
+async function readStudio(projectId: string, knowledge: boolean) {
+  const scope = await readScope(projectId)
+  return { ...scope, board: await boardData(projectId, knowledge) }
+}
+
 function Studio({ projectId }: { projectId: string }) {
   const setView = useSetAtom(activeViewAtom)
   const modules = useAtomValue(enabledDevModulesAtom)
+  const knowledge = isViewVisible('knowledge', modules)
   const target = useAtomValue(studioModuleAtom)
   const showModule = target?.projectId === projectId
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
   const start = useAtomValue(studioStartAtom)
   const [page, setPage] = useAtom(useMemo(() => atom<Page>(start), [start]))
   const [selection, select] = useAtom(useMemo(() => atom<string | null>(null), []))
-  const [scope, setScope] = useAtom(useMemo(() => atom<Awaited<ReturnType<typeof readScope>> | null>(null), []))
+  const [scope, setScope] = useAtom(useMemo(() => atom<Awaited<ReturnType<typeof readStudio>> | null>(null), []))
   const [error, setError] = useAtom(useMemo(() => atom(''), []))
   const revision = useRef(0)
   const refresh = useCallback(async () => {
     const token = ++revision.current
     try {
-      const current = await readScope(projectId)
+      const current = await readStudio(projectId, knowledge)
       if (token !== revision.current) return
       setScope(current)
       setError('')
@@ -76,7 +86,7 @@ function Studio({ projectId }: { projectId: string }) {
       setScope(null)
       setError(e instanceof Error ? e.message : '无法确认项目绑定')
     }
-  }, [projectId, select, setScope, setError])
+  }, [projectId, select, setScope, setError, knowledge])
   useEffect(() => {
     void refresh()
     const off = window.electronAPI.paa.project.onProjectActivityChanged?.(() => { void refresh() })
@@ -102,42 +112,77 @@ function Studio({ projectId }: { projectId: string }) {
     navigateOwner({ projectId, at: Date.now() })
     setView('projects')
   }
+  const [menu, toggle] = useAtom(useMemo(() => atom(false), []))
+  const [selected, choose] = useAtom(useMemo(() => atom<string|null>(null), []))
+  const doc = scope?.board.docs.find(d => d.documentId === selected)
+  const go = (next: Page) => {toggle(false);setPage(next)}
+  const showDocument = (id: string) => { choose(id); go('document') }
+  const configure = (tab: 'apps'|'channels'|'health'|'profile') => {
+    toggle(false)
+    selectSettings(tab)
+    openSettings(true)
+  }
+  const nav = (id: Page, text: string, Icon: typeof Globe) => <button className="gv-button" aria-pressed={page===id}
+    onClick={()=>go(id)}><Icon size={16}/>{text}</button>
   return <main aria-label="项目工作台" className="gv-shell relative">
     {scope && <StudioModule projectId={projectId}/>}
     <div className={showModule && scope ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
-    <StudioBar project={scope?.project.title ?? '项目工作台'} title="工作台" home={() => setView('workbench')} refresh={() => void refresh()}>
-      <button className={action} onClick={() => { selectSettings('apps'); openSettings(true) }}>应用与能力</button>
-      {scope && <button className={action} onClick={owner}>项目 Owner <ArrowUpRight className="inline" size={14}/></button>}
-      <button className={action} onClick={() => { navigateOwner(null); setView('projects') }}>全部项目</button>
-    </StudioBar>
+    <StudioBar project={scope?.project.title ?? '项目工作台'} title={pages.find(p=>p[0]===page)?.[1] ?? '工作台'}
+      menu={()=>toggle(!menu)} home={() => setView('workbench')} refresh={() => void refresh()}/>
     {!scope ? <div className="p-8 text-sm" role="status">{error || '正在确认项目与绑定…'}
       {error && <button className={action} onClick={() => void refresh()}>重试</button>}</div> :
-      <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
-        <nav aria-label="项目内容" className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-muted/30 p-2 xl:w-44 xl:flex-col xl:items-stretch xl:border-b-0 xl:border-r xl:p-3">
-          <div className="hidden p-2 text-xs font-medium text-muted-foreground xl:block">项目工作台</div>
-          {pages.map(([id, text, Icon]) => isViewVisible(id, modules) && <button key={id} aria-pressed={page === id}
-            className="flex items-center gap-2 rounded-lg p-2 text-sm hover:bg-muted aria-pressed:bg-emerald-600/10 aria-pressed:font-medium aria-pressed:text-emerald-800 dark:aria-pressed:text-emerald-300"
-            onClick={() => setPage(id)}><Icon size={16}/>{text}</button>)}
-          {!!scope.entries.length && <label className="mt-auto block min-w-0 p-1 text-xs text-muted-foreground">
-            当前环境
-            <select aria-label="当前执行环境" value={entry ? selection! : ''} onChange={event => select(event.target.value)}
-              className="ml-2 max-w-44 rounded-lg border bg-background p-2 text-foreground xl:ml-0 xl:mt-2 xl:w-full">
-              <option disabled value="">选择执行环境</option>
-              {scope.entries.map(row => <option key={keyOf(row)} value={keyOf(row)}>
-                {row.workspace} · {row.accountRef ? '第二身份' : '默认身份'}
-              </option>)}
-            </select>
-          </label>}
+      <div className="gv-work">
+        {menu && <button className="gv-veil" aria-label="关闭导航" onClick={()=>toggle(false)}/>}
+        <nav aria-label="项目内容" className={'gv-rail gv-local'+(menu?' gv-open':'')}>
+          <button className="gv-button gv-caption" onClick={()=>{navigateOwner(null);setView('projects')}}><ArrowLeft size={16}/>返回全部项目</button>
+          <button className="gv-button gv-caption" onClick={()=>setView('workbench')}><PanelsTopLeft size={16}/>首页</button>
+          <div className="gv-identity"><span className="gv-tile"><ChartLine size={19}/></span>
+            <div className="min-w-0"><b className="block truncate">{scope.project.title}</b><small>当前项目</small></div></div>
+          {nav('owner','项目 Owner', Bot)}
+          {nav('tasks','任务与成果',ListChecks)}
+          {nav('insights','项目分析',ChartNoAxesCombined)}
+          {nav('overview','工作台',PanelsTopLeft)}
+          {nav('bindings','项目设置',SlidersHorizontal)}
+          {(scope.entries.length>1 || (!entry && scope.entries.length>0)) && <select aria-label="当前执行环境" className="mx-2 rounded-md border bg-background p-1 text-xs"
+            value={entry ? selection! : ''} onChange={e=>{select(e.target.value);go('overview')}}>
+            <option disabled value="">选择执行环境</option>
+            {scope.entries.map(row=><option key={keyOf(row)} value={keyOf(row)}>{row.workspace} · {row.accountRef ? '第二身份' : '默认身份'}</option>)}
+          </select>}
+          <div className="gv-label">项目资料</div>
+          <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>go('overview')}><TabIcon/>项目看板</button>
+          {scope.board.docs.slice(0,4).map(item=><button className="gv-button" key={item.documentId} title={item.location}
+            aria-pressed={page==='document' && doc===item} onClick={()=>showDocument(item.documentId)}>
+            <TabIcon doc={item}/><span className="truncate">{filename(item)}</span></button>)}
+          {scope.board.libraryError && <small className="gv-caption">未能加载资料索引</small>}
+          {knowledge && !scope.board.docs.length && nav('knowledge','资料与知识库',BookOpen)}
+          <div className="gv-label flex items-center justify-between">项目成员<button title="进入网页与协同" aria-label="邀请成员" className="cursor-pointer" onClick={()=>go('room')}><Plus size={14}/></button></div>
+          <button className="gv-button" title="进入网页与协同" onClick={()=>go('room')}><span className="gv-face"><Bot size={16}/></span>项目助手</button>
+          {scope.board.members.slice(0,4).map((name,i)=><button key={i} className="gv-button" onClick={()=>go('tasks')}>
+            <span className="gv-face">{name[0]}</span><span className="truncate">{name}</span><small className="gv-caption">负责人</small></button>)}
+          <div className="gv-foot"><div>
+            <TeamButton/>
+            <button className="gv-button" onClick={()=>configure('apps')}><LayoutGrid size={16}/>应用与能力</button>
+            <button className="gv-button" onClick={()=>configure('channels')}><Boxes size={16}/>模型管理</button>
+            <button className="gv-button" onClick={()=>configure('health')}><Activity size={16}/>系统健康</button>
+            <button className="gv-button" onClick={()=>configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
+            {knowledge && !!scope.board.docs.length && nav('knowledge','资料与知识库',BookOpen)}
+            {nav('room','网页与协同', Globe)}
+            {nav('agenda','日程与自动化',CalendarDays)}
+            <button className="gv-button" onClick={owner}><ArrowUpRight size={16}/>完整 Owner 对话</button>
+          </div></div>
         </nav>
-        <Desk key={entry ? keyOf(entry) : 'unbound'} entry={entry} page={page} setPage={setPage}
-          scope={scope} refresh={refresh}/>
+        <Desk key={entry ? keyOf(entry) : 'unbound'} entry={entry} page={page} setPage={go}
+          scope={scope} refresh={refresh} doc={doc} showDocument={showDocument} configure={configure}/>
       </div>}
     </div>
   </main>
 }
 
-function Desk({ scope, entry, page, setPage, refresh }: {
-  scope: Awaited<ReturnType<typeof readScope>>
+function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configure }: {
+  doc?: StudioPassage
+  showDocument: (id: string) => void
+  configure: (tab: 'channels') => void
+  scope: Awaited<ReturnType<typeof readStudio>>
   entry?: RoomEntry
   page: Page
   setPage: (page: Page) => void
@@ -191,6 +236,10 @@ function Desk({ scope, entry, page, setPage, refresh }: {
 
   async function open(id?: string, source?: ProjectCitation) {
     if (!entry || opening.current) return
+    if (id && draft.trim()) {
+      setError('请先将草稿带入新对话，或清空草稿后再切换。')
+      return
+    }
     opening.current = true
     pendingSource.current = source ?? null
     setBusy(true)
@@ -209,11 +258,19 @@ function Desk({ scope, entry, page, setPage, refresh }: {
         store.set(agentSessionsAtom, fresh)
         openSession('agent', id, found.title, 'project-studio')
         cite(null)
+        showHistory(false)
+        setPrompt('')
         pin(id)
       } else {
         const created = await createAgent({ projectId, workspaceId: entry.workspaceId, destination: 'project-studio', shouldOpen: () => live() && (!source || pendingSource.current === source) })
         if (created && live()) {
+          if (draft.trim()) {
+            store.set(agentSessionDraftsAtom, old => new Map(old).set(created, draft))
+            edit('')
+          }
           cite(source ?? null)
+          showHistory(false)
+          setPrompt('')
           pin(created)
         }
       }
@@ -229,29 +286,58 @@ function Desk({ scope, entry, page, setPage, refresh }: {
     }
   }
   const hint = scope.entries.length ? '请先选择执行环境。' : '先为当前项目绑定执行环境，再开始协同。'
-  return <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(380px,40%)] overflow-x-auto">
-    <section data-studio-content aria-label="项目内容区" className="relative min-h-0 min-w-0 overflow-auto p-5">
+  const [draft, edit] = useAtom(useMemo(() => atom(''), []))
+  const [history, showHistory] = useAtom(useMemo(() => atom(false), []))
+  const model = useAtomValue(agentModelIdAtom)
+  const [prompt, setPrompt] = useAtom(useMemo(() => atom(''), []))
+  useEffect(() => {
+    if (!prompt) return
+    const timer = setTimeout(() => setPrompt(''), 5000)
+    return () => clearTimeout(timer)
+  }, [prompt,setPrompt])
+  const context = page === 'document' && doc ? filename(doc) : page==='overview' ? '项目看板' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'
+  const ask = () => {
+    if (!entry) { setPage('bindings'); return }
+    const counts = page === 'overview' && !scope.board.taskError ? '当前共 '+scope.board.rows.length+' 项任务（含已取消），' : ''
+    const question = '关于「'+context+'」，'+counts
+    const existing = chat ? store.get(agentSessionDraftsAtom).get(chat.id) : draft
+    if (chat) {
+      store.set(agentSessionDraftsAtom, old => new Map(old).set(chat.id, old.get(chat.id) || question))
+    } else {
+      edit(old => old || question)
+    }
+    setPrompt(existing ? '已保留原有草稿，未附加资料' : context+' · 已填入草稿，未附加原文')
+    requestAnimationFrame(()=>document.querySelector<HTMLElement>('.gv-compose textarea, [data-studio-session] [data-input-mode=agent] [contenteditable=true], [data-studio-session] [data-input-mode=agent] textarea')?.focus())
+  }
+  const primaryAction = () => {
+    if (!entry) setPage('bindings')
+    else if (available[0] && !draft.trim()) void open(available[0].id)
+    else void open()
+  }
+  const primaryText = !entry ? '管理执行环境' : draft.trim() ? '带入新对话编辑' : available[0] ? '继续上次会话' : '开始提问'
+  const welcome = <div className="gv-log gv-scroll">
+          <div className="gv-day truncate">今天　 ·　 {title}</div>
+          <div className="mb-2 flex items-center gap-2 text-[13px]"><span className="gv-face"><Bot size={18}/></span>
+            <b>项目助手</b><span className="gv-pill truncate">{entry?.workspace ?? '未选择环境'}</span></div>
+          <p>{description || '在这里向 Agent 提问，或继续上次对话。'}</p>
+          <p>{entry ? '点击「资料」打开网页或文件，读取并引用选区后，就能请成员独立核对。' : hint}</p>
+          <button className="gv-button gv-pill mt-2 max-w-full" onClick={ask}><Link2 size={14}/><span className="truncate">{context}</span></button>
+        </div>
+  return <div className="gv-desk">
+    <section data-studio-content aria-label="项目内容区" className="relative flex min-h-0 min-w-0 flex-col">
+      <div className="gv-tabs" aria-label="项目资料标签">
+        <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>setPage('overview')}><TabIcon/>项目看板</button>
+        {scope.board.docs.map(item=><button className="gv-button" key={item.documentId} title={item.location} aria-pressed={page==='document' && item===doc} onClick={()=>showDocument(item.documentId)}>
+          <TabIcon doc={item}/><span className="max-w-36 truncate">{filename(item).replace(/\.[^.]+$/,'')}</span></button>)}
+        <button className="gv-button" aria-label="打开资料与网页" onClick={()=>setPage('room')}><Plus size={18}/></button>
+      </div>
       {preview && chat && <div className="absolute inset-0 z-10 flex flex-col bg-background">
         <button className={action} onClick={() => setPreviews(old => new Map(old).set(chat.id, false))}>收起预览</button>
         <div className="min-h-0 flex-1"><PreviewPanel sessionId={chat.id}/></div>
       </div>}
-      {page === 'overview' && <div className="space-y-5">
-        <div className="rounded-2xl bg-[#174b40] p-6 text-white">
-          <p className="text-xs text-emerald-100">当前项目</p>
-          <h2 className="my-2 break-words text-2xl font-semibold">{title}</h2>
-          <p className="whitespace-pre-wrap break-words text-sm leading-6">{description || '在右侧向 Agent 提问，或打开项目 Owner 查看目标和待办。'}</p>
-          <button className="mt-4 rounded-lg bg-white px-3 py-2 text-xs text-[#174b40]" onClick={() => setPage('tasks')}>查看待办与交付物</button>
-        </div>
-        <StudioDomains compact/>
-        <h3 className="font-semibold">开始工作</h3>
-        {pages.slice(1).map(([id, label, Icon], index) => isViewVisible(id, modules) && <button key={id} onClick={() => setPage(id)}
-          className="flex w-full items-center gap-3 border-b pb-4 text-left hover:text-primary">
-          <Icon size={18}/><span className="flex-1 text-sm font-medium">{label}
-            <span className="mt-1 block text-xs font-normal text-muted-foreground">
-              {['打开资料，邀请分析和复核成员', '查看等待条件、预算与执行记录', '查看项目待办，逐版核对、纠正和验收', '从退回记录复盘，验证改进并管理版本', '检索关联资料并核对索引原文', '查看任务期限、文件等待和定时跟进', '管理工作区绑定，查看文件变化和协作记录'][index]}
-            </span></span><ArrowUpRight size={16}/>
-        </button>)}
-      </div>}
+      <div key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(page==='overview'||page==='document'?'':' p-5')}>
+      {page==='overview' && <StudioBoard data={scope.board} description={description} tasks={()=>setPage('tasks')} ask={ask}/>}
+      {page==='document' && <DocumentPage projectId={projectId} doc={doc} library={()=>setPage('knowledge')} ask={ask}/>}
       {page === 'room' && <div hidden={!!preview}>
         {entry ? <WorkbenchBrowserPanel entry={entry} onClose={() => setPage('overview')} chat={{
           ready: !!chat, busy: busy || !!(chat && running.has(chat.id)), invalidate,
@@ -266,33 +352,56 @@ function Desk({ scope, entry, page, setPage, refresh }: {
       {page === 'knowledge' && isViewVisible('knowledge', modules) && <StudioLibrary projectId={projectId} room={() => setPage('room')}/>}
       {page === 'agenda' && <StudioAgenda projectId={projectId} go={setPage}/>}
       {page === 'bindings' && <ProjectWorkspacesPanel projectId={projectId} onBindingChange={refresh}/>}
+      </div>
     </section>
-    <aside aria-label="项目对话" className="flex min-h-0 min-w-0 flex-col overflow-hidden border-l bg-card">
-      <header className="flex flex-wrap items-center gap-1 border-b p-3">
-        <MessagesSquare size={16}/><strong className="mr-auto text-sm">项目对话</strong>
-        {chat && <button className={action} onClick={() => openSession('agent', chat.id, chat.title)}>完整对话</button>}
+    <aside aria-label="项目对话" className="gv-chat">
+      <header className="gv-chathead">
+        <MessagesSquare size={16}/><strong className="mr-auto">项目对话</strong>
+        {chat && <button className="gv-button gv-link" onClick={() => openSession('agent', chat.id, chat.title)}>完整对话</button>}
+        <button className="gv-faces" aria-label="项目成员与复核" title="网页与协同" onClick={()=>setPage('room')}>
+          <span className="gv-face"><Bot size={16}/></span>
+          {scope.board.members.slice(0,2).map((name,i)=><span className="gv-face" title={name} key={i}>{name[0]}</span>)}
+        </button>
+        <button className="gv-button" aria-label="会话历史" aria-expanded={history} onClick={()=>showHistory(!history)}><History size={17}/></button>
+      </header>
+      {history && <div className="flex flex-wrap items-center gap-2 border-b p-2">
         {entry && <button disabled={busy} className={primary} onClick={() => void open()}>新建对话</button>}
-        {entry && available.length > 0 && <select className="mt-1 w-full rounded-md bg-muted p-2 text-xs"
+        {entry && available.length > 0 && <select className="min-w-0 flex-1 rounded-md bg-muted p-2 text-xs"
           aria-label="项目会话" disabled={busy} value={chat?.id ?? ''} onChange={e => void open(e.target.value)}>
           <option disabled value="">选择已有对话</option>
           {available.map(row => <option key={row.id} value={row.id}>{row.title} · {running.has(row.id) ? '执行中' : new Date(row.updatedAt).toLocaleString()}</option>)}
         </select>}
-      </header>
+        {!entry && <span>{hint}</span>}
+      </div>}
       {error && <div role="alert" className="p-3 text-sm text-destructive">{error}</div>}
+      {chat && prompt && <p role="status" className="gv-caption p-2">{prompt}</p>}
       {chat ? <div className="min-h-0 flex-1" data-studio-session={chat.id}>
-        <SessionErrorBoundary key={chat.id} sessionId={chat.id}><AgentView verifyProject={verifyProject} sessionId={chat.id}
+        <SessionErrorBoundary key={chat.id} sessionId={chat.id}><AgentView projectWelcome={welcome} verifyProject={verifyProject} sessionId={chat.id}
           reference={citation ? {
             citation, invalidate: () => invalidate(citation.snapshotId),
             remove: () => cite(old => old === citation ? null : old),
           } : undefined}/></SessionErrorBoundary>
-      </div> : <div className="m-auto max-w-sm space-y-4 p-6 text-center">
-        <h3 className="text-lg font-semibold">{entry ? '在这里向 Agent 提问' : '选择项目执行环境'}</h3>
-        <p className="text-sm leading-6 text-muted-foreground">{entry
-          ? '项目对话不会自动附加左侧页面。进入「网页与协同」，读取选区后可引用到对话，或邀请双人复核。' : hint}</p>
-        {!entry && <button className={primary} onClick={() => setPage('bindings')}>管理执行环境</button>}
-        {available[0] && <button disabled={busy} className={primary} onClick={() => void open(available[0]!.id)}>继续上次会话</button>}
-        {entry && !available.length && <button disabled={busy} className={primary} onClick={() => void open()}>开始提问</button>}
-      </div>}
+      </div> : <>
+        {welcome}
+        <div className="gv-bottom">
+          <div className="mb-[10px]">
+            <div className="mb-1 flex items-center justify-between"><span className="gv-caption">{entry ? '项目对话' : '配置项目'}</span>
+              <button className="gv-button gv-link" onClick={ask}>问这份资料</button></div>
+            <button className="gv-button gv-primary" disabled={busy} onClick={primaryAction}>{primaryText}<ArrowRight size={17}/></button>
+          </div>
+          <div className="gv-compose">
+            <button className="gv-button gv-pill max-w-full" onClick={ask}><Link2 size={15}/><span className="truncate">{context} · 未附加</span></button>
+            <textarea aria-label="起草项目问题" value={draft} disabled={busy || !entry} onChange={e=>edit(e.target.value)} placeholder={entry?'直接提问，或邀请成员复核…':hint}/>
+            <div className="flex items-center gap-1">
+              <button className="gv-button" onClick={()=>setPage('room')}><Plus size={17}/>资料</button>
+              <button className="gv-button" onClick={()=>setPage('room')}>@ 成员</button>
+              <button className="gv-button min-w-0 text-emerald-700 dark:text-emerald-300" onClick={()=>configure('channels')}><span className="truncate">{model || '模型'}</span></button>
+              <button className="gv-button gv-send ml-auto" title="在新对话中编辑，确认后再发送" aria-label="带入新对话" disabled={busy || !entry || !draft.trim()} onClick={()=>void open()}><ArrowUp size={18}/></button>
+            </div>
+          </div>
+          <div className="gv-day" role="status">{prompt || '草稿会带入新对话，确认后再发送'}</div>
+        </div>
+      </>}
     </aside>
   </div>
 }

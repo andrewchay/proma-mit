@@ -89,7 +89,7 @@ function getSDKMessageStableKey(message: SDKMessage): string {
 
 /** AgentMessages 属性接口 */
 interface AgentMessagesProps {
-  embedded?: boolean
+  projectWelcome?: React.ReactNode
   /** 监控模式：仅查看记录，禁用编辑、重试等执行操作。 */
   readOnly?: boolean
   sessionId: string
@@ -439,7 +439,7 @@ function AgentRunningIndicator({ startedAt }: { startedAt?: number }): React.Rea
   )
 }
 
-export const AgentMessages = React.memo(function AgentMessages({ embedded, readOnly = false, sessionId, sessionModelId, messagesLoaded, persistedSDKMessages, streaming, streamState, liveMessages, sessionPath, attachedDirs, stoppedByUser, onRetry, onRetryInNewSession, onFork, onRewind, onCompact }: AgentMessagesProps): React.ReactElement {
+export const AgentMessages = React.memo(function AgentMessages({ projectWelcome, readOnly = false, sessionId, sessionModelId, messagesLoaded, persistedSDKMessages, streaming, streamState, liveMessages, sessionPath, attachedDirs, stoppedByUser, onRetry, onRetryInNewSession, onFork, onRewind, onCompact }: AgentMessagesProps): React.ReactElement {
   const fileBasePaths = React.useMemo(
     () => [sessionPath, ...(attachedDirs ?? [])].filter((path): path is string => Boolean(path)),
     [sessionPath, attachedDirs],
@@ -708,10 +708,7 @@ export const AgentMessages = React.memo(function AgentMessages({ embedded, readO
       <ScrollPositionManager id={sessionId} ready={ready} historyStart={allGroups.length - visibleGroups.length} />
       <ConversationContent>
         {!hasContent && !streaming ? (
-          embedded ? <div className="mx-auto max-w-xs space-y-2 px-3 py-12 text-center">
-            <h3 className="text-base font-semibold">向项目 Agent 提问</h3>
-            <p className="text-sm leading-6 text-muted-foreground">在下方输入问题。用 @ 引用文件或粘贴选区，左侧页面不会自动附加。</p>
-          </div> : <EmptyState />
+          projectWelcome ?? <EmptyState />
         ) : (
           <>
             {/* Goal 轮次前置决策提示条（A3） */}

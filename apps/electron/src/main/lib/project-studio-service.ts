@@ -40,6 +40,18 @@ export async function studioLibrary(request: StudioLibraryRequest): Promise<Stud
     if (kb && checks.get(doc.sourceId)?.(doc.relativePath) === 'available') return kb.name + ' / ' + doc.relativePath
     return undefined
   }
+  // 导航只列索引元数据。点击后 read 仍需复验当前授权、原件和索引版本。
+  if (request.kind === 'browse') {
+    const rows: StudioPassage[] = []
+    for (const source of allowed) {
+      for (const doc of knowledge.listDocumentsBySource(source.id)) {
+        const path = location(doc)
+        if (path) rows.push({ documentId: doc.id, contentHash: doc.contentHash, chunkIndex: 0, location: path, text: '' })
+        if (rows.length >= 12) return rows
+      }
+    }
+    return rows
+  }
   if (request.kind === 'search') {
     const query = request.query.trim()
     if (!query || query.length > 200) throw new Error('请输入 1–200 个字符')

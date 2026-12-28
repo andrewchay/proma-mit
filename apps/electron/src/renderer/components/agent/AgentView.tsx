@@ -447,6 +447,7 @@ function GoalVerificationBadge({ goal }: { goal: AgentGoal }) {
 }
 
 interface AgentViewProps {
+  projectWelcome?: React.ReactNode
   reference?: CitationControls
   sessionId: string
   /** 项目工作台发送前重新确认仍在同一项目和会话。 */
@@ -454,7 +455,7 @@ interface AgentViewProps {
 }
 
 /** 从侧边栏/历史标签进入Owner员工会话，也只允许监控。服务端状态未确认前不挂载输入。 */
-export function AgentView({ sessionId, verifyProject, reference }: AgentViewProps): React.ReactElement {
+export function AgentView({ sessionId, verifyProject, reference, projectWelcome }: AgentViewProps): React.ReactElement {
   const [access, setAccess] = React.useState<{ sessionId: string; readOnly: boolean; planningProjectId?: string } | null>(null)
   const [error, setError] = React.useState('')
   React.useEffect(() => {
@@ -469,10 +470,10 @@ export function AgentView({ sessionId, verifyProject, reference }: AgentViewProp
   }, [sessionId])
   if (access?.sessionId !== sessionId) return <p role={error ? 'alert' : 'status'} className="p-6 text-sm">{error || '正在核对会话用途…'}</p>
   if (access.planningProjectId) return <OwnerPlanningSessionNotice projectId={access.planningProjectId} />
-  return access.readOnly ? <OwnerEmployeeSessionReadOnly sessionId={sessionId} /> : <InteractiveAgentView sessionId={sessionId} verifyProject={verifyProject} reference={reference} />
+  return access.readOnly ? <OwnerEmployeeSessionReadOnly sessionId={sessionId} /> : <InteractiveAgentView sessionId={sessionId} verifyProject={verifyProject} reference={reference} projectWelcome={projectWelcome} />
 }
 
-function InteractiveAgentView({ sessionId, verifyProject, reference }: AgentViewProps): React.ReactElement {
+function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelcome }: AgentViewProps): React.ReactElement {
   const [persistedSDKMessages, setPersistedSDKMessages] = React.useState<SDKMessage[]>([])
   const [sessionGoals, setSessionGoals] = React.useState<AgentGoal[]>([])
   const [goalActionPending, setGoalActionPending] = React.useState(false)
@@ -2532,7 +2533,7 @@ function InteractiveAgentView({ sessionId, verifyProject, reference }: AgentView
         {sessionMeta&&<SessionCheck key={sessionId} session={sessionMeta}/>}
         <AgentRetryReviewPanel sessionId={sessionId} />
         <AgentMessages
-          embedded={!!verifyProject}
+          projectWelcome={projectWelcome}
           sessionId={sessionId}
           sessionModelId={agentModelId || undefined}
           messagesLoaded={messagesLoaded}

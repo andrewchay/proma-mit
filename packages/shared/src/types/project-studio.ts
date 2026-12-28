@@ -13,6 +13,7 @@ export interface StudioPassage {
   text: string
 }
 export type StudioLibraryRequest = { projectId: string } & (
+  | { kind: 'browse' }
   | { kind: 'search'; query: string }
   | ({ kind: 'read' } & Pick<StudioPassage, 'documentId' | 'contentHash' | 'chunkIndex'>)
 )

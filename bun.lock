@@ -28,7 +28,7 @@
     },
     "apps/electron": {
       "name": "@gravitas/electron",
-      "version": "0.14.205",
+      "version": "0.14.206",
       "dependencies": {
         "@a2ui/react": "0.17.0",
         "@a2ui/web_core": "0.17.0",

@@ -123,3 +123,77 @@
 .gv-stats small+small { display:inline }
 @media(max-width:970px) { .gv-home { grid-template-columns:minmax(0,1fr) } }
 @media(max-width:805px) { .gv-columns { grid-template-columns:minmax(0,1fr) } .gv-rings { opacity:.4 } }
+.gv-work,.gv-desk { flex:1; min-height:0; min-width:0; display:grid; grid-template-columns:var(--gv-rail) minmax(0,1fr) }
+.gv-desk { grid-template-columns:minmax(0,1fr) var(--gv-chat) }
+.gv-caption,.gv-metrics small { color:var(--gv-muted); font-size:12px }
+.gv-local .gv-button { font-size:14px }
+.gv-local .gv-caption { font-size:12px }
+.gv-local .gv-identity { padding:0 6px 13px }
+.gv-file { width:20px; height:22px; border-radius:5px; display:inline-grid; place-items:center; flex-shrink:0 }
+.gv-tabs,.gv-chathead { height:50px; flex-shrink:0; border-bottom:1px solid var(--gv-line); display:flex; align-items:center; gap:5px; overflow:auto; padding:0 12px }
+.gv-tabs::-webkit-scrollbar { display:none }
+.gv-tabs .gv-button { border-radius:0; height:49px; padding:0 12px; flex-shrink:0; color:var(--gv-muted); border-bottom:2px solid transparent; font-size:14px }
+.gv-tabs .gv-button[aria-pressed=true] { border-color:var(--gv-green); color:var(--gv-green); font-weight:570 }
+.gv-board { max-width:950px; margin:auto; padding:clamp(20px,2.75vw,52px) clamp(21px,3vw,55px) 46px; overflow-wrap:anywhere }
+.gv-board b,.gv-chat b,.gv-chat strong { font-weight:600 }
+.gv-metrics { display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:8px; margin:26px 0 }
+.gv-metrics button { display:block; text-align:left; cursor:pointer }
+.gv-metrics button+button { border-left:1px solid var(--gv-line); padding-left:clamp(10px,1.5vw,26px) }
+.gv-metrics button:hover,.gv-table th { background:var(--gv-bg) }
+.gv-metrics button div { font-size:clamp(25px,2.6vw,44px); font-weight:600; letter-spacing:-1.4px; line-height:1.45 }
+.gv-metrics em { font-size:.5em; font-weight:400; color:var(--gv-muted); font-style:normal; margin-left:3px }
+.gv-metrics button:first-child em { font-size:.65em; font-weight:600; color:inherit }
+.gv-metrics button:first-child small:last-child { color:var(--gv-green) }
+.gv-chart { width:100%; margin:12px 0 20px; fill:var(--gv-muted); color:var(--gv-green); font-size:13px }
+.gv-caption i { display:inline-block; width:7px; height:7px; background:#47a77a; margin-right:9px; border-radius:50% }
+.gv-table { border-collapse:collapse; width:100%; font-size:13px }
+.gv-table td,.gv-table th { text-align:right; border-bottom:1px solid var(--gv-line); padding:10px 12px }
+.gv-table td:first-child,.gv-table th:first-child { text-align:left }
+.gv-table th { font-weight:500; color:var(--gv-muted); font-size:12px }
+.gv-chat { min-width:0; min-height:0; overflow:hidden; display:flex; flex-direction:column; border-left:1px solid var(--gv-line) }
+.gv-chathead { padding:0 16px; gap:9px; font-size:15px; white-space:nowrap }
+.gv-faces { display:flex; cursor:pointer }
+.gv-face { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; background:var(--gv-mint); color:var(--gv-green); border-radius:50%; flex-shrink:0; font-weight:600 }
+.gv-faces .gv-face+.gv-face { margin-left:-6px; box-shadow:0 0 0 2px var(--gv-paper) }
+.gv-face:nth-child(2) { background:#e4edff; color:#464e8b }
+.gv-face:nth-child(3) { background:#ffdec8; color:#9d502b }
+.gv-log { flex:1; min-height:0; padding:19px 19px 5px; font-size:14px; line-height:1.85; overflow-wrap:anywhere }
+.gv-day { font-size:11px; color:var(--gv-muted); text-align:center; line-height:1.65; margin-top:8px }
+.gv-log .gv-day { margin:0 0 19px }
+.gv-log .gv-face { width:32px; height:32px }
+.gv-chat .gv-pill { color:var(--gv-green) }
+.gv-bottom { padding:5px 15px 13px; flex-shrink:0 }
+.gv-button.gv-primary,.gv-button.gv-send { background:#176a4e; color:white }
+.gv-primary { width:100%; justify-content:space-between; padding:11px 13px }
+.gv-compose { border:1px solid var(--gv-border); box-shadow:0 3px 10px #253b2c0c; border-radius:15px; padding:10px 10px 8px }
+.gv-compose:focus-within { border-color:#70a88b; box-shadow:0 0 0 3px var(--gv-mint) }
+.gv-compose textarea { width:100%; resize:none; border:0; outline:none; padding:10px 2px; display:block; height:72px; background:transparent }
+.gv-compose .gv-button { padding:5px 6px; font-size:12px }
+.gv-compose .gv-send { width:32px; height:32px; border-radius:50%; flex-shrink:0 }
+@media(max-width:1130px) {
+  .gv-board { padding:23px 21px }
+  .gv-log { padding:15px; font-size:13px }
+  .gv-tabs .gv-button { padding-inline:7px }
+  .gv-metrics button+button { padding-left:9px }
+  .gv-metrics button div { font-size:23px }
+}
+@media(max-width:970px) { .gv-work { grid-template-columns:minmax(0,1fr) } }
+@media(max-width:735px) {
+  .gv-desk { grid-template-columns:minmax(0,1fr); grid-template-rows:48% 52% }
+  .gv-chat { border-top:1px solid var(--gv-line) }
+  .gv-tabs,.gv-chathead,.gv-tabs .gv-button { height:36px }
+  .gv-board { padding:16px }
+  .gv-bottom { padding:6px 10px }
+  .gv-compose { padding:6px 8px }
+  .gv-compose textarea { height:40px; padding:7px 3px }
+  .gv-log { padding:8px 13px }
+  .gv-bottom .gv-day { display:none }
+}
+
+.gv-chat [data-input-mode=agent] { padding:0 15px 13px }
+.gv-chat [data-input-mode=agent] > div.border-solid:not(.plan-mode-border):not(.border-dashed) {
+  border:1px solid var(--gv-border); border-radius:15px; box-shadow:0 3px 10px #253b2c0c; background:var(--gv-paper)
+}
+.gv-chat [data-input-mode=agent] > div.border-solid:not(.plan-mode-border):focus-within { border-color:#70a88b; box-shadow:0 0 0 3px var(--gv-mint) }
+.gv-chat .gv-log .gv-button { padding:4px 8px }
+.gv-table { margin-top:7px }

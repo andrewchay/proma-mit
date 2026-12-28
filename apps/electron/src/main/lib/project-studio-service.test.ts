@@ -37,6 +37,12 @@ test('项目索引只读精确关联，查到后撤权、停用、缩小目录�
   expect((await index()).ok).toBe(true)
   const search = (id = projectId) => studioLibrary({ kind: 'search', query: 'budget', projectId: id })
   expect(await search(other)).toEqual([])
+  const browse = (id = projectId) => studioLibrary({ kind: 'browse', projectId: id })
+  expect(await browse(other)).toEqual([])
+  const item = (await browse())[0]!
+  expect(item.text).toBe('')
+  expect(item.location).toContain('quote.md')
+  expect((await studioLibrary({ ...item, projectId, kind: 'read' }))[0]?.text).toContain('120')
   const hit = (await search())[0]!
   const read = (id = projectId) => studioLibrary({ ...hit, kind: 'read', projectId: id })
   expect((await read())[0]?.text).toContain('120')
@@ -44,11 +50,13 @@ test('项目索引只读精确关联，查到后撤权、停用、缩小目录�
   const pending = read()
   unbindProject(binding)
   await expect(pending).rejects.toThrow()
+  expect(await browse()).toEqual([])
   bindProject(binding)
   for (const patch of [{ enabled: false }, { enabled: true, scopePath: 'other' }, { scopePath: '', excludePatterns: ['quote.md'] }]) {
     updateSource(source.id, patch)
     await expect(read()).rejects.toThrow()
     expect(await search()).toEqual([])
+    expect(await browse()).toEqual([])
   }
   updateSource(source.id, { excludePatterns: [] })
   writeFileSync(path, '# Quote\n\nbudget 150')
