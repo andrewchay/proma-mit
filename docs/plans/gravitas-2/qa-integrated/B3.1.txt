@@ -1,0 +1,26 @@
+Stable QA 0.14.216 · 2026-12-28 · mac-arm64 · 基线 cf345a8b
+git diff --binary HEAD -- apps packages scripts | shasum -a 256
+067f2e8493770dd4b49916f9ef080af4c112b762afd35e6288651ccf7e9aeb84  -
+app.asar + reference.html SHA-256 verified before cleanup, see B3.1.jsonl.
+GRAVITAS_QA_MCP_ISOLATION_OK: 并发调用、异常退出、重连及原会话复用通过
+GRAVITAS_PACKAGED_PI_OK: app.asar 依赖、Pi 纯文本、本地 MCP 调用均通过
+首启和第二次重启完成。第一次重启 Q16/17/18 通过，Q05 visible=false，未完成截图，手动退出。两次重启均使用同一包和同一隔离目录。
+PASS first
+PASS restart
+{"name":"home","expected":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"actual":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"matches":true}
+{"name":"work","expected":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"actual":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"matches":true}
+退出后只读核对两个项目所在的隔离库，WAL 已关闭。依次为执行状态、人员安排请求数及命令的状态、预留和实际费用（微单位）。
+0.14.215 {'failed': 1, 'stale': 2} assignment links 1 [('needs_reconcile', 180000, None), ('needs_reconcile', 500000, None)]
+0.14.216 {'stale': 2} assignment links 0 [('needs_reconcile', 180000, None), ('needs_reconcile', 500000, None)]
+assign
+ 59 pass
+ 0 fail
+ 341 expect() calls
+quality
+ 2 pass
+ 0 fail
+ 15 expect() calls
+stage
+ 3 pass
+ 0 fail
+ 29 expect() calls

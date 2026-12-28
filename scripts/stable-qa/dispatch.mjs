@@ -73,5 +73,10 @@ export function checkDispatchWindow(dir,log) {
   assert.throws(()=>remainingOwnerDispatchMicros(projectId,limits,claimed+86400000),/费用额度已用尽/)
   const status=getProjectDb().prepare('SELECT status FROM agent_executions WHERE id=?').get(executionId).status
   assert.equal(status,again?'stale':'running')
-  log({q18:again?'reopened':'claimed',...usage,status,limits,blockedBefore24h:true,unresolvedHeld:true})
+  const extraAssignments=getProjectDb().prepare(`SELECT COUNT(*) AS n FROM project_owner_planning_links
+    WHERE project_id=? AND json_extract(payload,'$.purpose')='owner_execution_assignment'`).get(projectId).n
+  assert.equal(extraAssignments,0,'已有任务却重复请求安排')
+  const executions=getProjectDb().prepare('SELECT COUNT(*) AS n FROM agent_executions WHERE project_id=?').get(projectId).n
+  assert.equal(executions,1,'恢复时产生额外执行')
+  log({extraAssignments,executions,q18:again?'reopened':'claimed',...usage,status,limits,blockedBefore24h:true,unresolvedHeld:true})
 }

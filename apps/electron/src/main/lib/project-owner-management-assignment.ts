@@ -90,7 +90,8 @@ export function prepareOwnerManagementAssignment(event: OwnerManagementEvent): v
     || event.kind === 'team_changed' && plan.revision !== event.sourceRevision
     || event.kind === 'team_changed' && plan.state !== 'confirmed' && !(plan.state === 'proposed' && event.sourceId?.startsWith('team-access:') && getOwnerManagementDelegation(event.projectId, event.taskId).state === 'active')
     || !['planning_result', 'plan_confirmed', 'team_changed', 'delegation_confirmed', 'assignment_recheck'].includes(event.kind)) return
-  if (view && plan.state === 'confirmed' && hasMaterializedOwnerPlan(event.projectId, event.taskId, plan.planFingerprint)) return
+  // 任务建立后，迟到的方案确认、团队变更和授权事件都不能为同一版本再请求安排。
+  if (event.kind !== 'assignment_recheck' && plan.state === 'confirmed' && hasMaterializedOwnerPlan(event.projectId, event.taskId, plan.planFingerprint)) return
   if ((plan.state === 'proposed' && ownerPlanRequestsUserConfirmation(plan))
     || !isOwnerRevisionCurrentForAutomation(plan) || hasCompleteOwnerManagementDelivery(event.projectId, event.taskId, plan)) return
   const binding = getOwnerRuntimeBinding(event.projectId)
