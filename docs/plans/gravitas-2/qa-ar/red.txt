@@ -1,0 +1,15 @@
+AR04 FAIL skill-origin {"offer":"update_available","kept":false,"name":"Source A","enabled":false}
+AR04 FAIL restore-config {"reported":true,"enabled":"missing"}
+AR04 FAIL restore-skill {"file":false}
+AR04 PASS offline-copy {"byteIdentical":true,"enabled":true}
+AR04 FAIL backup-failure {"refused":false,"file":false}
+AR04 PASS retention-auto {"count":50}
+AR04 FAIL retention-pre-update {"count":55}
+AR04 FAIL full-restore {"reported":false,"targetKept":false}
+AR04 FAIL marketing-auto-id {"valid":false}
+AR04 PASS marketing-template {"separate":true}
+AR04 FAIL marketing-draft {"movedToB":true,"keptName":false}
+AR04 FAIL outbound-sourcing-auto-id {"valid":false}
+AR04 PASS outbound-sourcing-template {"separate":true}
+AR04 FAIL outbound-sourcing-draft {"movedToB":true,"keptName":false}
+AR04 END 14
