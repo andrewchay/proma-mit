@@ -205,6 +205,7 @@ export class RoomService {
 
   request(access: RoomAccess, cmd: RoomCommand): RoomResult {
     const result = this.handle(access,cmd)
+    if (result.room.transfers?.some(t=>t.fileWatch)) result.watchHealth=this.store.watchHealth(result.room)
     // 存储层已独立落盘，但交给渲染层的副本只展示状态，不能提前取得单方结论。
     for (const round of result.room.rounds) if (sealed(round)) {
       round.replies=round.replies.map(({agent,state,failure})=>({agent,state,failure,citations:[]}))

@@ -1,3 +1,4 @@
+import {checkWatches} from './watch.mjs'
 import assert from 'node:assert/strict'
 import {app,BrowserWindow} from 'electron'
 import {createHash} from 'node:crypto'
@@ -37,6 +38,7 @@ export async function checkDesktop(win,dir) {
   assert.equal(listProjects().length,0,'必须使用新配置')
   const ids=[0,1].map(i=>createProject({title:'同名项目',description:'样例'+i}).id)
   await shot('desktop',wc)
+  await checkWatches(dir,ids,log)
   const ref=new BrowserWindow({width:1440,height:750,show:false,frame:false,webPreferences:{partition:'reference',sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
   try {
     await ref.loadFile(dir+'/reference.html')

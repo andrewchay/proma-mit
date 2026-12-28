@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { RoomRound, RoomAgent, RoomAudience, RoomEvidence, RoomOperation, WorkspaceSession, WorkbenchScope } from '@gravitas/shared'
+import type { RoomWatchHealth, RoomRound, RoomAgent, RoomAudience, RoomEvidence, RoomOperation, WorkspaceSession, WorkbenchScope } from '@gravitas/shared'
 import { outdatedReportRefs } from '@gravitas/shared'
 import { writeFileAtomic } from '@gravitas/shared/utils/node'
 
@@ -51,6 +51,59 @@ export class WorkspaceRoomStore {
 
   private opened = new Set<string>()
   constructor(private readonly directory: string) {}
+
+  private healthPath(id:string) {
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw Error('巡检编号无效')
+    return join(this.directory,'health',id+'.json')
+  }
+
+  // 每份授权独立保存最近一次空档。只投影允许的时间字段，旧数据或损坏数据不推断成功。
+  private heartbeat(roomId:string,id:string):Partial<RoomWatchHealth> {
+    try {
+      const data=JSON.parse(readFileSync(this.healthPath(id),'utf8'))
+      if (data.roomId!==roomId || data.id!==id || !Number.isSafeInteger(data.lastAttempt) ||
+          data.lastAttempt>Date.now() || data.lastAttempt<1) return {}
+      const result:Partial<RoomWatchHealth>={lastAttempt:data.lastAttempt}
+      for (const field of ['lastSuccess','gapFrom','gapTo'] as const) {
+        const value=data[field]
+        if (value===undefined) continue
+        if (!Number.isSafeInteger(value) || value<1 || value>data.lastAttempt) return {}
+        result[field]=value
+      }
+      if (result.gapTo && (!result.gapFrom || result.gapTo<result.gapFrom)) return {}
+      if (result.lastSuccess) result.nextDue=result.lastSuccess+60_000
+      return result
+    } catch { return {} }
+  }
+
+  recordWatch(roomId:string,id:string,outcome:'ok'|'timeout'|'unavailable') {
+    const previous=this.heartbeat(roomId,id)
+    const now=Date.now()
+    const open=previous.gapFrom && !previous.gapTo
+    const overdue=previous.nextDue && now>previous.nextDue+60_000
+    const gapFrom=open ? previous.gapFrom : overdue ? previous.nextDue : outcome==='ok' ? previous.gapFrom : now
+    const gapTo=outcome!=='ok' ? undefined : open || overdue ? now : previous.gapTo
+    try {
+      writeFileAtomic(this.healthPath(id),JSON.stringify({roomId,id,lastAttempt:now,
+        lastSuccess:outcome==='ok'?now:previous.lastSuccess,gapFrom,gapTo}))
+    } catch { console.warn('[协同] 本次巡检状态未能保存') }
+  }
+
+  watchHealth(room:WorkspaceSession) {
+    const result:Record<string,RoomWatchHealth>={}
+    for (const transfer of room.transfers??[]) {
+      const rule=transfer.fileWatch
+      if (!rule) continue
+      const h=this.heartbeat(room.id,rule.id)
+      const state=rule.status!=='active' ? rule.status : Date.now()>=rule.expiresAt ? 'expired'
+        : room.paused ? 'paused' : h.gapFrom && !h.gapTo ? 'timeout' : !h.nextDue ? 'unknown'
+        : Date.now()>h.nextDue+60_000 ? 'overdue' : 'ok'
+      if (state==='overdue') {h.gapFrom=h.nextDue;delete h.gapTo}
+      if (state!=='ok' && state!=='overdue') delete h.nextDue
+      result[rule.id]={...h,state}
+    }
+    return result
+  }
 
   private path(id: string) {
     if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('协同范围无效')

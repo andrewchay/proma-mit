@@ -489,3 +489,61 @@ test('读第一份原件时撤销整组，不再打开第二份',async()=>{
   expect(calls).toBe(1)
   expect(f.read().outdated).toEqual([])
 })
+
+test('Q14 无变化只推进成功时间，空档可追溯，缺少记录不推定成功',async()=>{
+  const f=await watching()
+  await f.start()
+  const id=f.link().fileWatch!.id
+  const health=()=>f.store.watchHealth(f.read())[id]!
+  const rev=f.read().revision
+  const now=Date.now
+  let time=now()
+  Date.now=()=>time
+  try {
+    time+=60_000
+    await f.w.sweep([f.scope])
+    expect(health()).toMatchObject({state:'ok',lastSuccess:time,nextDue:time+60_000})
+    expect(f.read().revision).toBe(rev)
+    expect(f.messages()).toHaveLength(1)
+    const last=time
+    time+=180_000
+    expect(health().state).toBe('overdue')
+    await f.w.sweep([f.scope])
+    expect(new WorkspaceRoomStore(root).watchHealth(f.read())[id]).toMatchObject({state:'ok',gapFrom:last+60_000,gapTo:time})
+    f.store.change(f.id,rev,r=>{r.paused=true})
+    expect(health().state).toBe('paused')
+    rmSync(join(root,'health',id+'.json'))
+    f.store.change(f.id,f.read().revision,r=>{r.paused=false})
+    expect(health()).toEqual({state:'unknown'})
+    time=f.link().fileWatch!.expiresAt
+    expect(health().state).toBe('expired')
+  } finally {Date.now=now}
+})
+
+test('Q15 一个项目超时不阻塞其他项目，迟到旧读取不得改写恢复结果',async()=>{
+  const a=await watching(), b=await watching()
+  await a.start()
+  await b.start()
+  const id=a.link().fileWatch!.id
+  const wait=Promise.withResolvers<string>()
+  const seen=Promise.withResolvers<void>()
+  const w=new RoomFileWatches(a.store,a.dir,()=>{},async g=>{
+    if(g.path===a.path) return wait.promise
+    seen.resolve()
+    return b.version
+  },100)
+  writeFileSync(join(a.dir,b.link().fileWatch!.id+'.json'),readFileSync(join(b.dir,b.link().fileWatch!.id+'.json')))
+  const sweep=w.sweep([a.scope,b.scope])
+  await seen.promise
+  expect(a.store.watchHealth(a.read())[id]!.state).toBe('ok')
+  await sweep
+  expect(a.store.watchHealth(a.read())[id]!.state).toBe('timeout')
+  await a.w.sweep([a.scope])
+  const restored=a.store.watchHealth(a.read())[id]
+  expect(restored?.state).toBe('ok')
+  wait.resolve('late')
+  await Bun.sleep(10)
+  expect(a.store.watchHealth(a.read())[id]).toEqual(restored)
+  expect(a.link().state).toBe('watching')
+  expect(b.link().state).toBe('watching')
+})

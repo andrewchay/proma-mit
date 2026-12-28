@@ -30,9 +30,9 @@ async function probe({path,canonical}:Grant) {
 
 /** 仅主进程持有原路径。授权先写入独立文件，随后用现场修订号激活，孤立授权不可用于读取。 */
 export class RoomFileWatches {
-  private sweeping=false
+  private pending=new Set<string>()
   constructor(private store:WorkspaceRoomStore, private dir:string, private checkScope:(scope:Scope)=>void,
-    private readVersion:Probe=probe) {}
+    private readVersion:Probe=probe, private timeoutMs=30_000) {}
 
   private path(id:string) {
     if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('文件授权无效')
@@ -89,6 +89,7 @@ export class RoomFileWatches {
       this.remove(id)
       throw error
     }
+    this.store.recordWatch(key,id,'ok')
   }
 
   remove(id:string) {
@@ -156,6 +157,28 @@ export class RoomFileWatches {
   async check(scope:Scope,id:string) {
     const before=this.active(scope,id)
     if (!before) return
+    if (this.pending.has(id)) return
+    this.pending.add(id)
+    // 读操作可能无法取消。过期回调不得继续打开下一份文件或写入协同记录。
+    let current=true
+    let timer:ReturnType<typeof setTimeout>|undefined
+    const deadline=Date.now()+this.timeoutMs
+    const until=new Promise<'timeout'>(resolve=>{timer=setTimeout(()=>resolve('timeout'),this.timeoutMs)})
+    try {
+      const result=await Promise.race([until,this.probeGroup(scope,id,before,()=>current && Date.now()<deadline)])
+      if (result==='timeout') {
+        if (this.active(scope,id)?.room.revision===before.room.revision) this.store.recordWatch(before.room.id,id,'timeout')
+        return
+      }
+      return result
+    } finally {
+      current=false
+      clearTimeout(timer)
+      this.pending.delete(id)
+    }
+  }
+
+  private async probeGroup(scope:Scope,id:string,before:NonNullable<ReturnType<RoomFileWatches['active']>>,valid:()=>boolean) {
     const versions=new Map<string,string>()
     try {
       const grant:Grant=JSON.parse(readFileSync(this.path(id),'utf8'))
@@ -164,16 +187,19 @@ export class RoomFileWatches {
         grant.expiresAt!==before.rule.expiresAt || targets.length!==before.sourceIds.length ||
         targets.some((t,i)=>'file-'+digest(t.path)!==before.sourceIds[i])) throw new Error('文件授权不匹配')
       for (const [i,{path,canonical}] of targets.entries()) {
+        if (!valid()) return 'timeout'
         if (this.active(scope,id)?.room.revision!==before.room.revision) return
         try { versions.set(before.sourceIds[i]!,await this.readVersion({...grant,path,canonical})) }
         catch { /* 记录失联，只失效受影响的来源。 */ }
       }
     } catch { /* 无法核对整组授权，所有对应来源需复核。 */ }
+    if (!valid()) return 'timeout'
     const live=this.active(scope,id)
     if (!live || live.room.revision!==before.room.revision) return
     const changed=live.sourceIds.filter(sourceId=>versions.get(sourceId)!==linkedFile(live.room,live.link,sourceId)?.version)
-    if (!changed.length) return 'same'
     const missing=versions.size!==live.sourceIds.length
+    this.store.recordWatch(live.room.id,id,missing?'unavailable':'ok')
+    if (!changed.length) return 'same'
     this.store.change(live.room.id,live.room.revision,r=>{
       const link=r.transfers!.find(t=>t.id===live.link.id)!
       link.fileWatch!.status=missing?'unavailable':'changed'
@@ -200,8 +226,11 @@ export class RoomFileWatches {
   }
 
   async sweep(scopes:Scope[] = []) {
-    if (this.sweeping) return
-    this.sweeping=true
+    const tasks:Promise<void>[]=[]
+    const enqueue=(scope:Scope,id:string)=>{
+      if (this.pending.has(id)) return
+      tasks.push(this.inspect(scope,id).catch(()=>{console.warn('[协同] 单项文件跟进暂不可用')}))
+    }
     try {
       // 单独从协同记录发现授权丢失的跟进；绝不按不匹配的范围读取文件。
       const seen=new Set<string>()
@@ -211,7 +240,7 @@ export class RoomFileWatches {
           for (const t of room?.transfers ?? []) {
             if (!t.fileWatch || t.state!=='watching' || !['active','changed','unavailable'].includes(t.fileWatch.status)) continue
             seen.add(t.fileWatch.id)
-            await this.inspect(scope,t.fileWatch.id)
+            enqueue(scope,t.fileWatch.id)
           }
         } catch { console.warn('[协同] 无法核对项目文件授权') }
       }
@@ -220,11 +249,12 @@ export class RoomFileWatches {
         if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue
         try {
           const grant:Grant=JSON.parse(readFileSync(join(this.dir,name),'utf8'))
-          await this.inspect(grant.scope,name.slice(0,-5))
+          enqueue(grant.scope,name.slice(0,-5))
         } catch { console.warn('[协同] 单项文件跟进暂不可用') }
       }
     } catch(error) {
       if ((error as NodeJS.ErrnoException).code!=='ENOENT') console.warn('[协同] 无法读取文件跟进列表')
-    } finally { this.sweeping=false }
+    }
+    await Promise.all(tasks)
   }
 }

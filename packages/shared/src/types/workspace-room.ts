@@ -260,7 +260,17 @@ export interface RoomPreview {
   agents: RoomAgent[]
 }
 
+/** 仅为读投影。业务审批不依赖巡检时间，也不把状态写回协同正文。 */
+export interface RoomWatchHealth {
+  state:'unknown'|'ok'|'overdue'|'timeout'|'paused'|'expired'|'stopped'|'unavailable'|'changed'
+  lastAttempt?:number
+  lastSuccess?:number
+  nextDue?:number
+  gapFrom?:number
+  gapTo?:number
+}
 export interface RoomResult {
+  watchHealth?:Record<string,RoomWatchHealth>
   transferPreview?:RoomTransferPreview
   correction?: {token:string; from:RoomEvidence; to:RoomEvidence; conclusions:number; tasks:number; paragraphs:number[]; operations:number;
     affectedReplies:{round:number; agent:RoomAgent}[]; affectedTasks:string[]}
