@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -128,11 +128,16 @@ describe('验证证据（T27/T28）', () => {
     expect(git(w.worktreePath, 'status', '--porcelain', '--untracked-files=all')).not.toContain('.build/')
   }, 150_000)
   test.skipIf(process.platform !== 'darwin')('Given 用户目录中的工作区 When 隔离构建 Then 可以读取获准的工作区', async () => {
-    const config = mkdtempSync(join(homedir(), '.gravitas-swift-test-'))
+    // 受限会话只允许在用户已授权的工作目录写入。仍须验证真实用户目录，不能用 /tmp 代替。
+    const home = realpathSync(homedir())
+    const cwd = realpathSync(process.cwd())
+    const root = cwd.startsWith(home + '/') ? cwd : home
+    const config = mkdtempSync(join(root, '.gravitas-swift-test-'))
     const previous = process.env.PROMA_TEST_CONFIG_DIR
     process.env.PROMA_TEST_CONFIG_DIR = config
     try {
       const w = fixture()
+      expect(realpathSync(w.worktreePath).startsWith(home + '/')).toBe(true)
       writeFileSync(join(w.worktreePath, 'Package.swift'), '// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: "Example", targets: [.executableTarget(name: "Example", path: "src", sources: ["main.swift"])])\n')
       writeFileSync(join(w.worktreePath, 'src', 'main.swift'), 'print("hello")\n')
       const task = store.getTask(w.taskId)!

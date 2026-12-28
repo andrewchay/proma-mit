@@ -304,6 +304,7 @@ async function runFrozenDevelopmentValidation(world: ValidationWorld, trimmed: s
       })
     : undefined
   let commandRun: Awaited<ReturnType<typeof runCommand>> | undefined
+  let buildNotStarted = false
   if (!browserRun && isBuildVerificationCommand(trimmed)) {
     if (process.platform !== 'darwin' || !existsSync(SANDBOX_EXEC_PATH)) throw new DevelopmentValidationError('当前平台缺少原生构建隔离，无法运行验证')
     const manifest = join(world.worktreePath, 'Package.swift')
@@ -357,7 +358,23 @@ async function runFrozenDevelopmentValidation(world: ValidationWorld, trimmed: s
         }
         if (!available) throw new DevelopmentValidationError('Swift 测试需要可用的 Xcode 和 XCTest，请检查 Xcode 安装与许可')
       }
-      commandRun = await runCommand(trimmed, worktree, options.timeoutMs ?? DEFAULT_TIMEOUT_MS, argv, env)
+      // 在相同配置下先运行可信的空操作。不得从待验证代码的输出推测沙箱是否启动。
+      const budget = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+      const start = Date.now()
+      const probe = await runCommand(trimmed, worktree, Math.min(5000, budget),
+        [SANDBOX_EXEC_PATH, '-p', profile, '/usr/bin/true'], env)
+      const remaining = budget - (Date.now() - start)
+      if (probe.exitCode !== 0 || probe.timedOut || remaining <= 0) {
+        buildNotStarted = true
+        const timedOut = probe.timedOut || remaining <= 0
+        const reason = timedOut ? '隔离预检超时' : 'macOS 拒绝建立构建隔离，请检查执行环境的沙箱权限'
+        commandRun = { ...probe, timedOut, exitCode: null, output: probe.output + '\n[未启动] Swift 未运行：' + reason }
+      } else {
+        if (options.recheckGrant) options.recheckGrant()
+        else if (options.grantId) assertQueuedOwnerValidationGrant(world.binding.projectId, options.grantId, options.qualityRetryExecutionId)
+        if (!validationWorldStillMatches(world)) throw new DevelopmentValidationError('隔离预检期间工作目录或冻结授权范围已变更')
+        commandRun = await runCommand(trimmed, worktree, remaining, argv, env)
+      }
     } finally { rmSync(scratch, { recursive: true, force: true }) }
   }
   const documentRun = trimmed === MARKDOWN_VERIFICATION_COMMAND ? await verifyMarkdownSnapshot(world) : undefined
@@ -371,7 +388,7 @@ async function runFrozenDevelopmentValidation(world: ValidationWorld, trimmed: s
   const finishedAt = Date.now()
 
   const staleAfter = !validationWorldStillMatches(world)
-  const status: DevelopmentValidationResult['status'] = timedOut ? 'timeout' : staleAfter || browserRun?.notStarted ? 'stale' : exitCode === 0 ? 'passed' : 'failed'
+  const status: DevelopmentValidationResult['status'] = timedOut ? 'timeout' : staleAfter || buildNotStarted || browserRun?.notStarted ? 'stale' : exitCode === 0 ? 'passed' : 'failed'
 
   const result: DevelopmentValidationResult = {
     id: options.validationId ?? `val-${randomUUID()}`,

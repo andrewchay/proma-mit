@@ -462,8 +462,10 @@ browserTest(`Given真实任务服务与${managed ? 'Owner自主' : '旧手动'}�
     })
     return Response.json(result)
   } })
-  const entry = join(directory, 'browser.tsx')
-  writeFileSync(entry, `
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+  try {
+    const entry = join(directory, 'browser.tsx')
+    writeFileSync(entry, `
 import React from 'react';import {createRoot} from 'react-dom/client';import {Provider,createStore} from 'jotai';
 import {ProjectOwnerDeliveryConversation} from ${JSON.stringify(join(renderer, 'components/projects/ProjectOwnerDeliveryConversation.tsx'))};
 import {ownerGoalEditorsAtom,getOwnerGoalEditor} from ${JSON.stringify(join(renderer, 'atoms/project-owner-goal-atoms.ts'))};
@@ -481,13 +483,20 @@ window.fixture={deliver:async()=>{await call('testDeliver');const result=await c
 store.sub(ownerMessageComposersAtom,()=>{const composer=getOwnerMessageComposer(store.get(ownerMessageComposersAtom),subject);document.body.dataset.ownerComposer=composer.text;document.body.dataset.ownerDeliveryReference=JSON.stringify(composer.deliveryReference||null)});
 createRoot(document.getElementById('root')).render(<Provider store={store}><ProjectOwnerDeliveryConversation projectId={subject.projectId} managed={${managed}} singleConfirmation={${managed}} ownerConversation={true}/><ProjectOwnerConversationProgress subject={subject}/></Provider>);
 `)
-  await build({ entryPoints: [entry], outfile: join(directory, 'browser.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
-  console.info(`[交付测试] ${managed ? '自主' : '手动'}：启动浏览器`)
-  const browser = await chromium.launch({ headless: true, timeout: 45000 }), page = await browser.newPage({ viewport: { width: 390, height: 800 } })
-  page.setDefaultTimeout(5000)
-  const errors: string[] = []
-  page.on('pageerror', error => errors.push(error.message))
-  try {
+    await build({ entryPoints: [entry], outfile: join(directory, 'browser.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl' }, absWorkingDir: root, nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')], alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' })
+    console.info(`[交付测试] ${managed ? '自主' : '手动'}：启动浏览器`)
+    try {
+      browser = await chromium.launch({ headless: true, timeout: 45000 })
+    } catch (error) {
+      if (error instanceof Error && /MachPortRendezvous|bootstrap_check_in/.test(error.message)) {
+        throw new Error('macOS 阻止 Chromium 注册图形进程，交付页面尚未载入', { cause: error })
+      }
+      throw error
+    }
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } })
+    page.setDefaultTimeout(5000)
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
     console.info(`[交付测试] ${managed ? '自主' : '手动'}：加载页面`)
     // 自主场景不推进虚拟时间；仅手动交付场景需要快进轮询。
     if (!managed) await page.clock.install()
@@ -531,7 +540,9 @@ createRoot(document.getElementById('root')).render(<Provider store={store}><Proj
     expect(grants.listOwnerExecutionGrantHistory(f.subject)).toHaveLength(1)
     expect(commandReads).toBeGreaterThan(1)
     expect(errors).toEqual([])
-  } finally { await browser.close(); server.stop(true) }
+  } finally {
+    try { await browser?.close() } finally { server.stop(true) }
+  }
 }, 90000)
 }
 

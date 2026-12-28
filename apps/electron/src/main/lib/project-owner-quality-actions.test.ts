@@ -652,20 +652,30 @@ test('Given成果验收截断后原授权已撤销 When提交旧卡的续验确�
   } finally { await f.stop() }
 }, 15000)
 
-test.each(['success', 'failed', 'unknown'] as const)('Given原研发成果的验收截断且浏览器回执过期（补跑=%s） When确认续验 Then基于持久终态恢复同一份成果', async mode => {
+async function verifyExpiredBrowserReceipt(mode: 'success' | 'failed' | 'unknown', native: boolean) {
   const browser = await import('./owner-runtime-browser-verifier')
-  const nativeRunner = process.platform === 'darwin'
+  const nativeRunner = native
     ? (await import('./testing/owner-electron-browser-runner')).createOwnerElectronBrowserRunner(directory)
     : undefined
   // 这组用例实际启动 Electron 并落盘回执，共用 CI runner 时允许本轮浏览器验证先结束。
   const maxPolls = nativeRunner ? 1500 : 300
   let browserRuns = 0
+  let nativeFailure: Error | undefined
+  function assertNativeRun() {
+    if (nativeFailure) throw nativeFailure
+  }
   browser.setOwnerRuntimeBrowserRunner(async input => {
     browserRuns++
     if (browserRuns === 2 && mode === 'unknown') throw new Error('模拟浏览器中断且没有回执')
     if (browserRuns === 2 && mode === 'failed') return { relativePath: 'src/index.html', durationMs: 1, timedOut: false,
       checks: input.templates.map(template => ({ id: template.id, title: template.title, status: 'failed', detail: '本次断言明确未通过' })) }
-    if (nativeRunner) return nativeRunner(input)
+    if (nativeRunner) {
+      try { return await nativeRunner(input) }
+      catch (cause) {
+        nativeFailure = cause instanceof Error ? cause : Error(String(cause))
+        throw nativeFailure
+      }
+    }
     return { relativePath: 'src/index.html', durationMs: 1, timedOut: false,
       checks: input.templates.map(template => ({ id: template.id, title: template.title, status: 'passed', detail: '已读取原成果' })) }
   })
@@ -674,7 +684,10 @@ test.each(['success', 'failed', 'unknown'] as const)('Given原研发成果的验
   try {
     f = await fixture({ development: true, browserValidation: true, truncatedQualityDecision: true, citeValidationId: true })
     const projectId = f.project.id
-    await until(() => delegation.getOwnerManagementDelegation(projectId).state === 'attention', projectId, maxPolls)
+    await until(() => {
+      assertNativeRun()
+      return delegation.getOwnerManagementDelegation(projectId).state === 'attention'
+    }, projectId, maxPolls)
     const view = delegation.getOwnerManagementDelegation(projectId)
     expect(browserRuns).toBe(1)
     const later = Date.now() + 31 * 60_000
@@ -700,6 +713,7 @@ test.each(['success', 'failed', 'unknown'] as const)('Given原研发成果的验
       nextRequest = { ...request, failedValidationId: first.value!.failedValidationId }
     }
     const results = await Promise.all([retry(undefined, nextRequest), retry(undefined, nextRequest)])
+    assertNativeRun()
     expect(results[0]).toMatchObject({ ok: true })
     expect(results[0]).toEqual(results[1])
     await until(() => managementConversation.getOwnerManagementConversation(projectId).messages.some(message => message.kind === 'delivery'), projectId, maxPolls)
@@ -709,7 +723,14 @@ test.each(['success', 'failed', 'unknown'] as const)('Given原研发成果的验
     const validations = managementConversation.getOwnerManagementConversation(projectId).deliveryValidations
     expect(validations?.[0]?.validations[0]?.expired).toBe(false)
   } finally { clock?.mockRestore(); if (f) await f.stop(); browser.setOwnerRuntimeBrowserRunner(null) }
-}, 60_000)
+}
+
+// 同一套持久化断言分别验证状态机和 Mac 原生浏览器。原生失败仍计失败。
+test.each(['success', 'failed', 'unknown'] as const)('Given模拟回执 When原研发成果过期后补跑=%s Then持久终态和派发次数正确',
+  mode => verifyExpiredBrowserReceipt(mode, false), 60_000)
+
+test.each(['success', 'failed', 'unknown'] as const)('Given原研发成果的验收截断且浏览器回执过期（补跑=%s） When确认续验 Then基于持久终态恢复同一份成果',
+  mode => verifyExpiredBrowserReceipt(mode, process.platform === 'darwin'), 60_000)
 
 test('Given独立评审回执包有围栏并遗漏引用字段 When已有逐字依据可核验 Then原文留存且同一次评审进入Owner决定', async () => {
   const f = await fixture({ fencedReview: true, missingReviewQuote: 'verbatim' })

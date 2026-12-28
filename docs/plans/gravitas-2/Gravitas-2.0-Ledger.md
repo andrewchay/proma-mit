@@ -198,6 +198,8 @@ Stable QA 0.14.220 macOS arm64 [首启与重开](qa-integrated/C4.jsonl)通过�
 
 **续验对照 · 2026-12-28**　补充分离三种续验流程和原生浏览器启动。仅临时测试副本选用原测试已有的非 Darwin 模拟回执，success、failed、unknown 均通过（3 项 27 断言），未更改正式用例或生产逻辑。原 Mac 原生路径仍未通过。对独立架构分支 733f3499 做只读合并预演，无文本冲突，未合入 AR 文档或代做 AR05–08。 [隔离包记录](qa-integrated/R10-ACDE.jsonl) · [对照](qa-integrated/R10-ACDE.txt)
 
+**Native · 2026-12-28**　在 R13 40102435 与 A–E 的兼容提交 101432b9 上补验。隔离包 0.14.228 首启和重启均通过。真实键盘与鼠标计数 0 → 1 → 2 → 0，注入重复 Enter 后实测 0 → 2 → 4 → 0 并拒绝，九区与 A–C 回执复核通过。干净工作树复现 Bun 初次安装被拒，重试后缺 Electron 二进制；测试入口调用已安装依赖的安装脚本，补齐 39.8.10 后复核路径及版本。5 文件 46 项通过。三种续验状态另有 3 项模拟回执、27 断言通过，原生入口未降级。原先 9 项在当前命令环境仍未通过，4 项原生 Electron 明确返回 SIGABRT，3 项 Swift 预检无法建立 Seatbelt，2 项 Chromium 无法注册 Mach 端口。启动受阻不能记为成果错误或验收成功。未合入 main 或推送。 [隔离包记录](qa-integrated/Native.jsonl) · [对照](qa-integrated/Native.txt)
+
 ## 验证专项实施顺序
 
 2026-12-28 · 基线 `4f7226b3`。设计依据见[产品要求](Gravitas-2.0-PRD.md#可验证交付与纠错)、[架构](Gravitas-2.0-Architecture.md#验证与交付决定)和[验收用例](Verification-QA.md)。下列状态仅描述新增范围。单独追踪，不改 G01–G76 的分母、权重或得分，不代替前端分支的 R01–R03 逐屏验收。

@@ -8,6 +8,7 @@ import { appendOwnerManagementMessage, getOwnerManagementMessage } from '../../a
 
 // 两个真实内置断言。只在验收入口对运行结果的副本注入缺项等反例。
 export async function checkOwnerAcceptance(dir, log, projectId, again) {
+  await verifyKeyboard(dir, log, again)
   const path = dir + '/counter.html'
   if (!again) writeFileSync(path, '<!doctype html><span id="count">0</span><button id="increment">加一</button><button id="reset">重置</button><script>increment.onclick=()=>count.textContent=1;reset.onclick=()=>count.textContent=0</script>')
   const command = 'browser:html.loads+counter.increment-reset'
@@ -43,4 +44,25 @@ export async function checkOwnerAcceptance(dir, log, projectId, again) {
   assert.equal(getOwnerManagementMessage(projectId,id)?.content,content)
   log({ q10: again ? 'attention-reopened' : 'attention', simulated:true, statuses:rows.map(row=>row.status), sameMessage:true })
   return id
+}
+
+// 与真实进程用例共用正式验证命令，在安装包的 BrowserWindow 内验证 Tab 与 Enter。
+async function verifyKeyboard(dir, log, restart) {
+  const target = 'qa-keyboard.html'
+  for (const duplicate of [false, true]) {
+    const html = '<!doctype html><meta charset="utf-8"><main><output id="count">0</output>' +
+      '<button id="increment" onclick="count.value=Number(count.value)+1">加一</button>' +
+      '<button id="reset" onclick="count.value=0">重置</button></main>'
+    const listener = "<script>document.addEventListener('keydown', event => { if (event.key === 'Enter') count.value=Number(count.value)+1 })</script>"
+    writeFileSync(dir+'/'+target, html + (duplicate ? listener : ''))
+    const result = await executeBrowserVerificationCommand({
+      workspaceRoot: dir, targetPaths: [target], command: 'browser:html.loads+counter.mouse-keyboard', timeoutMs: 20000,
+    })
+    const check = result.checks.find(row => row.id === 'counter.mouse-keyboard')
+    assert.equal(result.exitCode, duplicate ? 1 : 0, JSON.stringify(result.checks))
+    assert.equal(check?.status, duplicate ? 'failed' : 'passed')
+    assert.match(check.detail, /Tab 焦点：#increment（[1-9]\d* 次 Tab） → #increment（0 次 Tab） → #reset（[1-9]\d* 次 Tab）/)
+    assert(check.detail.includes(duplicate ? 'Enter：0 → 2' : 'Enter：0 → 1 → 2 → 0'))
+    log({ keyboard: check.status, restart, duplicate, detail: check.detail })
+  }
 }
