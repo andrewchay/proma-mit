@@ -127,6 +127,11 @@ test('复盘按本地日期、项目和结束时间聚合，排除在途执行�
   run(f, 'outside', midnight - 1)
   run(f, 'inflight', null)
   run(other, 'wrong-project', midnight)
+  const detail = projectInsights({ kind: 'read', projectId: f.projectId, period: 'three' }).review!
+  expect(detail.runs).toHaveLength(1)
+  expect(detail.runs[0]).toMatchObject({ id: 'edge', at: midnight, durationMs: 4500 })
+  expect(JSON.stringify(detail.runs)).not.toContain('私有执行正文')
+  expect(detail.receipts).toEqual([])
   const archive = projectInsights({ kind: 'archive', projectId: f.projectId, period: 'three', revision: 0, chainRevision: f.chain().revision })
   const saved = archive.events[0]!
   expect(saved.kind === 'archive' && saved.summary).toMatchObject({ start: midnight, durationMs: 4500, executions: 1, accepted: 0 })
@@ -136,4 +141,6 @@ test('复盘按本地日期、项目和结束时间聚合，排除在途执行�
   const raw = JSON.stringify(getProjectDb().prepare('SELECT payload FROM project_insight_events WHERE project_id=?').all(f.projectId))
   expect(raw).not.toContain('私有执行正文')
   expect(raw).not.toContain('首稿')
+  expect(raw).not.toContain('"runs"')
+  expect(raw).not.toContain('"edge"')
 })

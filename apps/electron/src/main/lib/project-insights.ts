@@ -5,7 +5,7 @@ import { assertLocalActorEnabled } from './project-owner-plan-service'
 import { readOwnerRunHistory } from './project-owner-planning-run-service'
 import { getProject, getProjectDb } from './project-sqlite-store'
 
-function summarize(projectId: string, chain: ProjectChain, period: InsightPeriod, end: number): WorkSummary {
+function summarize(projectId: string, chain: ProjectChain, period: InsightPeriod, end: number, details = false) {
   const date = new Date(end)
   date.setHours(0, 0, 0, 0)
   const start = date.setDate(date.getDate() - (period === 'week' ? (date.getDay() + 6) % 7 : 2))
@@ -17,7 +17,7 @@ function summarize(projectId: string, chain: ProjectChain, period: InsightPeriod
   const history = readOwnerRunHistory(projectId)
   const entries = history.entries.filter(within)
   const amounts = entries.flatMap(e => e.verified && e.route?.reportedUsd != null ? [e.route.reportedUsd] : [])
-  return {
+  const summary: WorkSummary = {
     start, end, durationMs, executions,
     accepted: events.filter(e => e.action === 'accept' && e.actor === 'local-user').length,
     rejected: events.filter(e => e.action === 'reject' && e.actor === 'local-user').length,
@@ -25,6 +25,19 @@ function summarize(projectId: string, chain: ProjectChain, period: InsightPeriod
     known: amounts.length, receipts: entries.length,
     incomplete: history.truncated || history.invalid > 0 || amounts.length !== entries.length,
   }
+  // 明细只供当前项目下钻，不把任务名、执行标识或回执写入复盘。
+  const runs = details ? getProjectDb().prepare(`
+    SELECT e.id, t.title, e.completed_at AS at, e.completed_at - e.started_at AS durationMs
+    FROM agent_executions e
+    LEFT JOIN tasks t ON e.entity_type='task' AND t.id=e.entity_id AND t.project_id=e.project_id
+    WHERE e.project_id=? AND e.completed_at BETWEEN ? AND ? AND e.started_at>0 AND e.started_at<=e.completed_at
+    ORDER BY e.completed_at DESC, e.id LIMIT 100
+  `).all(projectId, start, end) as NonNullable<ProjectInsights['review']>['runs'] : []
+  const receipts = entries.map(e => ({
+    at: e.at, verified: e.verified, purpose: e.route?.purpose,
+    amount: e.verified ? e.route?.reportedUsd ?? null : null,
+  }))
+  return { summary, runs, receipts }
 }
 
 function record(request: Exclude<ProjectInsightRequest, { kind: 'status' | 'read' }>, state: ProjectInsights, chain: ProjectChain): InsightEvent {
@@ -35,7 +48,7 @@ function record(request: Exclude<ProjectInsightRequest, { kind: 'status' | 'read
   const { kind } = request
   switch (kind) {
     case 'archive':
-      return { ...base, kind, summary: summarize(projectId, chain, request.period, base.at) }
+      return { ...base, kind, summary: summarize(projectId, chain, request.period, base.at).summary }
     case 'rollback':
       if (!active || active.revision !== request.target) throw new Error('指定版本未生效')
       return { ...base, kind, target: request.target }
@@ -83,7 +96,7 @@ export function projectInsights(request: ProjectInsightRequest): ProjectInsights
         if (event.kind === 'adopt') state.active = event
         if (event.kind === 'rollback') state.active = undefined
       }
-      state.review = { chain, summary: summarize(projectId, chain, request.period, Date.now()), pairs: inspectionSamples(chain).pairs }
+      state.review = { chain, ...summarize(projectId, chain, request.period, Date.now(), true), pairs: inspectionSamples(chain).pairs }
     } else {
       state.events = []
     }

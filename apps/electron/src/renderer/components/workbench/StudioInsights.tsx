@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom } from 'jotai'
 import { inspectionRules, type InsightAction, type InsightPeriod, type InspectionReplay, type InspectionRule, type ProjectChain, type ProjectInsights, type WorkSummary } from '@gravitas/shared'
 import { JUDGMENT_REASON_LABELS } from '../projects/JudgmentReasonSelect'
+import { StudioWorkChart } from './StudioWorkChart'
+import './studio-insights.css'
 
 const tabs = ['工作分析', '问题与证据', '改进与评测', '版本与效果'] as const
 type Tab = typeof tabs[number]
@@ -71,13 +73,16 @@ function Comparison({ chain, result }: { chain: ProjectChain; result: Inspection
   </div>
 }
 
-export function StudioInsights({ projectId, tasks }: { projectId: string; tasks: () => void }) {
+export function StudioInsights({ projectId, title, tasks }: { title: string; projectId: string; tasks: () => void }) {
   const [tab, go] = useAtom(useMemo(() => atom<Tab>('工作分析'), []))
   const [source, choose] = useAtom(useMemo(() => atom(''), []))
   const [rule, select] = useAtom(useMemo(() => atom<InspectionRule>('scoped'), []))
   const [period, range] = useAtom(useMemo(() => atom<InsightPeriod>('week'), []))
   const [pending, confirm] = useAtom(useMemo(() => atom<number | null>(null), []))
   const [state, show] = useAtom(useMemo(() => atom<{ data?: ProjectInsights; busy?: boolean; error?: string }>({}), []))
+  const article = useRef<HTMLElement>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 切换分析页签时恢复顶部，保留同页的展开位置。
+  useEffect(() => { article.current?.closest('[data-studio-viewport]')?.scrollTo(0,0) }, [tab])
   const sequence = useRef(0)
   const writing = useRef(false)
   const load = useCallback(async (mutation?: { data: ProjectInsights; action: InsightAction }) => {
@@ -111,9 +116,9 @@ export function StudioInsights({ projectId, tasks }: { projectId: string; tasks:
   const { events, active } = data
   const history = [...events].reverse()
   const latest = history.find(e => e.kind !== 'archive')
-  const pair = pairs.find(p => p.source === source) ?? pairs.find(p => p.accepted)
+  const pair = source ? pairs.find(p => p.source === source) : pairs.findLast(p => p.accepted) ?? pairs.at(-1)
   const replay = latest?.kind === 'replay' && latest.result.source === pair?.source && latest.result.rule === rule ? latest : undefined
-  const write = (action: InsightAction) => void load({ data, action })
+  const write = (action: InsightAction) => { if (!busy) void load({ data, action }) }
   const periodPairs = pairs.filter(p => {
     const at = original(chain, p.source).event?.at
     return at != null && at >= summary.start && at <= summary.end
@@ -123,29 +128,33 @@ export function StudioInsights({ projectId, tasks }: { projectId: string; tasks:
     go(page)
     confirm(null)
   }
-  return <article className="space-y-4 break-words text-sm leading-6">
-    <header className="flex flex-wrap items-center gap-2">
-      <h2 className="mr-auto text-lg font-semibold">分析与内观</h2>
-      <button className={link} disabled={busy} onClick={() => void load()}>刷新分析</button>
-      <button className={link} onClick={tasks}>查看任务与成果</button>
-    </header>
-    <nav className="flex flex-wrap gap-1 border-b pb-2">{tabs.map(t => <button className={link} key={t} disabled={busy} aria-pressed={tab === t} onClick={() => view(source, t)}>{t}</button>)}</nav>
-    {tab === '工作分析' && <>
-      <section className={card}>
-        <div className="flex flex-wrap gap-1">
-          <button className={link} disabled={busy} aria-pressed={period === 'week'} onClick={() => range('week')}>本周</button>
-          <button className={link} disabled={busy} aria-pressed={period === 'three'} onClick={() => range('three')}>近 3 天</button>
-          <button className={primary + ' ml-auto'} disabled={busy} onClick={() => write({ kind: 'archive' })}>生成复盘</button>
+  const local = tab === '工作分析'
+  return <article ref={article} className="gv-board gv-record gv-insight" aria-busy={busy}>
+    <div className="gv-over">{title}</div>
+    <h1 className="gv-heading">{local ? '项目分析' : '洞察与内观'}</h1>
+    <p className="gv-sub">{local ? '基于本项目的执行记录、人工退回与 Owner 费用回执。' : '从时间和费用追到具体任务，再查看纠正记录与能力版本。'}</p>
+    {!local && <nav className="gv-topic">{tabs.map(t => <button className="gv-button" key={t} disabled={busy} aria-pressed={tab === t} onClick={() => view(source, t)}>{t}</button>)}</nav>}
+    {local && <>
+      <div className="gv-toolbar">
+        <div className="gv-topic">
+          <button className="gv-button" disabled={busy} aria-pressed={period === 'week'} onClick={() => range('week')}>本周</button>
+          <button className="gv-button" disabled={busy} aria-pressed={period === 'three'} onClick={() => range('three')}>近 3 天</button>
         </div>
-        <Summary value={summary}/>
-        {periodPairs.length === 0 ? <p>此期间没有人工退回记录。</p> : periodPairs.slice().reverse().map(p => {
+        <button className="gv-button gv-outline" aria-label="生成复盘" disabled={busy} onClick={() => write({ kind: 'archive' })}>生成复盘报告</button>
+      </div>
+      {busy ? <p role="status">正在核对所选时段…</p> : <StudioWorkChart review={data.review} evidence={id => view(id, '问题与证据')}/>}
+      {!busy && <section className="gv-call">
+        <h3>为什么反复修改？</h3>
+        <p>{periodPairs.length ? '本期有 ' + periodPairs.length + ' 条人工退回记录。对照原稿与修订，判断是否需要新增检查。' : '此期间没有人工退回记录。'}</p>
+        {periodPairs.slice().reverse().map(p => {
           const { event, draft } = original(chain, p.source)
-          return <button key={p.source} className="block w-full border-t pt-2 text-left hover:text-primary" onClick={() => view(p.source, '问题与证据')}>
+          return <div key={p.source}><button className="gv-button gv-link" onClick={() => view(p.source, '问题与证据')}>
             {draft?.title || '原稿缺失'} v{event?.version} · {event?.comment} → 查看证据
-          </button>
+          </button></div>
         })}
-      </section>
-      <h3 className="font-semibold">已生成的复盘</h3>
+        <button className="gv-button gv-link" onClick={() => view(periodPairs.at(-1)?.source ?? '', '问题与证据')}>进入 Agent 内观 →</button>
+      </section>}
+      <h2 className="gv-section">已生成的复盘</h2>
       {!events.some(e => e.kind === 'archive') && <p className={muted}>生成后将保留当时的统计范围与结果。</p>}
       {history.map(e => e.kind === 'archive' && <details className={card} key={e.revision}>
         <summary className="cursor-pointer">复盘 #{e.revision} · {when(e.at)} · 退回 {e.summary.rejected} 次</summary>
@@ -210,5 +219,10 @@ export function StudioInsights({ projectId, tasks }: { projectId: string; tasks:
         </details> : e.kind === 'rollback' ? '已回滚项目检查 #' + e.target : '已采纳回放 #' + e.target}
       </div>)}
     </>}
+    <footer className="gv-toolbar mt-5">
+      <button className="gv-button gv-link" disabled={busy} onClick={() => void load()}>刷新分析</button>
+      <button className="gv-button gv-link" onClick={tasks}>查看任务与成果</button>
+      {local && tabs.slice(1).map(t => <button key={t} disabled={busy} className="gv-button gv-link" onClick={() => view(source,t)}>{t}</button>)}
+    </footer>
   </article>
 }
