@@ -1,3 +1,4 @@
+import { ownerBrowserCoverageIssue } from './owner-required-checks'
 /**
  * 研发验证证据服务（M3 / W07）。
  *
@@ -41,6 +42,18 @@ export class DevelopmentValidationError extends Error {
     super(message)
     this.name = 'DevelopmentValidationError'
   }
+}
+
+function verificationFiles(world: ValidationWorld) {
+  const inheritedFiles = world.snapshotScope.inheritedFiles ?? []
+  const priorFiles = new Map([...world.snapshotScope.priorDeliveryFiles ?? [], ...inheritedFiles].map(file => [file.path, file.newSha256]))
+  const unchangedPriorPaths = world.snapshot.files.flatMap(file =>
+    file.newSha256 !== null && priorFiles.get(file.path) === file.newSha256 ? [file.path] : [])
+  const inheritedBrowserTargets = [...new Set([
+    ...world.snapshotScope.priorBrowserTargets ?? [],
+    ...inheritedFiles.filter(file => /\.html?$/i.test(file.path)).map(file => file.path),
+  ])].filter(path => unchangedPriorPaths.includes(path))
+  return { unchangedPriorPaths, inheritedBrowserTargets }
 }
 
 interface ValidationWorld {
@@ -267,14 +280,7 @@ async function runFrozenDevelopmentValidation(world: ValidationWorld, trimmed: s
     }
     endpointRun = await executeOwnerEndpointCheck(parseOwnerEndpointCheck(trimmed), options.endpoint.credential, authorize)
   }
-  const inheritedFiles = world.snapshotScope.inheritedFiles ?? []
-  const priorFiles = new Map([...world.snapshotScope.priorDeliveryFiles ?? [], ...inheritedFiles].map(file => [file.path, file.newSha256]))
-  const unchangedPriorPaths = world.snapshot.files.flatMap(file =>
-    file.newSha256 !== null && priorFiles.get(file.path) === file.newSha256 ? [file.path] : [])
-  const inheritedBrowserTargets = [...new Set([
-    ...world.snapshotScope.priorBrowserTargets ?? [],
-    ...inheritedFiles.filter(file => /\.html?$/i.test(file.path)).map(file => file.path),
-  ])].filter(path => unchangedPriorPaths.includes(path))
+  const { unchangedPriorPaths, inheritedBrowserTargets } = verificationFiles(world)
   // browser: 前缀走受管浏览器内置断言，复用同一套证据格式与门禁；
   // build: 前缀解析成注册表里的固定 argv（模型不能自带参数）；其余仍按 argv 直接执行。
   const browserRun = isBrowserVerificationCommand(trimmed)
@@ -669,6 +675,18 @@ export function readDevelopmentValidationEvidence(taskId: string, executionId: s
   }
   if (!developmentWorktreeMatchesSnapshot(world.worktreePath, world.snapshot, world.snapshotScope)) {
     return { result, freshness: 'stale', reason: '当前工作目录的完整Git变化集与快照不一致' }
+  }
+  if (result.status === 'passed' && isBrowserVerificationCommand(result.command)) {
+    const declared = world.scope.targetPaths.filter(path => /\.html?$/i.test(path))
+    const targets = declared.length ? [...new Set(declared)] : verificationFiles(world).inheritedBrowserTargets
+    const checks = result.checks ?? []
+    const reason = ownerBrowserCoverageIssue(result.command, checks, targets)
+    if (reason) return { result, freshness: 'stale', reason }
+    const output = JSON.stringify(checks)
+    if (result.method !== 'browser_assertions' || result.outputTruncated || output !== result.outputTail
+      || result.rawOutputByteLength !== Buffer.byteLength(output) || result.rawOutputSha256 !== createHash('sha256').update(output).digest('hex')) {
+      return { result, freshness: 'stale', reason: '浏览器断言与原始输出不符或输出截断' }
+    }
   }
   return { result, freshness: 'fresh' }
 }

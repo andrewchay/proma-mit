@@ -1,3 +1,4 @@
+import { ownerBrowserCoverageIssue } from './owner-required-checks'
 /**
  * 浏览器验证命令的解析与执行。
  *
@@ -131,7 +132,7 @@ export async function executeBrowserVerificationCommand(input: {
   }
   const output = JSON.stringify(collected)
   // skipped 不是通过：Owner 明确声明了这条验收，环境不适用就必须如实失败，不能靠跳过凑绿。
-  const hasFailure = collected.length === 0 || collected.some(check => check.status !== 'passed')
+  const hasFailure = Boolean(ownerBrowserCoverageIssue(command, collected, targets))
   return {
     checks: collected,
     ...(notStarted ? { notStarted: true } : {}),

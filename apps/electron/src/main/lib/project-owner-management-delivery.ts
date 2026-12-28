@@ -1,3 +1,4 @@
+import { ownerCheckAttention, ownerFinalChecks, ownerFinalCheckIssue } from './project-owner-final-checks'
 import { findOwnerClosedWorklistConflict } from './project-owner-delivery-content'
 import { ownerGoalRequiresSingleTextDelivery } from './project-owner-criteria-trace'
 import { findOwnerDeliveredBudgetIssue, type OwnerDocumentEvidenceItem } from './project-owner-budget-deliverable'
@@ -26,6 +27,19 @@ import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManage
 import { evaluateDevelopmentValidationEvidence, DEVELOPMENT_VALIDATION_EVIDENCE_VALIDITY_MS, isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
 import { ownerQualityBrowserCheckFailed, ownerQualityBrowserRefreshIds, readOwnerBrowserRefreshAttempt, refreshOwnerQualityBrowserEvidence, readDevelopmentValidationEvidence } from './development-validation-service'
 import { assertLocalActorEnabled, getProjectOwnerPlanDraft, ownerSourceChanges, readOwnerTextRevisionSiblingHashes } from './project-owner-plan-service'
+
+// 授权内的复验可以替换已过期的原回执，只沿用同一评审及成果的冻结记录。
+function acceptedValidationEvidence(review: ReturnType<typeof listOwnerTechnicalReviewEvidence>[number],
+  action: ReturnType<typeof readOwnerQualityAction>) {
+  const { getOwnerPlanningRunReceipt } = require('./project-owner-planning-run-service') as typeof import('./project-owner-planning-run-service')
+  const { readOwnerPlanningSnapshot } = require('./project-owner-planning-source') as typeof import('./project-owner-planning-source')
+  const receipt = action && getOwnerPlanningRunReceipt(action.ownerReceiptId)
+  const snapshot = receipt && readOwnerPlanningSnapshot(receipt.planningTaskId, { allowUnknownPromptForHistory: true })
+  const retryContext = snapshot?.link.requestId.startsWith('owner-quality-retry:')
+    ? snapshot.context.conversation?.deliveryReview : undefined
+  return retryContext?.review?.reviewerCommandId === review.reviewerCommandId && retryContext.review.artifactHash === review.artifactHash
+    ? retryContext.validationRefresh ?? review.validationEvidence : review.validationEvidence
+}
 
 type DeliveryBrowserRefreshRequest = { projectId: string; taskId?: string; messageId: string; stepKey: string; artifactHash: string; anchorId: string; failedValidationId?: string }
 type BrowserRefreshSource = Pick<OwnerQualityArtifact, 'taskId' | 'grantId' | 'stepLinkId' | 'sourceHash' | 'contentHash'> & { executorExecutionId: string; executorCommandId: string }
@@ -104,14 +118,7 @@ export function listOwnerDeliveryValidations(projectId: string, messages: readon
         const review = accepted.length === 1 ? accepted[0] : undefined
         if (!review?.validationEvidence?.length) continue
         const action = readOwnerQualityAction(review.reviewerCommandId)
-        const { getOwnerPlanningRunReceipt } = require('./project-owner-planning-run-service') as typeof import('./project-owner-planning-run-service')
-        const { readOwnerPlanningSnapshot } = require('./project-owner-planning-source') as typeof import('./project-owner-planning-source')
-        const receipt = action && getOwnerPlanningRunReceipt(action.ownerReceiptId)
-        const snapshot = receipt && readOwnerPlanningSnapshot(receipt.planningTaskId, { allowUnknownPromptForHistory: true })
-        const retryContext = snapshot?.link.requestId.startsWith('owner-quality-retry:')
-          ? snapshot.context.conversation?.deliveryReview : undefined
-        const evidence = retryContext?.review?.reviewerCommandId === review.reviewerCommandId && retryContext.review.artifactHash === item.artifactHash
-          ? retryContext.validationRefresh ?? review.validationEvidence : review.validationEvidence
+        const evidence = acceptedValidationEvidence(review, action) ?? review.validationEvidence
         const checkedAt = Date.now()
         let refresh: ReturnType<typeof readDeliveryBrowserRefresh> | undefined
         const validations = evidence.filter(value => value.attemptState === 'completed' && value.status && value.rawOutputSha256).map(value => {
@@ -131,7 +138,8 @@ export function listOwnerDeliveryValidations(projectId: string, messages: readon
               evidence = refresh.current
               result = evidence.result
             }
-            return { ...base, expired: isOwnerValidationEvidenceExpired(result, checkedAt), finishedAt: result.finishedAt,
+            const verdict = evaluateDevelopmentValidationEvidence(evidence, { expectedSnapshotHash: item.artifactHash, now: checkedAt })
+            return { ...base, ...(!verdict.accepted ? { issue: verdict.reason } : {}), expired: isOwnerValidationEvidenceExpired(result, checkedAt), finishedAt: result.finishedAt,
               outputSha256: result.rawOutputSha256!, freshness: evidence.freshness, method: result.method ?? 'command' as const, ...(result.method === 'browser_assertions' && result.checks ? { checks: result.checks } : {}) }
           } catch { return { ...base, freshness: 'unknown' as const } }
         })
@@ -252,6 +260,13 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
   const planSteps = new Map(source.plan.proposal.steps.map(step => [step.key, step]))
   const taskStatuses = store.listTaskStatuses(projectId)
   const items: OwnerManagementDeliveryItem[] = []
+  const trace = source.plan.proposal.criteriaTrace ?? []
+  const stop = (stepKey: string, reason: string) => {
+    const eventId = `owner-checks-blocked:${grant.id}:${ownerExecutionHash([stepKey, reason])}`
+    appendOwnerManagementMessage({ ...subject, eventId, role: 'assistant', kind: 'attention', goalRevision: source.goalRevision,
+      content: ownerCheckAttention(planSteps.get(stepKey)?.title ?? '项目', reason) })
+    return false
+  }
   const documentEvidence: OwnerDocumentEvidenceItem[] = []
   for (const taskSource of record.source.tasks as OwnerExecutionRevalidationTask[]) {
     const link = batch.links.find(item => item.id === taskSource.linkId && item.taskId === taskSource.taskId)
@@ -266,9 +281,25 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
     const development = ownerTaskDeliveryKind(frozen, task.id) === 'development'
     const technicalEvidence = listOwnerTechnicalReviewEvidence(projectId, task.id).find(item => item.reviewerCommandId === action.reviewerCommandId && item.artifactVerified === true)
     const developmentArtifact = development ? technicalEvidence?.developmentArtifact : undefined
-    if (development && (!technicalEvidence?.validationEvidenceVerified || !technicalEvidence.validationEvidence
-      || technicalEvidence.validationEvidence.some(item => item.attemptState !== 'completed' || item.freshness !== 'fresh' || item.status !== 'passed'
-        || item.exitCode !== 0 || item.timedOut !== false || item.outputTruncated !== false || !item.rawOutputSha256 || !Number.isSafeInteger(item.rawOutputByteLength)))) return false
+    if (development) {
+      if (!technicalEvidence?.validationEvidenceVerified || !developmentArtifact) return stop(link.stepKey, '无法核对研发成果的验证来源')
+      const evidence = acceptedValidationEvidence(technicalEvidence, action)
+      if (!evidence?.length) return stop(link.stepKey, '缺少运行验证记录')
+      for (const item of evidence) {
+        let current
+        try { current = readDevelopmentValidationEvidence(task.id, technicalEvidence.executorExecutionId, item.validationId) }
+        catch { return stop(link.stepKey, '无法重新读取当前版本的运行记录') }
+        const result = current.result
+        if (item.attemptState !== 'completed' || item.freshness !== 'fresh' || item.status !== 'passed'
+          || item.exitCode !== 0 || item.timedOut !== false || item.outputTruncated !== false
+          || result.command !== item.command || result.finishedAt !== item.finishedAt || !item.rawOutputSha256
+          || result.rawOutputSha256 !== item.rawOutputSha256 || result.rawOutputByteLength !== item.rawOutputByteLength) {
+          return stop(link.stepKey, '运行记录与验收时的证据不一致')
+        }
+        const verdict = evaluateDevelopmentValidationEvidence(current, { expectedSnapshotHash: action.artifactHash })
+        if (!verdict.accepted) return stop(link.stepKey, verdict.reason ?? '运行验证未通过')
+      }
+    }
     const artifact = developmentArtifact ? undefined : assertOwnerReviewerTextDelivery(action.reviewerCommandId)
     const artifactHash = developmentArtifact?.contentHash ?? artifact?.contentSha256
     const artifactContent = developmentArtifact?.content ?? artifact?.content
@@ -279,10 +310,12 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
         kind: 'attention', content: `「${link.projection.title}」的原稿和评审已保留，暂不能交付。${lengthViolation}可以在这里提出修订，Owner 会按原任务范围继续核对。` })
       return false
     }
-    const review = listOwnerTechnicalReviewEvidence(projectId, task.id).find(item => item.reviewerCommandId === action.reviewerCommandId
-      && item.grantId === grant.id && item.stepLinkId === link.id && item.artifactVerified === true
-      && item.artifactHash === artifactHash && item.verdict === 'approved')
-    if (!review) return false
+    const review = technicalEvidence
+    if (!review || review.grantId !== grant.id || review.stepLinkId !== link.id || review.artifactHash !== artifactHash || review.verdict !== 'approved') return false
+    const rows = ownerFinalChecks(link.projection.acceptanceCriteria, review.criteria, action.decision.criteria,
+      trace.filter(item => item.stepKey === link.stepKey))
+    const issue = ownerFinalCheckIssue(rows)
+    if (issue) return stop(link.stepKey, issue)
     items.push({ stepKey: link.stepKey, title: link.projection.title, acceptanceCriteria: link.projection.acceptanceCriteria,
       artifactHash, content: artifactContent, ownerDecision: action.detail, reviewerSummary: review.summary,
       reviewBinding: { executorCommandId: review.executorCommandId, reviewerCommandId: review.reviewerCommandId } })
@@ -297,6 +330,7 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
     if (!artifact || artifact.artifactHash !== retained.artifactHash || task?.ownerStepLinkId !== artifact.stepLinkId) return false
     const frozen = readOwnerCommandFrozenSource(artifact.reviewerCommandId).source
     const step = planSteps.get(retained.stepKey)
+    // 即使本轮交付只引用原评审，保留步骤也不得带着已换版的来源进入新版本。
     const expectedHash = unchangedText.get(retained.stepKey)
     if (expectedHash) {
       if (!step || artifact.artifactHash !== expectedHash || ownerTaskDeliveryKind(frozen, retained.taskId) !== 'text') return false
@@ -312,6 +346,10 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
   }
   const goal = listProjectOwnerGoalHistory(projectId, subject.taskId).find(item => item.revision === source.goalRevision)
   if (!goal) return false
+  const represented = new Set(documentEvidence.map(item => item.stepKey))
+  for (const step of planSteps.values()) {
+    if (!represented.has(step.key)) return stop(step.key, '缺少该步骤对应的成果或保留版本')
+  }
   const fileSteps = new Set(documentEvidence.filter(item => item.fileSnapshot).map(item => item.stepKey))
   const textCount = items.filter(item => !fileSteps.has(item.stepKey)).length
   const singleTextIssue = ownerGoalRequiresSingleTextDelivery(goal.goal) && textCount !== 1
@@ -325,7 +363,10 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
   const invalidated = ownerSourceChanges(source.plan)
   const knowledge = readOwnerKnowledgeImpact(projectId, [...items, ...retainedReviewBindings], source.plan.proposal.steps)
   for (const [stepKey, changes] of knowledge) invalidated.set(stepKey, [...(invalidated.get(stepKey) ?? []), ...changes])
-  const affected = items.filter(item => invalidated.has(item.stepKey))
+  const affected = [...items, ...(batch.preview.retainedSteps ?? [])
+    .filter(step => !unchangedText.has(step.stepKey))
+    .map(step => ({ ...step, title: planSteps.get(step.stepKey)?.title ?? step.stepKey }))]
+    .filter(item => invalidated.has(item.stepKey))
   if (affected.length) {
     const digest = ownerExecutionHash(affected.map(item => [item.stepKey, item.artifactHash, invalidated.get(item.stepKey)]))
     appendOwnerManagementMessage({ projectId, eventId: `owner-source-invalid:${grant.id}:${digest}`, ...(subject.taskId ? { taskId: subject.taskId } : {}),

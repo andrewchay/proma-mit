@@ -1,3 +1,4 @@
+import { ownerBrowserCoverageIssue } from './owner-required-checks'
 /**
  * 运行验证证据的采信规则。
  *
@@ -58,9 +59,10 @@ export function evaluateDevelopmentValidationEvidence(
     if (checks.length === 0) return reject('浏览器断言缺少逐项结果，不能只凭退出码采信')
     if (checks.some(check => check.status === 'failed')) return reject('存在失败的断言项')
     if (!checks.some(check => check.status === 'passed')) return reject('没有任何通过的断言项')
-    return { accepted: true }
+    const issue = ownerBrowserCoverageIssue(result.command, checks)
+    return issue ? reject(issue) : { accepted: true }
   }
-  if (result.status !== 'passed') return reject(`验证状态为 ${result.status}，不是成功`)
+  if (result.status !== 'passed' || result.exitCode !== 0) return reject(`验证状态为 ${result.status}，不是成功`)
   return { accepted: true }
 }
 
@@ -127,4 +129,19 @@ export function resolveOwnerValidationMetadataQuote(validation: OwnerDevelopment
       && containsOwnerValidationEvidenceQuote([item], item.command)
   })
   return matches.length === 1 ? matches[0]!.command : undefined
+}
+
+/** Reviewer 与 Owner 拿到的是交接回执，必须从同一份完整原始输出还原断言。 */
+export function ownerValidationHandoffIssue(item: NonNullable<OwnerDevelopmentDeliveryArtifact['validationEvidence']>[number]): string | undefined {
+  if (!item.command.startsWith('browser:')) return
+  const output = item.outputTail
+  if (!output || item.outputTruncated || Buffer.byteLength(output) !== item.rawOutputByteLength
+    || createHash('sha256').update(output).digest('hex') !== item.rawOutputSha256) return '浏览器断言输出不完整'
+  try {
+    const checks: unknown = JSON.parse(output)
+    if (Array.isArray(checks) && checks.every(check => typeof check?.id === 'string')) {
+      return ownerBrowserCoverageIssue(item.command, checks)
+    }
+  } catch { /* 畸形回执按缺失处理 */ }
+  return '无法核对浏览器断言'
 }

@@ -3,7 +3,7 @@ import { findOwnerClosedWorklistConflict } from './project-owner-delivery-conten
 import { findOwnerItemizedBudgetIssue, isOwnerBudgetCalculationCriterion } from './project-owner-budget-deliverable'
 /** Owner质量判断纯协议。判断不等于执行，不读文件或改业务状态。 */
 import type { OwnerQualityDecision, ProjectOwnerPlanningContext } from '@gravitas/shared'
-import { containsOwnerValidationEvidenceQuote, isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
+import { ownerValidationHandoffIssue, containsOwnerValidationEvidenceQuote, isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
 import { ownerSnapshotHasFilePathQuote, readOwnerMetadataQuote, resolveOwnerIndentationQuote, resolveOwnerTypographyQuote } from './project-owner-quote'
 export const OWNER_INVALID_QUALITY_FIELDS = 'Owner质量决定字段不完整或含未知字段'
 const FINDING_SEVERITY_ALIASES: Readonly<Record<string, string>> = { major: 'high', blocker: 'high', minor: 'low' }
@@ -166,6 +166,12 @@ export function parseOwnerQualityDecision(raw: unknown, context: ProjectOwnerPla
     if (severity !== 'low' && severity !== 'medium' && severity !== 'high') throw new Error('Owner质量决定缺陷等级无效')
     return { severity, description: text(finding.description), requestedChange: text(finding.requestedChange) }
   })
+  if (value.verdict === 'accept' && developmentArtifact) {
+    for (const item of freshValidation ?? []) {
+      const issue = ownerValidationHandoffIssue(item)
+      if (issue) throw new Error('Owner不能接受成果，' + issue)
+    }
+  }
   if (value.verdict === 'accept' && (review.verdict !== 'approved' || criteria.some(item => item.status !== 'met')
     || developmentArtifact && (!freshValidation?.length || freshValidation.some(item => item.attemptState !== 'completed' || item.freshness !== 'fresh' || isOwnerValidationEvidenceExpired(item, validationTime) || item.status !== 'passed' || item.exitCode !== 0 || item.timedOut !== false || item.outputTruncated !== false || !item.rawOutputSha256 || !Number.isSafeInteger(item.rawOutputByteLength))))) throw new Error('Owner不能在独立检查未通过或标准未满足时接受成果')
   if (value.verdict === 'accept' && findings.length) throw new Error(OWNER_ACCEPT_WITH_FINDINGS)

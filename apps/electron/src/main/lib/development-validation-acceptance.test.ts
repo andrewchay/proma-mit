@@ -146,3 +146,22 @@ test('Given 冻结浏览器成功回执 When Reviewer 引用命令字段 Then �
   expect(containsOwnerValidationEvidenceQuote([{ ...evidence, status: 'failed', exitCode: 1 }], quote)).toBe(false)
   expect(containsOwnerValidationEvidenceQuote([{ ...evidence, outputTail: '改写输出' }], quote)).toBe(false)
 })
+
+describe('冻结断言逐项验收', () => {
+  const [opened, restored] = evidence().result.checks!
+  const command = 'browser:project.open+session.restore'
+  const first = { ...opened!, id: 'project.open', title: '项目可打开' }
+  const second = { ...restored!, id: 'session.restore', title: '恢复原会话' }
+  test('退出零但漏掉恢复，不能通过。补齐同版两项后才通过', () => {
+    expect(evaluateDevelopmentValidationEvidence(evidence({ command, checks: [first] }), options)).toMatchObject({
+      accepted: false, reason: expect.stringContaining('session.restore'),
+    })
+    expect(evaluateDevelopmentValidationEvidence(evidence({ command, checks: [second, first] }), options).accepted).toBe(true)
+  })
+  test('重复、跳过、未知项和非零退出均不能抵补缺口', () => {
+    for (const checks of [[first, first], [first, { ...second, status: 'skipped' as const }], [first, second, opened!]]) {
+      expect(evaluateDevelopmentValidationEvidence(evidence({ command, checks }), options).accepted).toBe(false)
+    }
+    expect(evaluateDevelopmentValidationEvidence(evidence({ method: 'command', command: 'bun test', checks: undefined, exitCode: 2 }), options).accepted).toBe(false)
+  })
+})

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom } from 'jotai'
-import type { OwnerDeliveryValidationRecord, OwnerManagementDelivery } from '@gravitas/shared'
+import { ownerDeliveryValidationBlocker, type OwnerDeliveryValidationRecord, type OwnerManagementDelivery } from '@gravitas/shared'
 import { buildSelectableDesignPreview, parseDesignPreviewSelection } from './design-preview-selection'
 
 /** 只导出唯一、完整的HTML代码块；不执行正文，也不根据文件名猜测代码。 */
@@ -95,6 +95,7 @@ export function OwnerDeliveredArtifact({ item, validation, onRequestChanges, fee
     const text = selected.toString().trim()
     setSelection({ hash: item.artifactHash, text: text.length <= 300 ? text : '', tooLong: text.length > 300 })
   }
+  const blocker = ownerDeliveryValidationBlocker(validation)
   const showPreview = preview.hash === item.artifactHash && preview.visible
   const previewHtml = useMemo(() => showPreview && html ? buildSelectableDesignPreview(html, token) : null, [showPreview, html, token])
   return <section className="space-y-3 rounded-xl bg-background/70 p-4 shadow-sm" aria-label={`${source === 'execution' ? '执行产物' : '已交付'}：${item.title}`}>
@@ -108,6 +109,7 @@ export function OwnerDeliveredArtifact({ item, validation, onRequestChanges, fee
       </div>
     </div>
     {source !== 'execution' && <section className="space-y-2 rounded-lg bg-muted/40 p-3 text-sm" aria-label="当前成果版本与审阅依据">
+      {blocker && <p role="alert" className="text-destructive">暂不能认可本版 · {blocker}</p>}
       <p className="break-all text-xs text-muted-foreground">成果版本：<span className="font-mono">{item.artifactHash}</span></p>
       <div><p className="font-medium">完成标准</p>{item.acceptanceCriteria.length ? <ul className="mt-1 list-disc pl-5">{item.acceptanceCriteria.map((criterion, index) => <li key={`${index}-${criterion}`}>{criterion}</li>)}</ul> : <p className="mt-1 text-muted-foreground">此版本未附带完成标准。</p>}</div>
       <p><span className="font-medium">{item.localTextRevision ? '本地差异核对' : '独立评审'}：</span>{item.reviewerSummary || '未附带评审摘要'}</p>

@@ -71,6 +71,8 @@ test('Given代码快照和全部新鲜成功验证回执 When Owner提出accept 
 test('Given Owner已判断明确验证命令通过且quote为空 When独立评审已引用同条完整成功回执 Then 复用真实引用', async () => {
   const { parseOwnerQualityDecision } = await import('./project-owner-quality-protocol')
   const c = context(), delivery = c.conversation!.deliveryReview!, check = delivery.developmentArtifact!.validationEvidence[0]!
+  check.outputTail = JSON.stringify(['html.loads', 'text-counter.behavior'].map(id => ({ id, title: id, detail: 'ok', status: 'passed' })))
+  check.rawOutputByteLength = Buffer.byteLength(check.outputTail)
   check.rawOutputSha256 = createHash('sha256').update(check.outputTail!).digest('hex')
   check.command = 'browser:html.loads+text-counter.behavior'
   check.finishedAt = Date.now()

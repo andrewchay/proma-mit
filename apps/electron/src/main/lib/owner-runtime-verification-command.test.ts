@@ -125,3 +125,16 @@ test('Given 本轮只修改脚本且上轮 HTML 已冻结 When 浏览器复验 T
   await expect(executeBrowserVerificationCommand(input)).rejects.toThrow('没有可验证的 HTML 目标文件')
   expect((await executeBrowserVerificationCommand({ ...input, inheritedBrowserTargets: ['dist/app.html'], inheritedResourcePaths: ['index.html'] })).exitCode).toBe(0)
 })
+
+test('两份文件各跑两项时，漏掉第二份的一项即使没有显式失败也禁止通过', async () => {
+  setOwnerRuntimeBrowserRunner(async input => ({
+    checks: input.templates.slice(0, input.filePath.endsWith('/index.html') ? 2 : 1)
+      .map(({ id, title }) => ({ id, title, status: 'passed' as const, detail: 'ok' })),
+    durationMs: 1, relativePath: '', timedOut: false,
+  }))
+  const result = await executeBrowserVerificationCommand({
+    workspaceRoot: root, targetPaths: ['index.html', 'dist/app.html'], command: 'browser:html.loads+dom.board', timeoutMs: 30000,
+  })
+  expect(result.checks).toHaveLength(3)
+  expect(result.exitCode).toBe(1)
+})

@@ -1,3 +1,4 @@
+import {checkOwnerAcceptance} from './final-checks.mjs'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {readFileSync,writeFileSync,mkdirSync,existsSync,statSync,utimesSync} from 'node:fs'
@@ -92,6 +93,7 @@ export async function checkNotice(dir,wc,log,shot,again) {
   assert(!/仅在本机可见的原文|私密问题/.test(JSON.stringify(current)))
   assert.equal(read().revision,revision)
   log({q08:again?'history-reopened':'history',old:old.version,current:current.version,crossProjectDenied:true,unchanged:true})
+  const attentionId = await checkOwnerAcceptance(dir,log,scope.projectId,again)
   if (!again) return
   async function wait(js) {
     for(let i=0;i<50;i++){
@@ -139,4 +141,9 @@ export async function checkNotice(dir,wc,log,shot,again) {
   await wait(panel+'?.innerText.includes("第 2 版 · 历史版")')
   await visible(panel+'.querySelector("strong")')
   log({q08:'clicked',visible:true,versions:[2,3,2]})
+  const attention='document.getElementById("owner-message-'+attentionId+'")'
+  await wait(attention+'?.innerText.includes("待人工裁定")')
+  await visible(attention)
+  await shot('criteria',wc)
+  log({q10:'visible',mixed:true})
 }

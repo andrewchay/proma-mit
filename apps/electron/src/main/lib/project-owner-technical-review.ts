@@ -9,7 +9,7 @@ import { listProjectOwnerGoalHistory } from './project-owner-goal-service'
 import { assertOwnerReviewerTextDelivery } from './project-owner-text-delivery'
 import { isOwnerDevelopmentValidationArtifact, ownerDevelopmentArtifactFromPrompt, ownerSnapshotSessionDirectory, readOwnerPagedSnapshot } from './project-owner-development-artifact'
 import { ownerSnapshotReadContainsQuote, ownerSnapshotReadReport, readOwnerSnapshotRanges } from './project-owner-snapshot-pages'
-import { containsOwnerValidationEvidenceQuote, isOwnerValidationEvidenceExpired, resolveOwnerValidationMetadataQuote } from './development-validation-acceptance'
+import { ownerValidationHandoffIssue, containsOwnerValidationEvidenceQuote, isOwnerValidationEvidenceExpired, resolveOwnerValidationMetadataQuote } from './development-validation-acceptance'
 import type { OwnerDevelopmentReviewArtifact, OwnerDevelopmentValidationArtifact } from './project-owner-development-artifact'
 import type { OwnerDevelopmentDeliveryArtifact } from '@gravitas/shared'
 import { ownerDevelopmentValidationId } from './development-validation-attempt'
@@ -72,7 +72,12 @@ export function assertOwnerDevelopmentValidationForVerdict(
   verdict: OwnerTechnicalReviewVerdict,
   evidence: OwnerDevelopmentValidationArtifact[],
 ): void {
-  if (verdict === 'approved' && evidence.some(item => item.attemptState !== 'completed' || item.freshness !== 'fresh'
+  if (verdict !== 'approved') return
+  for (const item of evidence) {
+    const issue = ownerValidationHandoffIssue(item)
+    if (issue) throw new Error('Reviewer不能批准，' + issue)
+  }
+  if (!evidence.length || evidence.some(item => item.attemptState !== 'completed' || item.freshness !== 'fresh'
     || isOwnerValidationEvidenceExpired(item)
     || item.status !== 'passed' || item.exitCode !== 0 || item.timedOut !== false || item.outputTruncated !== false
     || !item.rawOutputSha256 || !Number.isSafeInteger(item.rawOutputByteLength))) {

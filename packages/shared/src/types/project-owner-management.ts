@@ -138,7 +138,7 @@ export interface OwnerDeliveryValidationRecord {
   unavailable?: boolean
   browserRefresh?: { anchorId: string; failedValidationId?: string }
   browserRefreshBlocked?: string
-  validations: Array<{ command: string; status: string; finishedAt?: number; expired: boolean; outputSha256: string; freshness: 'fresh' | 'stale' | 'legacy' | 'unknown'; method?: 'command' | 'browser_assertions'; checks?: import('./development-review').DevelopmentValidationCheck[] }>
+  validations: Array<{ command: string; status: string; issue?: string; finishedAt?: number; expired: boolean; outputSha256: string; freshness: 'fresh' | 'stale' | 'legacy' | 'unknown'; method?: 'command' | 'browser_assertions'; checks?: import('./development-review').DevelopmentValidationCheck[] }>
 }
 
 /** 已记录的验证证据无法支持当前版本时，不得把它展示为可直接通过。 */
@@ -148,6 +148,8 @@ export function ownerDeliveryValidationBlocker(record?: OwnerDeliveryValidationR
   if (!record?.validations.length) return null
   if (record.validations.some(validation => validation.status !== 'passed')) return '已记录的验证未通过，需先核对结果。'
   if (record.validations.some(validation => validation.expired)) return '当前成果的验证证据已过期，需先重新核对。'
+  const issue = record.validations.find(validation => validation.issue)?.issue
+  if (issue) return issue
   if (record.validations.some(validation => validation.freshness !== 'fresh')) return '验证证据与当前成果的来源无法确认，需先核对。'
   return null
 }
