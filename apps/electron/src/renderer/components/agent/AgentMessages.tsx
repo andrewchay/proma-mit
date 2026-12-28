@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react'
+import { ThreadSlot } from './ProjectThread'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Bot, RotateCw, AlertTriangle, ChevronDown, ChevronRight, Target, X } from 'lucide-react'
 import { WelcomeEmptyState } from '@/components/welcome/WelcomeEmptyState'
@@ -705,7 +706,8 @@ export const AgentMessages = React.memo(function AgentMessages({ projectWelcome,
   return (
     <MessageFileScopeProvider sessionId={sessionId} basePaths={fileBasePaths}>
     <Conversation key={sessionId} resize={ready && !transitioning && !isRenderingHistory ? 'smooth' : 'instant'} className={ready ? (skipFadeIn ? 'opacity-100' : 'opacity-100 transition-opacity duration-200') : 'opacity-0'}>
-      <ScrollPositionManager id={sessionId} ready={ready} historyStart={allGroups.length - visibleGroups.length} />
+      {/* 查阅异议后发送新问题时恢复跟随。浏览历史或协同轮询不改变这个键。 */}
+      <ScrollPositionManager key={projectWelcome ? allUserMessagesData.at(-1)?.id : undefined} id={sessionId} ready={ready} historyStart={allGroups.length - visibleGroups.length} />
       <ConversationContent className={projectWelcome ? "gv-thread" : undefined}>
         {!hasContent && !streaming ? (
           projectWelcome ?? <EmptyState />
@@ -727,8 +729,10 @@ export const AgentMessages = React.memo(function AgentMessages({ projectWelcome,
                 && group.type === 'assistant-turn'
                 && idx === visibleGroups.findLastIndex((g) => g.type === 'assistant-turn')
               return (
+                <React.Fragment key={getGroupId(group)}>
+                {projectWelcome && group.type==='user' && typeof (group.message as {_createdAt?: number})._createdAt==='number' &&
+                  <ThreadSlot before={(group.message as {_createdAt?: number})._createdAt}/>}
                 <MessageGroupRenderer
-                  key={getGroupId(group)}
                   readOnly={readOnly}
                   group={group}
                   sessionId={sessionId}
@@ -744,6 +748,7 @@ export const AgentMessages = React.memo(function AgentMessages({ projectWelcome,
                   stoppedByUser={isLastAssistantTurn || undefined}
                   sessionModelId={sessionModelId}
                 />
+                </React.Fragment>
               )
             })}
 
@@ -786,9 +791,10 @@ export const AgentMessages = React.memo(function AgentMessages({ projectWelcome,
 
           </>
         )}
+        {projectWelcome && <ThreadSlot/>}
       </ConversationContent>
       <ScrollMinimap items={minimapItems} />
-      <ConversationScrollButton />
+      <ConversationScrollButton aria-label="回到最新消息" className={projectWelcome ? "gv-jump" : undefined}/>
       {allUserMessagesData.length > 0 && (
         <StickyUserMessage userMessages={allUserMessagesData} />
       )}

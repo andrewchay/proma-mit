@@ -220,23 +220,23 @@
 .gv-chat .gv-thread { padding-right:38px }
 .gv-team { flex:1; min-height:0 }
 .gv-collab { height:100%; padding:14px 16px 20px; font-size:12px; line-height:1.7; overflow-wrap:anywhere; background:var(--gv-canvas); color:var(--gv-fg) }
-.gv-collab [aria-label=协同进度] { top:-14px; margin-inline:-16px; padding:8px 16px; border-bottom:1px solid var(--gv-line); border-radius:0; box-shadow:none }
-.gv-collab [aria-label=协同进度] button { background:var(--gv-mint); color:var(--gv-green); box-shadow:none }
-.gv-collab [aria-label=开始协同],.gv-collab .gv-room-form,.gv-collab [data-seat] { background:var(--gv-paper); border:1px solid var(--gv-line); border-radius:13px; box-shadow:none }
-.gv-collab [aria-label=开始协同] strong { font-size:14px }
-.gv-collab .gv-room-form { padding:12px; border-color:var(--gv-border) }
-.gv-collab .gv-room-form select,.gv-collab .gv-room-form textarea { background:var(--gv-bg); color:var(--gv-fg); border:1px solid var(--gv-border); border-radius:8px; min-width:0; font-size:13px }
-.gv-collab .gv-room-form textarea { min-height:68px; padding:9px }
-.gv-collab .gv-room-form button.bg-primary { flex:1; background:#176a4e; color:white; padding:8px 12px; border-radius:8px; font-size:13px }
-.gv-collab .gv-room-form pre { padding:10px; background:var(--gv-bg); border-radius:8px; line-height:1.75 }
-.gv-collab .gv-room-question { margin-left:auto; width:fit-content; max-width:94%; padding:9px 13px; font-size:14px; background:var(--gv-mint); border-radius:13px 13px 3px 13px }
+:is(.gv-collab,.gv-thread-slot) [aria-label=协同进度] { top:-14px; margin-inline:-16px; padding:8px 16px; border-bottom:1px solid var(--gv-line); border-radius:0; box-shadow:none }
+:is(.gv-collab,.gv-thread-slot) [aria-label=协同进度] button { background:var(--gv-mint); color:var(--gv-green); box-shadow:none }
+:is(.gv-collab,.gv-thread-slot) [aria-label=开始协同],:is(.gv-collab,.gv-thread-slot) .gv-room-form,:is(.gv-collab,.gv-thread-slot) [data-seat] { background:var(--gv-paper); border:1px solid var(--gv-line); border-radius:13px; box-shadow:none }
+:is(.gv-collab,.gv-thread-slot) [aria-label=开始协同] strong { font-size:14px }
+:is(.gv-collab,.gv-thread-slot) .gv-room-form { padding:12px; border-color:var(--gv-border) }
+:is(.gv-collab,.gv-thread-slot) .gv-room-form select,:is(.gv-collab,.gv-thread-slot) .gv-room-form textarea { background:var(--gv-bg); color:var(--gv-fg); border:1px solid var(--gv-border); border-radius:8px; min-width:0; font-size:13px }
+:is(.gv-collab,.gv-thread-slot) .gv-room-form textarea { min-height:68px; padding:9px }
+:is(.gv-collab,.gv-thread-slot) .gv-room-form button.bg-primary { flex:1; background:#176a4e; color:white; padding:8px 12px; border-radius:8px; font-size:13px }
+:is(.gv-collab,.gv-thread-slot) .gv-room-form pre { padding:10px; background:var(--gv-bg); border-radius:8px; line-height:1.75 }
+:is(.gv-collab,.gv-thread-slot) .gv-room-question { margin-left:auto; width:fit-content; max-width:94%; padding:9px 13px; font-size:14px; background:var(--gv-mint); border-radius:13px 13px 3px 13px }
 .gv-member-line { display:flex; gap:8px; align-items:center; font-size:13px }
-.gv-collab [data-seat=reviewer] .gv-face { background:#ffe7d8; color:#994b21 }
-.gv-collab [data-seat=analyst] .gv-face { background:#e1eafd; color:#405594 }
-.gv-collab [data-seat][data-dissent=true] { border-color:#bf862d70 }
-.gv-collab .gv-room-answer { font-size:14px; line-height:1.85 }
-.gv-collab summary,.gv-collab button { cursor:pointer }
-.gv-collab button:disabled { cursor:default }
+:is(.gv-collab,.gv-thread-slot) [data-seat=reviewer] .gv-face { background:#ffe7d8; color:#994b21 }
+:is(.gv-collab,.gv-thread-slot) [data-seat=analyst] .gv-face { background:#e1eafd; color:#405594 }
+:is(.gv-collab,.gv-thread-slot) [data-seat][data-dissent=true] { border-color:#bf862d70 }
+:is(.gv-collab,.gv-thread-slot) .gv-room-answer { font-size:14px; line-height:1.85 }
+:is(.gv-collab,.gv-thread-slot) summary,:is(.gv-collab,.gv-thread-slot) button { cursor:pointer }
+:is(.gv-collab,.gv-thread-slot) button:disabled { cursor:default }
 .gv-desk [aria-label=工作台浏览器] button[aria-pressed=true] { color:white; background:#176a4e }
 .gv-tabs .gv-button[aria-current=page] { border-color:var(--gv-green); color:var(--gv-green); font-weight:570; cursor:default }
 .gv-confirmation { scroll-margin-top:60px }
@@ -249,6 +249,46 @@
 .gv-blind .gv-scroll { max-height:150px; padding:10px 12px; border-radius:11px; border:1px solid var(--gv-line); font-size:13px }
 .gv-blind .gv-pill { margin-block:4px }
 .gv-blind > p { color:var(--gv-green); background:var(--gv-hover); border-radius:10px; padding:9px 11px }
-.gv-blind summary,.gv-collab button.text-primary,.gv-collab [data-seat] summary { color:var(--gv-green) }
-.gv-collab button.text-primary { border-radius:6px; box-shadow:none; background:var(--gv-bg) }
-.gv-collab button.text-primary:hover:not(:disabled) { background:var(--gv-mint) }
+.gv-blind summary,:is(.gv-collab,.gv-thread-slot) button.text-primary,:is(.gv-collab,.gv-thread-slot) [data-seat] summary { color:var(--gv-green) }
+:is(.gv-collab,.gv-thread-slot) button.text-primary { border-radius:6px; box-shadow:none; background:var(--gv-bg) }
+:is(.gv-collab,.gv-thread-slot) button.text-primary:hover:not(:disabled) { background:var(--gv-mint) }
+
+/* 项目内同一条时间线，仅替换底部收件人和输入区。 */
+.gv-thread-slot:empty,.gv-extra[hidden],.gv-desk[data-compose=team] [data-input-mode=agent] { display:none }
+.gv-thread-slot { font-size:12px; line-height:1.7; overflow-wrap:anywhere }
+.gv-thread-slot [aria-label=共同报告] { border:1px solid var(--gv-border); box-shadow:none; background:var(--gv-canvas) }
+.gv-thread-slot [aria-label=共同报告] strong { font-size:14px }
+.gv-thread-slot .gv-primary { padding:7px 11px; font-size:13px }
+.gv-team { order:2; flex:0 1 auto; max-height:48%; border-top:1px solid var(--gv-line) }
+.gv-team .gv-collab { padding:8px 14px 10px; max-height:100%; background:var(--gv-paper); height:auto }
+.gv-team .gv-collab > * { margin-bottom:5px }
+.gv-team .gv-options > summary { color:var(--gv-green); padding:2px 0 }
+.gv-team .gv-options:not([open]) { float:left; margin-right:6px; padding:1px 0 }
+.gv-team [aria-label=协同进度] { align-items:center; position:static; padding:0; margin:0 0 6px; gap:4px; border:0; background:none }
+.gv-team [aria-label=协同进度] button { padding:2px 5px }
+.gv-team .gv-room-form { clear:both; margin:0; padding:9px 11px; border-radius:15px; box-shadow:0 3px 10px #253b2c0c }
+.gv-team .gv-room-form textarea { min-height:43px; padding:2px 3px; border:0; background:transparent }
+.gv-team .gv-room-form select { padding:3px 7px; color:var(--gv-green) }
+.gv-team .gv-room-form > * { margin-bottom:4px }
+.gv-team .gv-room-form button.bg-primary { padding-block:6px }
+.gv-team .gv-room-form > div:last-child { margin:0 }
+.gv-team .gv-room-form > dialog.gv-review { margin:auto; background:var(--gv-paper); color:var(--gv-fg); border:1px solid var(--gv-border); border-radius:18px; width:min(500px,94vw); max-height:90vh; padding:24px; box-shadow:0 25px 60px #142e2730 }
+.gv-review::backdrop { background:#173c3244; backdrop-filter:blur(4px) }
+.gv-review .gv-confirmation > strong { display:block; font-size:17px }
+.gv-review .gv-review-question { margin:8px 0; font-size:14px }
+.gv-review .gv-blind { gap:13px; font-size:13px }
+.gv-review .gv-member-line { padding:5px 0 13px }
+.gv-review .gv-member-line .gv-face { width:32px; height:32px }
+.gv-review > div:last-child { margin-top:15px; flex-direction:row-reverse; justify-content:flex-start }
+.gv-team .gv-review button.bg-primary { flex:none; padding:9px 14px }
+.gv-review button:not(.bg-primary) { border:1px solid var(--gv-line); padding:8px 12px }
+.gv-desk:has(.gv-review[open]) [aria-label=浏览器内容区域] { display:none }
+.gv-desk [aria-label=工作台浏览器] button:not([aria-pressed=true]):not(.bg-primary):not(.text-white) { color:var(--gv-green) }
+.gv-desk [aria-label=工作台浏览器] .bg-primary { background:var(--gv-green); color:white }
+.gv-desk [aria-label=工作台浏览器] input { background:var(--gv-bg); color:var(--gv-fg) }
+.gv-desk [aria-label=工作台浏览器] button { cursor:pointer }
+@media(max-height:620px),(max-width:735px) { .gv-desk .gv-team { max-height:62% } }
+
+.gv-chat button.gv-jump { left:auto; right:6px; bottom:8px; translate:none; transform:none; width:26px; height:26px; border-radius:50%; background:var(--gv-paper); color:var(--gv-green) }
+.gv-team .gv-review .gv-blind { gap:9px }
+.gv-team .gv-review .gv-confirmation { margin:0 }

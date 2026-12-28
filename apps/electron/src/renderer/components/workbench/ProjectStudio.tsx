@@ -1,3 +1,4 @@
+import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
 import { TeamButton } from './StudioHome'
@@ -337,7 +338,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
           <p>{entry ? '点击「资料」打开网页或文件，读取并引用选区后，就能请成员独立核对。' : hint}</p>
           <button className="gv-button gv-pill mt-2 max-w-full" onClick={ask}><Link2 size={14}/><span className="truncate">{context}</span></button>
         </div>
-  return <div className="gv-desk">
+  return <ProjectThread><div className="gv-desk" data-compose={team ? 'team' : 'agent'}>
     <section data-studio-content aria-label="项目内容区" className="relative flex min-h-0 min-w-0 flex-col">
       <div className="gv-tabs" aria-label="项目资料标签">
         <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>setPage('overview')}><TabIcon/>项目看板</button>
@@ -372,7 +373,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
     </section>
     <aside aria-label="项目对话" className="gv-chat">
       <header className="gv-chathead">
-        <MessagesSquare size={16}/><strong className="mr-auto">{team ? '双人协同' : '项目对话'}</strong>
+        <MessagesSquare size={16}/><strong className="mr-auto">项目对话</strong>
         {team ? <button className="gv-button gv-link" onClick={()=>showTeam(false)}><ArrowLeft size={15}/>返回项目对话</button> : <>
         {chat && <button className="gv-button gv-link" onClick={() => openSession('agent', chat.id, chat.title)}>完整对话</button>}
         <button className="gv-faces" aria-label="项目成员与复核" title="打开双人协同" onClick={members}>
@@ -383,8 +384,8 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
         </>}
       </header>
       <div ref={setRoomHost} className="gv-team" hidden={!team}/>
-      <div hidden={team} className={team ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
-      {history && <div className="flex flex-wrap items-center gap-2 border-b p-2">
+      <div className="flex min-h-0 flex-1 flex-col">
+      {!team && history && <div className="flex flex-wrap items-center gap-2 border-b p-2">
         {entry && <button disabled={busy} className={primary} onClick={() => void open()}>新建对话</button>}
         {entry && available.length > 0 && <select className="min-w-0 flex-1 rounded-md bg-muted p-2 text-xs"
           aria-label="项目会话" disabled={busy} value={chat?.id ?? ''} onChange={e => void open(e.target.value)}>
@@ -401,8 +402,8 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
             remove: () => cite(old => old === citation ? null : old),
           } : undefined}/></SessionErrorBoundary>
       </div> : <>
-        {welcome}
-        <div className="gv-bottom">
+        {page==='room' ? <div className="gv-scroll flex-1 px-4">{welcome}<ThreadSlot/></div> : welcome}
+        <div className="gv-bottom" hidden={team}>
           <div className="mb-[10px]">
             <div className="mb-1 flex items-center justify-between"><span className="gv-caption">{entry ? '项目对话' : '配置项目'}</span>
               <button className="gv-button gv-link" onClick={ask}>{canQuote ? '问这份资料' : '打开网页与协同'}</button></div>
@@ -423,5 +424,5 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
       </>}
       </div>
     </aside>
-  </div>
+  </div></ProjectThread>
 }

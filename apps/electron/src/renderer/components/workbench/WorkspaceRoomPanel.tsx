@@ -1,3 +1,4 @@
+import { ThreadEntries, useSharedThread } from '../agent/ProjectThread'
 import {ParagraphVersions} from './ParagraphVersions'
 import {recheckTargets} from '@gravitas/shared'
 import {Feedback} from './Feedback'
@@ -39,6 +40,7 @@ function Manifest({context}: {context: RoomContextManifest}) {
 
 // 摘录只取自主进程生成的本轮请求，不能用此刻页面内容代替已冻结的资料。
 function IndependentPreview({ preview, children }: { preview: RoomPreview; children: React.ReactNode }) {
+  const shared = useSharedThread()
   const evidence = React.useMemo(() => {
     try {
       const { materials, history, reportTask, archived } = JSON.parse(preview.prompt)
@@ -50,7 +52,7 @@ function IndependentPreview({ preview, children }: { preview: RoomPreview; child
   }, [preview.prompt])
   if (!evidence || preview.contexts?.length !== 2 || preview.contexts.some(c => c.historyRounds.length)) return <>{children}</>
   return <section className="gv-blind">
-    <strong>确认独立核对</strong>
+    {!shared && <strong>确认独立核对</strong>}
     {preview.contexts.map(c => <div key={c.agent} className="gv-member-line" data-role={c.agent}>
       <span className="gv-face">{c.agent==='analyst'?'析':'核'}</span>
       <div className="min-w-0 flex-1">
@@ -72,7 +74,26 @@ function IndependentPreview({ preview, children }: { preview: RoomPreview; child
   </section>
 }
 
+function RoomOptions({compact,children}:{compact:boolean;children:React.ReactNode}) {
+  if (!compact) return <>{children}</>
+  return <details className="gv-options space-y-2"><summary>成员、模型与协同记录</summary>{children}</details>
+}
+
+function Confirmation({open, cancel, children}: {open:boolean; cancel:()=>void; children:React.ReactNode}) {
+  const ref = React.useRef<HTMLDialogElement>(null)
+  React.useLayoutEffect(() => {
+    const dialog = ref.current
+    if (!dialog || !open) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [open])
+  if (!open) return <>{children}</>
+  return <dialog ref={ref} aria-label="确认协同请求" className="gv-review gv-scroll"
+    onCancel={e=>{e.preventDefault();cancel()}}>{children}</dialog>
+}
+
 interface Props {
+  compose?: () => void
   embedded?: boolean
   invitation?: number
   workspaceId: string
@@ -84,7 +105,12 @@ interface Props {
   choices?: {channelId:string;modelId:string;label:string}[]
 }
 
-export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, active, sessionId, snapshot, channelId:currentChannel, modelId:currentModel, choices=[] }: Props) {
+export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspaceId, active, sessionId, snapshot, channelId:currentChannel, modelId:currentModel, choices=[] }: Props) {
+  const shared = useSharedThread()
+  function focusComposer() {
+    if (!active) compose?.()
+    requestAnimationFrame(()=>input.current?.focus())
+  }
   const [fix,updateFix] = useRoomField<{id:string;reason:string;snapshotId:string} | undefined>(undefined)
   const [picked,setPicked] = useRoomField('')
   const selected = choices.find(c=>JSON.stringify([c.channelId,c.modelId])===picked)
@@ -121,8 +147,8 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
   const preview = !pendingRecheck && key === previewKey ? result?.preview : undefined
   const confirmation = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {
-    if (embedded && preview?.token) confirmation.current?.scrollIntoView({block:'start'})
-  }, [embedded, preview?.token])
+    if (!shared && embedded && preview?.token) confirmation.current?.scrollIntoView({block:'start'})
+  }, [embedded, shared, preview?.token])
   const api = window.electronAPI.workbenchBrowser
   const last = room?.rounds.at(-1)
   const running = last?.replies.some(reply => reply.state === 'working')
@@ -151,7 +177,7 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
     input.current?.scrollIntoView({ block: 'center' })
   }, [active, room, invitation, busy, running, manual, edit, setHistoryPick, setAudience, setPreviewKey, setError])
   React.useEffect(() => {
-    if (!active) return
+    if (!active && !shared) return
     let live = true
     void window.electronAPI.paa.agentEmployees?.list().then(items => {
       if (live) setEmployees(items.filter(item => {
@@ -176,13 +202,14 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
     void read()
     const timer = setInterval(() => void read(), running ? 600 : 3500)
     return () => { live = false; clearInterval(timer) }
-  }, [active, workspaceId, sessionId, api, running, setError, setResult, setEmployees])
+  }, [active, shared, workspaceId, sessionId, api, running, setError, setResult, setEmployees])
 
   async function act(command: RoomCommand) {
     if (manual && !['reviseDraft','pause','locate','exportReport'].includes(command.kind)) {
       setError('请先另存送审稿或取消编辑')
       return
     }
+    if (!active) compose?.()
     setBusy(true)
     setFeedback(null)
     setError('')
@@ -218,7 +245,7 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
     setAudience(agent)
     setPreviewKey('')
     setQuestion(task.retryReviewId ? '请按复核意见再次核实并改写，列出关键计算与决策，保留全部引用。限160字。' : task.draftId ? '请独立核对修订与全部引用，明确能否采用。' : '请改写这段，补上统计口径与计算依据。')
-    input.current?.focus()
+    focusComposer()
   }
 
   const payload = preview && <>
@@ -230,25 +257,14 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
     {!room && !error && <p role="status">正在核对项目和成员…</p>}
     {error && <p role="alert" className="break-words text-destructive">{error}</p>}
     {room && <>
-      <div className="flex items-center gap-2">
+      <RoomOptions compact={shared}>
+      {!shared && <div className="gv-room-head flex items-center gap-2">
         <strong className="mr-auto text-sm">项目协同空间</strong>
         <span className="text-muted-foreground">修订 {room.revision}</span>
         <button className={btn} onClick={() => void act(room.paused ? {kind:'resume', revision:room.revision} : {kind:'pause'})}>
           {room.paused ? '恢复协同' : '我来接管'}
         </button>
-      </div>
-      <nav aria-label="协同进度" className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg bg-card p-2 shadow-sm">
-        <button className={btn} onClick={() => input.current?.focus()}>向成员提问</button>
-        {last && <button className={btn} onClick={e => focusRoomRecord(e.currentTarget, last.id)}>
-          {running ? '成员处理中' : last.replies.some(m => m.state !== 'done') ? '查看中断' :
-            last.replies.some(m => m.dissent) ? '查看异议' : '查看最新判断'}
-        </button>}
-        {report && <button className={btn} onClick={() => {
-          reportPanel.current?.focus()
-          reportPanel.current?.scrollIntoView({ block: 'start' })
-        }}>报告 v{report.version} · {affected.size ? '待复核' :
-          report.paragraphs.every(p => p.reviewId) ? '已交叉复核' : '草稿'}</button>}
-      </nav>
+      </div>}
       <Feedback data={roomFeedback(room)}/>
       {room.rounds.some(r=>r.audience==='independent'&&r.replies.some(m=>m.dissent))&&
         <details className="space-y-1">
@@ -328,6 +344,23 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
           })}
         </select>
       </label>}
+      <RoomTimeline room={room}/>
+      </RoomOptions>
+      <nav aria-label="协同进度" className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg bg-card p-2 shadow-sm">
+        {shared ? <button className={btn} onClick={() => void act(room.paused ? {kind:'resume',revision:room.revision} : {kind:'pause'})}>{room.paused ? '恢复协同' : '我来接管'}</button>
+          : <button className={btn} onClick={() => focusComposer()}>向成员提问</button>}
+        {last && <button className={btn} onClick={e => focusRoomRecord(e.currentTarget, last.id)}>
+          {running ? '成员处理中' : last.replies.some(m => m.state !== 'done') ? '查看中断' :
+            last.replies.some(m => m.dissent) ? '查看异议' : '查看最新判断'}
+        </button>}
+        {report && <button className={btn} onClick={() => {
+          reportPanel.current?.focus()
+          reportPanel.current?.scrollIntoView({ block: 'start' })
+        }}>报告 v{report.version} · {affected.size ? '待复核' :
+          report.paragraphs.every(p => p.reviewId) ? '已交叉复核' : '草稿'}</button>}
+      </nav>
+
+      {shared && !room.rounds.length && !snapshot && !archive && <p className="gv-start">第一次双人核对 · 先读取当前页、选区或对照资料</p>}
       <div className="gv-room-form space-y-2 rounded-xl bg-card p-3 shadow-sm">
         {archive ? <div className="rounded-md bg-muted p-2">
           <p>已选历史摘录 · {new Date(archive.at).toLocaleString()} · 本轮不可操作网页</p>
@@ -345,10 +378,12 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
         </select>
         <textarea ref={input} aria-label="协同问题" rows={2} className="w-full resize-y rounded-md bg-muted/50 p-2" value={question} maxLength={4000}
           placeholder="请核对这两个指标的统计口径和分母" onChange={e => { setQuestion(e.target.value); setPreviewKey('') }}/>
+        <Confirmation open={shared && active && !!preview} cancel={()=>setPreviewKey('')}>
         {preview && <div ref={confirmation} className="gv-confirmation space-y-2">
+          {shared && <><strong>{audience==='independent' ? '确认独立核对' : '确认本轮发送内容'}</strong><p className="gv-review-question">{question}</p></>}
           {embedded && audience==='independent' && !edit ?
             <IndependentPreview preview={preview}>{payload}</IndependentPreview> : payload}
-          <p>确认后本机保存本轮引用和结论。受控摘录原文不入档，结论可能包含资料内容。各成员分别调用模型，可能产生费用。</p>
+          <p>本机保存引用和结论，受控摘录原文不入档。结论可能包含资料内容。{(!shared || audience!=='independent') && '模型调用可能产生费用。'}</p>
         </div>}
         <div className="flex items-center gap-2">
           <button className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40"
@@ -361,7 +396,9 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
             }}>{preview ? '确认发给成员' : '预览协同请求'}</button>
           {preview && <button className={btn} onClick={() => setPreviewKey('')}>取消</button>}
         </div>
+        </Confirmation>
       </div>
+      <ThreadEntries tailAt={Math.max(last?.at ?? 0, report?.at ?? 0)} tail={<>
       {!!room.taskLinks?.length && <section aria-label="协同待办" className="space-y-2 rounded-xl bg-card p-3">
         <strong>项目待办 · {room.taskLinks.length}</strong>
         {room.taskLinks.map(link=>{
@@ -503,7 +540,8 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
           </div> : <details key={version.version}><summary>查看第 {version.version} 版</summary>{sections.map(s => s.block)}</details>
         })}
       </section>}
-      {[...room.rounds].reverse().map(round => <section tabIndex={-1} data-room-ref={round.id} key={round.id} className="scroll-mt-16 space-y-2">
+      </>} items={room.rounds.map(round => ({id:round.id,at:round.at,content:
+      <section tabIndex={-1} data-room-ref={round.id} key={round.id} className="scroll-mt-16 space-y-2">
         <p className="text-muted-foreground">{round.userEditOf ? '用户' : labels[round.audience]} · {new Date(round.at).toLocaleString()}</p>
         <p className="gv-room-question break-words font-medium">{round.question}</p>
         {round.recheck && <div className="space-y-1 rounded-lg bg-muted p-2">
@@ -526,7 +564,7 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
               onClick={()=>{
                 setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
                 setAudience('discussion');setEdit(undefined);setQuestion('请比较两份判断，列出仍待确认的分歧和依据。')
-                setPreviewKey('');input.current?.focus()
+                setPreviewKey('');focusComposer()
               }}>讨论本次分歧</button>
           </>}
         </div>}
@@ -535,14 +573,22 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
           <><button className={btn} disabled={busy || running || room.paused} onClick={() => {
             setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
             setPreviewKey('')
-            input.current?.focus()
+            focusComposer()
           }}>引用本轮原始资料</button>
             {round.audience==='independent'&&round.replies.every(m=>m.state==='done')&&(['analyst','reviewer'] as const).map(agent=>
               <button key={agent} className={btn} disabled={busy||running||room.paused||!!manual} onClick={()=>{
                 setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
                 setEdit(undefined); setAudience(agent);setQuestion('请针对这轮判断说明依据和仍待确认的部分。')
-                setPreviewKey('');input.current?.focus()
+                setPreviewKey('');focusComposer()
               }}>就本轮追问{labels[agent]}</button>)}</>}
+        {shared && !round.recheck && round.audience==='independent' && round.replies.every(m=>m.state==='done') &&
+          round.evidence.every(id=>!room.outdated.includes(id) && room.evidence.some(e=>e.id===id && e.allowArchive)) &&
+          <button className="gv-button gv-primary" disabled={busy||running||room.paused||!!manual} onClick={()=>{
+            setHistoryPick({roundId:round.id,frozenId:snapshot?.snapshotId})
+            setEdit(undefined);setAudience('discussion');setPreviewKey('')
+            setQuestion('请对照原始证据，讨论双方判断的差异和需要修订的结论。')
+            focusComposer()
+          }}>让两人讨论分歧</button>}
         {round.audience==='independent' && round.replies.some(m=>m.state!=='done') &&
           <p className="text-muted-foreground">两位成员交卷后再公开结果。若有中断，请重新预览并发起独立复核。</p>}
         {round.replies.map(m => <div key={m.agent} data-seat={m.agent} data-dissent={!!m.dissent} className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
@@ -634,8 +680,7 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
             </details>
           })}
         </div>)}
-      </section>)}
-      <RoomTimeline room={room}/>
+      </section>}))}/>
     </>}
   </aside>
 }
@@ -643,11 +688,15 @@ export function WorkspaceRoomPanel({ embedded, invitation = 0, workspaceId, acti
 
 /** 使用现场内的原始记录定位，同一引用在多轮出现时优先打开最近一条。 */
 function focusRoomRecord(button:HTMLElement,ref:string) {
-  const elements=button.closest('aside')?.querySelectorAll<HTMLElement>('[data-room-ref]')
-  const item=Array.from(elements??[]).find(el=>el.dataset.roomRef===ref)
+  const thread = button.closest('.gv-chat')
+  const elements=(thread ?? button.closest('aside'))?.querySelectorAll<HTMLElement>('[data-room-ref]')
+  const matches=Array.from(elements??[]).filter(el=>el.dataset.roomRef===ref)
+  const item=thread ? matches.at(-1) : matches[0]
   if (item instanceof HTMLDetailsElement) item.open=true
   item?.focus()
-  item?.scrollIntoView({block:'center'})
+  const target = thread && item?.querySelector<HTMLElement>('[data-dissent=true]')
+  if (target) target.scrollIntoView({block:'center'})
+  else item?.scrollIntoView({block:'center'})
 }
 
 function RoomTimeline({room}:{room:WorkspaceSession}) {

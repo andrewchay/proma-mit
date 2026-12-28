@@ -108,6 +108,7 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
   const { createAgent } = useCreateSession()
   const [session, setSession] = useField<WorkbenchBrowserSessionState | null>(null)
   const [snapshot, setSnapshot] = useField<Snapshot | null>(null)
+  const [more, setMore] = useField(false)
   const [localRoom, setLocalRoom] = useField(startRoom && !chat)
   const showRoom = chat ? chat.team : localRoom
   const setShowRoom = chat ? chat.showTeam : setLocalRoom
@@ -394,13 +395,13 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
     return void run(() => api.createTab(session.sessionId, url))
   }
 
-  const roomPanel = session && <WorkspaceRoomPanel embedded={!!chat} invitation={invitation} workspaceId={workspaceId} key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
+  const roomPanel = session && <WorkspaceRoomPanel compose={chat ? ()=>chat.showTeam(true) : undefined} embedded={!!chat} invitation={invitation} workspaceId={workspaceId} key={session.sessionId} active={showRoom} sessionId={session.sessionId} snapshot={snapshot}
         channelId={channelId} modelId={modelId}
         choices={channels.filter(c=>c.enabled).flatMap(c=>c.models.filter(m=>m.enabled).map(m=>({
           channelId:c.id,modelId:m.id,label:c.name+' · '+m.id,
         })))} />
   return <section aria-label="工作台浏览器" className="overflow-hidden rounded-2xl bg-card shadow-sm ring-1 ring-border/40">
-    <div className="flex flex-wrap items-center gap-3 bg-muted/30 px-3 py-2 text-xs">
+    <div hidden={!!chat && !more} className="gv-extra flex flex-wrap items-center gap-3 bg-muted/30 px-3 py-2 text-xs">
       {session && <>
         <button aria-label="后退" disabled={busy || !activeTab?.canGoBack} className="disabled:opacity-30" onClick={() => void run(() => api.travel(session.sessionId, 'back'))}>←</button>
         <button aria-label="前进" disabled={busy || !activeTab?.canGoForward} className="disabled:opacity-30" onClick={() => void run(() => api.travel(session.sessionId, 'forward'))}>→</button>
@@ -436,6 +437,7 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
     </div>}
     {evidenceStatus && <p role="status" className="px-3 py-2 text-xs text-primary">{evidenceStatus}</p>}
     <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-3 py-2">
+      {chat && <button type="button" aria-expanded={more} className="gv-button gv-link" onClick={()=>setMore(!more)}>浏览工具</button>}
       <Globe size={16} className="text-primary" aria-hidden />
       <form className="min-w-[12rem] flex-1" onSubmit={event => {
         event.preventDefault()
@@ -461,7 +463,7 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
           className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><X size={15} /></button>
       </>}
     </div>
-    {session && session.tabs.length > 0 && <div className="flex gap-1 overflow-x-auto border-b border-border/40 px-2 py-1.5" role="tablist" aria-label="浏览器标签">
+    {session && session.tabs.length > (chat && !more ? 1 : 0) && <div className="flex gap-1 overflow-x-auto border-b border-border/40 px-2 py-1.5" role="tablist" aria-label="浏览器标签">
       {session.tabs.map(tab => <div key={tab.tabId} className="flex shrink-0 items-center rounded-md bg-muted/60 text-xs">
         <button type="button" role="tab" aria-selected={tab.visible} onClick={() => void run(() => api!.selectTab(session.sessionId, tab.tabId))}
           className="max-w-40 truncate px-2 py-1">{tab.title || tab.url || '新建标签页'}</button>
@@ -470,14 +472,16 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
       </div>)}
     </div>}
     {session && <div className="flex flex-wrap items-center gap-3 px-3 py-1.5 text-xs text-primary">
+      {chat && !more && session.tabs.length===1 && activeTab?.title &&
+        <strong className="max-w-40 truncate text-foreground" title={activeTab.title}>{activeTab.title}</strong>}
       {!scope.projectId && <span className="text-muted-foreground">选择项目后可双人协同</span>}
       <button disabled={!scope.projectId} aria-pressed={showRoom} className="rounded-md bg-primary/10 px-2 py-1 aria-pressed:bg-primary aria-pressed:text-primary-foreground"
         onClick={() => { setShowRoom(!showRoom); setShowSources(false) }}>{showRoom ? '收起协同' : '双人协同'}</button>
       <button aria-pressed={showSources} className="rounded-md bg-primary/10 px-2 py-1" onClick={() => { setShowSources(!showSources); setShowRoom(false) }}>{showSources ? '收起对照' : '资料对照'}</button>
       <button disabled={busy || !activeTab} onClick={() => void capture('selection')}>{chat ? '读取选区' : '只问选中文字'}</button>
-      <button disabled={busy || !activeTab} onClick={() => void capture('region')}>框选文字</button>
+      <button hidden={!!chat && !more} disabled={busy || !activeTab} onClick={() => void capture('region')}>框选文字</button>
       {picking && <span>在页面上拖框选取文字，Esc 取消</span>}
-      <button type="button" onClick={() => void saveEvidence()} disabled={busy || !activeTab}>保存选区证据</button>
+      <button hidden={!!chat && !more} type="button" onClick={() => void saveEvidence()} disabled={busy || !activeTab}>保存选区证据</button>
       {evidence && <button type="button" onClick={() => void locateEvidence()} disabled={busy}>回跳证据</button>}
     </div>}
     {error && <p role="alert" className="bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>}
