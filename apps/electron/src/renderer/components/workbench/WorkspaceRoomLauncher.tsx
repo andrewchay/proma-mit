@@ -5,7 +5,8 @@ import { roomWatchTarget, useRoomField } from './WorkspaceRoomPanel'
 
 const label = (item: RoomEntry) => item.project + ' · ' + item.workspace + (item.accountRef ? ' · 第二身份' : '')
 
-export function WorkspaceRoomLauncher({onStart, onProjects}: {
+export function WorkspaceRoomLauncher({onStart, onProjects, onIssues}: {
+  onIssues?:(entries:RoomEntry[])=>void
   onStart: (entry:RoomEntry)=>void
   onProjects: ()=>void
 }) {
@@ -21,14 +22,14 @@ export function WorkspaceRoomLauncher({onStart, onProjects}: {
     const refresh=()=>{
       const request=++generation
       void list().then(entries=>{
-        if (live && request===generation) {setOptions(entries);setError(false)}
-      }).catch(()=>{if(live && request===generation){setOptions([]);setError(true)}})
+        if (live && request===generation) {setOptions(entries);onIssues?.(entries.filter(item=>item.watchIssue));setError(false)}
+      }).catch(()=>{if(live && request===generation){setOptions([]);onIssues?.([]);setError(true)}})
     }
     refresh()
     const timer=setInterval(refresh,expanded?15_000:60_000)
     window.addEventListener('focus',refresh)
     return ()=>{live=false;clearInterval(timer);window.removeEventListener('focus',refresh)}
-  },[list,expanded,setOptions,setError])
+  },[list,expanded,setOptions,setError,onIssues])
   if (!list) return null
   const recent = options[0]
   const issues=options.filter(item=>item.watchIssue)

@@ -5,6 +5,7 @@ import { Bot, ChartLine, Focus, History, LayoutGrid, Plus } from 'lucide-react'
 import { enabledDevModulesAtom, isViewVisible } from '../../atoms/dev-gate'
 import { settingsOpenAtom, settingsTabAtom } from '../../atoms/settings-tab'
 import {WorkCheck} from './WorkCheck'
+import { roomWatchTarget, useRoomField } from './WorkspaceRoomPanel'
 import { WorkspaceRoomLauncher } from './WorkspaceRoomLauncher'
 import { WorkbenchControl } from './WorkbenchControls'
 import { WorkbenchCapabilityApproval } from './WorkbenchCapabilityApproval'
@@ -142,8 +143,11 @@ export function WorkbenchView(): React.ReactElement {
   const [pendingFilter, setPendingFilter] = useAtom(pendingFilterAtom)
   const [recentFilter, setRecentFilter] = useAtom(recentFilterAtom)
   const [roomEntry,setRoomEntry] = useAtom(activeRoomEntryAtom)
+  const [watchIssues,setWatchIssues] = useRoomField<RoomEntry[]>([])
+  const selectWatch=useSetAtom(roomWatchTarget)
   const [checking,setChecking]=useAtom(useMemo(()=>atom(false),[]))
   const [browserOpen, setBrowserOpen] = useAtom(workbenchBrowserOpenAtom)
+  const interrupted=browserOpen?undefined:watchIssues[0]
   const enterStudio = useSetAtom(enterStudioAtom)
   const openSettings = useSetAtom(settingsOpenAtom)
   const selectSettings = useSetAtom(settingsTabAtom)
@@ -291,12 +295,23 @@ export function WorkbenchView(): React.ReactElement {
       </section>}
       <div className="gv-columns">
         <section className="gv-panel"><h2>需要你关注</h2>
+          {interrupted && <div className="gv-row" data-watch-issue>
+            <span className="gv-tile gv-amber"><Clock3 size={19}/></span>
+            <div className="min-w-0 grow"><b className="block truncate">检查中断 · {watchIssues.length}</b>
+              <small className="truncate">{interrupted.project} · {interrupted.workspace}{interrupted.accountRef?' · 第二身份':''}</small></div>
+            <button className="gv-button gv-link" aria-label="定位中断的文件检查" onClick={()=>{
+              selectWatch(interrupted.watchIssue??null)
+              setRoomEntry(interrupted)
+              setWatchIssues([])
+              setBrowserOpen(true)
+            }}>查看</button>
+          </div>}
           {attention.map((item,i) => <div key={item.id} className="gv-row">
             <span className={'gv-tile'+(i?' gv-amber':'')}>{i ? <Focus size={19}/> : <Bot size={19}/>}</span>
             <div className="min-w-0 grow"><b className="block truncate" title={item.title}>{item.title}</b><small className="truncate">{item.source}</small></div>
             <button className="gv-button gv-link" onClick={()=>openTarget(item.target)}>查看</button>
           </div>)}
-          {attention.length === 0 && <Empty>{pendingLoading || capabilityLoading ? '正在读取待办…' : errors.length ? '部分来源未能读取。' : '暂时没有待处理事项。'}</Empty>}
+          {!interrupted && attention.length === 0 && <Empty>{pendingLoading || capabilityLoading ? '正在读取待办…' : errors.length ? '部分来源未能读取。' : '暂时没有待处理事项。'}</Empty>}
         </section>
         <Week key={JSON.stringify([project?.id,projectRefresh])} id={project?.id} open={insights}/>
       </div>
@@ -321,7 +336,7 @@ export function WorkbenchView(): React.ReactElement {
           <button className="rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground"
             aria-expanded={checking} onClick={()=>setChecking(!checking)}>{checking?'收起工作检查':'检查当前工作'}</button>
           <WorkbenchControl />
-          {!browserOpen && <WorkspaceRoomLauncher onStart={entry=>{setRoomEntry(entry);setBrowserOpen(true)}}
+          {!browserOpen && <WorkspaceRoomLauncher onIssues={setWatchIssues} onStart={entry=>{setWatchIssues([]);setRoomEntry(entry);setBrowserOpen(true)}}
             onProjects={()=>setView('projects')}/>}
           <button type="button" aria-label="浏览网页" onClick={() => setBrowserOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-primary hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
