@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict'
+import {app,BrowserWindow} from 'electron'
+import {createHash} from 'node:crypto'
+import {appendFileSync,writeFileSync,readFileSync,existsSync} from 'node:fs'
+import {createProject,getProject,listProjects} from '../../apps/electron/src/main/lib/project-sqlite-store'
+
+const sha=file=>createHash('sha256').update(readFileSync(file)).digest('hex')
+export async function checkDesktop(win,dir) {
+  assert(app.isPackaged && app.getPath('userData')===dir+'/profile/electron')
+  const asar=app.getAppPath()
+  const meta=JSON.parse(readFileSync(asar+'/package.json','utf8'))
+  assert(meta.gravitasTestBuild && meta.gravitasTestProfileName==='Gravitas Stable QA')
+  const raw=require('original-fs')
+  const fingerprint=createHash('sha256').update(raw.readFileSync(asar)).digest('hex')
+  const [expected,prototype]=readFileSync(dir+'/fingerprints','utf8').split('\n').map(s=>s.slice(0,64))
+  assert.equal(fingerprint,expected,'包已变化，须复验')
+  assert.equal(sha(dir+'/reference.html'),prototype,'原型已变化，须复验')
+  const log=value=>appendFileSync(dir+'/events.jsonl',JSON.stringify(value)+'\n')
+  const wc=win.webContents
+  wc.setZoomFactor(1)
+  win.setContentSize(1440,750)
+  const metrics=async web=>web.executeJavaScript(`({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,ready:document.readyState,bridge:!!window.electronAPI,text:document.body.innerText.length,theme:matchMedia('(prefers-color-scheme: dark)').matches,font:getComputedStyle(document.body).fontFamily})`)
+  const shot=async (name,web)=>writeFileSync(dir+'/'+name+'.png',(await web.capturePage()).toPNG())
+  const info=await metrics(wc)
+  log({version:app.getVersion(),fingerprint,prototype,info})
+  assert(info.width===1440&&info.height===750&&info.bridge&&info.text&&info.ready==='complete')
+  const checkpoint=dir+'/projects.json'
+  if (existsSync(checkpoint)) {
+    const ids=JSON.parse(readFileSync(checkpoint,'utf8'))
+    assert.equal(ids.length,2)
+    assert.notEqual(ids[0],ids[1])
+    ids.forEach((id,i)=>assert.equal(getProject(id)?.description,'样例'+i))
+    await shot('reopened',wc)
+    appendFileSync(dir+'/status','PASS restart\n')
+    return
+  }
+  assert.equal(listProjects().length,0,'必须使用新配置')
+  const ids=[0,1].map(i=>createProject({title:'同名项目',description:'样例'+i}).id)
+  await shot('desktop',wc)
+  const ref=new BrowserWindow({width:1440,height:750,show:false,frame:false,webPreferences:{partition:'reference',sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
+  try {
+    await ref.loadFile(dir+'/reference.html')
+    const web=ref.webContents
+    await web.executeJavaScript('document.fonts.ready.then(()=>true)')
+    const measure=async selectors=>web.executeJavaScript(`(${JSON.stringify(selectors)}).map(sel=>{const {x,y,width,height}=document.querySelector(sel).getBoundingClientRect();return [x,y,width,height].map(Math.round)})`)
+    const home=['header','nav','.hero','.twocol']
+    const initial=await measure(home)
+    log({reference:await metrics(web),home:initial})
+    await shot('home',web)
+    await web.executeJavaScript("document.querySelector('header').style.setProperty('height','"+(initial[0][3]+8)+"px','important');true")
+    const faulty=await measure(home)
+    assert.equal(faulty[0][3]-initial[0][3],8)
+    log({injected:faulty})
+    await shot('fault',web)
+    await web.reload()
+    await new Promise(resolve=>web.once('did-finish-load',resolve))
+    await web.executeJavaScript('document.fonts.ready.then(()=>true)')
+    assert.deepEqual(await measure(home),initial)
+    await web.executeJavaScript("document.querySelector('[data-go=work]').click();true")
+    log({work:await measure(['nav','#tabs','aside','#bottom','.chathead'])})
+    await shot('work',web)
+  } finally {ref.destroy()}
+  writeFileSync(checkpoint,JSON.stringify(ids))
+  appendFileSync(dir+'/status','PASS first\n')
+}

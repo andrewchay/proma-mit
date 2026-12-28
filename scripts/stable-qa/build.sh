@@ -1,0 +1,52 @@
+#!/bin/bash
+# 仅在独立工作树运行。临时入口不进入正式构建，包与用户数据均按每次运行隔离。
+set -euo pipefail
+cd "$(dirname "$0")/../../apps/electron"
+test "$(uname -m)" = arm64 && test "$(uname)" = Darwin || exit 2
+prototype=${1:?请传入已确认原型的绝对路径}
+test -f "$prototype"
+qa=$(mktemp -d /tmp/gravitas-accept.XXXXXXXX)
+tag=${qa##*.}
+entry="src/main/qa-$tag.ts"
+out="out-stable-qa/accept-$tag"
+echo "$qa"
+trap 'rm -f "$entry"' EXIT
+git rev-parse HEAD > "$qa/base"
+git diff --binary HEAD -- ../../apps ../../packages ../../scripts | shasum -a 256 > "$qa/changes"
+cp "$prototype" "$qa/reference.html"
+bun run build:renderer > "$qa/render" 2>&1
+bun run build:preload >> "$qa/render" 2>&1
+python3 - "$qa" "$entry" <<'PY'
+from pathlib import Path
+import sys
+d,entry=sys.argv[1:]
+s=Path('src/main/index.ts').read_text()
+key='app.setName(APP_DISPLAY_NAME)'
+start='  // Create main window (will be shown when ready)\n  createWindow()'
+assert s.count(key)==1 and s.count(start)==1
+s=s.replace(key,key+"""
+if (!app.isPackaged) throw Error('仅限隔离包')
+process.env.PROMA_TEST_CONFIG_DIR='__RUN__/profile/owner-config'
+process.env.PROMA_ALLOW_MULTI_INSTANCE='1'
+""").replace(start,start+"""
+  if (packagedTestConfigDir !== '__RUN__/profile/owner-config') throw Error('隔离配置无效')
+  setTimeout(async()=>{
+    try {
+      const {checkDesktop}=await import('../../../../scripts/stable-qa/check.mjs')
+      await checkDesktop(getMainWindow(),'__RUN__')
+    } catch(e) {
+      require('node:fs').appendFileSync('__RUN__/status','FAIL '+String(e.stack).slice(0,600)+'\\n')
+    } finally { app.quit() }
+  },3600)
+""")
+Path(entry).write_text(s.replace('__RUN__',d))
+PY
+build=$(bun -e 'console.log(require("./package.json").scripts["build:main"].replace("src/main/index.ts",process.argv[1]))' "$entry")
+PATH="../../node_modules/.bin:$PATH" sh -c "$build" > "$qa/build" 2>&1
+npm_config_user_agent="bun/$(bun -v)" CSC_IDENTITY_AUTO_DISCOVERY=false ../../node_modules/.bin/electron-builder --mac --arm64 --dir --config electron-builder.qa.yml \
+  -c.electronDist="$PWD/../../node_modules/electron/dist" -c.npmRebuild=false -c.directories.output="$out" -c.appId="com.gravitas.stable-audit.a$tag" > "$qa/pack" 2>&1
+app="$PWD/$out/mac-arm64/Gravitas Stable QA.app"
+for marker in GRAVITAS_QA_MCP_ISOLATION_OK GRAVITAS_PACKAGED_PI_OK; do grep -q "$marker" "$qa/pack"; done
+printf '%s\n' "$app" > "$qa/app"
+shasum -a 256 "$app/Contents/Resources/app.asar" "$qa/reference.html" > "$qa/fingerprints"
+echo "$app"
