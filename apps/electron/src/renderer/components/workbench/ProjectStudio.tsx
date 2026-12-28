@@ -1,7 +1,8 @@
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
-import { HomeRail, TeamButton } from './StudioHome'
+import { StudioPeople } from './StudioPeople'
+import { HomeRail } from './StudioHome'
 import { boardData, DocumentPage, filename, StudioBoard, TabIcon } from './StudioBoard'
 import { StudioBar } from './StudioFrame'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
@@ -30,7 +31,7 @@ import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
 import { readWorkbenchProjects } from './workbench-model'
 
 const pages = [
-  ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
+  ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
   ['owner', '项目 Owner', CalendarClock], ['tasks', '任务与成果', ListChecks],
   ['insights', '项目分析', ChartNoAxesCombined],
   ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '项目设置', Settings2],
@@ -72,7 +73,7 @@ function Studio({ projectId }: { projectId: string }) {
   const [page, setPage] = useAtom(useMemo(() => atom<Page>(start), [start]))
   const insightTab = useMemo(() => atom<InsightTab>('工作分析'), [])
   const [tab, setTab] = useAtom(insightTab)
-  const lab = page === 'insights' && tab !== '工作分析'
+  const lab = page==='people' || page === 'insights' && tab !== '工作分析'
   const [selection, select] = useAtom(useMemo(() => atom<string | null>(null), []))
   const [scope, setScope] = useAtom(useMemo(() => atom<Awaited<ReturnType<typeof readStudio>> | null>(null), []))
   const [error, setError] = useAtom(useMemo(() => atom(''), []))
@@ -133,13 +134,13 @@ function Studio({ projectId }: { projectId: string }) {
   return <main aria-label="项目工作台" className="gv-shell relative">
     {scope && <StudioModule projectId={projectId}/>}
     <div className={showModule && scope ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
-    <StudioBar project={lab ? undefined : scope?.project.title ?? '项目工作台'} title={lab ? 'Agent 内观' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'}
+    <StudioBar project={lab ? undefined : scope?.project.title ?? '项目工作台'} title={page==='people'?'AI 员工':lab ? 'Agent 内观' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'}
       menu={()=>toggle(!menu)} home={() => setView('workbench')} refresh={() => void refresh()}/>
     {!scope ? <div className="p-8 text-sm" role="status">{error || '正在确认项目与绑定…'}
       {error && <button className={action} onClick={() => void refresh()}>重试</button>}</div> :
       <div className={lab ? 'gv-home gv-lab' : 'gv-work'}>
         {menu && <button className="gv-veil" aria-label="关闭导航" onClick={()=>toggle(false)}/>}
-        {lab ? <HomeRail open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go('overview')}/> :
+        {lab ? <HomeRail current={page==='people'?page:undefined} onPeople={()=>go('people')} open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go('overview')}/> :
         <nav aria-label="项目内容" className={'gv-rail gv-local'+(menu?' gv-open':'')}>
           <button className="gv-button gv-caption" onClick={()=>{navigateOwner(null);setView('projects')}}><ArrowLeft size={16}/>返回全部项目</button>
           <button className="gv-button gv-caption" onClick={()=>setView('workbench')}><PanelsTopLeft size={16}/>首页</button>
@@ -167,7 +168,7 @@ function Studio({ projectId }: { projectId: string }) {
           {scope.board.members.slice(0,4).map((name,i)=><button key={i} className="gv-button" onClick={()=>go('tasks')}>
             <span className="gv-face">{name[0]}</span><span className="truncate">{name}</span><small className="gv-caption">负责人</small></button>)}
           <div className="gv-foot"><div>
-            <TeamButton/>
+            {nav('people','AI 员工',Bot)}
             <button className="gv-button" onClick={()=>configure('apps')}><LayoutGrid size={16}/>应用与能力</button>
             <button className="gv-button" onClick={()=>configure('channels')}><Boxes size={16}/>模型管理</button>
             <button className="gv-button" onClick={()=>configure('health')}><Activity size={16}/>系统健康</button>
@@ -355,11 +356,12 @@ function Desk({ insightTab, scope, entry, page, setPage, refresh, doc, showDocum
         {page==='room' && <span className="gv-button" aria-current="page"><Globe size={15}/>网页与协同</span>}
         <button className="gv-button" aria-label="打开资料与网页" onClick={()=>setPage('room')}><Plus size={18}/></button>
       </div>}
-      {preview && chat && <div className="absolute inset-0 z-10 flex flex-col bg-background">
+      {preview && chat && page!=='people' && <div className="absolute inset-0 z-10 flex flex-col bg-background">
         <button className={action} onClick={() => setPreviews(old => new Map(old).set(chat.id, false))}>收起预览</button>
         <div className="min-h-0 flex-1"><PreviewPanel sessionId={chat.id}/></div>
       </div>}
-      <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(record||page==='overview'||page==='document'?'':' p-5')}>
+      <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(page==='people'||record||page==='overview'||page==='document'?'':' p-5')}>
+      {page==='people' && <StudioPeople entry={entry} title={title} configure={()=>configure('channels')} back={()=>setPage('overview')} assign={members} bindings={()=>setPage('bindings')}/>}
       {page==='overview' && <StudioBoard data={scope.board} description={description} tasks={()=>setPage('tasks')} ask={ask}/>}
       {page==='document' && <DocumentPage projectId={projectId} doc={doc} library={()=>setPage('knowledge')} ask={ask}/>}
       {page === 'room' && <div hidden={!!preview}>

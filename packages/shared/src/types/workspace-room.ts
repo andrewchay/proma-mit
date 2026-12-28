@@ -260,6 +260,9 @@ export interface RoomPreview {
   agents: RoomAgent[]
 }
 
+export type RoomTeamCommand = {kind:'read'} | Extract<RoomCommand, {kind:'bind'|'resourceAccess'}>
+export type RoomTeam = Pick<WorkspaceSession,'revision'|'bindings'|'deniedResources'|'paused'>
+
 export interface RoomResult {
   transferPreview?:RoomTransferPreview
   correction?: {token:string; from:RoomEvidence; to:RoomEvidence; conclusions:number; tasks:number; paragraphs:number[]; operations:number;

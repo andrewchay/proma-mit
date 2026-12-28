@@ -54,6 +54,7 @@ mock.module('electron', () => ({ ...buildElectronMock(), BrowserWindow: { fromWe
 mock.module('./agent-workspace-manager', () => ({ getAgentWorkspace: () => ({ id: 'workspace-a', slug: 'workspace-a' }), getWorkspaceMcpConfig: () => ({ servers: {} }) }))
 mock.module('./agent-session-manager', () => ({ getAgentSessionMeta: (sessionId: string) => ({ projectId: sessionId.startsWith('studio-') ? 'studio' : undefined, ownerReadOnly: sessionId === 'studio-owner', workspaceId: sessionId === 'agent-b' ? 'workspace-b' : 'workspace-a' }) }))
 mock.module('./browser-engine/browser-controller', () => ({ browserController: controller }))
+mock.module('./workspace-room-entries',()=>({roomEntries:()=>[{projectId:'team-p',workspaceId:'workspace-a'}]}))
 const service = await import('./workbench-browser-service')
 
 beforeEach(() => {
@@ -836,4 +837,23 @@ test('项目引用绑定窗口、普通项目会话、当前授权和原件，�
   } finally {
     bound=true
   }
+})
+
+test('成员页只允许当前项目改派和调整读取权限，旧修订与跨项目请求失效', () => {
+  const scope = {projectId:'team-p',workspaceId:'workspace-a'}
+  const view = service.workspaceTeam(scope,{kind:'read'})
+  const bind = {kind:'bind',agent:'analyst',employeeId:'member',revision:view.revision} as const
+  expect(() => service.workspaceTeam({...scope,projectId:'another'},bind)).toThrow()
+  expect(() => service.workspaceTeam({...scope,accountRef:'secondary'},bind)).toThrow()
+  expect(() => service.workspaceTeam(scope,{kind:'pause'} as never)).toThrow()
+  expect(() => service.workspaceTeam(scope,{...bind,employeeId:'outside'})).toThrow()
+  const assigned = service.workspaceTeam(scope,bind)
+  expect(assigned.bindings.analyst?.capabilityIds).toEqual(['role-v3'])
+  expect(assigned).not.toHaveProperty('rounds')
+  expect(() => service.workspaceTeam(scope,bind)).toThrow()
+  expect(() => service.workspaceTeam(scope,{...bind,agent:'reviewer',revision:assigned.revision})).toThrow()
+  const result=service.workspaceTeam(scope,{kind:'resourceAccess',agent:'analyst',resource:'sqlite',allow:false,revision:assigned.revision})
+  expect(result.deniedResources?.analyst).toEqual(['sqlite'])
+  expect(result.deniedResources?.reviewer).toBeUndefined()
+  expect(service.workspaceTeam(scope,{kind:'read'})).toEqual(result)
 })

@@ -1,0 +1,20 @@
+.gv-config { overflow-wrap:anywhere }
+.gv-config .gv-seg { display:flex; gap:4px; padding:3px; background:var(--gv-bg); border-radius:9px; overflow:auto; margin:15px 0 }
+.gv-config .gv-seg button { flex:1; font-size:12px }
+.gv-config .gv-seg [aria-pressed=true] { background:var(--gv-paper); color:var(--gv-green); box-shadow:0 1px 4px #17251e16; font-weight:600 }
+.gv-config .gv-face[data-seat=analyst] { color:#405594; background:#e1eafd }
+.gv-config .gv-face[data-seat=reviewer] { color:#994b21; background:#ffe7d8 }
+.gv-config .gv-person { display:flex; gap:12px; align-items:center }
+.gv-config .gv-person .gv-face { width:53px; height:53px; font-size:21px }
+.gv-config .gv-person small { font-size:12px; color:var(--gv-muted) }
+.gv-config .gv-box { border:1px solid var(--gv-line); padding:15px; margin:14px 0; border-radius:12px }
+.gv-config h3 { font-weight:600; margin-bottom:6px }
+.gv-config select,.gv-config input[type=search] { border:1px solid var(--gv-border); background:var(--gv-paper); border-radius:8px; padding:7px 10px; font-size:13px; max-width:100% }
+.gv-config select { max-width:min(100%,340px); text-overflow:ellipsis }
+.gv-config .gv-ok { color:var(--gv-green); background:var(--gv-mint) }
+.gv-config .gv-actions { display:flex; gap:9px; align-items:center; flex-wrap:wrap; margin:14px 0 }
+.gv-config .gv-seg .gv-face { width:24px; height:24px }
+.gv-config .gv-switch { appearance:none; cursor:pointer; display:inline-flex; align-items:center; width:38px; height:22px; padding:3px; background:var(--gv-muted); border-radius:12px }
+.gv-config .gv-switch::before { content:""; border-radius:50%; width:16px; height:16px; background:white; box-shadow:0 1px 3px #0002 }
+.gv-config .gv-switch:checked { background:#217856; justify-content:flex-end }
+.gv-config .gv-switch:disabled { opacity:.55; cursor:default }
