@@ -1,0 +1,19 @@
+{"version":"0.14.211","fingerprint":"8e3174977646ea76124474a82aa486a0703683098118af0fd371f0b1b78a82d1","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":291,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"name":"actualhome","boxes":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"name":"actualwork","boxes":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]]}
+{"draftAcrossPages":true,"idx":0}
+{"session":0,"restart":false,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"draftAcrossPages":true,"idx":1}
+{"session":1,"restart":false,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"studio":"two distinct sessions"}
+{"firstScreen":true}
+{"located":true,"incidents":1}
+{"restored":true,"sameRevision":4}
+{"watches":["unknown","overdue","recovered","timeout","other-progress","late-ignored","paused","expired","unavailable"],"revision":4}
+{"reference":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":false,"text":429,"theme":false,"font":"-apple-system, \"system-ui\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"},"home":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"injected":[[0,0,1440,59],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"work":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]]}
+{"distinctFrames":true}
+{"version":"0.14.211","fingerprint":"8e3174977646ea76124474a82aa486a0703683098118af0fd371f0b1b78a82d1","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":9388,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"session":0,"restart":true,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"studio":"reopened"}
