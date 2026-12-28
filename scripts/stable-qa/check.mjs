@@ -1,6 +1,6 @@
+import {checkIndex,checkNotice} from './history.mjs'
 import {checkGuidance,checkCoverage} from './scope.mjs'
 import {checkReview} from './review.mjs'
-import {checkMonthly} from './monthly.mjs'
 import {checkAdoption} from './adoption.mjs'
 import {checkDispatch,checkDispatchWindow} from './dispatch.mjs'
 import {checkConversation} from './conversation.mjs'
@@ -49,7 +49,6 @@ export async function checkDesktop(win,dir) {
   assert(info.width===1440&&info.height===750&&info.bridge&&info.text&&info.ready==='complete')
   const checkpoint=dir+'/projects.json'
   await checkAdoption(dir,log)
-  await checkMonthly(dir,log)
   await checkGuidance(dir,log)
   checkCoverage(dir,log)
   await checkReview(dir,log)
@@ -64,6 +63,8 @@ export async function checkDesktop(win,dir) {
     ids.forEach((id,i)=>assert.equal(getProject(id)?.description,'样例'+i))
     if (existsSync(dir+'/studio')) await verifyStudio(dir,wc,log,shot)
     await shot('reopened',wc)
+    await checkIndex(dir,ids[0],log)
+    await checkNotice(dir,wc,log,shot,true)
     appendFileSync(dir+'/status','PASS restart\n')
     return
   }
@@ -71,6 +72,8 @@ export async function checkDesktop(win,dir) {
   const ids=[0,1].map(i=>createProject({title:'同名项目',description:'样例'+i}).id)
   await shot('desktop',wc)
   await checkWatches(dir,ids,log,wc,shot)
+  await checkIndex(dir,ids[0],log)
+  await checkNotice(dir,wc,log,shot,false)
   const ref=new BrowserWindow({width:1440,height:750,show:false,frame:false,webPreferences:{partition:'reference',sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
   try {
     await ref.loadFile(dir+'/reference.html')

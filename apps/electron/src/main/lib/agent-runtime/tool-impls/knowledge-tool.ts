@@ -23,7 +23,7 @@ import {
 } from '../../knowledge-scope-service'
 import { openKnowledgeIndexStore } from '../../knowledge-index-service'
 import { readCatalog } from '../../knowledge-catalog-service'
-import { checkKnowledgeFiles, type KnowledgeFileState } from '../../knowledge-file-state'
+import { checkKnowledgeFiles, checkIndexedFile, type KnowledgeFileState } from '../../knowledge-file-state'
 import { getAgentTrace } from '../../agent-trace'
 
 export const SEARCH_KNOWLEDGE_TOOL_NAME = 'SearchKnowledge'
@@ -141,20 +141,23 @@ async function executeSearchKnowledgeUnchecked(input: unknown, ctx: ToolContext)
   const options = { allowedKnowledgeBaseIds: scope.knowledgeBaseIds, sourceIds: availableSourceIds, limit: Math.max(limit, 32) }
   let result = store.knowledge.search(query, options)
   let removed = 0
+  let changed = false
+  const states = new Map<string, KnowledgeFileState>()
   for (;;) {
-    const states = new Map<string, KnowledgeFileState>()
     const before = excludedDocumentIds.size + removed
     result.hits = result.hits.filter((hit) => {
-      const key = JSON.stringify([hit.sourceId, hit.relativePath])
+      const key = JSON.stringify([hit.sourceId, hit.relativePath, hit.contentHash])
       const check = checkBySource.get(hit.sourceId)
       if (!check) return true
       let state = states.get(key)
       if (!state) {
-        state = check(hit.relativePath)
+        const source = scope.sources.find(s=>s.id===hit.sourceId)
+        state = source ? checkIndexedFile(source,hit.relativePath,hit.contentHash) : 'unavailable'
+        if (state === 'changed') changed = true
         states.set(key, state)
         if (state === 'missing') removed += store.knowledge.deleteBySourcePath(hit.sourceId, hit.relativePath)
       }
-      if (state === 'unavailable') excludedDocumentIds.add(hit.documentId)
+      if (state !== 'available') excludedDocumentIds.add(hit.documentId)
       return state === 'available'
     })
     if (result.hits.length >= limit || before === excludedDocumentIds.size + removed) break
@@ -162,7 +165,9 @@ async function executeSearchKnowledgeUnchecked(input: unknown, ctx: ToolContext)
   }
   if (removed > 0) store.persist()
   result.hits = result.hits.slice(0, limit)
+  const notice = changed ? '部分原件已变化，已排除旧摘录，请重新索引。' : ''
   if (result.hits.length === 0) {
+    if (changed) return { toolCallId:'', content:notice, isError:true }
     return { toolCallId: '', content: `知识库中没有找到与「${query}」相关的内容。` }
   }
 
@@ -181,7 +186,7 @@ async function executeSearchKnowledgeUnchecked(input: unknown, ctx: ToolContext)
   })
 
   const relaxedNote = result.relaxed ? '\n（注：本次为放宽匹配，未找到完整短语命中。）' : ''
-  return { toolCallId: '', content: `找到 ${result.hits.length} 个相关片段：\n\n${lines.join('\n\n')}${relaxedNote}` }
+  return { toolCallId: '', content: `找到 ${result.hits.length} 个相关片段：\n\n${lines.join('\n\n')}${relaxedNote}${notice ? "\n"+notice : ""}` }
 }
 
 async function executeReadKnowledgeSourceUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
@@ -219,7 +224,8 @@ async function executeReadKnowledgeSourceUnchecked(input: unknown, ctx: ToolCont
 
   const source = currentScope.sources.find((item) => item.id === doc.sourceId)
   if (source?.type === 'vault') {
-    const state = checkKnowledgeFiles(source.locator)?.(doc.relativePath)
+    const state = checkIndexedFile(source,doc.relativePath,doc.contentHash)
+    if (state === 'changed') return { toolCallId:'',content:'原件已变化，请重新索引后再读取。',isError:true }
     if (state === 'missing') {
       store.knowledge.deleteBySourcePath(doc.sourceId, doc.relativePath)
       store.persist()

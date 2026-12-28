@@ -153,7 +153,8 @@ export class WorkspaceRoomStore {
     return room
   }
 
-  read(id: string): WorkspaceSession {
+  /** 通知回看不得触发重启恢复、取消操作或写入巡检索引。 */
+  inspect(id: string): WorkspaceSession {
     let room: WorkspaceSession
     try {
       const record = JSON.parse(readFileSync(this.path(id), 'utf8'))
@@ -176,6 +177,11 @@ export class WorkspaceRoomStore {
     room.bindings ??= {}
     room.changes ??= []
     room.reports ??= []
+    return room
+  }
+
+  read(id: string): WorkspaceSession {
+    const room = this.inspect(id)
     if (needsProtection(room) && !this.protectedIds.has(id)) {
       stopPending(room)
       logRoom(room,'system','已保护成员权限，旧版无法打开此协同记录，请使用 0.14.191 或更新版本')

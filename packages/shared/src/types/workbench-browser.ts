@@ -119,6 +119,7 @@ export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   CLOSE_TAB: 'workbench-browser:close-tab',
   ROOM: 'workbench-browser:room',
   ROOMS: 'workbench-browser:rooms',
+  REPORT_NOTICE: 'workbench-browser:report-notice',
   PREVIEW: 'workbench-browser:preview',
   CAPTURE_SNAPSHOT: 'workbench-browser:capture-snapshot',
   CREATE_EVIDENCE: 'workbench-browser:create-evidence',

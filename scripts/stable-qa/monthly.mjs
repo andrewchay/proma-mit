@@ -23,7 +23,7 @@ export function workbook(path,rows) {
   zip.writeZip(path)
 }
 
-export async function checkMonthly(dir,log) {
+export async function checkMonthly(dir,log,oldAnswer='十一月 51/75 = 68.00%') {
   const store=new WorkspaceRoomStore(dir+'/monthly')
   const id=roomKey({workspaceId:'q21'})
   const path=dir+'/rate.xlsx'
@@ -69,7 +69,7 @@ export async function checkMonthly(dir,log) {
   const access={id,sessionId:'q21',recheck:plan.base,sources:()=>plan.sources,provider:()=>({
     destination:'qa',fingerprint:'qa',run:async (agent,prompt)=>{
       prompts.push(prompt)
-      return JSON.stringify({message:'十一月 51/75 = 68.00%',citations:[1],dissent:false})
+      return JSON.stringify({message:oldAnswer,citations:[1],dissent:false})
     }})}
   const ask={audience:'independent',snapshotId:'q21',channelId:'c',modelId:'m',question:'核对十一月成功率，保留两位小数'}
   const revision=read().revision

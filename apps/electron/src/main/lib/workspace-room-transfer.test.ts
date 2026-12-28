@@ -569,3 +569,37 @@ test('Q15 同一中断跨重启只入账一次，恢复后新事故可再次提�
   f.store.change(f.id,rev,r=>{r.paused=true})
   expect(issue()).toBeUndefined()
 })
+
+test('已变更的 Owner 通知精确回看历史，不能带出私聊、受控原文或错用最新版本',async()=>{
+  const {reportFromTransfer}=await import('./workspace-room-notice')
+  const f=fixture()
+  f.goal()
+  const plan=(await f.move('owner'))!
+  await f.move('owner',plan.token)
+  const room=f.read()
+  const link=room.transfers![0]!
+  const original=room.reports[0]!
+  room.reports.push({...original,version:3,baseVersion:2})
+  room.outdated.push(source.id)
+  const view=reportFromTransfer(room,link.id,false)
+  expect(view).toMatchObject({version:2,notifiedVersion:2,latestVersion:3,paragraphs:[{stale:true}]})
+  expect(JSON.stringify(view)).not.toMatch(/私密问题|原始指标|51\/75/)
+  expect(reportFromTransfer(room,link.id,true).version).toBe(3)
+  expect(()=>reportFromTransfer(room,'unknown',false)).toThrow()
+  room.evidence[0]!.adapter='mcp'
+  expect(()=>reportFromTransfer(room,link.id,false)).toThrow()
+  room.reports.shift()
+  expect(()=>reportFromTransfer(room,link.id,false)).toThrow()
+  expect(()=>reportFromTransfer(room,link.id,true)).toThrow()
+})
+
+test('只读回看不改写在途派发和现场修订号',()=>{
+  const f=fixture()
+  const room=f.store.change(f.id,f.read().revision,r=>{
+    r.operations.push({actor:'analyst',id:'op',roundId:r.rounds[0]!.id,target:'tab',state:'dispatched',filter:'月',value:'11'})
+  })
+  const other=new WorkspaceRoomStore(root)
+  expect(other.inspect(f.id).operations[0]!.state).toBe('dispatched')
+  expect(f.read().revision).toBe(room.revision)
+  expect(other.read(f.id).operations[0]!.state).toBe('unknown')
+})

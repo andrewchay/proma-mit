@@ -1,3 +1,4 @@
+import {OwnerRoomNotice} from './OwnerRoomNotice'
 import { deliveryAudit } from './owner-delivery-audit'
 import { OwnerRunHistory } from './OwnerRunHistory'
 import { OwnerDeliveryAudit } from './OwnerDeliveryAudit'
@@ -688,6 +689,8 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
         {message.files?.length ? <OwnerMessageFiles files={message.files} /> : null}
         {message.role === 'user' && hasOwnerMediaReviewFile(message.files) && <OwnerMediaAcceptance projectId={projectId} messageId={message.id} />}
         <MessageResponse allowLocalFiles={false} resolveLocalFileAction={resolveLocalFileAction} remarkPlugins={ownerMessagePlugins}>{showOwnerFileMention(ownerFacingMessage(message.content))}</MessageResponse>
+        {message.role==='assistant' && /^room-[a-f0-9-]{36}-(watching|changed)$/.test(message.eventId) &&
+          <OwnerRoomNotice key={message.id} projectId={projectId} messageId={message.id}/>}
         {message.teamWorkspaceApproval && <p className="mt-2 text-xs text-muted-foreground">工作区范围已确认。</p>}
         {message.runEvidence && <details className="mt-2 rounded-lg bg-background/70 p-3 text-xs" aria-label="本轮请求证据（只读）">
           <summary className="cursor-pointer font-medium">本轮请求证据（只读）</summary>

@@ -61,6 +61,7 @@ test('项目索引只读精确关联，查到后撤权、停用、缩小目录�
   updateSource(source.id, { excludePatterns: [] })
   writeFileSync(path, '# Quote\n\nbudget 150')
   await expect(read()).rejects.toThrow()
+  expect(await search()).toEqual([])
   await index()
   await expect(read()).rejects.toThrow()
   expect((await search())[0]?.text).toContain('150')
@@ -115,4 +116,40 @@ test('看板只按主进程当前任务构造汇总，切换版本不能沿用�
   expect((await read()).text).not.toContain('隐藏的任务标题')
   request.expected='任意正文'
   await expect(read()).rejects.toThrow()
+})
+
+test('Owner 按项目授权与原件同时核对冻结回执，跨库同源不得沿用已解绑回执',async()=>{
+  const {currentKnowledgeVersion,knowledgeVersionChanges}=await import('./project-owner-knowledge-impact')
+  const projectId=project()
+  const root=mkdtempSync(join(dir,'sources-'))
+  const path=join(root,'summary.md')
+  writeFileSync(path,'# Report\n\norders 51/75')
+  const source=createSource({type:'vault',name:'月报',locator:root})
+  const a=createKnowledgeBase({name:'一',sourceIds:[source.id]})
+  const b=createKnowledgeBase({name:'二',sourceIds:[source.id]})
+  const binding={projectId,knowledgeBaseId:a.id}
+  bindProject(binding)
+  await indexSource({sourceId:source.id,sourceType:'vault'})
+  const hit=(await studioLibrary({kind:'search',query:'orders',projectId}))[0]!
+  const receipt={sourceId:source.id,documentId:hit.documentId,contentHash:hit.contentHash,stepKey:'detail'}
+  const impact=()=>knowledgeVersionChanges([receipt],[{key:'total',dependencies:['detail']},{key:'other',dependencies:[]}],currentKnowledgeVersion(projectId))
+  expect(impact().size).toBe(0)
+  writeFileSync(path,'# Report\n\norders 51/79')
+  expect([...impact().keys()].sort()).toEqual(['detail','total'])
+  writeFileSync(path,'# Report\n\norders 51/75')
+  expect(impact().size).toBe(0)
+  bindProject({projectId,knowledgeBaseId:b.id})
+  unbindProject(binding)
+  expect(impact().size).toBe(2)
+})
+
+test('旧月报仍留在索引时按新表业务键复算，重扫后旧回执仍不可用',async()=>{
+  const {checkIndex}=await import('../../../../../scripts/stable-qa/history.mjs')
+  const root=mkdtempSync(join(dir,'joint-'))
+  const id=project()
+  const events:unknown[]=[]
+  const record=(value:unknown)=>events.push(value)
+  await checkIndex(root,id,record)
+  await checkIndex(root,id,record)
+  expect(events).toContainEqual(expect.objectContaining({q21:'reindexed',stale:true}))
 })

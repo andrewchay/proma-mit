@@ -78,6 +78,13 @@ export interface RoomChange {
   reviewDecisions: RoomDecision[]
 }
 
+export interface RoomReportView {
+  version: number
+  notifiedVersion: number
+  latestVersion: number
+  paragraphs: {text:string; stale:boolean; references:string[]}[]
+}
+
 export interface RoomReport {
   artifactId: string
   baseVersion: number

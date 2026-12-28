@@ -1,0 +1,60 @@
+PASS first
+PASS restart
+base + git diff --binary HEAD -- apps packages scripts | shasum -a 256
+fffdc5f1d3b385712a5dff365d37868b14f9df25
+52b6d5e5e692bfc55512a425023bd61317d8aa46f299c568a27a5a5259395223  -
+GRAVITAS_QA_MCP_ISOLATION_OK: 并发调用、异常退出、重连及原会话复用通过
+GRAVITAS_PACKAGED_PI_OK: app.asar 依赖、Pi 纯文本、本地 MCP 调用均通过
+{"name":"home","expected":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"actual":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"matches":true}
+{"name":"work","expected":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"actual":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"matches":true}
+c5-knowledge-index-service
+ 13 pass
+ 0 fail
+ 40 expect() calls
+c5-knowledge-tool
+ 17 pass
+ 0 fail
+ 51 expect() calls
+c5-project-owner-knowledge-impact
+ 2 pass
+ 0 fail
+ 11 expect() calls
+c5-project-owner-technical-review
+ 26 pass
+ 0 fail
+ 116 expect() calls
+c5-project-studio-service
+ 6 pass
+ 0 fail
+ 48 expect() calls
+c5-workspace-room
+ 26 pass
+ 0 fail
+ 186 expect() calls
+c5-workspace-room-adoption
+ 1 pass
+ 0 fail
+ 1 expect() calls
+c5-workspace-room-guidance
+ 2 pass
+ 0 fail
+ 6 expect() calls
+c5-workspace-room-monthly
+ 3 pass
+ 0 fail
+ 13 expect() calls
+c5-workspace-room-recovery
+ 3 pass
+ 0 fail
+ 29 expect() calls
+c5-workspace-room-review
+ 4 pass
+ 0 fail
+ 11 expect() calls
+c5-workspace-room-transfer
+ 35 pass
+ 0 fail
+ 172 expect() calls
+Checked 15 files in 97ms. No fixes applied.
+{"readOnlyCheck": "first", "storedIndexMatchesOriginal": false, "oldReceiptMatchesOriginal": false, "report": {"notificationVersion": 2, "versions": [2, 3], "matchingMessages": 1, "transferCount": 1}}
+{"readOnlyCheck": "restart", "storedIndexMatchesOriginal": true, "oldReceiptMatchesOriginal": false, "report": {"notificationVersion": 2, "versions": [2, 3], "matchingMessages": 1, "transferCount": 1}}

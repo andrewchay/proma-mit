@@ -6,7 +6,7 @@ import type { StudioAppsRequest, StudioDeadline, StudioDomain, StudioLibraryRequ
 import { assertCapability } from './entitlement-gate'
 import { isDevUnlockEnabled } from './dev-unlock'
 import { readCatalog } from './knowledge-catalog-service'
-import { checkKnowledgeFiles } from './knowledge-file-state'
+import { checkKnowledgeFiles, checkIndexedFile } from './knowledge-file-state'
 import { openKnowledgeIndexStore } from './knowledge-index-service'
 import { activeProjectFollowUps } from './project-owner-followups'
 import { assertLocalActorEnabled } from './project-owner-plan-service'
@@ -60,10 +60,16 @@ export async function studioLibrary(request: StudioLibraryRequest): Promise<Stud
     const result = knowledge.search(query, {
       allowedKnowledgeBaseIds: bases.map(k => k.id), sourceIds: allowed.map(s => s.id), limit: 32,
     })
+    const verified = new Map<string,boolean>()
     return result.hits.flatMap(hit => {
       const path = location(hit)
-      return path ? [{ documentId: hit.documentId, contentHash: hit.contentHash, chunkIndex: hit.chunkIndex,
-        location: path, text: hit.excerpt.slice(0, 320) }] : []
+      if (!path) return []
+      const source = allowed.find(s => s.id === hit.sourceId)!
+      if (!verified.has(hit.documentId)) verified.set(hit.documentId,
+        checkIndexedFile(source,hit.relativePath,hit.contentHash)==='available')
+      if (!verified.get(hit.documentId)) return []
+      return [{ documentId: hit.documentId, contentHash: hit.contentHash, chunkIndex: hit.chunkIndex,
+        location: path, text: hit.excerpt.slice(0, 320) }]
     }).slice(0, 12)
   }
   if (request.kind !== 'read') throw new Error('未知检索请求')

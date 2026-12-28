@@ -1,4 +1,5 @@
-import type { OwnerManagementDeliveryItem, ProjectOwnerPlanStep } from '@gravitas/shared'
+import {checkIndexedFile} from './knowledge-file-state'
+import type { KnowledgeSource, OwnerManagementDeliveryItem, ProjectOwnerPlanStep } from '@gravitas/shared'
 import { getStoreHandle } from './knowledge-index-service'
 import { listProjectKnowledgeBases, listRetrievableSources } from './knowledge-catalog-service'
 import { ownerExecutionHash } from './project-owner-execution-hash'
@@ -74,16 +75,25 @@ export function readOwnerKnowledgeImpact(projectId: string, items: ReadonlyArray
     })
   })
   if (!receipts.length) return new Map<string, SourceChange[]>()
+  return knowledgeVersionChanges(receipts, steps, currentKnowledgeVersion(projectId))
+}
+
+/** 冻结回执、现行授权、索引以及原件必须同时一致。重扫之前也能识别同名换版。 */
+export function currentKnowledgeVersion(projectId:string) {
   const handle = getStoreHandle()
-  let allowed = new Set<string>()
+  const allowed = new Map<string,Map<string,KnowledgeSource>>()
   try {
-    allowed = new Set(listProjectKnowledgeBases(projectId).flatMap(base => listRetrievableSources(base.id).map(source => source.id)))
-  } catch { /* 目录不可用时把已登记出处标为待核对。 */ }
-  return knowledgeVersionChanges(receipts, steps, receipt => {
-    if (!handle || !allowed.has(receipt.sourceId)) return undefined
+    for (const base of listProjectKnowledgeBases(projectId)) {
+      if (base.enabled) allowed.set(base.id,new Map(listRetrievableSources(base.id).map(source => [source.id,source])))
+    }
+  } catch { allowed.clear() }
+  return (receipt: Pick<KnowledgeReceipt,'sourceId'|'documentId'>) => {
     try {
-      const doc = handle.knowledge.getDocument(receipt.documentId)
-      return doc?.sourceId === receipt.sourceId ? doc.contentHash : undefined
+      const doc = handle?.knowledge.getDocument(receipt.documentId)
+      if (!doc || doc.sourceId !== receipt.sourceId) return undefined
+      const source = allowed.get(doc.knowledgeBaseId)?.get(doc.sourceId)
+      if (!source || checkIndexedFile(source,doc.relativePath,doc.contentHash)!=='available') return undefined
+      return doc.contentHash
     } catch { return undefined }
-  })
+  }
 }

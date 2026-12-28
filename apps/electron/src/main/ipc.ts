@@ -5157,6 +5157,11 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       throw new Error('仅主窗口可访问项目协同')
     }
   }
+  ipcMain.handle(workbenchBrowserChannels.REPORT_NOTICE, async (event, projectId, messageId, latest) => {
+    await assertRoomWindow(event)
+    const {readReportNotice} = await import('./lib/workspace-room-notice')
+    return readReportNotice(projectId,messageId,latest)
+  })
   ipcMain.handle(workbenchBrowserChannels.ROOMS, async event => {
     await assertRoomWindow(event)
     return workbenchBrowser.listWorkbenchRooms()
