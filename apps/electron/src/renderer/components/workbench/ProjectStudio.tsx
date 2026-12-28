@@ -1,6 +1,7 @@
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
+import { StudioPreferences } from './StudioPreferences'
 import { StudioHealth } from './StudioHealth'
 import { StudioCatalog } from './StudioCatalog'
 import { StudioModels } from './StudioModels'
@@ -34,7 +35,7 @@ import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
 import { readWorkbenchProjects } from './workbench-model'
 
 const pages = [
-  ['health','系统健康',Activity], ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
+  ['prefs','设置与账户',SlidersHorizontal], ['health','系统健康',Activity], ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
   ['owner', '项目 Owner', CalendarClock], ['tasks', '任务与成果', ListChecks],
   ['insights', '项目分析', ChartNoAxesCombined],
   ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '项目设置', Settings2],
@@ -76,7 +77,7 @@ function Studio({ projectId }: { projectId: string }) {
   const [page, setPage] = useAtom(useMemo(() => atom<Page>(start), [start]))
   const insightTab = useMemo(() => atom<InsightTab>('工作分析'), [])
   const [tab, setTab] = useAtom(insightTab)
-  const config = page==='health' || page==='catalog' || page==='people' || page==='models'
+  const config = page==='prefs' || page==='health' || page==='catalog' || page==='people' || page==='models'
   const lab = config || page === 'insights' && tab !== '工作分析'
   const [selection, select] = useAtom(useMemo(() => atom<string | null>(null), []))
   const [scope, setScope] = useAtom(useMemo(() => atom<Awaited<ReturnType<typeof readStudio>> | null>(null), []))
@@ -183,7 +184,7 @@ function Studio({ projectId }: { projectId: string }) {
             {nav('catalog','应用与能力',LayoutGrid)}
             {nav('models','模型管理',Boxes)}
             {nav('health','系统健康',Activity)}
-            <button className="gv-button" onClick={()=>configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
+            {nav('prefs','设置与账户',SlidersHorizontal)}
             {knowledge && !!scope.board.docs.length && nav('knowledge','资料与知识库',BookOpen)}
             {nav('room','网页与协同', Globe)}
             {nav('agenda','日程与自动化',CalendarDays)}
@@ -347,7 +348,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
     else if (available[0] && !draft.trim()) void open(available[0].id)
     else void open()
   }
-  const config = page==='health' || page==='catalog' || page==='people' || page==='models'
+  const config = page==='prefs' || page==='health' || page==='catalog' || page==='people' || page==='models'
   const record = page === 'owner' ? '项目 Owner' : page === 'tasks' ? '任务与成果' : page === 'insights' ? '项目分析' : ''
   const primaryText = !entry ? '管理执行环境' : draft.trim() ? '带入新对话编辑' : available[0] ? '继续上次会话' : '开始提问'
   const welcome = <div className="gv-log gv-scroll">
@@ -374,6 +375,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
         <div className="min-h-0 flex-1"><PreviewPanel sessionId={chat.id}/></div>
       </div>}
       <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(config||record||page==='overview'||page==='document'?'':' p-5')}>
+      {page==='prefs' && <StudioPreferences project back={()=>setPage(resume)} go={setPage}/>}
       {page==='health' && <StudioHealth project entry={entry} back={()=>setPage(resume)} models={()=>setPage('models')}/>}
       {page==='catalog' && <StudioCatalog health={()=>setPage('health')} entry={entry} project permissions={()=>setPage('people')} back={()=>setPage(resume)}/>}
       {page==='models' && <StudioModels projectId={projectId} entry={entry} people={()=>setPage('people')} owner={()=>setPage('owner')} back={()=>setPage(resume)}/>}
