@@ -221,6 +221,9 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
     if (round.edit || parts.some(p => p.roundId === cmd.roundId && p.agent === cmd.agent)) throw new Error('该结论已引用或需复核')
     parts.push({ id:randomUUID(), roundId:cmd.roundId, agent:cmd.agent })
   } else {
+    if (room.operations.some(op=>op.state==='dispatched'||op.state==='unknown')) {
+      throw Error('仍有动作执行中或结果未知，请先对账再采用')
+    }
     const review = room.rounds.find(r => r.id === cmd.reviewId)
     const edit = review?.edit
     if (!review || !edit?.draftId || room.rounds.findLast(r => r.edit?.draftId === edit.draftId) !== review) throw new Error('缺少最新复核意见')

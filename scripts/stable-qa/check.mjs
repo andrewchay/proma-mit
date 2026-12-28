@@ -1,3 +1,4 @@
+import {checkAdoption} from './adoption.mjs'
 import {checkDispatch,checkDispatchWindow} from './dispatch.mjs'
 import {checkConversation} from './conversation.mjs'
 import {verifyStudio} from './studio.mjs'
@@ -21,19 +22,30 @@ export async function checkDesktop(win,dir) {
   assert.equal(sha(dir+'/reference.html'),prototype,'原型已变化，须复验')
   const log=value=>appendFileSync(dir+'/events.jsonl',JSON.stringify(value)+'\n')
   const wc=win.webContents
+  // 隔离包可能被其他窗口遮住，避免合成帧一直挂起。
+  wc.setBackgroundThrottling(false)
   wc.setZoomFactor(1)
   win.setContentSize(1440,750)
   const metrics=async web=>web.executeJavaScript(`({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,ready:document.readyState,bridge:!!window.electronAPI,text:document.body.innerText.length,theme:matchMedia('(prefers-color-scheme: dark)').matches,font:getComputedStyle(document.body).fontFamily})`)
-  const shot=async (name,web)=>{
+  const capture=async (name,web)=>{
     // 页面布局先于合成器更新。等待两帧、字体和动画，防止截到上个页面。
     await web.executeJavaScript('document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))')
     await new Promise(resolve=>setTimeout(resolve,650))
     writeFileSync(dir+'/'+name+'.png',(await web.capturePage()).toPNG())
   }
+  const shot=async (name,web)=>{
+    let timer
+    try {
+      await Promise.race([capture(name,web),new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('截图超时 '+name)),15000)
+      })])
+    } finally {clearTimeout(timer)}
+  }
   const info=await metrics(wc)
   log({version:app.getVersion(),fingerprint,prototype,info})
   assert(info.width===1440&&info.height===750&&info.bridge&&info.text&&info.ready==='complete')
   const checkpoint=dir+'/projects.json'
+  await checkAdoption(dir,log)
   if (existsSync(checkpoint)) {
     checkConversation(dir,log)
     checkDispatch(dir,log)

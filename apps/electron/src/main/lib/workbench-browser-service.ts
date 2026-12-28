@@ -9,6 +9,7 @@ import { workbenchAdapters, type WorkbenchAdapter, type RoomCommand, type RoomEv
 import { roomDigest, roomKey, WorkspaceRoomStore } from './workspace-room'
 import { clearRoomTransfer, syncRoomTransfers, transferRoomReport } from './workspace-room-transfer'
 import { prepareFileRecheck, recheckInputs, verifyFileRecheck, type FileRecheck } from './workspace-room-recheck'
+import { verifyAdoption } from './workspace-room-adoption'
 import { RoomFileWatches } from './workspace-room-file-watch'
 import { RoomService } from './workspace-room-service'
 import { createHash, randomUUID } from 'node:crypto'
@@ -265,6 +266,20 @@ export async function workspaceRoom(event: IpcMainInvokeEvent, id: string, comma
     }
     check()
     return {...await workspaceRoom(event,id,{kind:'read'}),notice}
+  }
+  if (command.kind==='adopt') {
+    const check=()=>{if (assertOwner(event,id)!==scope) throw Error('协同现场已关闭')}
+    await verifyAdoption(collaboration.store,roomKey(scope),command,async names=>{
+      const {BrowserWindow,dialog}=require('electron') as typeof import('electron')
+      const host=BrowserWindow.fromWebContents(event.sender)
+      if (!host) throw Error('无法确认选择文件的窗口')
+      const selected=await dialog.showOpenDialog(host,{
+        title:'采用前核对本段的 '+names.length+' 份原文件',message:names.join('、'),
+        buttonLabel:'核对无变化后采用',properties:names.length>1?['openFile','multiSelections']:['openFile'],
+      })
+      return selected.canceled?[]:selected.filePaths
+    },check)
+    check()
   }
   const verifyLinkedFile=async()=>{
     const room=collaboration.store.read(roomKey(scope))

@@ -1,0 +1,25 @@
+PASS first
+PASS restart
+base + git diff --binary HEAD -- apps packages scripts | shasum -a 256
+f52837837f7a48ab5b40960d4afbee8e1db233dd
+a38353249278a07f19108a4107e3f903a937453127b7c255a82600c54e0d414c  -
+GRAVITAS_QA_MCP_ISOLATION_OK: 并发调用、异常退出、重连及原会话复用通过
+GRAVITAS_PACKAGED_PI_OK: app.asar 依赖、Pi 纯文本、本地 MCP 调用均通过
+{"name":"home","expected":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"actual":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"matches":true}
+{"name":"work","expected":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"actual":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"matches":true}
+c1-adoption
+ 1 pass
+ 0 fail
+ 1 expect() calls
+c1-base
+ 26 pass
+ 0 fail
+ 186 expect() calls
+c1-recovery
+ 3 pass
+ 0 fail
+ 29 expect() calls
+c1-transfer
+ 33 pass
+ 0 fail
+ 162 expect() calls
