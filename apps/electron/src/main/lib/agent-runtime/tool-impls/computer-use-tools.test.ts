@@ -186,6 +186,11 @@ describe('未知结果的执行约束', () => {
       await resolveUnknownAction({ sessionId: 'cu-block-e2e', actionKey: 'computer-use:click:3,4@primary', resolution: '用户截图确认未生效' })
       click.mockClear()
       click.mockResolvedValue('已点击 (3, 4)')
+      expect((await executeComputerUseClickTool({ x: 3, y: 4 }, ctx)).content).toContain('重新观察')
+      const shot = spyOn(computerUseService, 'screenshot').mockResolvedValue({
+        displayId: '1', data: 'AA==', mediaType: 'image/png', width: 100, height: 100, scaleFactor: 1, coordinateScale: 1,
+      })
+      try { expect((await executeComputerUseScreenshotTool({}, ctx)).isError).toBeFalsy() } finally { shot.mockRestore() }
       const third = await executeComputerUseClickTool({ x: 3, y: 4 }, ctx)
       expect(third.isError).toBeFalsy()
       expect(click).toHaveBeenCalledTimes(1)
@@ -286,6 +291,10 @@ describe('G52 桌面接管和焦点', () => {
         abortSignal: signal, onAskUser: async () => answer('我已完成，可继续'),
       }))
       expect(back.isError).toBeFalsy()
+      expect((await executeComputerUseClickTool(point, ctx)).content).toContain('重新观察')
+      expect(click).not.toHaveBeenCalled()
+      shot.mockResolvedValue({ displayId: '1', data: 'AA==', mediaType: 'image/png', width: 100, height: 100, scaleFactor: 1, coordinateScale: 1 })
+      expect((await executeComputerUseScreenshotTool({}, ctx)).isError).toBeFalsy()
       expect((await executeComputerUseClickTool(point, ctx)).isError).toBeFalsy()
       expect(click).toHaveBeenCalledTimes(1)
     } finally { click.mockRestore(); shot.mockRestore() }

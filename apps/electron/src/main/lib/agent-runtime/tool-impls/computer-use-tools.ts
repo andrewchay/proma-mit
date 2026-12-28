@@ -144,7 +144,7 @@ async function executeComputerUseScreenshotUnchecked(input: unknown, ctx: ToolCo
     if (!valid() || requireComputerFallback(ctx) || before !== desktopTarget()) return error('焦点、接管或授权状态已变化，已丢弃截图。')
     recordAudit(id, 'screenshot', { displayId: screenshot.displayId, width: screenshot.width, height: screenshot.height })
     return { toolCallId: '', content: JSON.stringify({ width: screenshot.width, height: screenshot.height, displayId: screenshot.displayId, scaleFactor: screenshot.scaleFactor, coordinateScale: screenshot.coordinateScale, message: '截图已附加。后续使用截图像素坐标时，必须将 coordinateScale 原样作为 coordinate_scale 传给操作工具。' }), imageData: [{ mediaType: screenshot.mediaType, data: screenshot.data }] }
-  })
+  }, 'desktop')
 }
 
 async function executeComputerUseClickUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> { return executePoint(input, ctx, 'click') }

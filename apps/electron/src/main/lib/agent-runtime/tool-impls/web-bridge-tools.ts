@@ -111,7 +111,7 @@ async function executeWebBridgeNavigateUnchecked(input: unknown, ctx: ToolContex
   })
 }
 async function executeWebBridgeSnapshotUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
-  return readDuringAgentControl(ctx, async id => snapshotResult(await webBridgeService.snapshot(id)))
+  return readDuringAgentControl(ctx, async id => snapshotResult(await webBridgeService.snapshot(id)), 'web')
 }
 async function executeWebBridgeScreenshotUnchecked(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
   return readDuringAgentControl(ctx, async (id, valid) => {
@@ -119,7 +119,7 @@ async function executeWebBridgeScreenshotUnchecked(_input: unknown, ctx: ToolCon
     const screenshot = await webBridgeService.screenshot(id)
     if (!valid() || !sameTarget()) return error('页面或权限已变化，已丢弃截图。')
     return createWebBridgeScreenshotResult(await webBridgeService.snapshot(id), screenshot)
-  })
+  }, 'web')
 }
 async function executeWebBridgeClickUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const target = readTarget(input)
@@ -204,7 +204,7 @@ async function executeWebBridgeObserveUnchecked(_input: unknown, ctx: ToolContex
     const observation = await webBridgeService.observe(id)
     if (valid()) audit(id, 'observe', { url: observation.url, tabId: observation.tabId })
     return { toolCallId: '', content: JSON.stringify(observation, null, 2) }
-  })
+  }, 'web')
 }
 async function executeWebBridgeNewTabUnchecked(input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const url = readString(input, 'url')

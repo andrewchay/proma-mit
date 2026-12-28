@@ -1,3 +1,4 @@
+import {checkTools} from './tools.mjs'
 import {checkIndex,checkNotice} from './history.mjs'
 import {checkGuidance,checkCoverage} from './scope.mjs'
 import {checkReview} from './review.mjs'
@@ -48,6 +49,7 @@ export async function checkDesktop(win,dir) {
   log({version:app.getVersion(),fingerprint,prototype,info})
   assert(info.width===1440&&info.height===750&&info.bridge&&info.text&&info.ready==='complete')
   const checkpoint=dir+'/projects.json'
+  await checkTools(dir,log,existsSync(checkpoint))
   await checkAdoption(dir,log)
   await checkGuidance(dir,log)
   checkCoverage(dir,log)

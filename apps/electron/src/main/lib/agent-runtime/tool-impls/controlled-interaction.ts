@@ -15,6 +15,19 @@ let takeover = false
 let epoch = 0
 let manual = false
 
+type Route = 'web' | 'desktop'
+// 每个运行时只记观察代次，交还后旧页面和桌面均失效。读取状态不能解除限制。
+const observations = new WeakMap<object, Record<Route, number>>()
+function observed(ctx: ToolContext): Record<Route, number> {
+  const owner = ctx.boundSession!
+  let seen = observations.get(owner)
+  if (!seen) {
+    seen = { web: epoch, desktop: epoch }
+    observations.set(owner, seen)
+  }
+  return seen
+}
+
 // 接管跨所有会话和重启生效。交还仅解除全局暂停，不能清掉未知结果或会话级拒绝。
 export function manualControl(action: 'status' | 'take' | 'return'): boolean {
   const path = join(getConfigDir(), 'manual-control.lock')
@@ -48,17 +61,22 @@ function captureReadGuard(ctx: ToolContext): () => boolean {
   }
 }
 
-export async function readDuringAgentControl(ctx: ToolContext, read: (sessionId: string, valid: () => boolean) => Promise<ToolResult>): Promise<ToolResult> {
+export async function readDuringAgentControl(ctx: ToolContext, read: (sessionId: string, valid: () => boolean) => Promise<ToolResult>, route?: Route): Promise<ToolResult> {
   const valid = captureReadGuard(ctx)
   if (!valid()) return refused('接管中或授权失效，拒绝读取。')
   const response = await read(ctx.sessionId, valid)
-  return valid() ? response : refused('接管或授权状态已变化，已丢弃读取结果。')
+  if (!valid()) return refused('接管或授权状态已变化，已丢弃读取结果。')
+  if (route && !response.isError) observed(ctx)[route] = epoch
+  return response
 }
 
 /** 交接开始时立即使所有等待派发的旧动作失效。取消后同会话要再次取得用户的明确答复。 */
 export async function withUserTakeover(ctx: ToolContext, ask: () => Promise<boolean>): Promise<boolean> {
   if (takeover || manualControl('status') || ctx.abortSignal?.aborted) return false
   const { sessionId, boundSession, abortSignal } = ctx
+  if (!captureReadGuard(ctx)() && !paused.has(sessionId)) return false
+  if (!boundSession) return false
+  observed(ctx)
   takeover = true
   epoch++
   for (const entry of active.values()) entry.stop.abort()
@@ -101,6 +119,7 @@ export async function runControlledInteraction(input: Interaction): Promise<Tool
   const readable = captureReadGuard(ctx)
   const current = () => !entry.stop.signal.aborted && !ctx.planModeEntered && ctx.permissionMode !== 'plan' && readable()
   if (!current()) return refused('操作已暂停或身份失效，请先完成用户接管或重新确认授权。')
+  const seen = observed(ctx)
   active.set(sessionId, entry)
   try {
     let unchanged: () => boolean
@@ -112,6 +131,10 @@ export async function runControlledInteraction(input: Interaction): Promise<Tool
       return refused('上一项页面或桌面操作结果未知，拒绝执行。请先使用 ListUnknownActions 核查并由用户确认。')
     }
     if (!current()) return refused('已接管、撤权或取消，未执行。')
+    if (seen[route] !== epoch) {
+      return refused(route === 'web' ? '目标已失效，请先用 WebBridgeObserve 或 WebBridgeSnapshot 重新观察。'
+        : '目标已失效，请先用 ComputerUseScreenshot 重新观察。')
+    }
     const tracked = await beginTrackedAction({ sessionId, tool, actionKey, detail, reason: '动作已登记，结果待确认' })
     if (!tracked) return refused('同一动作正在执行或等待核对，禁止重复派发')
     const signal = ctx.abortSignal ? AbortSignal.any([ctx.abortSignal, entry.stop.signal]) : entry.stop.signal
@@ -119,6 +142,7 @@ export async function runControlledInteraction(input: Interaction): Promise<Tool
       try { return current() && unchanged() } catch { return false }
     }, { signal })
     if (!stillCurrent()) {
+      seen[route] = -1
       const reason = '派发前目标、焦点、权限或接管状态变化，未执行。请重新观察并确认。'
       await finishTrackedAction(tracked, true, reason)
       input.audit(sessionId, { ...detail, outcome: 'not_applied', reason })
@@ -133,6 +157,7 @@ export async function runControlledInteraction(input: Interaction): Promise<Tool
       input.audit(sessionId, { ...detail, ...response.detail, outcome: 'applied' })
       return response.result
     } catch (cause) {
+      seen[route] = -1
       const failure = describeDispatchedActionFailure(tool, cause, input.hint)
       input.audit(sessionId, { ...detail, outcome: failure.outcome, error: failure.reason })
       await finishTrackedAction(tracked, false, failure.reason)
