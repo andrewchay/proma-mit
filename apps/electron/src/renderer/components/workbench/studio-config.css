@@ -18,3 +18,5 @@
 .gv-config .gv-switch::before { content:""; border-radius:50%; width:16px; height:16px; background:white; box-shadow:0 1px 3px #0002 }
 .gv-config .gv-switch:checked { background:#217856; justify-content:flex-end }
 .gv-config .gv-switch:disabled { opacity:.55; cursor:default }
+.gv-config .gv-call.gv-info { border:0; color:var(--gv-green) }
+.gv-config .gv-call.gv-warn { background:color-mix(in srgb,#f8ad41 14%,var(--gv-paper)); color:color-mix(in srgb,#c56218 62%,var(--gv-fg)); border-color:transparent }
