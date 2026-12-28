@@ -706,7 +706,7 @@ export const AgentMessages = React.memo(function AgentMessages({ projectWelcome,
     <MessageFileScopeProvider sessionId={sessionId} basePaths={fileBasePaths}>
     <Conversation key={sessionId} resize={ready && !transitioning && !isRenderingHistory ? 'smooth' : 'instant'} className={ready ? (skipFadeIn ? 'opacity-100' : 'opacity-100 transition-opacity duration-200') : 'opacity-0'}>
       <ScrollPositionManager id={sessionId} ready={ready} historyStart={allGroups.length - visibleGroups.length} />
-      <ConversationContent>
+      <ConversationContent className={projectWelcome ? "gv-thread" : undefined}>
         {!hasContent && !streaming ? (
           projectWelcome ?? <EmptyState />
         ) : (

@@ -5131,6 +5131,8 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // ===== G44 工作台浏览器：仅开放宿主、导航和标签操作 =====
   const workbenchBrowser = require('./lib/workbench-browser-service') as typeof import('./lib/workbench-browser-service')
   const workbenchBrowserChannels = require('@gravitas/shared').WORKBENCH_BROWSER_IPC_CHANNELS as typeof import('@gravitas/shared').WORKBENCH_BROWSER_IPC_CHANNELS
+  ipcMain.handle(PROJECT_CHAIN_IPC.STUDIO_SOURCE, (event, request) =>
+    workbenchBrowser.freezeStudioSource(event, request, () => isDevModuleEnabled('knowledge')))
   ipcMain.handle(workbenchBrowserChannels.DATA, (event, id, input) => workbenchBrowser.workbenchData(event, id, input))
   ipcMain.handle(workbenchBrowserChannels.WATCH, (event, id, input) => workbenchBrowser.workbenchWatch(event, id, input))
   ipcMain.handle(workbenchBrowserChannels.CONTROL, (event, action) => workbenchBrowser.workbenchControl(event, action))
@@ -5163,7 +5165,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     await assertRoomWindow(event)
     return workbenchBrowser.workspaceRoom(event, id, command)
   })
-  ipcMain.handle(workbenchBrowserChannels.PREVIEW, (event, input) => workbenchBrowser.previewWorkbenchSnapshot(event, input))
+  ipcMain.handle(workbenchBrowserChannels.PREVIEW, (event, input) => workbenchBrowser.previewCurrentSnapshot(event, input))
   ipcMain.handle(workbenchBrowserChannels.CAPTURE_SNAPSHOT, async (event, sessionId, mode) => workbenchBrowser.captureWorkbenchBrowserSnapshot(event, sessionId, mode))
   ipcMain.handle(workbenchBrowserChannels.CREATE_EVIDENCE, async (event, sessionId) => workbenchBrowser.createWorkbenchBrowserEvidence(event, sessionId))
   ipcMain.handle(workbenchBrowserChannels.LOCATE_EVIDENCE, async (event, sessionId, evidenceId) => workbenchBrowser.locateWorkbenchBrowserEvidence(event, sessionId, evidenceId))

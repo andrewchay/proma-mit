@@ -259,7 +259,6 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
         openSession('agent', id, found.title, 'project-studio')
         cite(null)
         showHistory(false)
-        setPrompt('')
         pin(id)
       } else {
         const created = await createAgent({ projectId, workspaceId: entry.workspaceId, destination: 'project-studio', shouldOpen: () => live() && (!source || pendingSource.current === source) })
@@ -270,7 +269,6 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
           }
           cite(source ?? null)
           showHistory(false)
-          setPrompt('')
           pin(created)
         }
       }
@@ -289,25 +287,35 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
   const [draft, edit] = useAtom(useMemo(() => atom(''), []))
   const [history, showHistory] = useAtom(useMemo(() => atom(false), []))
   const model = useAtomValue(agentModelIdAtom)
-  const [prompt, setPrompt] = useAtom(useMemo(() => atom(''), []))
-  useEffect(() => {
-    if (!prompt) return
-    const timer = setTimeout(() => setPrompt(''), 5000)
-    return () => clearTimeout(timer)
-  }, [prompt,setPrompt])
   const context = page === 'document' && doc ? filename(doc) : page==='overview' ? '项目看板' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'
-  const ask = () => {
+  const canQuote = (page==='overview' && !scope.board.taskError) || (page==='document' && !!doc)
+  const quoting = useRef(false)
+  const ask = async () => {
     if (!entry) { setPage('bindings'); return }
-    const counts = page === 'overview' && !scope.board.taskError ? '当前共 '+scope.board.rows.length+' 项任务（含已取消），' : ''
-    const question = '关于「'+context+'」，'+counts
-    const existing = chat ? store.get(agentSessionDraftsAtom).get(chat.id) : draft
-    if (chat) {
-      store.set(agentSessionDraftsAtom, old => new Map(old).set(chat.id, old.get(chat.id) || question))
-    } else {
-      edit(old => old || question)
+    if (!canQuote) { setPage('room'); return }
+    if (opening.current || quoting.current || busy) return
+    if (chat && running.has(chat.id)) { setError('当前对话正在执行，请结束后再引用。'); return }
+    const token = lifetime.current
+    const live = () => token === lifetime.current && store.get(activeViewAtom)==='project-studio'
+      && store.get(studioProjectIdAtom)===projectId && (!chat || store.get(currentAgentSessionIdAtom)===chat.id)
+    quoting.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const scopeKey = { projectId, workspaceId:entry.workspaceId }
+      const source = await window.electronAPI.paa.project.studioSource(page==='document' && doc
+        ? { ...scopeKey, kind:'passage', documentId:doc.documentId, contentHash:doc.contentHash, chunkIndex:doc.chunkIndex }
+        : { ...scopeKey, kind:'board', expected:scope.board.metrics.text })
+      if (!live()) return
+      if (chat) cite(source)
+      else await open(undefined,source)
+      if (live()) requestAnimationFrame(()=>document.querySelector<HTMLElement>('[data-studio-session] [data-input-mode=agent] [contenteditable=true], [data-studio-session] [data-input-mode=agent] textarea')?.focus())
+    } catch (cause) {
+      if (live()) setError(cause instanceof Error ? cause.message : '读取引用失败，请刷新项目')
+    } finally {
+      quoting.current = false
+      if (token===lifetime.current) setBusy(false)
     }
-    setPrompt(existing ? '已保留原有草稿，未附加资料' : context+' · 已填入草稿，未附加原文')
-    requestAnimationFrame(()=>document.querySelector<HTMLElement>('.gv-compose textarea, [data-studio-session] [data-input-mode=agent] [contenteditable=true], [data-studio-session] [data-input-mode=agent] textarea')?.focus())
   }
   const primaryAction = () => {
     if (!entry) setPage('bindings')
@@ -374,7 +382,6 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
         {!entry && <span>{hint}</span>}
       </div>}
       {error && <div role="alert" className="p-3 text-sm text-destructive">{error}</div>}
-      {chat && prompt && <p role="status" className="gv-caption p-2">{prompt}</p>}
       {chat ? <div className="min-h-0 flex-1" data-studio-session={chat.id}>
         <SessionErrorBoundary key={chat.id} sessionId={chat.id}><AgentView projectWelcome={welcome} verifyProject={verifyProject} sessionId={chat.id}
           reference={citation ? {
@@ -386,7 +393,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
         <div className="gv-bottom">
           <div className="mb-[10px]">
             <div className="mb-1 flex items-center justify-between"><span className="gv-caption">{entry ? '项目对话' : '配置项目'}</span>
-              <button className="gv-button gv-link" onClick={ask}>问这份资料</button></div>
+              <button className="gv-button gv-link" onClick={ask}>{canQuote ? '问这份资料' : '打开网页与协同'}</button></div>
             <button className="gv-button gv-primary" disabled={busy} onClick={primaryAction}>{primaryText}<ArrowRight size={17}/></button>
           </div>
           <div className="gv-compose">
@@ -399,7 +406,7 @@ function Desk({ scope, entry, page, setPage, refresh, doc, showDocument, configu
               <button className="gv-button gv-send ml-auto" title="在新对话中编辑，确认后再发送" aria-label="带入新对话" disabled={busy || !entry || !draft.trim()} onClick={()=>void open()}><ArrowUp size={18}/></button>
             </div>
           </div>
-          <div className="gv-day" role="status">{prompt || '草稿会带入新对话，确认后再发送'}</div>
+          <div className="gv-day" role="status">草稿会带入新对话，确认后再发送</div>
         </div>
       </>}
     </aside>

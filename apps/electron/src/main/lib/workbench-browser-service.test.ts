@@ -805,3 +805,35 @@ test('独立交卷前重新核对网页版本，阻断旧选区并保留原讨�
   expect((await service.workspaceRoom(event, sessionId, { kind: 'read' })).room.rounds).toHaveLength(0)
   service.closeWorkbenchBrowser(event, sessionId)
 })
+
+test('项目引用绑定窗口、普通项目会话、当前授权和原件，只能确认一次', async () => {
+  const windowEvent = { sender:{ id:41, isDestroyed:()=>false } } as unknown as IpcMainInvokeEvent
+  let content = '本轮公开段落'
+  mock.module('./project-studio-service', () => ({ readStudioSource:async () => ({ text:content, source:'口径',version:'v1' }) }))
+  try {
+    const freeze = () => service.freezeStudioSource(windowEvent, { projectId:'studio', workspaceId:'workspace-a',kind:'board',expected:'test' },()=>true)
+    const ref = await freeze()
+    const request = { ...ref, channelId:'channel-a',modelId:'model-a',userMessage:'核对数字',agentSessionId:'studio-chat' }
+    await expect(service.previewCurrentSnapshot({ sender:{id:11} } as unknown as IpcMainInvokeEvent,request)).rejects.toThrow()
+    await expect(service.previewCurrentSnapshot(windowEvent,{...request,agentSessionId:'studio-owner'})).rejects.toThrow()
+    const preview = await service.previewCurrentSnapshot(windowEvent,request)
+    const input = { sessionId:'studio-chat',sourceSnapshot:ref,workspaceId:'workspace-a',userMessage:request.userMessage,
+      modelId:request.modelId,channelId:request.channelId,clientQueueId:preview.clientQueueId }
+    expect(()=>service.resolveWorkbenchSnapshotForAgent(windowEvent,input)).toThrow()
+    await expect(service.resolveConfirmedSnapshot(windowEvent,{...input,userMessage:'改过'})).rejects.toThrow()
+    const accepted = await service.resolveConfirmedSnapshot(windowEvent,input)
+    expect(accepted.runtimeInstruction).toContain(content)
+    await expect(service.resolveConfirmedSnapshot(windowEvent,input)).rejects.toThrow()
+    const another = await freeze()
+    const changed = await service.previewCurrentSnapshot(windowEvent,{...request,...another})
+    content='换版'
+    await expect(service.resolveConfirmedSnapshot(windowEvent,{ ...input,sourceSnapshot:another,clientQueueId:changed.clientQueueId })).rejects.toThrow()
+    content='本轮公开段落'
+    await expect(service.previewCurrentSnapshot(windowEvent,{...request,...another})).rejects.toThrow()
+    const removed = await freeze()
+    bound=false
+    await expect(service.previewCurrentSnapshot(windowEvent,{...request,...removed})).rejects.toThrow()
+  } finally {
+    bound=true
+  }
+})

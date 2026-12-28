@@ -226,6 +226,7 @@ export type ProjectChainCommand =
       reasonCode?: ProjectJudgmentReasonCode
     }
 export const PROJECT_CHAIN_IPC = {
+  STUDIO_SOURCE: 'project-studio:source',
   STUDIO_LIBRARY: 'project-studio:library',
   STUDIO_AGENDA: 'project-studio:agenda',
   STUDIO_APPS: 'project-studio:apps',

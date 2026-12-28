@@ -24,3 +24,34 @@ export interface StudioDeadline {
   dueAt: number
   label: string
 }
+
+/** 看板只分享汇总数字。任务标题、负责人和说明不进入快照。 */
+export function studioBoardMetrics(
+  rows: readonly { status: string; createdAt: number }[],
+  states: readonly { id: string; stateGroup: string }[],
+  now = new Date(),
+) {
+  const groups = new Map(states.map(s => [s.id,s.stateGroup]))
+  const active = rows.filter(t => groups.get(t.status) !== 'cancelled')
+  const completed = active.filter(t => groups.get(t.status) === 'completed').length
+  const months = Array.from({length:6},(_,i) => {
+    const start = new Date(now.getFullYear(),now.getMonth()-5+i,1)
+    const end = new Date(start.getFullYear(),start.getMonth()+1,1)
+    return { year:start.getFullYear(), month:start.getMonth()+1, count:rows.filter(t => t.createdAt >= start.getTime() && t.createdAt < end.getTime()).length }
+  })
+  const rate = active.length ? (100*completed/active.length).toFixed(2) : '—'
+  const text = ['项目进度看板（仅汇总）', '任务数（不含已取消） '+active.length+' 项，已完成 '+completed+' 项，完成率 '+(active.length ? rate+'%' : '无分母'),
+    '现有任务按创建月份统计（含已取消）', ...months.map(m=>m.year+' 年 '+m.month+' 月新增 '+m.count+' 项')].join('\n')
+  return { total:active.length, completed, rate, months, text }
+}
+
+export type StudioSourceRequest = { projectId: string; workspaceId: string } & (
+  | { kind: 'board'; expected: string }
+  | ({ kind: 'passage' } & Pick<StudioPassage, 'documentId' | 'contentHash' | 'chunkIndex'>)
+)
+export interface StudioSourceRef {
+  sessionId: string
+  snapshotId: string
+  version: string
+  range: string
+}

@@ -2729,7 +2729,9 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
               longTextPasteThreshold={LONG_TEXT_ATTACHMENT_THRESHOLD}
               placeholder={
                 agentChannelId && selectedChannelUsable && hasAvailableModel
-                  ? sendWithCmdEnter
+                  ? verifyProject
+                    ? reference ? '输入问题，预览后确认发送…' : '直接提问，或用 @ 引用文件…'
+                    : sendWithCmdEnter
                     ? '输入消息... (@Goal 创建持续目标；⌘/Ctrl+Enter 发送；/ 命令菜单，@ 引用文件，# MCP，& 会话)'
                     : '输入消息... (@Goal 创建持续目标；Enter 发送；/ 命令菜单，@ 引用文件，# MCP，& 会话)'
                   : !agentChannelId

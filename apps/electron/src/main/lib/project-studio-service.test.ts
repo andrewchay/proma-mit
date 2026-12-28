@@ -6,7 +6,7 @@ import type { StudioDomain } from '@gravitas/shared'
 import { bindProject, createKnowledgeBase, createSource, unbindProject, updateSource } from './knowledge-catalog-service'
 import { closeKnowledgeIndexStore, indexSource } from './knowledge-index-service'
 import { closeProjectDb, createProject, createTask, createTaskStatus, deleteProject, getProjectDb, initProjectDb, listTasks, updateProject, updateTask } from './project-sqlite-store'
-import { studioAgenda, studioApps, studioLibrary } from './project-studio-service'
+import { readStudioSource, studioAgenda, studioApps, studioLibrary } from './project-studio-service'
 
 const dir = mkdtempSync(join(tmpdir(), 'studio-resources-'))
 const previous = process.env.PROMA_TEST_CONFIG_DIR
@@ -101,4 +101,18 @@ test('手动记录沿用本机待办。日程包含子任务，按时间排序�
   expect(() => studioAgenda(projectId)).toThrow()
   expect(() => studioApps({ projectId, kind: 'note', domain: 'new-media', text: '遗漏' }, () => false)).toThrow()
   expect(listTasks(projectId)).toHaveLength(1)
+})
+
+test('看板只按主进程当前任务构造汇总，切换版本不能沿用旧摘要', async () => {
+  const projectId=project()
+  const {studioBoardMetrics}=await import('@gravitas/shared')
+  const request={kind:'board' as const,projectId,workspaceId:'w',expected:studioBoardMetrics([],[]).text}
+  const read=()=>readStudioSource(request,()=>false)
+  expect((await read()).text).toBe(request.expected)
+  createTask(projectId,{title:'隐藏的任务标题',description:'个人说明'})
+  await expect(read()).rejects.toThrow('看板已变化')
+  request.expected=studioBoardMetrics(listTasks(projectId),[]).text
+  expect((await read()).text).not.toContain('隐藏的任务标题')
+  request.expected='任意正文'
+  await expect(read()).rejects.toThrow()
 })

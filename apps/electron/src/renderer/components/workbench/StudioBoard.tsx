@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { atom, useAtom } from 'jotai'
 import { MessageSquare, FileText, ChartLine, Table2 } from 'lucide-react'
-import type { StudioPassage } from '@gravitas/shared'
+import { studioBoardMetrics, type StudioPassage } from '@gravitas/shared'
 import type { ProjectTaskAtom, ProjectTaskStatusAtom } from '@/atoms/project-atoms'
 import { StudioDomains } from './StudioDomains'
 
@@ -16,7 +16,7 @@ export async function boardData(projectId: string, knowledge: boolean) {
   const states = new Map((statuses as ProjectTaskStatusAtom[] | null)?.map(s => [s.id,s]))
   const people = new Map<string,string>()
   for (const row of rows) if (row.assignee?.displayName) people.set(row.assignee.userId, row.assignee.displayName)
-  return { rows, states, docs: docs ?? [], members:[...people.values()], taskError: !tasks || !statuses, libraryError: !docs }
+  return { rows, states, metrics:studioBoardMetrics(rows,[...states.values()]), docs: docs ?? [], members:[...people.values()], taskError: !tasks || !statuses, libraryError: !docs }
 }
 type Data = Awaited<ReturnType<typeof boardData>>
 export const filename = (doc: StudioPassage) => doc.location.split('/').pop()!.trim()
@@ -44,7 +44,7 @@ export function DocumentPage({ projectId, doc, library, ask }: {
     {result && typeof result !== 'string' ? <>
       <p className="gv-caption my-5 break-words">{result.location}</p>
       <div className="gv-panel whitespace-pre-wrap break-words">{result.text}</div>
-      <button className="gv-button gv-outline mt-5" onClick={ask}><MessageSquare size={15}/>起草问题</button>
+      <button className="gv-button gv-outline mt-5" onClick={ask}><MessageSquare size={15}/>问这份资料</button>
     </> : <p role="status">{doc && (result || '正在核验原件…')}</p>}
     <button className="gv-button gv-link" onClick={library}>检索更多段落 →</button>
   </article>
@@ -54,14 +54,7 @@ export function StudioBoard({ data, description, tasks, ask }: {
   data: Data; description: string; tasks: () => void; ask: () => void
 }) {
   const { rows, states, taskError } = data
-  const active = rows.filter(t => states.get(t.status)?.stateGroup !== 'cancelled')
-  const done = active.filter(t => states.get(t.status)?.stateGroup === 'completed')
-  const now = new Date()
-  const months = Array.from({length:6},(_,i) => {
-    const month = new Date(now.getFullYear(),now.getMonth()-5+i,1)
-    const end = new Date(month.getFullYear(), month.getMonth()+1,1).getTime()
-    return { month: month.getMonth()+1, count: rows.filter(t => t.createdAt >= month.getTime() && t.createdAt < end).length }
-  })
+  const { total,completed,rate,months } = data.metrics
   const max = Math.max(4,...months.map(m=>m.count))
   const ceiling = Math.ceil(max/4)*4
   const points = months.map(({month,count},i) => ({month,count,x:46+116*i,y:210-count*170/ceiling}))
@@ -75,8 +68,8 @@ export function StudioBoard({ data, description, tasks, ask }: {
     {taskError ? <p className="my-6" role="alert">任务或状态未能读取，请刷新。</p> : <>
       <div className="gv-metrics">
         {[
-          ['任务完成率',active.length ? (100*done.length/active.length).toFixed(2) : '—','%','不含已取消任务'],
-          ['已完成',done.length,'项','共 '+active.length+' 项'],
+          ['任务完成率',rate,'%','不含已取消任务'],
+          ['已完成',completed,'项','共 '+total+' 项'],
           ['本月新增',months[5]!.count,'项','上月 '+months[4]!.count+' 项'],
         ].map(([label,value,unit,detail]) => <button key={label} onClick={tasks}>
           <small>{label}</small><div>{value}<em>{unit}</em></div><small>{detail}</small>

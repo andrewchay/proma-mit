@@ -1,12 +1,9 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { atom, useAtom } from 'jotai'
-import type { WorkbenchPreview } from '@gravitas/shared'
+import { Link2, X } from 'lucide-react'
+import type { WorkbenchPreview, StudioSourceRef } from '@gravitas/shared'
 
-export interface ProjectCitation {
-  sessionId: string
-  snapshotId: string
-  version: string
-  range: string
+export interface ProjectCitation extends StudioSourceRef {
   invalid?: boolean
 }
 
@@ -33,6 +30,7 @@ export function ProjectCitationCard({ citation, question, channelId, modelId, ru
   const [busy, setBusy] = useAtom(useMemo(() => atom(false), []))
   const attempt = useRef(0)
   const { sessionId, snapshotId, range, version, invalid } = citation
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 任一发送条件变化均须撤销旧预览。
   useLayoutEffect(() => {
     setReview(null)
     setBusy(false)
@@ -56,10 +54,11 @@ export function ProjectCitationCard({ citation, question, channelId, modelId, ru
       if (token === attempt.current) setBusy(false)
     }
   }
-  return <section aria-label="本轮引用" className="mb-2 max-h-[32vh] space-y-2 overflow-auto rounded-xl bg-emerald-600/10 p-3 text-xs leading-5">
+  return <section aria-label="本轮引用" className="gv-reference gv-scroll">
     <div className="flex items-center gap-2">
-      <strong className="mr-auto">{range} · {version.slice(0, 10)}</strong>
-      <button className="shrink-0 underline" disabled={busy} onClick={remove}>取消引用</button>
+      <span className="gv-pill min-w-0" title={range}><Link2 size={14}/><b className="truncate">{range}</b></span>
+      <span className="gv-caption mr-auto">{version.slice(0, 8)}</span>
+      <button className="gv-button shrink-0" disabled={busy} onClick={remove} title="取消引用" aria-label="取消引用"><X size={14}/></button>
     </div>
     {invalid ? <p role="alert">此引用已失效。请重新读取并引用，或取消引用后继续普通对话。</p> : <>
       {review && <>
@@ -67,9 +66,9 @@ export function ProjectCitationCard({ citation, question, channelId, modelId, ru
         <pre aria-label="本轮引用原文" className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-md bg-background p-2 font-sans">{review.text}</pre>
         <p className="break-words">问题 · {question}</p>
       </>}
-      <p>本轮只发送问题、引用原文与版本信息，不带入会话历史或工具。确认后可能产生费用。</p>
+      <p className="gv-caption">{review ? '仅发送本轮问题、原文和版本信息。确认后可能产生费用。' : !modelId || !channelId ? '请先选择可用的渠道和模型。' : '只读提问 · 不带历史和工具。输入问题后预览。'}</p>
       {error && <p role="alert" className="break-words text-destructive">{error}</p>}
-      <button className="rounded-md bg-[#19614f] px-3 py-1.5 text-white disabled:opacity-50"
+      <button className="gv-button gv-primary"
         disabled={busy || streaming || !question || !channelId || !modelId}
         onClick={() => {
           if (!review) return void preview()

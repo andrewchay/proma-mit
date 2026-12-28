@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { basename, join, relative } from 'node:path'
+import { studioBoardMetrics, type StudioSourceRequest } from '@gravitas/shared'
 import type { StudioAppsRequest, StudioDeadline, StudioDomain, StudioLibraryRequest, StudioPassage } from '@gravitas/shared'
 import { assertCapability } from './entitlement-gate'
 import { isDevUnlockEnabled } from './dev-unlock'
@@ -84,6 +85,20 @@ export async function studioLibrary(request: StudioLibraryRequest): Promise<Stud
       location: path + ' · 字符 ' + chunk.charStart + '–' + chunk.charEnd, text: chunk.content }]
   }
   throw new Error('来源不可用、范围或索引版本已变化，请重新检索')
+}
+
+export async function readStudioSource(request: StudioSourceRequest, allowKnowledge: () => boolean) {
+  const { projectId } = request
+  requireProject(projectId)
+  if (request.kind === 'board') {
+    const { text } = studioBoardMetrics(listTasks(projectId), listTaskStatuses(projectId))
+    if (text !== request.expected) throw new Error('看板已变化，请刷新项目并重新引用')
+    return { text, source: '项目进度看板 · 汇总数字', version: createHash('sha256').update(text).digest('hex') }
+  }
+  if (request.kind !== 'passage' || !allowKnowledge()) throw new Error('项目资料不可用')
+  const [passage] = await studioLibrary({ ...request, kind:'read' })
+  if (!passage || !allowKnowledge()) throw new Error('未能核对资料授权')
+  return { text:passage.text, source:passage.location, version:passage.contentHash }
 }
 
 export function studioAgenda(projectId: string): StudioDeadline[] {
