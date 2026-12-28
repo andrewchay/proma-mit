@@ -1,8 +1,9 @@
+import {verifyStudio} from './studio.mjs'
 import {createAgentWorkspace} from '../../apps/electron/src/main/lib/agent-workspace-manager'
 import {bindWorkspaceToProject} from '../../apps/electron/src/main/lib/project-workspace-bindings'
 import {getProjectDb} from '../../apps/electron/src/main/lib/project-sqlite-store'
 import assert from 'node:assert/strict'
-import {readFileSync,writeFileSync,rmSync} from 'node:fs'
+import {existsSync,readFileSync,writeFileSync,rmSync} from 'node:fs'
 import {WorkspaceRoomStore,roomKey,beginRound} from '../../apps/electron/src/main/lib/workspace-room'
 import {RoomFileWatches} from '../../apps/electron/src/main/lib/workspace-room-file-watch'
 import {saveProjectOwnerGoalDraft} from '../../apps/electron/src/main/lib/project-owner-goal-service'
@@ -44,6 +45,8 @@ export async function checkWatches(dir,ids,log,wc,shot) {
     await transferRoomReport(store,scope,'qa',{...cmd,token:preview.token},()=>{})
     await watcher.start(scope,read(i).transfers[0].id,read(i).revision,file,()=>{})
   }
+  const studio=existsSync(dir+'/studio')
+  if(studio) await verifyStudio(dir,wc,log,shot,scopes)
   const revision=read(0).revision
   const file=root+'/health/'+watch(0)+'.json'
   const data=JSON.parse(readFileSync(file,'utf8'))
@@ -85,7 +88,10 @@ export async function checkWatches(dir,ids,log,wc,shot) {
   wc.reload()
   await loaded
   await sleep(1000)
-  await click(['打开工作台','工作台','首页'])
+  if(studio){
+    if (!await run('!!document.querySelector(".gv-hero")')) await click(['首页','打开首页'])
+    await click(['功能索引'])
+  } else await click(['打开工作台','工作台'])
   await until('document.body.innerText.includes("检查中断")')
   await shot('attention',wc)
   await click(['检查中断 · 1'])

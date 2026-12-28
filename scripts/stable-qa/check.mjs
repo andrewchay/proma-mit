@@ -1,3 +1,4 @@
+import {verifyStudio} from './studio.mjs'
 import {checkWatches} from './watch.mjs'
 import assert from 'node:assert/strict'
 import {app,BrowserWindow} from 'electron'
@@ -21,7 +22,12 @@ export async function checkDesktop(win,dir) {
   wc.setZoomFactor(1)
   win.setContentSize(1440,750)
   const metrics=async web=>web.executeJavaScript(`({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,ready:document.readyState,bridge:!!window.electronAPI,text:document.body.innerText.length,theme:matchMedia('(prefers-color-scheme: dark)').matches,font:getComputedStyle(document.body).fontFamily})`)
-  const shot=async (name,web)=>writeFileSync(dir+'/'+name+'.png',(await web.capturePage()).toPNG())
+  const shot=async (name,web)=>{
+    // 页面布局先于合成器更新。等待两帧、字体和动画，防止截到上个页面。
+    await web.executeJavaScript('document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))')
+    await new Promise(resolve=>setTimeout(resolve,650))
+    writeFileSync(dir+'/'+name+'.png',(await web.capturePage()).toPNG())
+  }
   const info=await metrics(wc)
   log({version:app.getVersion(),fingerprint,prototype,info})
   assert(info.width===1440&&info.height===750&&info.bridge&&info.text&&info.ready==='complete')
@@ -31,6 +37,7 @@ export async function checkDesktop(win,dir) {
     assert.equal(ids.length,2)
     assert.notEqual(ids[0],ids[1])
     ids.forEach((id,i)=>assert.equal(getProject(id)?.description,'样例'+i))
+    if (existsSync(dir+'/studio')) await verifyStudio(dir,wc,log,shot)
     await shot('reopened',wc)
     appendFileSync(dir+'/status','PASS restart\n')
     return
@@ -54,13 +61,17 @@ export async function checkDesktop(win,dir) {
     assert.equal(faulty[0][3]-initial[0][3],8)
     log({injected:faulty})
     await shot('fault',web)
-    await web.reload()
-    await new Promise(resolve=>web.once('did-finish-load',resolve))
+    const loaded=new Promise(resolve=>web.once('did-finish-load',resolve))
+    web.reload()
+    await loaded
     await web.executeJavaScript('document.fonts.ready.then(()=>true)')
     assert.deepEqual(await measure(home),initial)
     await web.executeJavaScript("document.querySelector('[data-go=work]').click();true")
     log({work:await measure(['nav','#tabs','aside','#bottom','.chathead'])})
     await shot('work',web)
+    const hashes=['home','fault','work'].map(name=>sha(dir+'/'+name+'.png'))
+    assert.equal(new Set(hashes).size,3,'合成器仍显示旧帧，截图无效')
+    log({distinctFrames:true})
   } finally {ref.destroy()}
   writeFileSync(checkpoint,JSON.stringify(ids))
   appendFileSync(dir+'/status','PASS first\n')

@@ -10,6 +10,7 @@ tag=${qa##*.}
 entry="src/main/qa-$tag.ts"
 out="out-stable-qa/accept-$tag"
 echo "$qa"
+if [ -f src/renderer/components/workbench/ProjectStudio.tsx ]; then touch "$qa/studio"; fi
 trap 'rm -f "$entry"' EXIT
 git rev-parse HEAD > "$qa/base"
 git diff --binary HEAD -- ../../apps ../../packages ../../scripts | shasum -a 256 > "$qa/changes"
