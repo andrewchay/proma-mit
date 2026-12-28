@@ -140,6 +140,24 @@ function roomService() {
   return collaboration ??= new RoomService(new WorkspaceRoomStore(join(getConfigDir(), 'workspace-rooms')))
 }
 
+// 成员页不创建浏览器标签，不取回讨论原文，也不能派发模型请求。
+export function workspaceTeam(scope: WorkbenchScope, command: import('@gravitas/shared').RoomTeamCommand): import('@gravitas/shared').RoomTeam {
+  if (!['read','bind','resourceAccess'].includes(command?.kind)) throw new Error('仅允许项目成员配置')
+  const entry = listWorkbenchRooms().find(row => row.projectId === scope?.projectId &&
+    row.workspaceId === scope.workspaceId && row.accountRef === scope.accountRef)
+  if (!entry) throw new Error('项目或执行环境已不可用')
+  checkScope(entry)
+  const service = roomService()
+  const sessionId = randomUUID()
+  try {
+    const {revision, bindings, deniedResources, paused} = service.request({
+      id: roomKey(entry), sessionId, provider: () => { throw new Error("成员配置不能调用模型") }, sources: () => [],
+      employee: id => resolveRoomEmployee(entry.workspaceId,id),
+    },command).room
+    return {revision, bindings, deniedResources, paused}
+  } finally { service.close(sessionId) }
+}
+
 let watches:RoomFileWatches | undefined
 function fileWatches() {
   return watches ??= new RoomFileWatches(roomService().store,join(getConfigDir(),'workspace-file-grants'),checkScope)

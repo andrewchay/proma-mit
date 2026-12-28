@@ -5162,6 +5162,10 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     const {readReportNotice} = await import('./lib/workspace-room-notice')
     return readReportNotice(projectId,messageId,latest)
   })
+  ipcMain.handle(workbenchBrowserChannels.TEAM, async (event, scope, command) => {
+    await assertRoomWindow(event)
+    return workbenchBrowser.workspaceTeam(scope, command)
+  })
   ipcMain.handle(workbenchBrowserChannels.ROOMS, async event => {
     await assertRoomWindow(event)
     return workbenchBrowser.listWorkbenchRooms()

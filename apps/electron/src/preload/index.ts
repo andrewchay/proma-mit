@@ -353,6 +353,7 @@ export interface ElectronAPI {
     closeTab: (sessionId: string, tabId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     reportNotice: (projectId:string, messageId:string, latest:boolean) => Promise<import('@gravitas/shared').RoomReportView>
     rooms: () => Promise<import('@gravitas/shared').RoomEntry[]>
+    team: (scope: Pick<import('@gravitas/shared').RoomEntry,'projectId'|'workspaceId'|'accountRef'>, command: import('@gravitas/shared').RoomTeamCommand) => Promise<import('@gravitas/shared').RoomTeam>
     room: (id: string, command: import('@gravitas/shared').RoomCommand) => Promise<import('@gravitas/shared').RoomResult>
     preview: (input: import('@gravitas/shared').WorkbenchPreviewRequest) => Promise<import('@gravitas/shared').WorkbenchPreview>
     captureSnapshot: (sessionId: string, mode?: import('@gravitas/shared').WorkbenchCaptureMode) => Promise<import('@gravitas/shared').WorkbenchBrowserSnapshotResult>
@@ -2634,6 +2635,7 @@ const electronAPI: ElectronAPI = {
     selectTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SELECT_TAB, sessionId, tabId),
     closeTab: (sessionId, tabId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CLOSE_TAB, sessionId, tabId),
     reportNotice: (projectId,messageId,latest) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.REPORT_NOTICE,projectId,messageId,latest),
+    team: (scope, command) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.TEAM, scope, command),
     rooms: () => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.ROOMS),
     room: (id, command) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.ROOM, id, command),
     preview: input => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.PREVIEW, input),

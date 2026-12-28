@@ -294,6 +294,10 @@ export interface RoomWatchHealth {
   gapFrom?:number
   gapTo?:number
 }
+
+export type RoomTeamCommand = {kind:'read'} | Extract<RoomCommand, {kind:'bind'|'resourceAccess'}>
+export type RoomTeam = Pick<WorkspaceSession,'revision'|'bindings'|'deniedResources'|'paused'>
+
 export interface RoomResult {
   watchHealth?:Record<string,RoomWatchHealth>
   transferPreview?:RoomTransferPreview

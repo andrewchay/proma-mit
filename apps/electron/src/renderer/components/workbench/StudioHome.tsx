@@ -9,10 +9,10 @@ import { ownerConversationNavigationAtom } from '@/atoms/project-owner-managemen
 
 const Team = lazy(() => import('../projects/AgentTeamPanel').then(m => ({ default: m.AgentTeamPanel })))
 
-export function TeamButton() {
+export function TeamButton({ afterClose }: { afterClose?: () => void }) {
   const [open, show] = useAtom(useMemo(() => atom(false), []))
-  return <Sheet open={open} onOpenChange={show}>
-    <button className="gv-button" onClick={() => show(true)}><Bot size={17}/>AI 员工</button>
+  return <Sheet open={open} onOpenChange={value=>{show(value);if (!value) afterClose?.()}}>
+    <button className="gv-button" onClick={() => show(true)}><Bot size={17}/>管理员工档案</button>
     <SheetContent aria-describedby={undefined} className="titlebar-no-drag w-[min(100%,48rem)] overflow-auto sm:max-w-none">
       <SheetTitle>AI 员工团队</SheetTitle>
       {open && <Suspense fallback="正在读取成员…"><Team/></Suspense>}
@@ -20,13 +20,18 @@ export function TeamButton() {
   </Sheet>
 }
 
-export function HomeRail({ open, close, projects, knowledge, returnToProject }: {
+export function HomeRail({ open, close, projects, knowledge, hub, home, current, onPeople, returnToProject }: {
+  home?: () => void
+  hub: (page:'catalog') => void
+  current?: string
+  onPeople?: () => void
   returnToProject?: () => void
   open: boolean
   close: () => void
   projects: { id: string; title: string }[]
   knowledge: boolean
 }) {
+  const [choosing,pick] = useAtom(useMemo(()=>atom(false),[]))
   const view = useSetAtom(activeViewAtom)
   const enter = useSetAtom(enterStudioAtom)
   const clearOwner = useSetAtom(ownerConversationNavigationAtom)
@@ -39,13 +44,18 @@ export function HomeRail({ open, close, projects, knowledge, returnToProject }: 
   }
   return <nav aria-label="我的空间" className={'gv-rail gv-global' + (open ? ' gv-open' : '')}>
     <div className="gv-identity"><span className="gv-tile"><PanelsTopLeft size={19}/></span><div><b>我的空间</b><small>本地工作区</small></div></div>
-    <button className="gv-button" aria-current={returnToProject ? undefined : 'page'} onClick={() => {close();if (returnToProject) return view('workbench');document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
+    <button className="gv-button" aria-current={returnToProject || current ? undefined : 'page'} onClick={() => {close();if (returnToProject) return view('workbench');if(current) return home?.();document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
     <button className="gv-button" aria-label="全部对话" onClick={() => view('conversations')}><MessageSquare size={16}/>对话</button>
     <button className="gv-button" aria-label="全部项目" onClick={() => {clearOwner(null);view('projects')}}><LayoutGrid size={16}/>项目</button>
-    <TeamButton/>
-    <button className="gv-button" onClick={() => configure('apps')}><SquareDashedKanban size={16}/>应用与能力</button>
-    <button className="gv-button" aria-current={returnToProject ? 'page' : undefined} onClick={() => {
-      if (!returnToProject) return view('analysis')
+    <button className="gv-button" aria-current={current==='people'?'page':undefined} onClick={()=>{close();if(onPeople) onPeople();else if(projects.length===1) enter(projects[0]!.id,'people');else pick(true)}}><Bot size={17}/>AI 员工</button>
+    {choosing && <Sheet open onOpenChange={pick}><SheetContent aria-describedby={undefined} className="titlebar-no-drag overflow-auto">
+      <SheetTitle>选择项目查看成员</SheetTitle>
+      {projects.map(p=><button className="block w-full rounded-lg p-3 text-left hover:bg-muted" key={p.id} onClick={()=>{pick(false);enter(p.id,'people')}}>{p.title}</button>)}
+      <TeamButton/>
+    </SheetContent></Sheet>}
+    <button className="gv-button" aria-current={current==='catalog'?'page':undefined} onClick={()=>{close();hub('catalog')}}><SquareDashedKanban size={16}/>应用与能力</button>
+    <button className="gv-button" aria-current={returnToProject && !current ? 'page' : undefined} onClick={() => {
+      if (!returnToProject || current) return view('analysis')
       close()
       document.querySelector('.gv-lab [data-studio-viewport]')?.scrollTo(0,0)
     }}><ChartLine size={16}/>洞察与内观</button>
@@ -59,7 +69,7 @@ export function HomeRail({ open, close, projects, knowledge, returnToProject }: 
       <button className="gv-button" onClick={() => configure('health')}><Activity size={16}/>系统健康</button>
       <button className="gv-button" onClick={() => configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
       {returnToProject ? <button className="gv-button" onClick={returnToProject}><PanelsTopLeft size={16}/>返回项目工作台</button>
-        : <button className="gv-button" onClick={() => {close();document.getElementById('studio-tools')?.scrollIntoView()}}><BookOpen size={16}/>功能索引</button>}
+        : <button className="gv-button" onClick={() => {close();home?.();requestAnimationFrame(()=>document.getElementById('studio-tools')?.scrollIntoView())}}><BookOpen size={16}/>功能索引</button>}
     </div></div>
   </nav>
 }

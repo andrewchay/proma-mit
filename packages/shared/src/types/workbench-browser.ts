@@ -118,6 +118,7 @@ export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   SELECT_TAB: 'workbench-browser:select-tab',
   CLOSE_TAB: 'workbench-browser:close-tab',
   ROOM: 'workbench-browser:room',
+  TEAM: 'workbench-browser:team',
   ROOMS: 'workbench-browser:rooms',
   REPORT_NOTICE: 'workbench-browser:report-notice',
   PREVIEW: 'workbench-browser:preview',
