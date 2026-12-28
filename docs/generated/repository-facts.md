@@ -4,10 +4,10 @@
 
 | 项目 | 当前值 |
 |---|---:|
-| @gravitas/electron | 0.14.217 |
+| @gravitas/electron | 0.14.218 |
 | @gravitas/shared | 0.2.262 |
 | @gravitas/core | 0.2.42 |
 | @gravitas/ui | 0.1.4 |
-| Bun 测试 / Playwright 测试文件 | 970 |
-| Electron 主进程 lib TypeScript 文件 | 1530 |
+| Bun 测试 / Playwright 测试文件 | 971 |
+| Electron 主进程 lib TypeScript 文件 | 1532 |
 | Electron 渲染进程 TypeScript/TSX 文件 | 764 |

@@ -1,3 +1,4 @@
+import {isMonthlyRate,monthlyConflict} from './workbench-monthly-rate'
 import { isRestrictedAdapter } from '@gravitas/shared'
 import { applyCorrection, planCorrection } from './workspace-room-correction'
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
@@ -63,12 +64,15 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   if (!anchorId && ask.archiveRoundId && ask.audience!=='independent') anchorId=ask.archiveRoundId
   const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint,anchorId)
   const calculations = sources.flatMap(({text}, i) => {
-    const ratios = ratioChecks(text)
+    // 月度复算由同一整数规则校验，避免额外的浮点近似值影响交卷。
+    const ratios = isMonthlyRate(sources[i]!) ? undefined : ratioChecks(text)
     return ratios ? [{index:i + 1, ratios}] : []
   })
   const task = reportTask(room, ask, sources, members[0]?.provider.fingerprint)
   const prompt = JSON.stringify({
     question: ask.question,
+    月度核对: sources.some(isMonthlyRate)
+      ? '列出月份、成功数/总数和四舍五入到两位小数的百分比。仅引用所选月份，不混用其他口径。' : undefined,
     archived: access.recheck ? '文件为此次选取版本，其余材料是原报告的历史摘录，不代表实时状态。禁止提出操作。' : ask.archiveRoundId ? '用户主动选择的历史摘录，不代表实时数据，禁止提出操作' : undefined,
     materials: sources.map(({ title, text, version, location, gaps, filters }, i) => ({ index: i + 1, title, location, version, text, gaps, filters })),
     reportTask: task,
@@ -410,6 +414,13 @@ export class RoomService {
         if (review.ask.edit?.draftId && parsed.approvesEdit && unsupportedReview(parsed.message)) {
           failure = 'unsupported'
           throw new Error('缺少复核依据')
+        }
+        const issue=monthlyConflict(plan.sources,parsed.message,parsed.citations)
+        if (issue) {
+          parsed.dissent=true
+          parsed.verdictConflict=true
+          parsed.approvesEdit=false
+          parsed.filter=undefined
         }
         result = parsed
       } catch (cause) {

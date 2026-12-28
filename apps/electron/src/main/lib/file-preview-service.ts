@@ -720,7 +720,7 @@ export async function convertOfficeToHtml(filePath: string, basePaths?: string[]
 
 /** 复用预览解析器的表名、原始坐标和幻灯片顺序，不按预览表格的裁切结果定位。 */
 export function* readOfficeEvidence(bytes: Buffer, ext: string): Generator<{
-  location: string; text: string; coordinate: import('@gravitas/shared').FileEvidenceLocator
+  location: string; text: string; formula?: boolean; coordinate: import('@gravitas/shared').FileEvidenceLocator
 }> {
   const zip = new AdmZip(bytes)
   const entries = zip.getEntries()
@@ -761,7 +761,7 @@ export function* readOfficeEvidence(bytes: Buffer, ext: string): Generator<{
         const ref = cell.getAttribute('r')
         if (!ref || hiddenColumns[columnIndexFromCellRef(ref)]) continue
         const text = getXlsxCellText(cell, strings, dates)
-        yield { location: name + '!' + ref, coordinate: { kind: 'xlsx', sheet: name, startCell: ref }, text }
+        yield { location: name + '!' + ref, formula: getDirectChildElementsByLocalName(cell, 'f').length>0, coordinate: { kind: 'xlsx', sheet: name, startCell: ref }, text }
       }
     }
   }

@@ -1,0 +1,29 @@
+{"version":"0.14.218","fingerprint":"a71a67ca552a8518d65449fd5035e191c2e275bf4823222ec20905e10a854664","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":291,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"q08":"replaced","invalid":1,"retained":1,"version":2}
+{"q07":"rejected-both","q21":"reordered","source":"十一月成功率 51/79（月份 B3，成功数 C3，总数 A3）","absentRejected":true,"duplicateRejected":true,"version":2}
+{"name":"actualhome","boxes":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"name":"actualwork","boxes":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]]}
+{"draftAcrossPages":true,"idx":0}
+{"session":1,"restart":false,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"draftAcrossPages":true,"idx":1}
+{"session":0,"restart":false,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"studio":"two distinct sessions"}
+{"firstScreen":true}
+{"located":true,"incidents":1}
+{"restored":true,"sameRevision":4}
+{"watches":["unknown","overdue","recovered","timeout","other-progress","late-ignored","paused","expired","unavailable"],"revision":4}
+{"reference":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":false,"text":429,"theme":false,"font":"-apple-system, \"system-ui\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"},"home":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"injected":[[0,0,1440,59],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"work":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]]}
+{"distinctFrames":true}
+{"q16":"switch","first":[100],"later":[101,102],"executions":0}
+{"q17":"sent-without-receipt","received":1,"runReservations":1,"committedCostMicros":500000}
+{"extraAssignments":0,"executions":1,"q18":"claimed","runReservations":1,"committedCostMicros":180000,"status":"running","limits":{"starts24h":1,"cost24hMicros":180000,"perStartMicros":180000},"blockedBefore24h":true,"unresolvedHeld":true}
+{"version":"0.14.218","fingerprint":"a71a67ca552a8518d65449fd5035e191c2e275bf4823222ec20905e10a854664","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":9495,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"q08":"reopened","oldApprovalRejected":true,"version":3,"unchangedSecond":true,"transfers":0}
+{"q21":"reopened","percent":"64.56","version":2}
+{"q16":"restart","first":[100],"later":[101,102],"executions":0}
+{"q17":"reopened","state":"needs_reconcile","actual":null,"status":"stale","grantState":"paused","runReservations":1,"committedCostMicros":500000,"received":1,"lateRejected":true}
+{"extraAssignments":0,"executions":1,"q18":"reopened","runReservations":1,"committedCostMicros":180000,"status":"stale","limits":{"starts24h":1,"cost24hMicros":180000,"perStartMicros":180000},"blockedBefore24h":true,"unresolvedHeld":true}
+{"session":1,"restart":true,"view":{"visible":true,"old":17671,"up":17321},"retained":17321,"scope":true}
+{"studio":"reopened"}

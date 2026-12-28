@@ -1,3 +1,4 @@
+import {isMonthlyRate} from './workbench-monthly-rate'
 import {randomUUID} from 'node:crypto'
 import type {RoomCommand, RoomEvidence, RoomRecheck, WorkspaceSession} from '@gravitas/shared'
 import {readPickedFile, digest, readSourceBytes} from './workbench-file-source'
@@ -67,6 +68,7 @@ export async function prepareFileRecheck(room:WorkspaceSession,cmd:Input,input:s
     for (const [i,old] of refs.entries()) {
       if (old.sourceId!==sourceId) continue
       const rows=reading.rows.filter(row=>row.location===old.location)
+      if (isMonthlyRate(old) && rows.length!==1) throw Error('月份、表头或计数缺失或不唯一，请手动核实口径')
       if (rows.length!==1 || !rows[0]?.text.trim()) throw new Error('原位置缺失或不唯一，请手动核对资料')
       const {location,text}=rows[0]!
       const next=selectedEvidence(preview,{...old,location,text,version,capturedAt,gaps,

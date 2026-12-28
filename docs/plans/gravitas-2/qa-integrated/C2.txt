@@ -1,0 +1,43 @@
+PASS first
+PASS restart
+base + git diff --binary HEAD -- apps packages scripts | shasum -a 256
+044b6733e378250e9afe2a1b3448974101e4b884
+480d3b7326cdae1f0bbad5ad3450fc2ed500d21732b461e3fee864e5dc2e4988  -
+GRAVITAS_QA_MCP_ISOLATION_OK: 并发调用、异常退出、重连及原会话复用通过
+GRAVITAS_PACKAGED_PI_OK: app.asar 依赖、Pi 纯文本、本地 MCP 调用均通过
+{"name":"home","expected":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"actual":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"matches":true}
+{"name":"work","expected":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"actual":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"matches":true}
+c2-document-parser
+ 5 pass
+ 0 fail
+ 6 expect() calls
+c2-file-preview-service
+ 1 pass
+ 0 fail
+ 5 expect() calls
+c2-workbench-file-source
+ 10 pass
+ 0 fail
+ 30 expect() calls
+c2-workspace-room
+ 26 pass
+ 0 fail
+ 186 expect() calls
+c2-workspace-room-adoption
+ 1 pass
+ 0 fail
+ 1 expect() calls
+c2-workspace-room-monthly
+ 3 pass
+ 0 fail
+ 13 expect() calls
+c2-workspace-room-recovery
+ 3 pass
+ 0 fail
+ 29 expect() calls
+c2-workspace-room-transfer
+ 33 pass
+ 0 fail
+ 162 expect() calls
+monthly ['十一月 51/75 = 68.00%'] ['十一月 51/79 = 64.56%'] inactive refs 1 transfers 0
+adoption ['十一月 51/75', '十月 43/67'] ['修订 十一月 51/79', '十月 43/67'] inactive refs 1 transfers 0

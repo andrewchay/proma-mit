@@ -1,3 +1,4 @@
+import {monthlyConflict} from './workbench-monthly-rate'
 import { extname } from 'node:path'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { RoomEvidence, WorkspaceSession } from '@gravitas/shared'
@@ -20,6 +21,8 @@ export function renderRoomReport(room:WorkspaceSession, artifactId:string, versi
     if (!round || sealed(round) || !answer?.message || answer.state!=='done' || !answer.citations.length) {
       throw new Error('存在未完成的结论，无法导出')
     }
+    const issue=monthlyConflict(room.evidence.filter(e=>round.evidence.includes(e.id)),answer.message,answer.citations)
+    if(issue) throw Error(issue)
     const refs=paragraphReferences(room,part,answer.citations,true).map(id=>{
       const item=room.evidence.find(s=>s.id===id)
       if (!item || room.outdated.includes(id)) throw new Error('报告引用已换版，请先更新相应段落并复核')

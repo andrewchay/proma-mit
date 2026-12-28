@@ -1,3 +1,4 @@
+import {monthlyConflict} from './workbench-monthly-rate'
 import {recheckTargets} from '@gravitas/shared'
 import { correctedEvidence } from './workspace-room-correction'
 import { randomUUID } from 'node:crypto'
@@ -217,7 +218,9 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
     return
   }
   if (cmd.kind === 'append') {
-    const { round } = answer(room, cmd.roundId, cmd.agent)
+    const { round,reply } = answer(room, cmd.roundId, cmd.agent)
+    const issue=monthlyConflict(room.evidence.filter(e=>round.evidence.includes(e.id)),reply.message!,reply.citations)
+    if(issue) throw Error(issue)
     if (round.edit || parts.some(p => p.roundId === cmd.roundId && p.agent === cmd.agent)) throw new Error('该结论已引用或需复核')
     parts.push({ id:randomUUID(), roundId:cmd.roundId, agent:cmd.agent })
   } else {
@@ -242,6 +245,9 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
       }
     }
     const check = answer(room, review.id, review.replies[0]!.agent).reply
+    const issue=monthlyConflict(room.evidence.filter(e=>proposed.round.evidence.includes(e.id)),
+      proposed.reply.message!,proposed.reply.citations)
+    if(issue) throw Error(issue)
     // 旧版本可能已将有保留的答复保存为通过，采用时也要检查。
     if (!check.approvesEdit || priorDissent(room, edit.draftId) || !check.message || unresolvedReview(check.message) || check.agent === proposed.reply.agent ||
         proposed.reply.citations.some(id => !check.citations.includes(id))) throw new Error('尚未通过独立复核或引用不全')

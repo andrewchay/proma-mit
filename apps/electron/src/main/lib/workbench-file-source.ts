@@ -4,6 +4,7 @@ import { open } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { encodeFileEvidenceLocator, type FileEvidenceLocator, type WorkbenchReading } from '@gravitas/shared'
 import { readPdfEvidence } from './workbench-pdf-evidence'
+import { monthlyRows } from './workbench-monthly-rate'
 import { readOfficeEvidence } from './file-preview-service'
 
 export const readingFormats = ['txt', 'md', 'csv', 'pdf', 'xlsx', 'docx', 'pptx', 'vtt', 'srt', 'ts', 'tsx', 'js', 'jsx', 'py', 'sql', 'r', 'go', 'rs', 'java']
@@ -103,8 +104,13 @@ export async function readPickedFile(path: string): Promise<WorkbenchReading> {
       if (!result.add(row.location, row.text, row.coordinate)) break
     }
   } else if (['.xlsx', '.docx', '.pptx'].includes(ext)) {
+    const cells:Parameters<typeof monthlyRows>[0]=[]
     for (const row of readOfficeEvidence(bytes, ext)) {
       if (!result.add(row.location, row.text, row.coordinate)) break
+      if (ext==='.xlsx' && cells.length<=5000) cells.push({...row,text:row.text.trim()})
+    }
+    if (ext==='.xlsx' && cells.length<=5000 && !result.gaps.size) {
+      for(const item of monthlyRows(cells)) if (!result.add(item.location,item.text)) break
     }
     result.gaps.add(ext === '.xlsx' ? '仅提取单元格存储值，公式未重算' : '仅提取正文，不含图像和备注')
   } else {
