@@ -106,14 +106,14 @@ function ledgerPath(directory: string, executionId: string): string {
   return join(directory, `owner-snapshot-reads-${ownerSnapshotDigest(executionId)}.json`)
 }
 
-export function readOwnerSnapshotRanges(directory: string, executionId: string, contentSha256: string): ReadRange[] {
+export function readOwnerSnapshotLog(directory: string, executionId: string, contentSha256: string) {
   const path = ledgerPath(directory, executionId)
   let fd: number
   try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK) } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return []
+    if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return { ranges: [] as ReadRange[], lastProgressAt: undefined }
     throw cause
   }
-  let value: { executionId: string; contentSha256: string; ranges: ReadRange[] }
+  let value: { executionId: string; contentSha256: string; ranges: ReadRange[]; lastProgressAt?: number }
   try {
     const stat = fstatSync(fd)
     if (!stat.isFile() || stat.size > MAX_LEDGER_BYTES) throw new Error('快照读取记录文件无效')
@@ -123,47 +123,101 @@ export function readOwnerSnapshotRanges(directory: string, executionId: string, 
     || value.ranges.length > MAX_READ_RANGES || value.ranges.some(range => !range || !Number.isSafeInteger(range.file)
       || range.file < 1 || (range.side !== 'before' && range.side !== 'after') || !Number.isSafeInteger(range.start)
       || !Number.isSafeInteger(range.end) || range.start < 0 || range.start >= range.end)) throw new Error('快照读取记录不匹配')
-  return value.ranges
+  const at = value.lastProgressAt
+  return { ranges:value.ranges, lastProgressAt:at && Number.isSafeInteger(at) && at > 0 ? at : undefined }
+}
+
+export function readOwnerSnapshotRanges(directory: string, executionId: string, contentSha256: string) {
+  return readOwnerSnapshotLog(directory, executionId, contentSha256).ranges
 }
 
 export function recordOwnerSnapshotRange(directory: string, executionId: string, contentSha256: string, range: ReadRange): void {
   if (range.start === range.end) return
   const ranges = readOwnerSnapshotRanges(directory, executionId, contentSha256)
   if (ranges.some(item => item.file === range.file && item.side === range.side && item.start <= range.start && item.end >= range.end)) return
-  const merged = [...ranges, range].sort((a, b) => a.file - b.file || a.side.localeCompare(b.side) || a.start - b.start)
-    .reduce<ReadRange[]>((result, item) => {
-      const previous = result.at(-1)
-      if (previous?.file === item.file && previous.side === item.side && previous.end >= item.start) previous.end = Math.max(previous.end, item.end)
-      else result.push(item)
-      return result
-    }, [])
+  const merged = mergeRanges([...ranges, range])
   if (merged.length > MAX_READ_RANGES) throw new Error('快照读取区间过多，请连续读取同一个段落')
   const path = ledgerPath(directory, executionId)
   const temp = `${path}.${randomUUID()}.tmp`
   try {
-    writeFileSync(temp, JSON.stringify({ executionId, contentSha256, ranges: merged }), { flag: 'wx', mode: 0o600 })
+    writeFileSync(temp, JSON.stringify({ executionId, contentSha256, lastProgressAt: Date.now(), ranges: merged }), { flag: 'wx', mode: 0o600 })
     renameSync(temp, path)
   } finally {
     rmSync(temp, { force: true })
   }
 }
 
-export function ownerSnapshotReadCoverage(files: readonly OwnerSnapshotFile[], ranges: readonly ReadRange[]) {
-  const byteCounts = { after: { read: 0, total: 0 }, before: { read: 0, total: 0 } }
-  for (const [index, file] of files.entries()) {
-    for (const side of ['after', 'before'] as const) {
-      const source = sourceForSide(file, side)
-      if (source === null) continue
-      byteCounts[side].total += Buffer.byteLength(source)
-      for (const range of ranges) {
-        if (range.file === index + 1 && range.side === side) {
-          if (range.end > source.length) throw new Error('快照读取区间超出原文')
-          byteCounts[side].read += Buffer.byteLength(source.slice(range.start, range.end))
+function mergeRanges(ranges: readonly ReadRange[]) {
+  return [...ranges].map(item => ({...item})).sort((a, b) => a.file - b.file || a.side.localeCompare(b.side) || a.start - b.start)
+    .reduce<ReadRange[]>((result, item) => {
+      const previous = result.at(-1)
+      if (previous?.file === item.file && previous.side === item.side && previous.end >= item.start) previous.end = Math.max(previous.end, item.end)
+      else result.push(item)
+      return result
+    }, [])
+}
+
+/** 完整覆盖只按本次实际返回的正文计数。搜索命中、空文件和目录展示不计。 */
+export function ownerSnapshotReadReport(files: readonly OwnerSnapshotFile[], ranges: readonly ReadRange[]) {
+  const coverage = { after: { read: 0, total: 0 }, before: { read: 0, total: 0 } }
+  const missing: string[] = []
+  const unread: string[] = []
+  let complete = 0
+  const groups = new Map<string, ReadRange[]>()
+  for (const range of ranges) {
+    const file = files[range.file - 1]
+    const source = file && sourceForSide(file, range.side)
+    const insidePair = (i:number) => /[\uDC00-\uDFFF]/.test(source?.charAt(i) ?? '')
+    if (!source || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+        range.start < 0 || range.start >= range.end || range.end > source.length ||
+        insidePair(range.start) || insidePair(range.end)) throw Error('快照读取区间超出原文')
+  }
+  for (const range of mergeRanges(ranges)) {
+    const key = range.file + range.side
+    const group = groups.get(key) ?? []
+    group.push(range)
+    groups.set(key,group)
+  }
+  for (const [i,file] of files.entries()) {
+    for (const side of ['before','after'] as const) {
+      const source = sourceForSide(file,side)
+      if (!source) continue
+      const pages = groups.get((i+1)+side) ?? []
+      coverage[side].total += Buffer.byteLength(source)
+      for (const page of pages) coverage[side].read += Buffer.byteLength(source.slice(page.start,page.end))
+      if (side !== 'after') continue
+      const id = 'F'+(i+1)
+      if (!pages.length) unread.push(id)
+      else if (pages.length === 1 && pages[0]!.start === 0 && pages[0]!.end === source.length) complete++
+      else {
+        let cursor = 0
+        const gaps: string[] = []
+        for (const {start,end} of pages) {
+          if (cursor < start) gaps.push((cursor+1)+'–'+start)
+          cursor = end
         }
+        if (cursor < source.length) gaps.push((cursor+1)+'–'+source.length)
+        missing.push(id+' 缺 '+gaps.join('、'))
       }
     }
   }
-  return byteCounts
+  const total = complete + missing.length + unread.length
+  const summary = '新版非空文件完整覆盖 '+complete+'/'+total+'，部分读取 '+missing.length+'，未读 '+unread.length
+  const details = [unread.length ? '未读 '+unread.join('、') : '',
+    missing.length ? '缺失位置（UTF-16，从 1 起） '+missing.join('，') : ''].filter(Boolean)
+  return {coverage, summary, details, complete, total}
+}
+
+export function ownerSnapshotReadCoverage(files: readonly OwnerSnapshotFile[], ranges: readonly ReadRange[]) {
+  return ownerSnapshotReadReport(files,ranges).coverage
+}
+
+/** 仅反映快照读取进展，不因进程仍在或重复翻页而更新。 */
+export function snapshotProgress(start:number, last:number|undefined, pending:boolean, now=Date.now()) {
+  if (pending) return '等待用户审批'
+  if (last !== undefined && (last > now || last < start)) return '读取时间待核实'
+  if (now - (last ?? start) >= 120_000) return '执行中，至少 2 分钟未新增读取'
+  return last ? '执行中，近期有新增读取' : '执行中，尚未观察到新增读取'
 }
 
 export function ownerSnapshotReadContainsQuote(files: readonly OwnerSnapshotFile[], ranges: readonly ReadRange[], quote: string): boolean {

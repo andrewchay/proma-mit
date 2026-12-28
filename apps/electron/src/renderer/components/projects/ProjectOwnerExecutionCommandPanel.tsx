@@ -64,7 +64,7 @@ export function OwnerExecutionReviewDetails({ command, onSubmitFeedback }: {
     }
     setFeedback(''); setFeedbackError(''); setFeedbackStatus('修改意见已加入对应Task的未保存Goal草案。请检查并保存，再重新规划；这不会启动执行或应用/外发成果。')
   }
-  return <><OwnerTextDeliveryCard command={command} /><details className="rounded-md bg-muted/40 p-3">
+  return <>{command.snapshotReading && <p className="break-words text-xs">快照读取 · {command.snapshotReading}</p>}<OwnerTextDeliveryCard command={command} /><details className="rounded-md bg-muted/40 p-3">
     <summary className="cursor-pointer text-sm font-medium">交付审阅材料（只读）</summary>
     <div className="mt-3 space-y-3 text-sm">
       <div>

@@ -1,0 +1,53 @@
+PASS first
+PASS restart
+base + git diff --binary HEAD -- apps packages scripts | shasum -a 256
+903cbe2d36654c7aa1a2603e438ca92964552d42
+709be1f09a837a00a220a7046bd62a2af6a84989016ce1b7a92075e0ffbedb99  -
+GRAVITAS_QA_MCP_ISOLATION_OK: 并发调用、异常退出、重连及原会话复用通过
+GRAVITAS_PACKAGED_PI_OK: app.asar 依赖、Pi 纯文本、本地 MCP 调用均通过
+{"name":"home","expected":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"actual":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]],"matches":true}
+{"name":"work","expected":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"actual":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]],"matches":true}
+c4-project-owner-quality-actions
+ 2 pass
+ 0 fail
+ 24 expect() calls
+c4-project-owner-snapshot-pages
+ 3 pass
+ 0 fail
+ 16 expect() calls
+c4-project-owner-technical-review
+ 26 pass
+ 0 fail
+ 116 expect() calls
+c4-workspace-room
+ 26 pass
+ 0 fail
+ 186 expect() calls
+c4-workspace-room-adoption
+ 1 pass
+ 0 fail
+ 1 expect() calls
+c4-workspace-room-guidance
+ 2 pass
+ 0 fail
+ 6 expect() calls
+c4-workspace-room-monthly
+ 3 pass
+ 0 fail
+ 13 expect() calls
+c4-workspace-room-recovery
+ 3 pass
+ 0 fail
+ 29 expect() calls
+c4-workspace-room-review
+ 4 pass
+ 0 fail
+ 11 expect() calls
+c4-workspace-room-transfer
+ 33 pass
+ 0 fail
+ 162 expect() calls
+(pass) Given 820 KiB源码 When独立评审按段读取 Then Owner用逐项证据验收并交付同版完整原件 [5026.08ms]
+(pass) Given大快照仅被搜索 When评审引用未读取的源码 Then记录证据不足且不交付 [4240.21ms]
+Checked 18 files in 44ms. No fixes applied.
+{"diskDecisions": 3, "actions": 0, "restrictedExcerptSaved": false, "ranges": 18, "bytesRead": 45000}

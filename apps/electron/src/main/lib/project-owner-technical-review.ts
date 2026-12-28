@@ -8,7 +8,7 @@ import { findOwnerDeliveredRosterConflict, findOwnerRosterScenarioConflict } fro
 import { listProjectOwnerGoalHistory } from './project-owner-goal-service'
 import { assertOwnerReviewerTextDelivery } from './project-owner-text-delivery'
 import { isOwnerDevelopmentValidationArtifact, ownerDevelopmentArtifactFromPrompt, ownerSnapshotSessionDirectory, readOwnerPagedSnapshot } from './project-owner-development-artifact'
-import { ownerSnapshotReadContainsQuote, ownerSnapshotReadCoverage, readOwnerSnapshotRanges } from './project-owner-snapshot-pages'
+import { ownerSnapshotReadContainsQuote, ownerSnapshotReadReport, readOwnerSnapshotRanges } from './project-owner-snapshot-pages'
 import { containsOwnerValidationEvidenceQuote, isOwnerValidationEvidenceExpired, resolveOwnerValidationMetadataQuote } from './development-validation-acceptance'
 import type { OwnerDevelopmentReviewArtifact, OwnerDevelopmentValidationArtifact } from './project-owner-development-artifact'
 import type { OwnerDevelopmentDeliveryArtifact } from '@gravitas/shared'
@@ -49,6 +49,7 @@ export interface OwnerTechnicalReviewResponse {
 }
 
 export interface OwnerTechnicalReviewEvidence extends OwnerTechnicalReviewResponse {
+  readScope?: string
   artifactVerified?: boolean
   developmentArtifact?: OwnerDevelopmentDeliveryArtifact
   validationEvidence?: OwnerDevelopmentValidationArtifact[]
@@ -487,13 +488,13 @@ function readPagedReviewEvidence(artifact: OwnerDevelopmentReviewArtifact, execu
   if (!sessionId) throw new Error('Owner快照读取记录缺少评审会话')
   const { files, content } = readOwnerPagedSnapshot(artifact)
   const ranges = readOwnerSnapshotRanges(ownerSnapshotSessionDirectory(sessionId), executionId, artifact.snapshotBodySha256)
-  const coverage = ownerSnapshotReadCoverage(files, ranges)
-  return { content, coverage, containsQuote: (quote: string) => ownerSnapshotReadContainsQuote(files, ranges, quote) }
+  const {coverage,summary,details} = ownerSnapshotReadReport(files, ranges)
+  return { content, coverage, scope:[summary,...details].join('。'), containsQuote: (quote: string) => ownerSnapshotReadContainsQuote(files, ranges, quote) }
 }
 
 function missingPagedReviewEvidence(item: OwnerTechnicalReviewCriterion, evidence: NonNullable<ReturnType<typeof readPagedReviewEvidence>>, validation?: OwnerDevelopmentValidationArtifact[]) {
   if (item.status === 'met' && evidence.coverage.after.read < evidence.coverage.after.total
-    && /逐行(?:核对|检查|审阅|审查)|(?:核对|检查|审阅|审查)(?:完整文件|全文|全部源码)|(?:review|read|inspect)\s+(?:the\s+)?(?:entire|full)\s+(?:file|source|document)/i.test(item.criterion)) {
+    && /(?:读完|读全|通读|完整读取|逐份(?:阅读|检查|核对)|(?:全部|所有)(?:资料|文件)(?:已|均)?(?:读|核对|检查))|逐行(?:核对|检查|审阅|审查)|(?:核对|检查|审阅|审查)(?:完整文件|全文|全部源码)|(?:review|read|inspect)\s+(?:the\s+)?(?:entire|full)\s+(?:file|source|document)/i.test(item.criterion)) {
     return '独立评审未覆盖该标准要求的完整成果'
   }
   if (item.quote && !evidence.containsQuote(item.quote)
@@ -661,6 +662,7 @@ export function listOwnerTechnicalReviewEvidence(projectId: string, taskId?: str
     const frozenCriteria = criteriaValues.map(item => isRecord(item) && typeof item.criterion === 'string' ? item.criterion : '')
     const artifactKind = raw.schemaVersion === 3 ? 'development' : 'text'
     const artifactHash = (raw.schemaVersion === 2 || raw.schemaVersion === 3) && typeof raw.artifactHash === 'string' ? raw.artifactHash : undefined
+    let readScope: string | undefined
     let artifactVerified: boolean | undefined, artifactContent: string | undefined, developmentArtifact: OwnerDevelopmentDeliveryArtifact | undefined
     if (artifactHash) {
       try {
@@ -671,6 +673,7 @@ export function listOwnerTechnicalReviewEvidence(projectId: string, taskId?: str
             && artifact.executorCommandId === row.executor_command_id && artifact.executorExecutionId === row.executor_execution_id
           if (artifactVerified) {
             const pagedEvidence = readPagedReviewEvidence(artifact!, row.reviewer_execution_id, execution?.sessionId)
+            readScope = pagedEvidence?.scope
             artifactContent = pagedEvidence?.content ?? artifact!.content
             if (pagedEvidence) {
               const response = parseOwnerTechnicalReviewResponse(row.response_json, frozenCriteria, artifactHash, artifactContent, 'development', artifact!.validationEvidence)
@@ -705,7 +708,7 @@ export function listOwnerTechnicalReviewEvidence(projectId: string, taskId?: str
     if (!Array.isArray(validationEvidence) || validationEvidence.some(item => !isOwnerDevelopmentValidationArtifact(item))) throw new Error('Owner验证回执结构无效')
     const review: OwnerTechnicalReviewEvidence = {
       ...response,
-      ...(developmentArtifact && artifactVerified ? { developmentArtifact } : {}),
+      ...(developmentArtifact && artifactVerified ? { developmentArtifact, ...(readScope ? {readScope} : {}) } : {}),
       ...(artifactKind === 'development' ? { validationEvidence: validationEvidence as OwnerDevelopmentValidationArtifact[], validationEvidenceVerified: true } : {}),
       ...(artifactVerified === undefined ? {} : { artifactVerified }),
       projectId: row.project_id,

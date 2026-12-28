@@ -600,7 +600,7 @@ export function OwnerManagementConversation({ projectId, taskId, children, curre
     { active: waitingForDecision || escalatedReviews.length > 0 || hasOpenQuestions || hasPendingChange || waitingOnSchedule,
       title: 'Owner 正在等待你的决定', action: '查看待决定事项' },
     { active: editor.view?.manager?.status === 'paused', title: '项目管理已暂停', action: children ? '查看授权设置' : undefined, target: authorizationTarget },
-    { active: runningCommand, title: runningCommand?.role === 'reviewer' ? '独立评审正在检查成果' : '团队正在处理项目工作', detail: runningCommand?.taskTitle,
+    { active: runningCommand, title: runningCommand?.role === 'reviewer' ? '独立评审正在检查成果' : '团队正在处理项目工作', detail: runningCommand?.snapshotReading || runningCommand?.taskTitle,
       action: '查看工作记录', target: 'owner-project-progress' },
     { active: resourceSchedule, title: '等待本地资源',
       detail: resourceSchedule?.reason, action: '查看工作记录', target: 'owner-project-progress' },

@@ -1,3 +1,4 @@
+import {RoomGuidancePanel} from './RoomGuidancePanel'
 import {RoomReviewCard,verificationNotice,openRoomDrafts} from './RoomReviewCard'
 import { ThreadEntries, useSharedThread } from '../agent/ProjectThread'
 import {ParagraphVersions} from './ParagraphVersions'
@@ -59,8 +60,8 @@ function IndependentPreview({ preview, children }: { preview: RoomPreview; child
   const shared = useSharedThread()
   const evidence = React.useMemo(() => {
     try {
-      const { materials, history, reportTask, archived } = JSON.parse(preview.prompt)
-      if (!Array.isArray(history) || history.length || reportTask ||
+      const { materials, history, reportTask, archived, 用户确认口径 } = JSON.parse(preview.prompt)
+      if (用户确认口径 || !Array.isArray(history) || history.length || reportTask ||
         !Array.isArray(materials) || !materials.length || !materials.every(m =>
           typeof m?.title === 'string' && typeof m.text === 'string' && typeof m.version === 'string')) return null
       return { materials: materials as {title:string;text:string;version:string}[], archived: !!archived }
@@ -396,6 +397,7 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
       <RoomReviewCard room={room} open={drafts} panel={reviewPanel} disabled={busy||running||room.paused||!!manual}
         act={act} locate={focusRoomRecord}/>
 
+      <RoomGuidancePanel key={room.id} room={room} act={act} disabled={busy||running||room.paused||!!manual}/>
       {shared && !room.rounds.length && !snapshot && !archive && <p className="gv-start">第一次双人核对 · 先读取当前页、选区或对照资料</p>}
       <div className="gv-room-form space-y-2 rounded-xl bg-card p-3 shadow-sm">
         {archive ? <div className="rounded-md bg-muted p-2">

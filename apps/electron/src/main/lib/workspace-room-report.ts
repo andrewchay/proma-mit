@@ -4,7 +4,7 @@ import { correctedEvidence } from './workspace-room-correction'
 import { randomUUID } from 'node:crypto'
 import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, RoomRound, WorkspaceSession } from '@gravitas/shared'
 import { unresolvedReview } from './workspace-room-policy'
-import { sealed, logRoom, roomDigest } from './workspace-room'
+import { sealed, logRoom, latestGuidance, roomDigest } from './workspace-room'
 
 function paragraph(room: WorkspaceSession, edit: RoomEdit) {
   const report = room.reports.at(-1)
@@ -225,6 +225,7 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
   }
   if (cmd.kind === 'append') {
     const { round,reply } = answer(room, cmd.roundId, cmd.agent)
+    if (round.guidanceRevision !== latestGuidance(room)?.revision) throw Error('口径已变化，请重新核对')
     const issue=monthlyConflict(room.evidence.filter(e=>round.evidence.includes(e.id)),reply.message!,reply.citations)
     if(issue) throw Error(issue)
     if (round.edit || parts.some(p => p.roundId === cmd.roundId && p.agent === cmd.agent)) throw new Error('该结论已引用或需复核')
@@ -236,6 +237,7 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
     const review = room.rounds.find(r => r.id === cmd.reviewId)
     const edit = review?.edit
     if (!review || !edit?.draftId || room.rounds.findLast(r => r.edit?.draftId === edit.draftId) !== review) throw new Error('缺少最新复核意见')
+    if (review.guidanceRevision !== latestGuidance(room)?.revision) throw Error('口径已变化，请重新复核')
     const old = paragraph(room, edit)
     const original = answer(room, old.roundId, old.agent, true)
     const proposed = draft(room, edit)

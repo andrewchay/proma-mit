@@ -1,3 +1,4 @@
+import {checkGuidancePanel} from './scope.mjs'
 import {addReviewFixture,checkReviewPanel} from './review.mjs'
 import {verifyStudio} from './studio.mjs'
 import {createAgentWorkspace} from '../../apps/electron/src/main/lib/agent-workspace-manager'
@@ -116,6 +117,7 @@ export async function checkWatches(dir,ids,log,wc,shot) {
   await shot('restored',wc)
   log({restored:true,sameRevision:revision})
   await checkReviewPanel({read:()=>read(0),run,until,shot,wc,log})
+  await checkGuidancePanel({read:()=>read(0),run,until,shot,wc,log})
   store.change(roomKey(scopes[0]),read(0).revision,r=>{r.paused=true})
   assert.equal(state(0).state,'paused')
   store.change(roomKey(scopes[0]),read(0).revision,r=>{r.transfers[0].fileWatch.expiresAt=1})

@@ -6,7 +6,7 @@ import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
 import { memberInstruction, responseGuidance, ratioChecks, explicitRejection, unresolvedReview, unsupportedReview, RoomCitationError, RoomOutputLimitError } from './workspace-room-policy'
 import type { RoomFailure, RoomContextManifest, RoomTaskLink, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
-import { sealed, archivedEvidence, observeRevision, selectedEvidence, dispatchFilter, proposeFilter, beginRound, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
+import { sealed, archivedEvidence, observeRevision, selectedEvidence, dispatchFilter, proposeFilter, beginRound, latestGuidance, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
 
 export interface RoomAccess {
   id: string
@@ -71,7 +71,9 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
     return ratios ? [{index:i + 1, ratios}] : []
   })
   const task = reportTask(room, ask, sources, members[0]?.provider.fingerprint)
+  const decision = latestGuidance(room)
   const prompt = JSON.stringify({
+    用户确认口径: decision?.action === 'confirm' ? decision.text : undefined,
     question: ask.question,
     月度核对: sources.some(isMonthlyRate)
       ? '列出月份、成功数/总数和四舍五入到两位小数的百分比。仅引用所选月份，不混用其他口径。' : undefined,
@@ -234,6 +236,26 @@ export class RoomService {
       return { room: paused }
     }
     if (!('revision' in cmd) || room.revision !== cmd.revision) throw new Error('协同现场已更新，请刷新')
+    if (cmd.kind === 'guidance') {
+      const {action, text, reason} = cmd
+      if (room.paused || room.rounds.some(r => r.replies.some(m => m.state === 'working')) ||
+          room.operations.some(op => op.state === 'dispatched')) throw Error('请先结束本轮核对或操作')
+      if (!['suggest','confirm','withdraw'].includes(action) || typeof text !== 'string' || text.length > 500 ||
+          (action === 'withdraw' ? text !== '' || latestGuidance(room)?.action !== 'confirm' : !text.trim())) {
+        throw Error('请核对口径和操作，正文最多 500 字')
+      }
+      if (typeof reason !== 'string' || reason.length > 300 || (action !== 'suggest' && !reason.trim())) {
+        throw Error('请填写决定理由，最多 300 字')
+      }
+      return {room:this.store.change(id,cmd.revision,r=>{
+        const history = r.guidance ??= []
+        history.push({action, text, reason, at:Date.now(), revision:cmd.revision+1})
+        if (action !== 'suggest') {
+          for (const op of r.operations) if (op.state === 'pending') op.state = 'cancelled'
+        }
+        logRoom(r,'user',{suggest:'记录备选口径',confirm:'确认协同口径',withdraw:'撤销协同口径'}[action])
+      })}
+    }
     if (cmd.kind === 'correct') {
       if (typeof cmd.reason!=='string' || !cmd.reason.trim() || cmd.reason.length>240) throw new Error('请填写纠错理由，最多 240 字')
       const plan = planCorrection(room,cmd.evidenceId,access.sources(cmd.snapshotId))

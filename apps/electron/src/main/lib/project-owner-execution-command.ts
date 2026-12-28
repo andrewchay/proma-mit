@@ -12,7 +12,8 @@ import { ownerEmployeeRuntimeFromSource, ownerTaskDeliveryKind, ownerTaskHasText
 import { readUnclaimedOwnerDevelopmentWorkspaceBlock } from './project-owner-execution-stop'
 import { readOwnerTextDelivery } from './project-owner-text-delivery'
 import { readOwnerTerminalEvidence } from './project-owner-terminal-evidence'
-import { ownerDevelopmentArtifactReference } from './project-owner-development-artifact'
+import {readOwnerSnapshotLog, snapshotProgress} from './project-owner-snapshot-pages'
+import { ownerDevelopmentArtifactFromPrompt, ownerSnapshotSessionDirectory, ownerDevelopmentArtifactReference } from './project-owner-development-artifact'
 import type { OwnerExecutionRevalidationSource, OwnerTextDelivery, ProjectOwnerGoalBrief } from '@gravitas/shared'
 import { ownerEmployeeConfigurationHash } from './project-owner-execution-source'
 /** Owner命令账本API（Stage B）：ack→reserve/queue；运行仅由独立显式dispatcher触发。 */
@@ -870,6 +871,18 @@ export function listOwnerExecutionCommands(rawSubject: unknown): OwnerExecutionC
           && action.reworkOrdinal === row.rework_ordinal
       } catch { /* 缺失或损坏的验收记录不能用于交付追溯。 */ }
     }
+    let snapshotReading = review?.readScope
+    if (row.role === 'reviewer' && row.state === 'running' && row.execution_status === 'running' && row.execution_id) {
+      try {
+        const execution = store.getAgentExecution(row.execution_id)
+        const artifact = execution?.prompt && ownerDevelopmentArtifactFromPrompt(execution.prompt)
+        if (execution?.sessionId && execution.ownerCommandId === row.command_id && artifact && artifact.snapshotBodySha256) {
+          const log = readOwnerSnapshotLog(ownerSnapshotSessionDirectory(execution.sessionId), execution.id, artifact.snapshotBodySha256)
+          const pending = actionApprovals.get(row.command_id)?.some(a => a.status === 'pending') ?? false
+          snapshotReading = snapshotProgress(execution.startedAt,log.lastProgressAt,pending)
+        }
+      } catch { snapshotReading = '快照读取记录待核实' }
+    }
     const technicalReview = review ? {
       ...(ownerAccepted ? { ownerAccepted: true } : {}),
       ...(review.artifactHash ? { artifactHash: review.artifactHash, artifactVerified: review.artifactVerified } : {}),
@@ -908,6 +921,7 @@ export function listOwnerExecutionCommands(rawSubject: unknown): OwnerExecutionC
       acceptanceCriteria: stepLink.projection.acceptanceCriteria,
       ...(review?.artifactVerified && review.executorCommandId && review.executorExecutionId
         ? { reviewedExecution: { commandId: review.executorCommandId, executionId: review.executorExecutionId } } : {}),
+      ...(snapshotReading ? {snapshotReading} : {}),
       ...(technicalReview ? { technicalReview } : {}),
       ...(terminalEvidence ? { terminalEvidence } : {}),
       reservedCostMicros: row.reserved_cost_micros,

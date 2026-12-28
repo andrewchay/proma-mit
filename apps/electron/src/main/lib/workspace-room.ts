@@ -213,10 +213,15 @@ export function sealed(round:RoomRound) {
     round.replies.some(m=>m.agent===agent && m.state==='done'))
 }
 
+export function latestGuidance(room: WorkspaceSession) {
+  return room.guidance?.findLast(item => item.action !== 'suggest')
+}
+
 export function contextFor(room: WorkspaceSession, audience: RoomAudience, providerFingerprint?:string, anchorId?:string) {
   if (audience === 'independent') return []
   // 只共享已经结束的轮次，私人追问仅交给目标成员。
-  const eligible = room.rounds.filter(r => !r.edit && r.replies.every(m => m.state === 'done') &&
+  const revision = latestGuidance(room)?.revision
+  const eligible = room.rounds.filter(r => r.guidanceRevision === revision && !r.edit && r.replies.every(m => m.state === 'done') &&
     (r.audience === 'independent' || r.audience === 'discussion' ||
       (r.audience === audience && !!providerFingerprint && r.contexts?.[0]?.providerFingerprint===providerFingerprint &&
         roomDigest([r.contexts[0].employee]) === roomDigest([room.bindings[audience]]))) &&
@@ -285,7 +290,8 @@ export function beginRound(room: WorkspaceSession, question: string, audience: R
   const id = randomUUID()
   const members = recipients(audience)
   if (!room.goal) room.goal = question
-  room.rounds.push({ id, question, audience, destination, evidence: [...room.focus], at: Date.now(),
+  const guidanceRevision = latestGuidance(room)?.revision
+  room.rounds.push({ id, question, audience, ...(guidanceRevision ? {guidanceRevision} : {}), destination, evidence: [...room.focus], at: Date.now(),
     replies: members.map(agent => ({ agent, state: 'working', citations: [] })) })
   logRoom(room, 'user', question, id)
   for (const agent of members) logRoom(room, agent, '开始核对本轮资料', id)

@@ -1128,6 +1128,7 @@ export interface ConfirmOwnerPreflightReconciliationRequest extends ProjectOwner
   providerConsoleCheckedNoUsage: boolean
 }
 export interface OwnerExecutionCommandView {
+  snapshotReading?: string
   textDelivery?: { state: 'available' | 'unavailable'; detail: string; artifact?: OwnerTextDelivery }
   /** 已确认是认领前 Git 阻塞，尚未发送模型请求，可在清理工作区后续跑。 */
   workspaceBlocked?: true

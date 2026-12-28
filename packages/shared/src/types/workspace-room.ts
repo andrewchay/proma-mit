@@ -123,6 +123,7 @@ export interface RoomRecheck {
 }
 
 export interface RoomRound {
+  guidanceRevision?: number
   resolvedAt?:number
   recheck?:RoomRecheck
   /** 用户在成员原稿上另存的候选稿。agent 只标记返工责任席位，没有新增模型交卷。 */
@@ -196,7 +197,16 @@ export interface RoomTransferPreview {
   shots?:import('./workbench-browser').WorkbenchStoryboardInput['shots']
 }
 
+export interface RoomGuidance {
+  action: 'suggest' | 'confirm' | 'withdraw'
+  text: string
+  reason: string
+  at: number
+  revision: number
+}
+
 export interface WorkspaceSession {
+  guidance?: RoomGuidance[]
   transfers?:RoomTransfer[]
   deniedResources?:Partial<Record<RoomAgent,RoomResource[]>>
   taskLinks: RoomTaskLink[]
@@ -235,6 +245,7 @@ export type RoomTransferCommand =
   | {kind:'stopOwner' | 'checkStoryboard'; id:string; revision:number}
 
 export type RoomCommand =
+  | ({kind:'guidance'} & Omit<RoomGuidance,'at'>)
   | RoomTransferCommand
   | {kind:'resolveDiscussion';roundId:string;resolved:boolean;revision:number}
   | {kind:'proposeParagraph';version:number;paragraphId:string;revision:number;restoreVersion?:number;text?:string}

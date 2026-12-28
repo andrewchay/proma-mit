@@ -1132,6 +1132,8 @@ test('Given 820 KiB源码 When独立评审按段读取 Then Owner用逐项证据
     })
     const ownerPrompt = traces.get(f.project.id)!.find(item => item.role === 'owner_quality')!.prompt
     expect(ownerPrompt).toContain('evidenceOnly')
+    expect(ownerPrompt).toContain('新版非空文件完整覆盖 0/1，部分读取 1，未读 0')
+    expect(reviews[0]?.readScope).toContain('F1 缺 1–')
     expect(ownerPrompt).not.toContain(largeSnapshotPadding.slice(0, 5000))
   } finally { await f.stop() }
 }, 20000)

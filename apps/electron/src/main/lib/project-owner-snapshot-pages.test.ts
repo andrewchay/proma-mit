@@ -52,3 +52,11 @@ test('给定长行及跨页 Unicode，按游标读取可还原完整原文，覆
     expect(() => readOwnerSnapshotRanges(directory, 'review-execution', ownerSnapshotDigest('其他快照'))).toThrow('记录不匹配')
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
+
+test('重复或越界的页记录不能虚增完整覆盖，未知文件一律拒绝',()=>{
+  const files=[addedFile('123456')]
+  const range={side:'after' as const,file:1,start:0,end:3}
+  expect(ownerSnapshotReadCoverage(files,[range,range]).after.read).toBe(3)
+  expect(()=>ownerSnapshotReadCoverage(files,[{...range,file:2}])).toThrow()
+  expect(()=>ownerSnapshotReadCoverage(files,[{...range,end:7}])).toThrow()
+})

@@ -30,6 +30,7 @@ export function RoomReviewCard({room,open,panel,disabled,act,locate}:Props) {
   const uncertain=room.operations.filter(op=>op.state==='unknown'||op.state==='dispatched')
   const evidence=new Map(room.evidence.map(e=>[e.id,e]))
   const stale=new Set(room.outdated)
+  const revision=room.guidance?.findLast(item=>item.action!=='suggest')?.revision
   const rows=open.map(change=>{
     const reviews=room.rounds.filter(r=>r.edit?.draftId===change.draftId)
     const latest=reviews.at(-1)
@@ -40,7 +41,7 @@ export function RoomReviewCard({room,open,panel,disabled,act,locate}:Props) {
     const previous=reviews.findIndex(r=>r.replies[0]?.verificationGap)
     const attempts=previous<0?0:reviews.length-previous-1
     const rejected=reviews.some(r=>r.replies[0]?.dissent)
-    const state=outdated?'引用失效':rejected?'不符合':!reply?'未检查':reply.state==='working'?'核对中':
+    const state=outdated?'引用失效':latest&&latest.guidanceRevision!==revision?'口径已变，需复核':rejected?'不符合':!reply?'未检查':reply.state==='working'?'核对中':
       reply.state!=='done'?'检查中断':gap?.need==='human'?'待人工裁定':gap?'待核实':
         reply.approvesEdit?'复核通过':'证据不足'
     const position=report.paragraphs.findIndex(p=>p.id===change.changeSet.paragraphId)+1

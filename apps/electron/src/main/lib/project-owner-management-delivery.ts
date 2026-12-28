@@ -197,7 +197,7 @@ export function readOwnerManagementDelivery(projectId: string, observation: Owne
       ? { ...developmentArtifact, evidenceOnly: true as const, content: OWNER_REVIEW_EVIDENCE_ONLY_CONTENT }
       : developmentArtifact
     const result: OwnerManagementDeliveryReview = { ...base, state: 'available', detail: developmentReviewInput?.evidenceOnly
-      ? '已核对快照版本、独立评审实际读取范围及运行回执。'
+      ? review?.readScope ? (review.readScope.length <= 950 ? review.readScope : review.readScope.slice(0,950)+'…遗漏明细见评审命令') : '已核对快照版本、独立评审实际读取范围及运行回执。'
       : developmentArtifact ? '已核对准确代码快照及独立检查；本地验证和代码内容不证明外部事实。' : '完整正文已核对账本摘要；语义质量和外部事实仍需按标准判断。', ...(artifact ? { artifact } : {}), ...(developmentReviewInput ? { developmentArtifact: developmentReviewInput } : {}),
       ...(review ? { review: { reviewerCommandId: review.reviewerCommandId, artifactHash: artifactHash!, verdict: review.verdict, criteria: review.criteria.map(item => ({ ...item, quote: item.quote ?? null })), findings: review.findings, ...(review.validationEvidence ? { validationEvidence: review.validationEvidence } : {}) } } : {}) }
     if (review && frozen.qualityManagementVersion === 1) {
