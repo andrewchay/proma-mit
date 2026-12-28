@@ -80,11 +80,11 @@ export function recoverInterruptedOwnerRuntimeExecutions(now = Date.now(), onlyE
   const results: OwnerRecoveryResult[] = []
   for (const candidate of candidates) {
     let result: OwnerRecoveryResult | undefined
-    const startBoundary = readOwnerStartBoundary(candidate.id, candidate.owner_command_id)
     try {
       database.transaction(() => {
         const execution = store.getAgentExecution(candidate.id)
         if (!execution || execution.status !== 'running' || execution.ownerCommandId !== candidate.owner_command_id) return
+        const startBoundary = readOwnerStartBoundary(candidate.id, candidate.owner_command_id)
         database.prepare("UPDATE project_owner_execution_grants SET state = 'paused' WHERE project_id = ? AND state = 'active'").run(execution.projectId)
         // 对外动作只作为人工判断线索，不能证明动作成功，也不改变“不自动重跑”的策略。
         const outwardActions = detectOwnerOutwardActions(getAgentSessionSDKMessages(execution.sessionId))

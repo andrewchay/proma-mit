@@ -1,3 +1,4 @@
+import {checkDispatch} from './dispatch.mjs'
 import {checkConversation} from './conversation.mjs'
 import {verifyStudio} from './studio.mjs'
 import {checkWatches} from './watch.mjs'
@@ -35,6 +36,7 @@ export async function checkDesktop(win,dir) {
   const checkpoint=dir+'/projects.json'
   if (existsSync(checkpoint)) {
     checkConversation(dir,log)
+    checkDispatch(dir,log)
     const ids=JSON.parse(readFileSync(checkpoint,'utf8'))
     assert.equal(ids.length,2)
     assert.notEqual(ids[0],ids[1])
@@ -76,6 +78,7 @@ export async function checkDesktop(win,dir) {
     log({distinctFrames:true})
   } finally {ref.destroy()}
   checkConversation(dir,log)
+  checkDispatch(dir,log)
   writeFileSync(checkpoint,JSON.stringify(ids))
   appendFileSync(dir+'/status','PASS first\n')
 }

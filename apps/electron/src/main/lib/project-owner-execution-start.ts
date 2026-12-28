@@ -110,6 +110,8 @@ export function claimOwnerCommandStart(executionId: string, commandId: string, e
 export function recordOwnerCommandHandoffIntent(executionId: string, commandId: string, sessionId: string, now = Date.now()): void {
   if (!Number.isSafeInteger(now) || now < 0) throw new Error('Owner交接时钟无效')
   const database = store.getProjectDb()
+  // 调用方返回后可以立即派发，交接意向必须已独立提交。
+  if (database.isTransactionActive()) throw new Error('Owner交接不得嵌套未提交外层事务')
   database.transaction(() => {
     const execution = store.getAgentExecution(executionId)
     const attempt = database.prepare('SELECT session_id FROM project_owner_execution_start_attempts WHERE execution_id=? AND command_id=?').get(executionId, commandId) as { session_id: string } | undefined

@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test'
 import { createHash, randomUUID } from 'node:crypto'
-import type { ProviderType } from '@gravitas/shared'
 import { execFile, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,12 +14,10 @@ mock.module('electron', () => buildElectronMock())
 mock.module('./agent-service', () => ({ isAgentSessionActive: () => false }))
 const store = await import('./project-sqlite-store')
 const employees = await import('./agent-employee-service')
-const { createAgentWorkspace } = await import('./agent-workspace-manager')
-const { createChannel, decryptApiKey } = await import('./channel-manager')
+const { decryptApiKey } = await import('./channel-manager')
 const { getAgentWorkspaceCwd } = await import('./agent-workspace-manager')
 const boundary = await import('./controlled-provider-boundary')
 const { resolveAgentRuntimeBaseUrl } = await import('@gravitas/shared')
-const { bindWorkspaceToProject } = await import('./project-workspace-bindings')
 const { saveProjectOwnerGoalDraft } = await import('./project-owner-goal-service')
 const { saveOwnerRuntimeBinding } = await import('./project-owner-runtime-binding')
 const management = await import('./project-owner-management-loop')
@@ -64,46 +61,7 @@ beforeEach(() => {
   store.getProjectDb().prepare("UPDATE agent_executions SET status='cancelled', completed_at=? WHERE status='running'").run(Date.now())
 })
 afterAll(() => { employees.stopAgentEmployeeHeartbeat(); store.closeProjectDb(); if (previous === undefined) delete process.env.PROMA_TEST_CONFIG_DIR; else process.env.PROMA_TEST_CONFIG_DIR = previous; rmSync(directory, { recursive: true, force: true }) })
-function fixture(modelId = 'glm-5.3-flash', dispatchMode: 'manual' | 'autonomous' = 'manual', withDependentTask = false, baseUrl = 'https://example.invalid', splitRoleEmployee = false, provider: ProviderType = 'openai', maxRework = 0, maxRuns?: number, maxCostMicros = 1000000, roleBudgetCapMicros?: number, independentTasks = false, taskScopedGoal = false) {
-  const project = store.createProject({ title: 'StageB fixture', description: '' })
-  const goalTask = taskScopedGoal ? store.createTask(project.id, { title: '单任务目标主体', description: '目标来源任务' }) : undefined
-  const workspace = createAgentWorkspace(`owner-stageb-${randomUUID()}`)
-  bindWorkspaceToProject(project.id, workspace.id)
-  const channel = createChannel({ name: 'fake', provider, baseUrl, apiKey: 'fake', enabled: true, models: [{ id: modelId, name: modelId, enabled: true }] })
-  const employee = (name: string) => employees.createAgentEmployee({ name, role: '研究', description: '', executionProfile: 'controlled', permissionMode: 'safe', runtime: 'ai-sdk', channelId: channel.id, modelId, workspaceIds: [workspace.id] })
-  const executor = employee('执行者'), secondExecutor = splitRoleEmployee ? employee('第二岗位执行者') : executor, reviewer = employee('技术评审')
-  if (goalTask) saveProjectOwnerGoalDraft(project.id, 0, { objective: '项目目标' })
-  saveProjectOwnerGoalDraft(project.id, 0, { objective: '目标' }, goalTask?.id)
-  if (dispatchMode === 'autonomous') {
-    const owner = employee('Owner')
-    saveOwnerRuntimeBinding(project.id, 0, { ownerName: 'Owner', carrierId: owner.id, workspaceId: workspace.id, changeReason: '测试' })
-    management.reconcileOwnerManagement(project.id)
-    const delegationInput = { projectId: project.id, ...(goalTask ? { taskId: goalTask.id } : {}), requestId: randomUUID(), maxRequests: 6, maxCostMicros: 4_000_000, expiresAt: Date.now() + 6 * 3600000 }
-    const delegationPreview = managementDelegation.previewOwnerManagementDelegation(delegationInput)
-    managementDelegation.confirmOwnerManagementDelegation({ input: delegationInput, previewHash: delegationPreview.previewHash })
-  }
-  const context = plans.getProjectOwnerPlanningContext(project.id, goalTask?.id)
-  const orderedRoleKeys = context.sources.roles.map((role) => role.key).sort()
-  const firstRoleKey = orderedRoleKeys[0]!
-  const secondRoleKey = splitRoleEmployee ? orderedRoleKeys[1]! : firstRoleKey
-  const steps = [
-    { key: 'brief', title: '研究', outcome: '材料', acceptanceCriteria: ['范围', context.goal.goal.objective], dependencies: [] as string[], roleKey: firstRoleKey },
-    ...(withDependentTask ? [{ key: 'delivery', title: '交付', outcome: '提交', acceptanceCriteria: ['完成'], dependencies: splitRoleEmployee || independentTasks ? [] : ['brief'], roleKey: secondRoleKey }] : []),
-  ]
-  plans.saveProjectOwnerPlanDraft(project.id, 1, 0, { expectedContextFingerprint: context.fingerprint, summary: '计划', assumptions: [], risks: [], steps, changeReason: '建立' }, goalTask?.id)
-  plans.confirmProjectOwnerPlanDraft(project.id, 1, 1, goalTask?.id)
-  const subject = { projectId: project.id, ...(goalTask ? { taskId: goalTask.id } : {}) }
-  const preparationInput = { requestId: randomUUID(), expectedPreparationRevision: 0, expectedPolicyRevision: null, expectedGoalRevision: 1, expectedPlanRevision: 2, selectedStepKeys: steps.map(step => step.key), executionKind: 'controlled' as const, executorEmployeeId: executor.id, reviewerEmployeeId: reviewer.id, roleAssignments: [...new Set(steps.map(step => step.roleKey))].map(roleKey => ({ roleKey, employeeId: splitRoleEmployee && roleKey === secondRoleKey ? secondExecutor.id : executor.id })), ...(roleBudgetCapMicros === undefined ? {} : { roleBudgetCaps: [{ roleKey: firstRoleKey, maxCostMicros: roleBudgetCapMicros }] }), workspaceId: workspace.id, knowledgeSourceIds: [], maxCostMicros, maxRuns: maxRuns ?? steps.length * (2 + maxRework * 2), maxRework, expiresAt: Date.now() + 3600000, changeReason: '准备' }
-  const pv = prep.previewOwnerExecutionPreparation(subject, preparationInput), preparation = prep.saveOwnerExecutionPreparation(subject, preparationInput, pv.previewFingerprint)
-  const materialInput = { requestId: randomUUID(), expectedMaterializationRevision: 0, expectedPreparationId: preparation.id, expectedPreparationRevision: preparation.revision, expectedPreparationHash: preparation.integrityHash, expectedPolicyRevision: preparation.policyRevision }
-  const mpv = materialization.previewOwnerTaskMaterialization(subject, materialInput), batch = materialization.materializeOwnerTasks(subject, materialInput, mpv.previewFingerprint)
-  const revalInput = { requestId: randomUUID(), expectedRevalidationRevision: 0, expectedMaterializationId: batch.id, expectedMaterializationRevision: batch.revision, expectedMaterializationHash: batch.integrityHash, expectedPolicyRevision: batch.input.expectedPolicyRevision, changeReason: '重验证' }
-  const rpv = revalidation.previewOwnerExecutionRevalidation(subject, revalInput), record = revalidation.saveOwnerExecutionRevalidation(subject, revalInput, rpv.previewFingerprint)
-  const issueInput = { requestId: randomUUID(), expectedRevalidationRevision: record.revision, expectedPolicyRevision: policy.getPilotPolicy(project.id)!.revision, dispatchMode }
-  const ip = grantIssue.previewOwnerExecutionGrantIssue(subject, issueInput), grant = grantIssue.confirmOwnerExecutionGrantIssue(subject, { input: issueInput, preview: ip, confirmedFingerprint: ip.approvalFingerprint })
-  const tasks = store.listTasks(project.id).filter(item => item.ownerStepLinkId), task = tasks[0]!
-  return { project, subject, record, batch, grant, task, tasks, workspace, channel, executor, secondExecutor, reviewer, goalTask }
-}
+const { createOwnerExecutionFixture: fixture } = await import('./testing/owner-execution-fixture')
 
 function briefReviewCriteria(f: ReturnType<typeof fixture>, status: 'met' | 'not_met', evidence: string) {
   return f.batch.links.find(link => link.taskId === f.task.id)!.projection.acceptanceCriteria
@@ -904,6 +862,11 @@ test('Given queued命令 When claim/start Then 单事务running+attempts行+hand
   expect(claimed.execution.status).toBe('running')
   expect(() => startModule.recordOwnerCommandHandoffIntent(executionId, commandId, 'wrong-session')).toThrow('会话与已认领执行不匹配')
   startModule.admitOwnerGateForClaim(executionId, sessionId)
+  const nestedIntent = store.getProjectDb().transaction(() => {
+    startModule.recordOwnerCommandHandoffIntent(executionId, commandId, sessionId)
+    throw new Error('模拟外层回滚')
+  })
+  expect(nestedIntent).toThrow('未提交外层事务')
   startModule.recordOwnerCommandHandoffIntent(executionId, commandId, sessionId)
   const attempt = store.getProjectDb().prepare('SELECT handoff_intent_at FROM project_owner_execution_start_attempts WHERE execution_id=?').get(executionId) as { handoff_intent_at: number }
   expect(attempt.handoff_intent_at).not.toBeNull()
