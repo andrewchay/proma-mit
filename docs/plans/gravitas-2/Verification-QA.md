@@ -107,3 +107,5 @@
 从 Finder 打开该路径。首次等待 status 出现 PASS first 并自动退出，再从同一路径启动，等待新增 PASS restart。检查 events.jsonl 的视口与摘要、projects.json 中两个不同的项目 ID、desktop.png 和 reopened.png。脚本只用合成项目，原型使用独立沙箱窗口。home.png、fault.png 和 work.png 属于原型对照，不能充当 R 分支实机图。逐屏验收另按 Q04 执行。任一步 FAIL、进程未退出或缺回执均不得通过。保留脱敏结果，退出后仅清理本轮输出的 accept-随机号 包目录与 gravitas-accept.随机号 运行目录。不得删除日常 Stable QA 配置。
 
 构建树含 ProjectStudio 时，首次启动还会用两个同名项目验证工作区、会话、末条可见性、滚动保持、草稿和巡检定位。等待脚本自动退出后重启同一包，再运行 `node scripts/stable-qa/compare.mjs "$RUN"`。矩形偏移或重复截图必须诊断，差图还须人工核查。见 [R05 联验](qa-integrated/R05.md)。
+
+构建在正常结束或脚本报错退出时恢复原有 dist/main.cjs。构建被强杀后，先在 apps/electron 下运行 `bun run build:main` 重建普通主进程，再做其他构建。不要同时在同一工作树打包。[R06 联验与版本映射](qa-integrated/R06.md)列出适用基线。

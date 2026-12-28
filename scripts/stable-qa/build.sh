@@ -11,7 +11,16 @@ entry="src/main/qa-$tag.ts"
 out="out-stable-qa/accept-$tag"
 echo "$qa"
 if [ -f src/renderer/components/workbench/ProjectStudio.tsx ]; then touch "$qa/studio"; fi
-trap 'rm -f "$entry"' EXIT
+# 仅在打包期间使用临时主进程，普通启动不得进入验收流程。
+restore_main() {
+  rm -f "$entry"
+  if [ -f "$qa/previous-main.cjs" ]; then
+    mv -f "$qa/previous-main.cjs" dist/main.cjs
+  elif [ -f "$qa/no-previous-main" ]; then
+    rm -f dist/main.cjs
+  fi
+}
+trap restore_main EXIT
 git rev-parse HEAD > "$qa/base"
 git diff --binary HEAD -- ../../apps ../../packages ../../scripts | shasum -a 256 > "$qa/changes"
 cp "$prototype" "$qa/reference.html"
@@ -43,6 +52,11 @@ process.env.PROMA_ALLOW_MULTI_INSTANCE='1'
 Path(entry).write_text(s.replace('__RUN__',d))
 PY
 build=$(bun -e 'console.log(require("./package.json").scripts["build:main"].replace("src/main/index.ts",process.argv[1]))' "$entry")
+if [ -f dist/main.cjs ]; then
+  mv dist/main.cjs "$qa/previous-main.cjs"
+else
+  touch "$qa/no-previous-main"
+fi
 PATH="../../node_modules/.bin:$PATH" sh -c "$build" > "$qa/build" 2>&1
 rm -f "$entry"
 npm_config_user_agent="bun/$(bun -v)" CSC_IDENTITY_AUTO_DISCOVERY=false ../../node_modules/.bin/electron-builder --mac --arm64 --dir --config electron-builder.qa.yml \
