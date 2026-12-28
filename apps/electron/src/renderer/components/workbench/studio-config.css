@@ -20,3 +20,8 @@
 .gv-config .gv-switch:disabled { opacity:.55; cursor:default }
 .gv-config .gv-call.gv-info { border:0; color:var(--gv-green) }
 .gv-config .gv-call.gv-warn { background:color-mix(in srgb,#f8ad41 14%,var(--gv-paper)); color:color-mix(in srgb,#c56218 62%,var(--gv-fg)); border-color:transparent }
+.gv-config .gv-summary { margin-bottom:15px; display:flex; align-items:center; flex-wrap:wrap; gap:12px; background:var(--gv-bg) }
+.gv-config .gv-summary h2 { font-size:16px; font-weight:600 }
+.gv-config .gv-summary small { font-size:12px; color:var(--gv-muted) }
+.gv-config .gv-tile.gv-warn,.gv-config .gv-pill.gv-warn { background:#ffead1; color:#903e18 }
+.gv-config input[type=search] { width:100%; min-width:0; padding:10px 13px; border-radius:9px; font-size:14px }

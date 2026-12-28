@@ -1,3 +1,4 @@
+import {ConfigPage} from './StudioConfig'
 import { Suspense, useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { StudioDomain } from '@gravitas/shared'
@@ -34,14 +35,15 @@ export function StudioModule({ projectId }: { projectId: string }) {
   </section>
 }
 
-export function StudioDomains({ compact = false }: { compact?: boolean }) {
+type Options={compact?:boolean;back?:()=>void;tasks?:()=>void}
+export function StudioDomains({ compact = false, back, tasks }: Options) {
   const project = useAtomValue(studioProjectIdAtom)
   const studio = useAtomValue(activeViewAtom) === 'project-studio'
   if (!studio || !project) return compact ? null : <p className={hint}>在项目工作台打开「应用与能力」，可将领域应用固定到该项目。</p>
-  return <DomainList key={project} projectId={project} compact={compact}/>
+  return <DomainList back={back} tasks={tasks} key={project} projectId={project} compact={compact}/>
 }
 
-function DomainList({ projectId, compact }: { projectId: string; compact: boolean }) {
+function DomainList({ projectId, compact, back, tasks }: Options & { projectId: string }) {
   const store = useStore()
   const modules = useAtomValue(enabledDevModulesAtom)
   const subscription = useAtomValue(subscriptionStateAtom)
@@ -93,7 +95,28 @@ function DomainList({ projectId, compact }: { projectId: string; compact: boolea
       lock(false)
     }
   }
+  const [selected,select]=useAtom(useMemo(()=>atom<string|null>(null),[]))
   const rows = EXTENDED_WORK_MODULES.filter(m => isViewVisible(m.id, modules) && (!compact || pins?.includes(m.id as StudioDomain)))
+  const current=rows.find(row=>row.id===selected)??rows[0]
+  if(back && current){
+    const domain=current.id as StudioDomain
+    const pinned=pins?.includes(domain)
+    const enabled=active.includes(domain)
+    return <ConfigPage path="应用与能力　 /　 领域应用" title={current.label} subtitle={current.description??'管理项目固定入口和待办'}>
+      {rows.length>1 && <div className="gv-seg">{rows.map(row=><button key={row.id} className="gv-button" aria-pressed={row===current} onClick={()=>select(row.id)}>{row.label}</button>)}</div>}
+      <button className="gv-button gv-outline" disabled={!pins||busy} aria-pressed={!!pinned} onClick={()=>void apply(domain,'pin')}>{pinned?'从项目取消固定':'固定到项目'}</button>
+      {error && <p role="alert">{error}</p>}
+      {rows.map(row=><div key={row.id} hidden={row!==current}><DomainNote standalone domain={row.id as StudioDomain} label={row.label} projectId={projectId}/></div>)}
+      <div className="gv-call gv-info">固定仅添加项目入口。待办只写入当前项目，不会调用模型或对外发布。</div>
+      <div className="gv-actions">
+        <button className="gv-button gv-outline" onClick={back}>返回应用与能力</button>
+        <button className="gv-button gv-link" onClick={tasks}>查看项目成果</button>
+        {!selectCanUseCapability(subscription,domain)?<button className="gv-button gv-link" onClick={()=>{tab('account');settings(true)}}>查看订阅</button>
+          :<button className="gv-button gv-link" disabled={!pins||busy} onClick={()=>void apply(domain,enabled?'open':'enable')}>{enabled?'打开应用 ↗':'在本机启用'}</button>}
+        {enabled && <button className="gv-button gv-link" disabled={busy} onClick={()=>void apply(domain,'disable')}>在本机停用</button>}
+      </div>
+    </ConfigPage>
+  }
   if (compact && !rows.length && !error) return null
   return <section className="space-y-2">
     <h3 className="text-sm font-semibold">{compact ? '项目固定应用' : '领域应用'}</h3>
@@ -120,7 +143,7 @@ function DomainList({ projectId, compact }: { projectId: string; compact: boolea
   </section>
 }
 
-function DomainNote({ projectId, domain, label }: { domain: StudioDomain; projectId: string; label: string }) {
+function DomainNote({ projectId, domain, label, standalone }: { standalone?:boolean;domain: StudioDomain; projectId: string; label: string }) {
   const [text, edit] = useAtom(useMemo(() => atom(''), []))
   const [due, date] = useAtom(useMemo(() => atom(''), []))
   const [message, show] = useAtom(useMemo(() => atom(''), []))
@@ -136,14 +159,18 @@ function DomainNote({ projectId, domain, label }: { domain: StudioDomain; projec
       show('已添加到项目「任务与成果」')
     } catch { show('未能确认保存，请先检查项目待办。') } finally { lock(false) }
   }
-  return <details className="w-full text-xs">
-    <summary className="cursor-pointer text-muted-foreground">记录项目待办</summary>
-    <p className={hint}>手动起草，仅保存到当前项目。不会调用模型或对外发布。</p>
-    <textarea className="my-2 w-full rounded-lg border bg-background p-2" aria-label={label + '待办草稿'} maxLength={2000}
+  const form=<>
+
+    <textarea rows={standalone?4:2} className="my-2 w-full rounded-lg border bg-background p-2" aria-label={label + '待办草稿'} maxLength={2000}
       value={text} disabled={busy} onChange={e => { edit(e.target.value); show('') }} placeholder="要跟进什么？"/>
     <label>截止日期 <input className="rounded border bg-background p-1" type="date" aria-label={label + '截止日期'} value={due}
       disabled={busy} onChange={e => date(e.target.value)}/></label>
-    <button className={button + ' ml-2'} disabled={!text.trim() || busy} onClick={() => void save()}>转为项目待办</button>
+    <button className={standalone?"gv-button gv-primary ml-2":button + " ml-2"} disabled={!text.trim() || busy} onClick={() => void save()}>转为项目待办</button>
     <p role="status" className={hint}>{message}</p>
+  </>
+  return standalone?<div className="gv-box"><h3>项目待办草稿</h3>{form}</div>:<details className="w-full text-xs">
+    <summary className="cursor-pointer text-muted-foreground">记录项目待办</summary>
+    <p className={hint}>手动起草，仅保存到当前项目。不会调用模型或对外发布。</p>
+    {form}
   </details>
 }

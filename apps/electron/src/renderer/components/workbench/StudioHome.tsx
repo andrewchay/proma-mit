@@ -4,7 +4,6 @@ import type { WorkSummary } from '@gravitas/shared'
 import { Activity, BookOpen, Bot, ChartLine, FileText, History, LayoutGrid, MessageSquare, PanelsTopLeft, SlidersHorizontal, SquareDashedKanban } from 'lucide-react'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { activeViewAtom, enterStudioAtom } from '@/atoms/active-view'
-import { settingsOpenAtom, settingsTabAtom } from '@/atoms/settings-tab'
 import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
 
 const Team = lazy(() => import('../projects/AgentTeamPanel').then(m => ({ default: m.AgentTeamPanel })))
@@ -20,10 +19,11 @@ export function TeamButton({ afterClose }: { afterClose?: () => void }) {
   </Sheet>
 }
 
-export function HomeRail({ open, close, projects, knowledge, hub, home, current, onPeople, returnToProject }: {
+export function HomeRail({ open, close, projects, knowledge, hub, home, current, resources, onPeople, returnToProject }: {
   home?: () => void
-  hub: (page:'catalog') => void
+  hub: (page:'catalog'|'health'|'prefs') => void
   current?: string
+  resources?: (page:'agenda'|'knowledge')=>void
   onPeople?: () => void
   returnToProject?: () => void
   open: boolean
@@ -31,27 +31,26 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
   projects: { id: string; title: string }[]
   knowledge: boolean
 }) {
-  const [choosing,pick] = useAtom(useMemo(()=>atom(false),[]))
+  const [choosing,pick] = useAtom(useMemo(()=>atom<'people'|'knowledge'|'agenda'|null>(null),[]))
+  function browse(page:'knowledge'|'agenda') {
+    close()
+    if(resources)return resources(page)
+    if(!projects.length)return view(page==='agenda'?'calendar':'knowledge')
+    pick(page)
+  }
   const view = useSetAtom(activeViewAtom)
   const enter = useSetAtom(enterStudioAtom)
   const clearOwner = useSetAtom(ownerConversationNavigationAtom)
-  const settings = useSetAtom(settingsOpenAtom)
-  const select = useSetAtom(settingsTabAtom)
-  function configure(tab: 'apps'|'health'|'profile') {
-    close()
-    select(tab)
-    settings(true)
-  }
   return <nav aria-label="我的空间" className={'gv-rail gv-global' + (open ? ' gv-open' : '')}>
     <div className="gv-identity"><span className="gv-tile"><PanelsTopLeft size={19}/></span><div><b>我的空间</b><small>本地工作区</small></div></div>
     <button className="gv-button" aria-current={returnToProject || current ? undefined : 'page'} onClick={() => {close();if (returnToProject) return view('workbench');if(current) return home?.();document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
     <button className="gv-button" aria-label="全部对话" onClick={() => view('conversations')}><MessageSquare size={16}/>对话</button>
     <button className="gv-button" aria-label="全部项目" onClick={() => {clearOwner(null);view('projects')}}><LayoutGrid size={16}/>项目</button>
-    <button className="gv-button" aria-current={current==='people'?'page':undefined} onClick={()=>{close();if(onPeople) onPeople();else if(projects.length===1) enter(projects[0]!.id,'people');else pick(true)}}><Bot size={17}/>AI 员工</button>
-    {choosing && <Sheet open onOpenChange={pick}><SheetContent aria-describedby={undefined} className="titlebar-no-drag overflow-auto">
-      <SheetTitle>选择项目查看成员</SheetTitle>
-      {projects.map(p=><button className="block w-full rounded-lg p-3 text-left hover:bg-muted" key={p.id} onClick={()=>{pick(false);enter(p.id,'people')}}>{p.title}</button>)}
-      <TeamButton/>
+    <button className="gv-button" aria-current={current==='people'?'page':undefined} onClick={()=>{close();if(onPeople) onPeople();else if(projects.length===1) enter(projects[0]!.id,'people');else pick('people')}}><Bot size={17}/>AI 员工</button>
+    {choosing && <Sheet open onOpenChange={v=>{if(!v)pick(null)}}><SheetContent aria-describedby={undefined} className="titlebar-no-drag overflow-auto">
+      <SheetTitle>选择项目查看{choosing==='people'?'成员':choosing==='agenda'?'日程':'资料'}</SheetTitle>
+      {projects.map(p=><button className="block w-full rounded-lg p-3 text-left hover:bg-muted" key={p.id} onClick={()=>{pick(null);enter(p.id,choosing)}}>{p.title}</button>)}
+      {choosing==='people'?<TeamButton/>:<button className="gv-button gv-link" onClick={()=>view(choosing==='agenda'?'calendar':'knowledge')}>{choosing==='agenda'?'全部日程':'全部知识库'}</button>}
     </SheetContent></Sheet>}
     <button className="gv-button" aria-current={current==='catalog'?'page':undefined} onClick={()=>{close();hub('catalog')}}><SquareDashedKanban size={16}/>应用与能力</button>
     <button className="gv-button" aria-current={returnToProject && !current ? 'page' : undefined} onClick={() => {
@@ -60,14 +59,14 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
       document.querySelector('.gv-lab [data-studio-viewport]')?.scrollTo(0,0)
     }}><ChartLine size={16}/>洞察与内观</button>
     <div className="gv-label">资料与日程</div>
-    {knowledge && <button className="gv-button" aria-label="全部知识库" onClick={() => view('knowledge')}><FileText size={16}/>知识库</button>}
-    <button className="gv-button" aria-label="全部日程" onClick={() => view('calendar')}><History size={16}/>日程与自动化</button>
+    {knowledge && <button className="gv-button" aria-current={current==='knowledge'?'page':undefined} onClick={()=>browse('knowledge')}><FileText size={16}/>知识库</button>}
+    <button className="gv-button" aria-current={current==='agenda'?'page':undefined} onClick={()=>browse('agenda')}><History size={16}/>日程与自动化</button>
     <div className="gv-label">最近项目</div>
     {projects.slice(0,4).map(p => <button key={p.id} className="gv-button" onClick={returnToProject ?? (() => enter(p.id))}><ChartLine size={16}/><span className="truncate">{p.title}</span></button>)}
     <div className="gv-foot"><div>
       {returnToProject && <button className="gv-button" onClick={() => view('analysis')}><ChartLine size={16}/>全部工作分析</button>}
-      <button className="gv-button" onClick={() => configure('health')}><Activity size={16}/>系统健康</button>
-      <button className="gv-button" onClick={() => configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
+      <button className="gv-button" aria-current={current==='health'?'page':undefined} onClick={()=>{close();hub('health')}}><Activity size={16}/>系统健康</button>
+      <button className="gv-button" aria-current={current==='prefs'?'page':undefined} onClick={()=>{close();hub('prefs')}}><SlidersHorizontal size={16}/>设置与账户</button>
       {returnToProject ? <button className="gv-button" onClick={returnToProject}><PanelsTopLeft size={16}/>返回项目工作台</button>
         : <button className="gv-button" onClick={() => {close();home?.();requestAnimationFrame(()=>document.getElementById('studio-tools')?.scrollIntoView())}}><BookOpen size={16}/>功能索引</button>}
     </div></div>
