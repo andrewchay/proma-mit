@@ -1,9 +1,9 @@
+import { StudioCatalog } from './StudioCatalog'
 import { StudioBar } from './StudioFrame'
 import { HomeRail, Ribbon, Week } from './StudioHome'
 import { useCreateSession } from '../../hooks/useCreateSession'
 import { Bot, ChartLine, Focus, History, LayoutGrid, Plus } from 'lucide-react'
 import { enabledDevModulesAtom, isViewVisible } from '../../atoms/dev-gate'
-import { settingsOpenAtom, settingsTabAtom } from '../../atoms/settings-tab'
 import {WorkCheck} from './WorkCheck'
 import { WorkspaceRoomLauncher } from './WorkspaceRoomLauncher'
 import { WorkbenchControl } from './WorkbenchControls'
@@ -145,8 +145,6 @@ export function WorkbenchView(): React.ReactElement {
   const [checking,setChecking]=useAtom(useMemo(()=>atom(false),[]))
   const [browserOpen, setBrowserOpen] = useAtom(workbenchBrowserOpenAtom)
   const enterStudio = useSetAtom(enterStudioAtom)
-  const openSettings = useSetAtom(settingsOpenAtom)
-  const selectSettings = useSetAtom(settingsTabAtom)
   const modules = useAtomValue(enabledDevModulesAtom)
   const setView = useSetAtom(activeViewAtom)
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
@@ -255,13 +253,15 @@ export function WorkbenchView(): React.ReactElement {
   useEffect(() => {
     if (browserOpen || checking || capabilityApproval) document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)
   }, [browserOpen,checking,capabilityApproval])
+  const [hub,setHub]=useAtom(useMemo(()=>atom<'catalog'|null>(null),[]))
   const close = () => toggle(false)
+  const home = () => {setHub(null);close()}
   return <div className="gv-shell relative">
-    <StudioBar title="首页" menu={() => toggle(!menu)} home={refresh} refresh={refresh}/>
+    <StudioBar title={hub?'应用与能力':'首页'} menu={() => toggle(!menu)} home={hub?home:refresh} refresh={refresh}/>
     <div className="gv-home">
       {menu && <button aria-label="关闭导航" className="gv-veil" onClick={close}/>}
-      <HomeRail open={menu} close={close} projects={projects.map(row=>row.project)} knowledge={knowledge}/>
-      <main aria-labelledby="workbench-title" className="gv-scroll">
+      <HomeRail home={home} hub={setHub} current={hub ?? undefined} open={menu} close={close} projects={projects.map(row=>row.project)} knowledge={knowledge}/>
+      {hub ? <main className="gv-scroll"><StudioCatalog back={home}/></main> : <main aria-labelledby="workbench-title" className="gv-scroll">
       <article className="gv-article">
         <div className="flex flex-wrap items-center gap-2">
           <div className="grow"><div className="gv-over">个人空间　 /　 {date.format(new Date())}</div>
@@ -312,7 +312,7 @@ export function WorkbenchView(): React.ReactElement {
         </div>}
         <div className="gv-row"><span className="gv-tile"><LayoutGrid size={19}/></span>
           <div className="grow"><b>应用与能力</b><small>管理研究、新媒体和工具连接</small></div>
-          <button className="gv-button gv-link" onClick={()=>{selectSettings('apps');openSettings(true)}}>选择应用</button>
+          <button className="gv-button gv-link" onClick={()=>setHub('catalog')}>选择应用</button>
         </div>
       </section>
       <section id="studio-tools" className="gv-panel my-5">
@@ -430,7 +430,7 @@ export function WorkbenchView(): React.ReactElement {
         </aside>
       </div>
       </article>
-      </main>
+      </main>}
     </div>
   </div>
 }

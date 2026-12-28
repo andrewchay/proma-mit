@@ -20,7 +20,9 @@ export function TeamButton({ afterClose }: { afterClose?: () => void }) {
   </Sheet>
 }
 
-export function HomeRail({ open, close, projects, knowledge, current, onPeople, returnToProject }: {
+export function HomeRail({ open, close, projects, knowledge, hub, home, current, onPeople, returnToProject }: {
+  home?: () => void
+  hub: (page:'catalog') => void
   current?: string
   onPeople?: () => void
   returnToProject?: () => void
@@ -42,7 +44,7 @@ export function HomeRail({ open, close, projects, knowledge, current, onPeople, 
   }
   return <nav aria-label="我的空间" className={'gv-rail gv-global' + (open ? ' gv-open' : '')}>
     <div className="gv-identity"><span className="gv-tile"><PanelsTopLeft size={19}/></span><div><b>我的空间</b><small>本地工作区</small></div></div>
-    <button className="gv-button" aria-current={returnToProject ? undefined : 'page'} onClick={() => {close();if (returnToProject) return view('workbench');document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
+    <button className="gv-button" aria-current={returnToProject || current ? undefined : 'page'} onClick={() => {close();if (returnToProject) return view('workbench');if(current) return home?.();document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
     <button className="gv-button" aria-label="全部对话" onClick={() => view('conversations')}><MessageSquare size={16}/>对话</button>
     <button className="gv-button" aria-label="全部项目" onClick={() => {clearOwner(null);view('projects')}}><LayoutGrid size={16}/>项目</button>
     <button className="gv-button" aria-current={current==='people'?'page':undefined} onClick={()=>{close();if(onPeople) onPeople();else if(projects.length===1) enter(projects[0]!.id,'people');else pick(true)}}><Bot size={17}/>AI 员工</button>
@@ -51,7 +53,7 @@ export function HomeRail({ open, close, projects, knowledge, current, onPeople, 
       {projects.map(p=><button className="block w-full rounded-lg p-3 text-left hover:bg-muted" key={p.id} onClick={()=>{pick(false);enter(p.id,'people')}}>{p.title}</button>)}
       <TeamButton/>
     </SheetContent></Sheet>}
-    <button className="gv-button" onClick={() => configure('apps')}><SquareDashedKanban size={16}/>应用与能力</button>
+    <button className="gv-button" aria-current={current==='catalog'?'page':undefined} onClick={()=>{close();hub('catalog')}}><SquareDashedKanban size={16}/>应用与能力</button>
     <button className="gv-button" aria-current={returnToProject && !current ? 'page' : undefined} onClick={() => {
       if (!returnToProject || current) return view('analysis')
       close()
@@ -67,7 +69,7 @@ export function HomeRail({ open, close, projects, knowledge, current, onPeople, 
       <button className="gv-button" onClick={() => configure('health')}><Activity size={16}/>系统健康</button>
       <button className="gv-button" onClick={() => configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
       {returnToProject ? <button className="gv-button" onClick={returnToProject}><PanelsTopLeft size={16}/>返回项目工作台</button>
-        : <button className="gv-button" onClick={() => {close();document.getElementById('studio-tools')?.scrollIntoView()}}><BookOpen size={16}/>功能索引</button>}
+        : <button className="gv-button" onClick={() => {close();home?.();requestAnimationFrame(()=>document.getElementById('studio-tools')?.scrollIntoView())}}><BookOpen size={16}/>功能索引</button>}
     </div></div>
   </nav>
 }

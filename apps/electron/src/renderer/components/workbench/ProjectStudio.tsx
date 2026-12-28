@@ -1,6 +1,7 @@
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
+import { StudioCatalog } from './StudioCatalog'
 import { StudioModels } from './StudioModels'
 import { StudioPeople } from './StudioPeople'
 import { HomeRail } from './StudioHome'
@@ -32,7 +33,7 @@ import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
 import { readWorkbenchProjects } from './workbench-model'
 
 const pages = [
-  ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
+  ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
   ['owner', '项目 Owner', CalendarClock], ['tasks', '任务与成果', ListChecks],
   ['insights', '项目分析', ChartNoAxesCombined],
   ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '项目设置', Settings2],
@@ -74,7 +75,7 @@ function Studio({ projectId }: { projectId: string }) {
   const [page, setPage] = useAtom(useMemo(() => atom<Page>(start), [start]))
   const insightTab = useMemo(() => atom<InsightTab>('工作分析'), [])
   const [tab, setTab] = useAtom(insightTab)
-  const config = page==='people' || page==='models'
+  const config = page==='catalog' || page==='people' || page==='models'
   const lab = config || page === 'insights' && tab !== '工作分析'
   const [selection, select] = useAtom(useMemo(() => atom<string | null>(null), []))
   const [scope, setScope] = useAtom(useMemo(() => atom<Awaited<ReturnType<typeof readStudio>> | null>(null), []))
@@ -142,7 +143,7 @@ function Studio({ projectId }: { projectId: string }) {
       {error && <button className={action} onClick={() => void refresh()}>重试</button>}</div> :
       <div className={lab ? 'gv-home gv-lab' : 'gv-work'}>
         {menu && <button className="gv-veil" aria-label="关闭导航" onClick={()=>toggle(false)}/>}
-        {lab ? <HomeRail current={config?page:undefined} onPeople={()=>go('people')} open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go('overview')}/> :
+        {lab ? <HomeRail hub={go} current={config?page:undefined} onPeople={()=>go('people')} open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go('overview')}/> :
         <nav aria-label="项目内容" className={'gv-rail gv-local'+(menu?' gv-open':'')}>
           <button className="gv-button gv-caption" onClick={()=>{navigateOwner(null);setView('projects')}}><ArrowLeft size={16}/>返回全部项目</button>
           <button className="gv-button gv-caption" onClick={()=>setView('workbench')}><PanelsTopLeft size={16}/>首页</button>
@@ -171,7 +172,7 @@ function Studio({ projectId }: { projectId: string }) {
             <span className="gv-face">{name[0]}</span><span className="truncate">{name}</span><small className="gv-caption">负责人</small></button>)}
           <div className="gv-foot"><div>
             {nav('people','AI 员工',Bot)}
-            <button className="gv-button" onClick={()=>configure('apps')}><LayoutGrid size={16}/>应用与能力</button>
+            {nav('catalog','应用与能力',LayoutGrid)}
             {nav('models','模型管理',Boxes)}
             <button className="gv-button" onClick={()=>configure('health')}><Activity size={16}/>系统健康</button>
             <button className="gv-button" onClick={()=>configure('profile')}><SlidersHorizontal size={16}/>设置与账户</button>
@@ -337,7 +338,7 @@ function Desk({ insightTab, scope, entry, page, setPage, refresh, doc, showDocum
     else if (available[0] && !draft.trim()) void open(available[0].id)
     else void open()
   }
-  const config = page==='people' || page==='models'
+  const config = page==='catalog' || page==='people' || page==='models'
   const record = page === 'owner' ? '项目 Owner' : page === 'tasks' ? '任务与成果' : page === 'insights' ? '项目分析' : ''
   const primaryText = !entry ? '管理执行环境' : draft.trim() ? '带入新对话编辑' : available[0] ? '继续上次会话' : '开始提问'
   const welcome = <div className="gv-log gv-scroll">
@@ -364,6 +365,7 @@ function Desk({ insightTab, scope, entry, page, setPage, refresh, doc, showDocum
         <div className="min-h-0 flex-1"><PreviewPanel sessionId={chat.id}/></div>
       </div>}
       <div data-studio-viewport key={page==='document'?doc?.documentId:page} className={'gv-scroll flex-1'+(config||record||page==='overview'||page==='document'?'':' p-5')}>
+      {page==='catalog' && <StudioCatalog entry={entry} project permissions={()=>setPage('people')} back={()=>setPage('overview')}/>}
       {page==='models' && <StudioModels projectId={projectId} entry={entry} people={()=>setPage('people')} owner={()=>setPage('owner')} back={()=>setPage('overview')}/>}
       {page==='people' && <StudioPeople entry={entry} title={title} configure={()=>setPage('models')} back={()=>setPage('overview')} assign={members} bindings={()=>setPage('bindings')}/>}
       {page==='overview' && <StudioBoard data={scope.board} description={description} tasks={()=>setPage('tasks')} ask={ask}/>}
