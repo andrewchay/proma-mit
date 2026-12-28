@@ -270,7 +270,23 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
   const historyEnd = historyThroughMessageId ? getOwnerManagementMessage(projectId, historyThroughMessageId) : null
   if (historyThroughMessageId && (!historyEnd || historyEnd.taskId !== taskId)) throw new Error('Owner对话历史边界无效')
   const latest = historyEnd ?? (observation || employee || fileObservation || webObservation || scheduledFollowUp ? message : (() => {
-    const row = store.getProjectDb().prepare("SELECT id FROM project_owner_management_messages WHERE project_id = ? AND json_extract(payload, '$.taskId') IS ? AND COALESCE(json_extract(payload, '$.deliveryReviewDecision'), '') <> 'deferred' AND COALESCE(json_extract(payload, '$.chainReview.choice'), '') <> 'later' ORDER BY rowid DESC LIMIT 1").get(projectId, taskId ?? null) as { id: string } | undefined
+    // 触发消息与历史尾部可以不同（上一轮的回复可能稍晚到达）。
+    // 以后一条用户消息为排他上界，避免新输入混入本轮，也不靠时间戳区分同毫秒写入。
+    const row = store.getProjectDb().prepare(`
+      WITH boundary AS (
+        SELECT MIN(rowid) AS next_input FROM project_owner_management_messages
+        WHERE project_id=? AND json_extract(payload,'$.taskId') IS ?
+          AND json_extract(payload,'$.role')='user'
+          AND rowid > (SELECT rowid FROM project_owner_management_messages WHERE id=?)
+      )
+      SELECT m.id FROM project_owner_management_messages m CROSS JOIN boundary b
+      WHERE m.project_id=? AND json_extract(m.payload,'$.taskId') IS ?
+        AND COALESCE(json_extract(m.payload,'$.deliveryReviewDecision'),'') <> 'deferred'
+        AND COALESCE(json_extract(m.payload,'$.chainReview.choice'),'') <> 'later'
+        AND json_extract(m.payload,'$.sourcePromptId') IS NULL
+        AND (b.next_input IS NULL OR m.rowid < b.next_input)
+      ORDER BY m.rowid DESC LIMIT 1
+    `).get(projectId,taskId??null,messageId,projectId,taskId??null) as {id:string}|undefined
     return row ? getOwnerManagementMessage(projectId, row.id) : null
   })())
   if (!latest) throw new Error('Owner对话历史为空')
@@ -293,6 +309,10 @@ export function withOwnerConversationContext(context: ProjectOwnerPlanningContex
     reachedTrigger ||= item.id === messageId
     if (reachedTrigger && !attachmentMessage && item.kind === 'conversation' && item.role === 'user' && item.goalRevision === message.goalRevision && item.files?.length) attachmentMessage = item
     messages.push({ id: item.id, role: item.role, content: item.content }); characters += item.content.length
+  }
+  if (!reachedTrigger || messages[0]?.id!==latest.id ||
+      (message.role==='user' && messages.find(item=>item.role==='user')?.id!==messageId)) {
+    throw new Error('Owner 对话历史未覆盖指定消息或已跨入下一轮，请重新核对来源')
   }
   const plan = getProjectOwnerPlanDraft(projectId, taskId)
   const tasks = store.listTasks(projectId).filter(task => (!taskId || task.id === taskId) && !store.hasOwnerPlanningTaskEvidence(task.id))

@@ -1,0 +1,11 @@
+{"version":"0.14.199","fingerprint":"c0eaee52ebf5e7c0f380ef33794e031ce456a4371bd42935a83793abaed7fa03","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":291,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"located":true,"incidents":1}
+{"restored":true,"sameRevision":4}
+{"watches":["unknown","overdue","recovered","timeout","other-progress","late-ignored","paused","expired","unavailable"],"revision":4}
+{"reference":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":false,"text":429,"theme":false,"font":"-apple-system, \"system-ui\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"},"home":[[0,0,1440,51],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"injected":[[0,0,1440,59],[0,51,245,699],[305,187,1069,237],[305,448,1069,213]]}
+{"work":[[0,51,230,699],[230,51,778,50],[1008,51,432,699],[1009,465,431,285],[1009,51,431,50]]}
+{"distinctFrames":true}
+{"q16":"switch","first":[100],"later":[101,102],"executions":0}
+{"version":"0.14.199","fingerprint":"c0eaee52ebf5e7c0f380ef33794e031ce456a4371bd42935a83793abaed7fa03","prototype":"c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16","info":{"width":1440,"height":750,"dpr":2,"ready":"complete","bridge":true,"text":325,"theme":false,"font":"-apple-system, \"system-ui\", \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", \"Microsoft YaHei\", sans-serif"}}
+{"q16":"restart","first":[100],"later":[101,102],"executions":0}

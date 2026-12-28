@@ -1,3 +1,4 @@
+import {checkConversation} from './conversation.mjs'
 import {verifyStudio} from './studio.mjs'
 import {checkWatches} from './watch.mjs'
 import assert from 'node:assert/strict'
@@ -33,6 +34,7 @@ export async function checkDesktop(win,dir) {
   assert(info.width===1440&&info.height===750&&info.bridge&&info.text&&info.ready==='complete')
   const checkpoint=dir+'/projects.json'
   if (existsSync(checkpoint)) {
+    checkConversation(dir,log)
     const ids=JSON.parse(readFileSync(checkpoint,'utf8'))
     assert.equal(ids.length,2)
     assert.notEqual(ids[0],ids[1])
@@ -73,6 +75,7 @@ export async function checkDesktop(win,dir) {
     assert.equal(new Set(hashes).size,3,'合成器仍显示旧帧，截图无效')
     log({distinctFrames:true})
   } finally {ref.destroy()}
+  checkConversation(dir,log)
   writeFileSync(checkpoint,JSON.stringify(ids))
   appendFileSync(dir+'/status','PASS first\n')
 }

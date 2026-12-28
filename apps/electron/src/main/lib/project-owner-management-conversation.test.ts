@@ -1446,3 +1446,22 @@ test('工作台改期在写入时核对其他项目新占时段和授权截止',
   expect(save({ ...edit, dueAt: expiry })).toMatchObject({ ok: false, error: { message: expect.stringContaining('到期') } })
   expect(save(moved)).toMatchObject({ ok: true, value: { revision: 2, dueAt: moved.dueAt } })
 })
+
+test('Q16 选中 100 后尚未冻结时到达 101 和 102，重建首轮不能提前读到两条后续消息',()=>{
+  const f=fixture()
+  const base=plans.getProjectOwnerPlanningContext(f.project.id)
+  const a=sendOwnerManagementMessage(f.message('100 · 只整理范围'))
+  const b=sendOwnerManagementMessage(f.message('101 · 增加第二条'))
+  const c=sendOwnerManagementMessage(f.message('102 · 保留两项'))
+  const first=withOwnerConversationContext(base,a.id).conversation!
+  expect(first.throughMessageId).toBe(a.id)
+  expect(first.messages.map(m=>m.id)).toContain(a.id)
+  expect(first.messages.map(m=>m.id)).not.toContain(b.id)
+  expect(first.messages.map(m=>m.id)).not.toContain(c.id)
+  const replay=withOwnerConversationContext(base,a.id,first.historyThroughMessageId).conversation!
+  expect(replay).toEqual(first)
+  expect(()=>withOwnerConversationContext(base,a.id,c.id)).toThrow('跨入下一轮')
+  expect(()=>withOwnerConversationContext(base,c.id,a.id)).toThrow('未覆盖')
+  const next=withOwnerConversationContext(base,c.id).conversation!
+  expect(next.messages.filter(m=>[b.id,c.id].includes(m.id)).map(m=>m.id)).toEqual([b.id,c.id])
+})
