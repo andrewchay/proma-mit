@@ -7,10 +7,11 @@
 
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type {
   Goal,
   GoalCreateInput,
+  WorkCommand,
   GoalGate,
   GoalIndex,
   GoalQuery,
@@ -163,6 +164,58 @@ export function createGoal(input: GoalCreateInput): Goal {
   return goal
 }
 
+/** 只接受本机对话中用户明确选中的一条消息。单文件原子创建，不另写映射表。 */
+export function applyWorkCommand(input: WorkCommand): Goal {
+  if (input.kind === 'delegate') {
+    const { conversationId, messageId, expectedText } = input
+    const chat = require('./conversation-manager') as typeof import('./conversation-manager')
+    if (!conversationId || !messageId || !chat.listConversations().some(c => c.id === conversationId)) {
+      throw new Error('原对话不存在')
+    }
+    const matches = chat.getConversationMessages(conversationId).filter(m => m.id === messageId)
+    const message = matches[0]
+    if (matches.length !== 1 || !message || message.role !== 'user' || !message.content?.trim() || message.content !== expectedText) {
+      throw new Error('原消息已变化或无法唯一识别，请重新选择')
+    }
+    const id = 'work-' + createHash('sha256').update(JSON.stringify([conversationId, messageId])).digest('hex')
+    if (regularFileExists(getGoalPath(id))) {
+      const existing = readGoal(id)
+      const work = existing?.work
+      if (!existing || existing.id !== id || work?.workId !== id || work.source.conversationId !== conversationId ||
+          work.source.messageId !== messageId) throw new Error('委托记录冲突，请核对原件')
+      return existing
+    }
+    const created = now()
+    const objective = message.content.trim()
+    const goal: Goal = {
+      id, title: objective.slice(0, 64), objective, scope: [], phase: 'active',
+      createdAt: created, updatedAt: created, gates: [], evidence: [],
+      work: { workId: id, source: { conversationId, messageId }, revision: 1, goalRevision: 1,
+        criteriaVersion: 1, owner: 'owner', stopRule: 'user-review' },
+      todos: [{ id: randomUUID(), text: objective, class: 'agent_work', status: 'open', createdAt: created, updatedAt: created }],
+    }
+    writeGoal(goal)
+    rebuildIndex()
+    return goal
+  }
+  if (input.kind !== 'associate') throw new Error('未知委托命令')
+  const goal = readGoal(input.workId)
+  if (!goal?.work || goal.id !== input.workId || goal.work.workId !== input.workId) throw new Error('没有可核对的委托')
+  if (goal.work.revision !== input.revision) throw new Error('委托版本已变化，请重新打开')
+  if (input.projectId !== null) {
+    const store = require('./project-sqlite-store') as typeof import('./project-sqlite-store')
+    const project = typeof input.projectId === 'string' && store.getProject(input.projectId)
+    if (!project || project.archivedAt) throw new Error('项目不存在或已归档')
+  }
+  if ((goal.work.projectId ?? null) === input.projectId) return goal
+  goal.work.projectId = input.projectId ?? undefined
+  goal.work.revision++
+  goal.updatedAt = now()
+  writeGoal(goal)
+  rebuildIndex()
+  return goal
+}
+
 export function getGoal(id: string): Goal | undefined {
   return readGoal(id)
 }
@@ -186,6 +239,12 @@ export function listGoals(query: GoalQuery = {}): Goal[] {
 export function updateGoal(id: string, input: GoalUpdateInput): Goal {
   const goal = readGoal(id)
   if (!goal) throw new Error(`Goal 不存在: ${id}`)
+  if (goal.work && ((input.objective !== undefined && input.objective.trim() !== goal.objective) ||
+      (input.scope !== undefined && JSON.stringify(input.scope) !== JSON.stringify(goal.scope)))) {
+    if (input.objective !== undefined && !input.objective.trim()) throw new Error('委托目标不能为空')
+    goal.work.goalRevision++
+    goal.work.revision++
+  }
   if (input.title !== undefined) goal.title = input.title.trim()
   if (input.objective !== undefined) goal.objective = input.objective.trim()
   if (input.scope !== undefined) goal.scope = input.scope

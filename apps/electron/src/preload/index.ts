@@ -1971,6 +1971,7 @@ export interface ElectronAPI {
 
   // ===== Goal 状态层（P0） =====
 
+  applyWorkCommand: (command: import('@gravitas/shared').WorkCommand) => Promise<import('@gravitas/shared').Goal>
   /** 创建 Goal */
   createGoal: (input: import('@gravitas/shared').GoalCreateInput) => Promise<import('@gravitas/shared').Goal>
   /** 读取单个 Goal */
@@ -4990,6 +4991,7 @@ const electronAPI: ElectronAPI = {
 
   // ===== Goal 状态层（P0） =====
 
+  applyWorkCommand: (command) => ipcRenderer.invoke(GOAL_IPC_CHANNELS.WORK, command),
   createGoal: (input: import('@gravitas/shared').GoalCreateInput) => {
     return ipcRenderer.invoke(GOAL_IPC_CHANNELS.CREATE, input)
   },

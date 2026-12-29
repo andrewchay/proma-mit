@@ -2391,12 +2391,28 @@ export function deleteProject(id: string): boolean {
 
 // ===== 任务 CRUD =====
 
+/** 校验整条父链，包括旧数据中的断链。永远不通过删除或改绑修补旧记录。 */
+function assertTaskParent(projectId: string, id: string, parent: string | undefined | null): void {
+  if (parent == null) return
+  const seen = new Set([id])
+  const read = getProjectDb().prepare('SELECT parent_id, project_id FROM tasks WHERE id=?')
+  let current: string | null = parent
+  while (current !== null) {
+    if (seen.has(current)) throw new Error('父任务不能自引或成环')
+    seen.add(current)
+    const row = read.get(current) as Pick<TaskRow, 'parent_id' | 'project_id'> | undefined
+    if (!row || row.project_id !== projectId) throw new Error('父任务不存在或跨项目')
+    current = row.parent_id
+  }
+}
+
 export function createTask(projectId: string, input: CreateTaskInput, preparation?: { id: string }): Task {
   if (input.parentId) assertNoOwnerBusinessTask(input.parentId)
   if (Object.hasOwn(input, 'ownerStepLinkId')) throw new Error('Owner用途标记不能从普通创建入口传入')
   return insertTask(projectId, input, randomUUID(), preparation)
 }
-function insertTask(projectId: string, input: CreateTaskInput, id: string, preparation?: { id: string }, ownerLinkId?: string): Task {
+function insertTask(projectId: string, input: CreateTaskInput, id: string, preparation?: { id: string }, ownerLinkId?: string, draft = false): Task {
+  assertTaskParent(projectId, id, input.parentId)
   const database = getProjectDb()
   const timestamp = now()
   const sortOrder = -timestamp
@@ -2407,7 +2423,7 @@ function insertTask(projectId: string, input: CreateTaskInput, id: string, prepa
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id, projectId, input.parentId ?? null, input.title, input.description ?? '',
-    preparation || ownerLinkId ? 'paused' : 'pending', input.priority ?? 'medium',
+    draft ? 'draft' : preparation || ownerLinkId ? 'paused' : 'pending', input.priority ?? 'medium',
     input.assignee?.userId ?? null, input.assignee?.displayName ?? null,
     input.assigneeMemberId ?? null,
     input.createdByUserId ?? null, input.createdByMemberId ?? null, input.workspaceId ?? null,
@@ -2416,6 +2432,7 @@ function insertTask(projectId: string, input: CreateTaskInput, id: string, prepa
     input.developmentScope ? JSON.stringify(input.developmentScope) : null,
     preparation?.id ?? null, ownerLinkId ?? null, sortOrder, timestamp, timestamp
   )
+  if (draft) return getTask(id)!
   recordProjectActivity({
     projectId,
     entityType: 'task',
@@ -2521,6 +2538,7 @@ function updateTaskInternal(id: string, updates: Partial<Omit<Task, 'id' | 'proj
   const database = getProjectDb()
   const existing = database.prepare(`SELECT * FROM tasks WHERE id = ?`).get(id) as TaskRow | undefined
   if (!existing) return null
+  if (updates.parentId !== undefined) assertTaskParent(existing.project_id, id, updates.parentId)
   if (updates.parentId) assertNoOwnerBusinessTask(updates.parentId)
   if (Object.hasOwn(updates, 'ownerStepLinkId') && updates.ownerStepLinkId !== undefined) throw new Error('Owner用途标记不可普通编辑')
   if (!ownerMaterialization && hasOwnerBusinessTaskEvidence(id)) {
@@ -2625,7 +2643,10 @@ export function deleteTask(id: string): boolean {
   const tx = database.transaction(() => {
     // 级联删除子任务
     const children = database.prepare(`SELECT id FROM tasks WHERE parent_id = ?`).all(id) as Array<{ id: string }>
-    for (const child of children) deleteTask(child.id)
+    for (const child of children) {
+      if (getTask(child.id)?.projectId !== existing.project_id) throw new Error('跨项目子任务，拒绝级联删除')
+      deleteTask(child.id)
+    }
     // 删除独立执行子任务
     database.prepare(`DELETE FROM execution_subtasks WHERE task_id = ?`).run(id)
     // 删除依赖
@@ -2802,27 +2823,15 @@ export function deleteExecutionSubTask(id: string): boolean {
 /** 关联协同记录时由主进程预留草稿主键，普通创建仍生成新主键。 */
 export function createTaskDraft(projectId: string, input: CreateTaskInput, id: string = randomUUID()): Task {
   if (input.parentId) assertNoOwnerBusinessTask(input.parentId)
-  const database = getProjectDb()
-  const timestamp = now()
-  const sortOrder = -timestamp
-  database.prepare(
-    `INSERT INTO tasks (
-      id, project_id, parent_id, title, description, status, priority,
-      assignee_user_id, assignee_display_name, workspace_id, start_date, due_date, sort_order, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id, projectId, input.parentId ?? null, input.title, input.description ?? '',
-    input.priority ?? 'medium',
-    input.assignee?.userId ?? null, input.assignee?.displayName ?? null, input.workspaceId ?? null,
-    input.startDate ?? null, input.dueDate ?? null, sortOrder, timestamp, timestamp
-  )
-  return getTask(id)!
+  if (Object.hasOwn(input, 'ownerStepLinkId')) throw new Error('Owner用途标记不能从草稿入口传入')
+  return insertTask(projectId, input, id, undefined, undefined, true)
 }
 
 export function confirmTaskDraft(id: string): Task | null {
   assertNoOwnerBusinessTask(id)
   const task = getTask(id)
   if (!task || task.status !== 'draft') return null
+  assertTaskParent(task.projectId, id, task.parentId)
   // 确认是 draft 离开的唯一合法通道（updateTask 已禁止普通路径 draft↔非draft），
   // 这里直接落库：draft→pending 不涉及完成组语义，无需 completed_at 维护
   const database = getProjectDb()

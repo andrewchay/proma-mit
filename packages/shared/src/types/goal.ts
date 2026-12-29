@@ -72,7 +72,22 @@ export interface GoalQuota {
 }
 
 /** Goal 持久状态 */
+export type WorkCommand =
+  | { kind: 'delegate'; conversationId: string; messageId: string; expectedText: string }
+  | { kind: 'associate'; workId: string; revision: number; projectId: string | null }
+
 export interface Goal {
+  /** 仅显式委托有 Work 身份。关联项目是组织关系，不授予执行权。 */
+  work?: {
+    workId: string
+    source: { conversationId: string; messageId: string }
+    projectId?: string
+    revision: number
+    goalRevision: number
+    criteriaVersion: number
+    owner: 'owner'
+    stopRule: 'user-review'
+  }
   id: string
   /** 简短标题 */
   title: string
@@ -148,6 +163,7 @@ export interface UpsertTodoInput {
 export const GOAL_IPC_CHANNELS = {
   /** 创建 Goal */
   CREATE: 'goal:create',
+  WORK: 'goal:work',
   /** 读取单个 Goal */
   GET: 'goal:get',
   /** 列表查询 */

@@ -56,7 +56,7 @@ interface GoalDetailProps {
   onChange: (goal: Goal) => void
 }
 
-function GoalDetail({ goal, onChange }: GoalDetailProps): React.ReactElement {
+export function GoalDetail({ goal, onChange }: GoalDetailProps): React.ReactElement {
   const [newTodo, setNewTodo] = React.useState('')
   const [newGate, setNewGate] = React.useState('')
   const [newEvidence, setNewEvidence] = React.useState('')

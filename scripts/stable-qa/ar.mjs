@@ -50,6 +50,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'draft-reopen':'workspace-workflows')
   await checkNote(win,restart)
   checks.push(restart?'note-reopen-switch':'note-unedited-reload-edit-switch')
+  await checkWork(win,dir,restart)
+  checks.push(restart?'work-resume':'work-idempotency-association-task-guard')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
 }
@@ -217,4 +219,50 @@ async function checkNote(win,restart) {
     window.dispatchEvent(new Event('beforeunload'))
   })()`,true)
   assert.equal(readFileSync(file,'utf8').trim(),'AR08-edited')
+}
+
+import * as chat from '../../apps/electron/src/main/lib/conversation-manager'
+import * as project from '../../apps/electron/src/main/lib/project-sqlite-store'
+import * as goals from '../../apps/electron/src/main/lib/goal-service'
+
+async function checkWork(win,dir,restart) {
+  const state=dir+'/work.json'
+  const invoke=command=>win.webContents.executeJavaScript('window.electronAPI.applyWorkCommand('+JSON.stringify(command)+')')
+  if (!restart) {
+    const c=chat.createConversation('AR09')
+    const m={id:'ar09-message',content:'整理变更后请我审核',role:'user',createdAt:Date.now()}
+    chat.appendMessage(c.id,m)
+    const command={kind:'delegate',conversationId:c.id,messageId:m.id,expectedText:m.content}
+    const before=project.listProjects().length
+    assert(!goals.listGoals().some(g=>g.work?.source.conversationId===c.id))
+    const first=await invoke(command)
+    assert(!first.work.projectId)
+    assert.equal((await invoke(command)).id,first.id)
+    assert.equal(project.listProjects().length,before)
+    const a=project.createProject({title:'AR09 Alpha',description:''})
+    const b=project.createProject({title:'AR09 Beta',description:''})
+    const link={kind:'associate',workId:first.id,revision:1,projectId:a.id}
+    assert.equal((await invoke(link)).work.projectId,a.id)
+    await assert.rejects(invoke(link))
+    assert(!(await invoke({...link,revision:2,projectId:null})).work.projectId)
+    const t=project.createTaskDraft(a.id,{title:'AR09',description:'',tokenBudget:23,permissionRequests:['read'],assigneeMemberId:'member'})
+    const kept=project.confirmTaskDraft(t.id)
+    assert.equal(kept.tokenBudget,23)
+    assert.deepEqual(kept.permissionRequests,['read'])
+    assert.equal(kept.assigneeMemberId,'member')
+    const sub=project.createSubTask(t.id,{title:'sub',description:''})
+    assert.throws(()=>project.updateTask(t.id,{parentId:sub.id}))
+    assert.throws(()=>project.createTask(b.id,{title:'cross',description:'',parentId:t.id}))
+    writeFileSync(state,JSON.stringify({command,id:first.id}))
+  } else {
+    const {command,id}=JSON.parse(readFileSync(state,'utf8'))
+    const resumed=await invoke(command)
+    assert.equal(resumed.id,id)
+    assert.equal(resumed.work.revision,3)
+    assert(!resumed.work.projectId)
+    assert.equal(resumed.todos.length,1)
+    assert.equal(chat.getConversationMessages(command.conversationId)[0].content,command.expectedText)
+    const next=goals.updateGoalTodoStatus(id,resumed.todos[0].id,'in_progress')
+    assert.equal(next.todos[0].status,'in_progress')
+  }
 }

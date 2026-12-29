@@ -30,6 +30,7 @@ import {
   ReasoningTrigger,
   ReasoningContent,
 } from '@/components/ai-elements/reasoning'
+import { WorkAction } from './WorkAction'
 import { CopyButton } from './CopyButton'
 import { MigrateToAgentButton } from './MigrateToAgentButton'
 import { DeleteMessageDialog } from './DeleteMessageDialog'
@@ -215,6 +216,9 @@ export const ChatMessageItem = React.memo(function ChatMessageItem({
         {(message.content || message.error || (message.attachments && message.attachments.length > 0)) && !isStreaming && !isInlineEditing && (
           <MessageActions className="pl-[46px] mt-0.5 min-h-[28px]">
             <CopyButton content={message.content} />
+            {message.role === 'user' && conversationId && message.content.trim() && (
+              <WorkAction conversationId={conversationId} message={message} />
+            )}
             {message.role === 'assistant' && conversationId && (
               <MigrateToAgentButton conversationId={conversationId} />
             )}

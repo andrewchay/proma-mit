@@ -4848,6 +4848,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
 
   // ===== Goal 状态层（P0） =====
   const goalSvc = require('./lib/goal-service') as {
+    applyWorkCommand: typeof import('./lib/goal-service').applyWorkCommand
     createGoal: (input: import('@gravitas/shared').GoalCreateInput) => import('@gravitas/shared').Goal
     getGoal: (id: string) => import('@gravitas/shared').Goal | undefined
     listGoals: (query: import('@gravitas/shared').GoalQuery) => import('@gravitas/shared').Goal[]
@@ -4866,6 +4867,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     getSessionGoal: (sessionId: string) => import('@gravitas/shared').Goal | undefined
     listGoalSessions: (goalId: string) => Array<{ sessionId: string; title: string }>
   }
+  ipcMain.handle(GOAL_IPC_CHANNELS.WORK, (_, command: import('@gravitas/shared').WorkCommand) => goalSvc.applyWorkCommand(command))
   ipcMain.handle(GOAL_IPC_CHANNELS.CREATE, async (_event, input: import('@gravitas/shared').GoalCreateInput): Promise<import('@gravitas/shared').Goal> => goalSvc.createGoal(input))
   ipcMain.handle(GOAL_IPC_CHANNELS.GET, async (_event, id: string): Promise<import('@gravitas/shared').Goal | null> => goalSvc.getGoal(id) ?? null)
   ipcMain.handle(GOAL_IPC_CHANNELS.LIST, async (_event, query: import('@gravitas/shared').GoalQuery = {}): Promise<import('@gravitas/shared').Goal[]> => goalSvc.listGoals(query))
