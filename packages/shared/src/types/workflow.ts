@@ -361,7 +361,11 @@ export interface WorkflowPatchProposal {
 }
 
 /** 单个节点运行记录。每次重试都保留独立 attempt。 */
+/** 旧快照未记录的身份保留为空，不能从当前会话反推。 */
 export interface WorkflowNodeRun {
+  actionId?: string
+  attemptId?: string
+  previousAttempts?: Array<Pick<WorkflowNodeRun, 'attempt' | 'attemptId' | 'agentSessionId' | 'startedAt' | 'finishedAt' | 'error' | 'sideEffect' | 'status'>>
   nodeId: string
   status: WorkflowNodeRunStatus
   attempt: number
@@ -417,6 +421,7 @@ export type WorkflowRunEventType =
   | 'run_created'
   | 'node_ready'
   | 'node_started'
+  | 'node_session_bound'
   | 'node_completed'
   | 'node_failed'
   | 'node_skipped'
@@ -431,6 +436,8 @@ export type WorkflowRunEventType =
   | 'side_effect_resolved'
 
 export interface WorkflowRunEvent {
+  actionId?: string
+  attemptId?: string
   id: string
   runId: string
   type: WorkflowRunEventType

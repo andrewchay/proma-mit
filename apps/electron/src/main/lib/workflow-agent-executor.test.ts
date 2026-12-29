@@ -196,4 +196,31 @@ describe('Workflow Agent 节点执行器', () => {
     // 结束后清理
     expect(getActiveWorkflowAgentSession(run.id)).toBeUndefined()
   })
+  test('Given 领取后创建会话期间被取消 When 会话就绪 Then 不发送请求', async () => {
+    const { cancelWorkflowRun } = await import('./workflow-service')
+    const definition = setupWorkflow()
+    const run = createWorkflowRun(definition.id, {})
+    let sends = 0
+    await expect(executeWorkflowAgentNode(definition.id, run.id, 'collect', 'channel', undefined, {
+      sessionFactory: { create() {
+        cancelWorkflowRun(definition.id, run.id)
+        return { id: 'cancelled-session' }
+      } },
+      runner: { async run() { sends++ } },
+    })).rejects.toThrow('过期')
+    expect(sends).toBe(0)
+  })
+
+  test('Given 代理执行期间抛错 When 重新读取 Then 失败归属独立会话和尝试', async () => {
+    const definition = setupWorkflow()
+    const run = createWorkflowRun(definition.id, {})
+    const failed = await executeWorkflowAgentNode(definition.id, run.id, 'collect', 'channel', undefined, {
+      sessionFactory: { create: () => ({ id: 'only-session' }) },
+      runner: { async run() { throw new Error('中断') } },
+    })
+    expect(failed.nodeRuns.collect?.status).toBe('failed')
+    expect(failed.nodeRuns.collect?.agentSessionId).toBe('only-session')
+    expect(failed.nodeRuns.collect?.attemptId).not.toBe('only-session')
+  })
+
 })

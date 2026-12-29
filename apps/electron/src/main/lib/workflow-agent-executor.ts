@@ -4,6 +4,8 @@ import type { AgentExternalRunSource, AgentMessage, AgentSendInput, WorkflowCapa
 import { resolveWorkflowNodeInput, validateWorkflowInput, validateWorkflowOutput } from '@gravitas/shared/workflow'
 import {
   completeWorkflowNode,
+  currentWorkflowAttempt,
+  bindWorkflowAttemptSession,
   acquireWorkflowSideEffectLease,
   failWorkflowNode,
   getWorkflowRun,
@@ -152,6 +154,7 @@ export async function executeWorkflowAgentNode(
   if (inputSchema) {
     const validation = validateWorkflowInput(nodeInput, inputSchema)
     if (!validation.valid) {
+      startWorkflowNode(workflowId, runId, nodeId)
       return failWorkflowNode(workflowId, runId, nodeId, { code: 'input_schema_invalid', message: validation.errors.join('; '), category: 'validation', retryable: false })
     }
   }
@@ -160,9 +163,19 @@ export async function executeWorkflowAgentNode(
   const policy = getNodeCapabilityPolicy(initial, nodeId)
   const runner = dependencies.runner ?? defaultRunner
   const sessionFactory = dependencies.sessionFactory ?? defaultSessionFactory
-  const session = await sessionFactory.create(`Workflow: ${initial.snapshot.definition.name}`, channelId, initial.workspaceId)
-
-  if (!leased) startWorkflowNode(workflowId, runId, nodeId)
+  const started = leased ?? startWorkflowNode(workflowId, runId, nodeId)
+  const attemptId = started.nodeRuns[nodeId]!.attemptId!
+  const check = (): WorkflowRun => currentWorkflowAttempt(workflowId, runId, nodeId, attemptId)
+  let session: { id: string }
+  try {
+    session = await sessionFactory.create(`Workflow: ${initial.snapshot.definition.name}`, channelId, initial.workspaceId)
+  } catch (cause) {
+    check()
+    const message = cause instanceof Error ? cause.message : '会话创建失败'
+    if (leased) return requireWorkflowSideEffectIntervention(workflowId, runId, nodeId, message)
+    return failWorkflowNode(workflowId, runId, nodeId, { code: 'session_create_failed', message, retryable: true })
+  }
+  bindWorkflowAttemptSession(workflowId, runId, nodeId, attemptId, session.id)
   let error: string | undefined
   let messages: AgentMessage[] = []
   // 注册当前 agent 会话，供「停止运行中的 Workflow」中止执行
@@ -182,10 +195,13 @@ export async function executeWorkflowAgentNode(
       onTitleUpdated: () => {},
       source: 'workflow',
     })
+  } catch (cause) {
+    error = cause instanceof Error ? cause.message || '执行异常' : '执行异常'
   } finally {
-    activeAgentSessions.delete(runId)
+    if (activeAgentSessions.get(runId)?.sessionId === session.id) activeAgentSessions.delete(runId)
   }
 
+  check()
   if (error) {
     if (node?.kind === 'tool') return requireWorkflowSideEffectIntervention(workflowId, runId, nodeId, `工具执行返回错误，无法确认远端是否已生效：${error}`)
     return failWorkflowNode(workflowId, runId, nodeId, { code: 'agent_execution_failed', message: error, category: 'transient', retryable: true })

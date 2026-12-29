@@ -52,6 +52,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'note-reopen-switch':'note-unedited-reload-edit-switch')
   await checkWork(win,dir,restart)
   checks.push(restart?'work-resume':'work-idempotency-association-task-guard')
+  checkAttempts(dir,restart)
+  checks.push(restart?'retry-history-unknown-blocked':'action-attempt-session')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
 }
@@ -264,5 +266,53 @@ async function checkWork(win,dir,restart) {
     assert.equal(chat.getConversationMessages(command.conversationId)[0].content,command.expectedText)
     const next=goals.updateGoalTodoStatus(id,resumed.todos[0].id,'in_progress')
     assert.equal(next.todos[0].status,'in_progress')
+  }
+}
+
+import * as flow from '../../apps/electron/src/main/lib/workflow-service'
+
+function checkAttempts(dir,restart) {
+  const state=dir+'/attempt.json'
+  const id='qa-identity'
+  const node='check'
+  if (!restart) {
+    const workspaceId=ws.createAgentWorkspace('AR10 workspace').id
+    flow.saveWorkflowDefinition({
+      format:'paa.workflow',formatVersion:'1.0',id,workspaceId,name:'attempts',status:'draft',version:'0.1.0',trigger:{kind:'manual'},
+      nodes:[{id:'start',kind:'start',title:'开始'},
+        {id:node,kind:'agent',title:'审阅',config:{prompt:'核对'},retry:{maxAttempts:2,backoff:'fixed'}},
+        {id:'end',kind:'end',title:'结束'}],
+      edges:[{id:'a',from:'start',to:node},{id:'b',from:node,to:'end'}],
+      layout:{nodes:{start:{x:0,y:0},check:{x:100,y:0},end:{x:200,y:0}}},createdAt:Date.now(),updatedAt:Date.now(),
+    })
+    flow.publishWorkflowDefinition(id,{version:'1.0.0'})
+    const run=flow.createWorkflowRun(id,{})
+    const first=flow.startWorkflowNode(id,run.id,node).nodeRuns[node]
+    flow.bindWorkflowAttemptSession(id,run.id,node,first.attemptId,'qa-first')
+    flow.failWorkflowNode(id,run.id,node,{code:'offline',message:'离线',retryable:true})
+    flow.retryWorkflowNode(id,run.id,node)
+    const second=flow.startWorkflowNode(id,run.id,node).nodeRuns[node]
+    assert.equal(second.actionId,first.actionId)
+    assert.notEqual(second.attemptId,first.attemptId)
+    assert.throws(()=>flow.currentWorkflowAttempt(id,run.id,node,first.attemptId))
+    flow.completeWorkflowNode(id,run.id,node,{ok:true})
+    const def=flow.getWorkflowDefinition(id)
+    flow.saveWorkflowDefinition({...def,nodes:def.nodes.map(n=>n.id===node ?
+      {...n,kind:'tool',config:{toolName:'Read'},capabilityPolicy:{allowedTools:['Read']}}:n)})
+    const external=flow.createWorkflowRun(id,{})
+    const lease=flow.acquireWorkflowSideEffectLease(id,external.id,node).nodeRuns[node]
+    assert.equal(lease.actionId,lease.sideEffect.idempotencyKey)
+    writeFileSync(state,JSON.stringify({rid:run.id,external:external.id,attempt:second.attemptId,key:lease.actionId}))
+  } else {
+    const {rid,external,attempt,key}=JSON.parse(readFileSync(state,'utf8'))
+    const final=flow.getWorkflowRun(id,rid).nodeRuns[node]
+    assert.equal(final.attemptId,attempt)
+    assert.equal(final.previousAttempts[0].agentSessionId,'qa-first')
+    assert.equal(final.previousAttempts[0].error.code,'offline')
+    const pending=flow.getWorkflowRun(id,external).nodeRuns[node]
+    assert.equal(pending.status,'blocked')
+    assert.equal(pending.sideEffect.idempotencyKey,key)
+    assert.throws(()=>flow.retryWorkflowNode(id,external,node))
+    assert.throws(()=>flow.acquireWorkflowSideEffectLease(id,external,node))
   }
 }

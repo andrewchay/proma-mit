@@ -120,7 +120,10 @@ function persistRun(workflowId: string, run: WorkflowRun, event: Omit<WorkflowRu
   const now = Date.now()
   run.updatedAt = now
   writeJsonFileAtomic(getWorkflowRunPath(workflowId, run.id), run)
+  const node = event.nodeId ? run.nodeRuns[event.nodeId] : undefined
   const persistedEvent: WorkflowRunEvent = {
+    ...(node?.actionId && { actionId: node.actionId }),
+    ...(node?.attemptId && { attemptId: node.attemptId }),
     id: randomUUID(),
     runId: run.id,
     occurredAt: now,
@@ -441,6 +444,9 @@ export function startWorkflowNode(workflowId: string, runId: string, nodeId: str
   if (nodeRun.status !== 'ready') throw new Error(`节点未就绪: ${nodeId}`)
 
   nodeRun.status = 'running'
+  nodeRun.actionId ??= nodeRun.sideEffect?.idempotencyKey ?? `${workflowId}:${runId}:${nodeId}`
+  nodeRun.attemptId = randomUUID()
+  nodeRun.agentSessionId = undefined
   nodeRun.attempt += 1
   nodeRun.startedAt = Date.now()
   nodeRun.finishedAt = undefined
@@ -458,7 +464,7 @@ export function acquireWorkflowSideEffectLease(workflowId: string, runId: string
   if (node?.kind !== 'tool') throw new Error('只有 tool 节点可以取得副作用租约')
   const started = startWorkflowNode(workflowId, runId, nodeId)
   const nodeRun = getNodeRun(started, nodeId)
-  nodeRun.sideEffect = { idempotencyKey: `${workflowId}:${runId}:${nodeId}`, leaseId: randomUUID(), leaseExpiresAt: Date.now() + leaseDurationMs, status: 'executing' }
+  nodeRun.sideEffect = { idempotencyKey: nodeRun.actionId!, leaseId: randomUUID(), leaseExpiresAt: Date.now() + leaseDurationMs, status: 'executing' }
   return persistRun(workflowId, started, { type: 'side_effect_lease_acquired', nodeId, payload: { idempotencyKey: nodeRun.sideEffect.idempotencyKey, leaseExpiresAt: nodeRun.sideEffect.leaseExpiresAt } })
 }
 
@@ -477,6 +483,31 @@ export function requireWorkflowSideEffectIntervention(workflowId: string, runId:
   return persistRun(workflowId, run, { type: 'side_effect_intervention_required', nodeId, payload: { reason, idempotencyKey: nodeRun.sideEffect.idempotencyKey } })
 }
 
+function archiveAttempt(node: WorkflowNodeRun): void {
+  const { attempt, attemptId, agentSessionId, startedAt, finishedAt, error, sideEffect, status } = node
+  node.previousAttempts ??= []
+  node.previousAttempts.push(deepClone({ attempt, attemptId, agentSessionId, startedAt, finishedAt, error, sideEffect, status }))
+}
+
+/** 仅允许异步执行器回写它实际领取的尝试。 */
+export function currentWorkflowAttempt(workflowId: string, runId: string, nodeId: string, attemptId: string): WorkflowRun {
+  const run = getWorkflowRun(workflowId, runId)
+  const node = run?.nodeRuns[nodeId]
+  if (!run || run.id !== runId || run.snapshot.definitionId !== workflowId || !attemptId ||
+      node?.attemptId !== attemptId || node.status !== 'running' || run.status !== 'running') {
+    throw new Error('工作流尝试已过期，拒绝回写')
+  }
+  return run
+}
+
+export function bindWorkflowAttemptSession(workflowId: string, runId: string, nodeId: string, attemptId: string, sessionId: string): void {
+  const run = currentWorkflowAttempt(workflowId, runId, nodeId, attemptId)
+  const node = getNodeRun(run, nodeId)
+  if (!sessionId?.trim() || node.agentSessionId) throw new Error('尝试的执行会话无效或已绑定')
+  node.agentSessionId = sessionId
+  persistRun(workflowId, run, { type: 'node_session_bound', nodeId, payload: { sessionId } })
+}
+
 /** 人工确认远端已完成、批准以相同幂等键重试、确认补偿已完成，或放弃本次副作用。 */
 export function resolveWorkflowSideEffect(workflowId: string, runId: string, nodeId: string, action: 'confirm' | 'retry' | 'compensate' | 'abandon'): WorkflowRun {
   const run = getWorkflowRun(workflowId, runId)
@@ -484,6 +515,7 @@ export function resolveWorkflowSideEffect(workflowId: string, runId: string, nod
   const nodeRun = getNodeRun(run, nodeId)
   if (nodeRun.status !== 'blocked' || nodeRun.sideEffect?.status !== 'requires_intervention') throw new Error('当前节点不需要副作用人工处置')
   if (action === 'retry') {
+    archiveAttempt(nodeRun)
     nodeRun.status = 'ready'; nodeRun.finishedAt = undefined; nodeRun.error = undefined
     run.status = 'running'; run.finishedAt = undefined
   } else if (action === 'confirm') {
@@ -627,6 +659,8 @@ export function retryWorkflowNode(workflowId: string, runId: string, nodeId: str
     throw new Error('节点已达到最大重试次数')
   }
 
+  if (run.status === 'cancelled' || run.status === 'completed' || nodeRun.sideEffect) throw new Error('终态或副作用节点不能直接重试')
+  archiveAttempt(nodeRun)
   nodeRun.status = 'ready'
   nodeRun.error = undefined
   nodeRun.finishedAt = undefined

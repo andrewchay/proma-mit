@@ -197,6 +197,15 @@ describe('Workflow Run 服务', () => {
     expect(retried.status).toBe('running')
     expect(retried.nodeRuns?.collect?.status).toBe('ready')
     expect(retried.nodeRuns?.collect?.attempt).toBe(1)
+    const second = startWorkflowNode('project-risk-review', run.id, 'collect')
+    const prior = failed.nodeRuns.collect!
+    const current = second.nodeRuns.collect!
+    expect(current.actionId).toBe(prior.actionId)
+    expect(current.attemptId).toBeTruthy()
+    expect(current.attemptId).not.toBe(prior.attemptId)
+    expect(current.previousAttempts?.[0]).toMatchObject({ attemptId: prior.attemptId, status: 'failed', error: { code: 'timeout' } })
+    const events = listWorkflowRunEvents('project-risk-review', run.id).filter(e => e.type === 'node_started')
+    expect(events.map(e => e.attemptId)).toEqual([prior.attemptId, current.attemptId])
   })
 
   test('Given runAfter failed When 前置节点失败 Then 清理节点仍会执行且 Run 最终保留失败状态', () => {
