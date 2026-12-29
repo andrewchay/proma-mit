@@ -1,3 +1,4 @@
+import { isQuickTask, isTrayOpen, isTrayCreate, subscribeWindowEvent } from '../types/window-events'
 /**
  * Preload 脚本
  *
@@ -4771,15 +4772,11 @@ const electronAPI: ElectronAPI = {
   },
 
   onQuickTaskFocus: (callback: () => void) => {
-    const listener = (): void => callback()
-    ipcRenderer.on(QUICK_TASK_IPC_CHANNELS.FOCUS, listener)
-    return () => { ipcRenderer.removeListener(QUICK_TASK_IPC_CHANNELS.FOCUS, listener) }
+    return subscribeWindowEvent(ipcRenderer, QUICK_TASK_IPC_CHANNELS.FOCUS, (v): v is undefined => v === undefined, callback)
   },
 
   onQuickTaskOpenSession: (callback: (data: QuickTaskOpenSessionData) => void) => {
-    const listener = (_: unknown, data: QuickTaskOpenSessionData): void => callback(data)
-    ipcRenderer.on('quick-task:open-session', listener)
-    return () => { ipcRenderer.removeListener('quick-task:open-session', listener) }
+    return subscribeWindowEvent(ipcRenderer, QUICK_TASK_IPC_CHANNELS.OPEN_SESSION, isQuickTask, callback)
   },
 
   // ===== 语音输入 =====
@@ -4867,15 +4864,11 @@ const electronAPI: ElectronAPI = {
   },
 
   onTrayOpenAgentSession: (callback: (data: TrayOpenAgentSessionData) => void) => {
-    const listener = (_: unknown, data: TrayOpenAgentSessionData): void => callback(data)
-    ipcRenderer.on(TRAY_IPC_CHANNELS.OPEN_AGENT_SESSION, listener)
-    return () => { ipcRenderer.removeListener(TRAY_IPC_CHANNELS.OPEN_AGENT_SESSION, listener) }
+    return subscribeWindowEvent(ipcRenderer, TRAY_IPC_CHANNELS.OPEN_AGENT_SESSION, isTrayOpen, callback)
   },
 
   onTrayCreateSession: (callback: (data: TrayCreateSessionData) => void) => {
-    const listener = (_: unknown, data: TrayCreateSessionData): void => callback(data)
-    ipcRenderer.on(TRAY_IPC_CHANNELS.CREATE_SESSION, listener)
-    return () => { ipcRenderer.removeListener(TRAY_IPC_CHANNELS.CREATE_SESSION, listener) }
+    return subscribeWindowEvent(ipcRenderer, TRAY_IPC_CHANNELS.CREATE_SESSION, isTrayCreate, callback)
   },
 
   migrationGetExportPreview: (workspaceId: string) => {

@@ -82,6 +82,8 @@ export async function checkDesktop(win, dir) {
   checks.push('video-evidence-stale')
   checkCapabilityRollback(dir,restart)
   checks.push('restore-scoped-capability-request')
+  await checkWindowBridge(win)
+  checks.push('ipc-invalid-dispose')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -770,4 +772,25 @@ function checkCapabilityRollback(dir,restart) {
   assert.doesNotMatch(current.prompt,/复盘候选/)
   assert.notEqual(current.hash,data.frozen.hash)
   assert.equal(project.listAgentEmployeeCapabilityRollbackAudits(data.agentId).length,1)
+}
+
+import { QUICK_TASK_IPC_CHANNELS as quickChannels } from '../../apps/electron/src/types/settings'
+
+async function checkWindowBridge(win) {
+  const js=code=>win.webContents.executeJavaScript(code)
+  assert.equal(await js(`(async()=>{
+    const api=window.electronAPI
+    try { await api.submitQuickTask({mode:'bad',text:'invalid'}); return false }
+    catch(e) { if (!String(e).includes('快速任务参数无效')) return false }
+    window.__qaFocus=0
+    window.__qaStop=api.onQuickTaskFocus(()=>{window.__qaFocus++})
+    return true
+  })()`),true)
+  win.webContents.send(quickChannels.FOCUS,{invalid:true})
+  win.webContents.send(quickChannels.FOCUS)
+  assert.equal(await js('window.__qaFocus'),1)
+  await js('window.__qaStop();window.__qaStop();true')
+  win.webContents.send(quickChannels.FOCUS)
+  assert.equal(await js('window.__qaFocus'),1)
+  await js('delete window.__qaStop; delete window.__qaFocus')
 }

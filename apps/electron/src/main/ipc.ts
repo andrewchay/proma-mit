@@ -1,3 +1,4 @@
+import { isQuickTask } from '../types/window-events'
 /**
  * IPC 处理器模块
  *
@@ -99,7 +100,6 @@ import { recordTypeSafeRecommendationFeedback } from './lib/typesafe-judgment-au
 import { validateTypeSafeFeedback, validateTypeSafeSettingsInput } from './lib/typesafe-judgment-validation'
 import { USER_PROFILE_IPC_CHANNELS, SETTINGS_IPC_CHANNELS, SCRATCH_PAD_IPC_CHANNELS, QUICK_TASK_IPC_CHANNELS, VOICE_DICTATION_IPC_CHANNELS, APP_ICON_IPC_CHANNELS, DOCK_BADGE_IPC_CHANNELS, STORAGE_IPC_CHANNELS, SUBSCRIPTION_IPC_CHANNELS } from '../types'
 import type {
-  QuickTaskSubmitInput,
   VoiceDictationAudioChunkInput,
   VoiceDictationCommitInput,
   VoiceDictationCommitResult,
@@ -4541,15 +4541,17 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // 提交快速任务 → 隐藏窗口 + 转发到主窗口（由渲染进程创建会话并发送消息）
   ipcMain.handle(
     QUICK_TASK_IPC_CHANNELS.SUBMIT,
-    async (_, input: QuickTaskSubmitInput): Promise<void> => {
-      const { hideQuickTaskWindow } = await import('./lib/quick-task-window')
+    async (event, input: unknown): Promise<void> => {
+      if (!isQuickTask(input)) throw new Error('快速任务参数无效')
+      const { getQuickTaskWindow, hideQuickTaskWindow } = await import('./lib/quick-task-window')
+      if (getQuickTaskWindow()?.webContents !== event.sender) throw new Error('快速任务来源窗口无效')
       const { getMainWindow } = await import('./main-window')
       hideQuickTaskWindow()
 
       const mainWin = getMainWindow()
       if (mainWin && !mainWin.isDestroyed()) {
         // 转发到主窗口渲染进程，由 GlobalShortcuts 创建会话并触发发送
-        mainWin.webContents.send('quick-task:open-session', {
+        mainWin.webContents.send(QUICK_TASK_IPC_CHANNELS.OPEN_SESSION, {
           mode: input.mode,
           text: input.text,
           files: input.files,

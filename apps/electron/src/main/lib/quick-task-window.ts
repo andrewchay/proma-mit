@@ -1,3 +1,4 @@
+import { QUICK_TASK_IPC_CHANNELS } from '../../types/settings'
 /**
  * 快速任务窗口管理
  *
@@ -116,7 +117,7 @@ function positionAndShow(): void {
   quickTaskWindow.focus()
 
   // 通知渲染进程聚焦输入框
-  quickTaskWindow.webContents.send('quick-task:focus')
+  quickTaskWindow.webContents.send(QUICK_TASK_IPC_CHANNELS.FOCUS)
 }
 
 /**

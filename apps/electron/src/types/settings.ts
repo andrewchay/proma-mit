@@ -456,6 +456,7 @@ export const DOCK_BADGE_IPC_CHANNELS = {
 export const QUICK_TASK_IPC_CHANNELS = {
   /** 提交快速任务（渲染进程 → 主进程） */
   SUBMIT: 'quick-task:submit',
+  OPEN_SESSION: 'quick-task:open-session',
   /** 隐藏快速任务窗口 */
   HIDE: 'quick-task:hide',
   /** 通知渲染进程聚焦输入框 */
@@ -524,11 +525,7 @@ export interface QuickTaskFile {
 }
 
 /** 主窗口接收的快速任务打开会话数据 */
-export interface QuickTaskOpenSessionData {
-  mode: 'chat' | 'agent'
-  text: string
-  files?: QuickTaskFile[]
-}
+export type QuickTaskOpenSessionData = QuickTaskSubmitInput
 
 /** 菜单栏打开 Agent 会话事件 */
 export interface TrayOpenAgentSessionData {
