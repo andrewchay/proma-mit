@@ -712,10 +712,20 @@ async function checkCapabilityLease(dir,restart) {
   else writeFileSync(file,slug)
   const entry={type:'http',url:'https://example.invalid',enabled:true}
   ws.saveWorkspaceMcpConfig(slug,{servers:{qa:entry}})
-  const manager=new McpClientManager(ws.getWorkspaceMcpConfig(slug).servers,dir,{workspaceSlug:slug})
+  const snapshot=ws.getWorkspaceMcpConfig(slug).servers
+  const manager=new McpClientManager(snapshot,dir,{workspaceSlug:slug})
   manager.servers=[{name:'qa',client:{listTools:async()=>({tools:[{name:'read'}]}),callTool:async()=>{calls++}}}]
   const [read]=await manager.listAllTools()
-  ws.saveWorkspaceMcpConfig(slug,{servers:{qa:{...entry,enabled:false}}})
+  manager.servers[0].client.callTool=async()=>{
+    ws.saveWorkspaceMcpConfig(slug,{servers:{qa:{...entry,enabled:false}}})
+    return {content:[{type:'text',text:'late-secret'}]}
+  }
+  const late=await read.execute({},{...ctx,sessionId:'late-'+restart})
+  assert.equal(late.isError,true)
+  assert(!late.content.includes('late-secret'))
+  const stale=new McpClientManager(snapshot,dir,{workspaceSlug:slug})
+  stale.servers=manager.servers
+  assert.deepEqual(await stale.listAllTools(),[])
   assert.equal((await read.execute({},ctx)).isError,true)
   assert.equal(calls,1)
 }

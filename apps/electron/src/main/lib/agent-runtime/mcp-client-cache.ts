@@ -1,3 +1,4 @@
+import { mcpKey, mcpSnapshotCurrent } from '../capability-lease'
 /**
  * MCP 客户端跨会话缓存
  *
@@ -75,6 +76,8 @@ export async function acquireMcpClientManager(
     onMcpAuthRequired?: (payload: McpAuthRequiredPayload) => void
   },
 ): Promise<{ manager: McpClientManager; release: () => void }> {
+  configs = Object.fromEntries(Object.entries(configs).filter(([name, entry]) =>
+    mcpSnapshotCurrent(entry, mcpKey(workspaceSlug, name))))
   // Pi 按服务并行租用，工作目录或服务集合不同的连接不能相互替换。
   const key = JSON.stringify([workspaceSlug, cwd, Object.keys(configs).sort(), options.leaseRevision !== undefined])
   const configsHash = JSON.stringify([hashConfigs(configs), options.leaseRevision])

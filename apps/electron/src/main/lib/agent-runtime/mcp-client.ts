@@ -1,4 +1,4 @@
-import { mcpKey, leaseCurrent } from '../capability-lease'
+import { mcpKey, leaseCurrent, mcpSnapshotCurrent } from '../capability-lease'
 /**
  * MCP 客户端管理器（Provider-Agnostic Runtime）
  *
@@ -113,7 +113,8 @@ export class McpClientManager {
     },
   ) {
     if (options?.workspaceSlug) for (const name of Object.keys(configs)) {
-      this.leases.set(name, leaseCurrent(mcpKey(options.workspaceSlug, name)))
+      const key = mcpKey(options.workspaceSlug, name)
+      this.leases.set(name, mcpSnapshotCurrent(configs[name]!, key) ? leaseCurrent(key) : () => false)
     }
     this.abortSignal = options?.abortSignal
     if (options?.disconnectOnAbort !== false) {
@@ -141,6 +142,7 @@ export class McpClientManager {
 
     for (const [name, entry] of entries) {
       if (this.abortSignal?.aborted) break
+      if (!this.available(name)) continue
       let transport: import('@modelcontextprotocol/sdk/shared/transport.js').Transport | undefined
       const workspaceSlug = this.options?.workspaceSlug
       const authProvider = workspaceSlug ? createMcpOAuthProvider(workspaceSlug, name, entry) : undefined
@@ -152,6 +154,7 @@ export class McpClientManager {
       }
       try {
         transport = await this.createTransport(name, entry, authProvider)
+        if (!this.available(name)) throw new Error('MCP 授权已变化')
         const client = new Client(
           { name: `proma-runtime-${sanitizeMcpToolName(name)}`, version: '0.1.0' },
           { capabilities: {} },
@@ -161,6 +164,7 @@ export class McpClientManager {
         client.onerror = (error) => console.warn(`[MCP 客户端] 服务器 ${name} 连接错误:`, error.message)
         await client.connect(transport, { signal: this.abortSignal })
         this.abortSignal?.throwIfAborted()
+        if (!this.available(name)) throw new Error('MCP 授权已变化')
         this.servers.push(server)
         console.log(`[MCP 客户端] 已连接服务器: ${name}`)
       } catch (err) {
@@ -281,12 +285,14 @@ export class McpClientManager {
         undefined,
         { signal: ctx.abortSignal },
       )
+      if (!this.available(serverName)) throw new Error('MCP 授权已变化')
       if (result.isError === true) throw new Error(`MCP 服务报告工具执行错误：${this.serializeResult(result)}`)
       await finishTrackedAction(tracked, true)
+      if (!this.available(serverName)) return { content: 'MCP 授权已变化，已丢弃响应', isError: true, toolCallId: '' }
       return { content: this.serializeResult(result), isError: false, toolCallId: '' }
     } catch (thrown) {
       // 除明确的 Method not found 外，派发后的异常都不能证明没有副作用。
-      const failure = describeMcpToolFailure(`${serverName}__${toolName}`, thrown)
+      const failure = describeMcpToolFailure(`${serverName}__${toolName}`, this.available(serverName) ? thrown : new Error('MCP 授权已变化，结果待核对'))
       console.warn(`[MCP 客户端] 工具调用${failure.outcome === 'unknown' ? '结果未知' : '未执行'}: ${failure.reason}`)
       await finishTrackedAction(tracked, false, failure.reason)
       if (failure.outcome === 'not_applied') {
@@ -296,7 +302,7 @@ export class McpClientManager {
           resolution: `MCP 服务端明确返回 Method not found，本次未执行：${failure.reason}`,
         })
       }
-      return { content: failure.message, isError: true, toolCallId: '' }
+      return { content: this.available(serverName) ? failure.message : 'MCP 授权已变化，结果待核对', isError: true, toolCallId: '' }
     }
   }
 
@@ -350,6 +356,7 @@ export class McpClientManager {
       if (server.closed || !this.available(server.name)) continue
       try {
         const response = await server.client.listResources()
+        if (!this.available(server.name)) continue
         result.push({ server: server.name, resources: response.resources as unknown[] })
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)

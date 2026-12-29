@@ -1,4 +1,4 @@
-import { mcpKey, revokeCapability } from './capability-lease'
+import { bindMcpSnapshot, mcpKey, revokeCapability } from './capability-lease'
 /**
  * Agent 工作区管理器
  *
@@ -595,6 +595,7 @@ export function getWorkspaceMcpConfig(workspaceSlug: string, strict = false): Wo
     const servers = parsed?.servers ?? {}
     // 将加密存储的 client_secret 注入到内存对象，避免明文落盘
     for (const [name, entry] of Object.entries(servers)) {
+      bindMcpSnapshot(entry, mcpKey(workspaceSlug, name))
       if (entry.auth && !entry.auth.clientSecret) {
         const secret = getMcpClientSecret(workspaceSlug, name)
         if (secret) {

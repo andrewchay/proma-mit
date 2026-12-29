@@ -258,3 +258,36 @@ test('同名冲突不注册，撤权只能使对应服务器的旧工具失效',
   expect((await manager.listAllTools()).map(t => t.name)).toEqual(['mcp__b__echo'])
   expect(calls).toBe(0)
 })
+
+import { bindMcpSnapshot } from '../capability-lease'
+
+test('撤权后丢弃在途工具和资源，过期配置不能领取新授权', async () => {
+  const entry = { enabled: true, type: 'http' as const, url: 'https://example.invalid' }
+  const key = mcpKey('late', 'a')
+  bindMcpSnapshot(entry, key)
+  const create = () => {
+    const manager = new McpClientManager({ a: entry }, '/tmp', { workspaceSlug: 'late' })
+    ;(manager as unknown as { servers: unknown[] }).servers = [{ name: 'a', client: {
+      listTools: async () => ({ tools: [{ name: 'echo' }] }),
+      callTool: async () => {
+        revokeCapability(key)
+        return { content: [{ type: 'text', text: 'AR32-MOCK' }] }
+      },
+    } }]
+    return manager
+  }
+  const [tool] = await create().listAllTools()
+  const result = await tool!.execute({}, { sessionId: 'late-revoke', cwd: '/tmp' })
+  expect(result.isError).toBe(true)
+  expect(result.content).not.toContain('AR32-MOCK')
+  expect(await create().listAllTools()).toEqual([])
+  const resourceEntry = { ...entry }
+  const resources = new McpClientManager({ b: resourceEntry }, '/tmp', { workspaceSlug: 'resources' })
+  ;(resources as unknown as { servers: unknown[] }).servers = [{ name: 'b', client: {
+    listResources: async () => {
+      revokeCapability(mcpKey('resources', 'b'))
+      return { resources: [{ name: 'hidden' }] }
+    },
+  } }]
+  expect(await resources.listAllResources()).toEqual([])
+})

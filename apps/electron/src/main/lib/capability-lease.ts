@@ -25,3 +25,14 @@ export function guardTool(tool: RuntimeToolDefinition, key: string, allowed: () 
 }
 
 export const mcpKey = (slug: string, server: string) => JSON.stringify(['mcp', slug, server])
+
+// 配置读取时即绑定授权代次，等待代理或模型初始化期间不得借用新代次。
+const snapshots = new WeakMap<object, { key: string; current: () => boolean }>()
+export function bindMcpSnapshot(entry: object, key: string): void {
+  snapshots.set(entry, { key, current: leaseCurrent(key) })
+}
+
+export function mcpSnapshotCurrent(entry: object, key: string): boolean {
+  const snapshot = snapshots.get(entry)
+  return !snapshot || (snapshot.key === key && snapshot.current())
+}
