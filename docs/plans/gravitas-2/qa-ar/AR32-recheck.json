@@ -1,0 +1,188 @@
+{
+  "base": "3b83d391a7cf6b032867e9da77c33c2f00a9a6ba",
+  "version": "0.14.270",
+  "platform": "macOS arm64",
+  "asarSha256": "5f6957adb599acd0996ffe187e727447c25fa6c2bdf1951c88ef9c636b3b0d98",
+  "referenceSha256": "c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16",
+  "rawEventsSha256": "36d8b189635b26d9847028f4a27bb0b74bde1901446e23cbd18654298e015229",
+  "desktop": [
+    "PASS first",
+    "PASS restart"
+  ],
+  "geometry": [
+    {
+      "name": "home",
+      "expected": [
+        [
+          0,
+          0,
+          1440,
+          51
+        ],
+        [
+          0,
+          51,
+          245,
+          699
+        ],
+        [
+          305,
+          187,
+          1069,
+          237
+        ],
+        [
+          305,
+          448,
+          1069,
+          213
+        ]
+      ],
+      "actual": [
+        [
+          0,
+          0,
+          1440,
+          51
+        ],
+        [
+          0,
+          51,
+          245,
+          699
+        ],
+        [
+          305,
+          187,
+          1069,
+          237
+        ],
+        [
+          305,
+          448,
+          1069,
+          213
+        ]
+      ],
+      "matches": true
+    },
+    {
+      "name": "work",
+      "expected": [
+        [
+          0,
+          51,
+          230,
+          699
+        ],
+        [
+          230,
+          51,
+          778,
+          50
+        ],
+        [
+          1008,
+          51,
+          432,
+          699
+        ],
+        [
+          1009,
+          465,
+          431,
+          285
+        ],
+        [
+          1009,
+          51,
+          431,
+          50
+        ]
+      ],
+      "actual": [
+        [
+          0,
+          51,
+          230,
+          699
+        ],
+        [
+          230,
+          51,
+          778,
+          50
+        ],
+        [
+          1008,
+          51,
+          432,
+          699
+        ],
+        [
+          1009,
+          465,
+          431,
+          285
+        ],
+        [
+          1009,
+          51,
+          431,
+          50
+        ]
+      ],
+      "matches": true
+    }
+  ],
+  "dispatch": [
+    {
+      "q17": "sent-without-receipt",
+      "received": 1,
+      "runReservations": 1,
+      "committedCostMicros": 500000
+    },
+    {
+      "extraAssignments": 0,
+      "executions": 1,
+      "q18": "claimed",
+      "runReservations": 1,
+      "committedCostMicros": 180000,
+      "status": "running",
+      "limits": {
+        "starts24h": 1,
+        "cost24hMicros": 180000,
+        "perStartMicros": 180000
+      },
+      "blockedBefore24h": true,
+      "unresolvedHeld": true
+    },
+    {
+      "q17": "reopened",
+      "state": "needs_reconcile",
+      "actual": null,
+      "status": "stale",
+      "grantState": "paused",
+      "runReservations": 1,
+      "committedCostMicros": 500000,
+      "received": 1,
+      "lateRejected": true
+    },
+    {
+      "extraAssignments": 0,
+      "executions": 1,
+      "q18": "reopened",
+      "runReservations": 1,
+      "committedCostMicros": 180000,
+      "status": "stale",
+      "limits": {
+        "starts24h": 1,
+        "cost24hMicros": 180000,
+        "perStartMicros": 180000
+      },
+      "blockedBefore24h": true,
+      "unresolvedHeld": true
+    }
+  ],
+  "release": false
+}
