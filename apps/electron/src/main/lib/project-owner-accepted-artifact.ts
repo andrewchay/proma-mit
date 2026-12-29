@@ -81,6 +81,8 @@ export function readLatestAcceptedArtifact(projectId: string, taskId: string): A
   if (!source) return artifact
   const { readOwnerLocalTextRevision } = require('./project-owner-local-text-revision') as typeof import('./project-owner-local-text-revision')
   const revised = readOwnerLocalTextRevision(projectId, source.scope_id, decision.grantId, source.step_key, artifact.artifactHash)
+  // 明确退回与尚无本地修订不同，后继任务也不能自动沿用更早的底稿。
+  if (revised === 'returned') return null
   return revised ? { ...artifact, artifactHash: revised.artifactHash, content: revised.content, ownerDecision: revised.ownerDecision,
     reviewerSummary: revised.reviewerSummary, localTextRevision: revised.localTextRevision } : artifact
 }

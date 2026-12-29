@@ -1,3 +1,4 @@
+import {checkRevisionReuse} from './revision-reuse.mjs'
 import assert from 'node:assert/strict'
 import {createHash, randomUUID} from 'node:crypto'
 import {readFileSync, writeFileSync} from 'node:fs'
@@ -9,6 +10,7 @@ import {appendOwnerManagementMessage,getOwnerManagementMessage,getOwnerManager,r
 
 // 两份答卷及交付正文是样例。核对、退回、精确版本选择和持久化走正式服务。
 export function checkVersionChoice(dir,log,restart) {
+  checkRevisionReuse(dir,log,restart)
   const file=dir+'/version-choice.json'
   if (!restart) {
     const {id:projectId}=createProject({title:'单项返工验收',description:''})
