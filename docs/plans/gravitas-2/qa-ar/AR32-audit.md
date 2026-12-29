@@ -96,4 +96,8 @@ Q01–02 的选择与漏测反例通过定向测试，门禁完整性待补。Q0
 
 普通权限下 `bash-sandbox.test.ts` 报 sandbox_apply: Operation not permitted，`project-owner-quality-actions.test.ts` 的补跑与浏览器用例报原生 Electron SIGABRT。当前执行策略拒绝这两个文件的提权复跑。须在允许相应原生进程运行的 Mac 会话中复验，在此之前不能排除产品问题。
 
-后续沿用原批核对两项原生失败、E12 整包往返、AR31 门禁和上表未覆盖路径。未调用真实付费供应商，未发布。
+修正运行时路径后，单独复跑以上两个文件和 `project-pilot-native-crash.test.ts`，3 个文件中仍有 2 个失败。强杀文件 6 项全部通过。Owner 文件中有 4 项涉及 SIGABRT（补跑 success、failed、unknown 及浏览器验证），还有 1 项与这些崩溃分开记录。
+
+**Owner 续期反例（E06）**　`project-owner-quality-actions.test.ts:3204` 在首次审计、整改复验及单独运行时均失败。夹具模拟本地硬上限、零用量的运行时错误，预期委托为 stale 并提示未发送，实际为 attention / invalid_usage，断言在续期前失败。相同错误但非零用量的对照通过，未签发继任委托。该反例影响恢复，未观察到重复扣费。排查时核对 `agent-employee-service.ts` 把失败子类型转换为通用错误的路径，以及 `project-owner-planning-run-service.ts` 要求执行错误、准入和全部回执一致的条件。保留未知请求保护，不能单凭错误文字或零用量放行。
+
+后续沿用原批核对两项原生失败、Owner 续期判定、E12 整包往返、AR31 门禁和上表未覆盖路径。未调用真实付费供应商，未发布。
