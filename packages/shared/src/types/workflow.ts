@@ -380,6 +380,8 @@ export interface WorkflowNodeRun {
     idempotencyKey: string
     leaseId: string
     leaseExpiresAt: number
+    /** 派发前登记的键携带情况，旧记录缺失时禁止按已带键重发。 */
+    dispatch?: 'keyed' | 'unkeyed'
     status: 'executing' | 'requires_intervention' | 'confirmed' | 'compensated'
     reason?: string
   }
@@ -434,6 +436,7 @@ export type WorkflowRunEventType =
   | 'run_cancelled'
   | 'run_blocked'
   | 'side_effect_lease_acquired'
+  | 'side_effect_dispatch_claimed'
   | 'side_effect_intervention_required'
   | 'side_effect_resolved'
 

@@ -27,7 +27,7 @@ const dispatches = new WeakMap<WorkflowCapabilityPolicy, {
   claim: (name: string, args: unknown) => void
 }>()
 
-export function bindWorkflowDispatch(policy: WorkflowCapabilityPolicy, name: string, args: object, key: string, check: () => void, retry = false) {
+export function bindWorkflowDispatch(policy: WorkflowCapabilityPolicy, name: string, args: object, key: string, check: (keyed: boolean) => void, retry = false) {
   let claimed = false
   dispatches.set(policy, { name, claim(actual, input) {
     if (claimed || actual !== name) throw Error('工作流工具调用已派发或名称不符')
@@ -39,7 +39,7 @@ export function bindWorkflowDispatch(policy: WorkflowCapabilityPolicy, name: str
       !Object.hasOwn(args, field) && isDeepStrictEqual({ ...args, [field]: key }, input))) {
       throw Error('工作流工具参数与已解析输入不符')
     }
-    check()
+    check(supplied.length > 0)
     claimed = true
   } })
   return () => claimed

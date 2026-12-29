@@ -418,6 +418,19 @@ export function acquireWorkflowSideEffectLease(workflowId: string, runId: string
   if (!run) throw new Error(`Workflow Run 不存在: ${runId}`)
   const node = run.snapshot.definition.nodes.find((item) => item.id === nodeId)
   if (node?.kind !== 'tool') throw new Error('只有 tool 节点可以取得副作用租约')
+  const previous = getNodeRun(run, nodeId)
+  if (previous.status === 'ready' && previous.attempt > 0 && !keyedAttempts(previous, previous.attempt)) {
+    const reason = '历史派发缺少原幂等键证据，已暂停重发，请先核账'
+    previous.status = 'blocked'
+    if (previous.sideEffect) {
+      previous.sideEffect.status = 'requires_intervention'
+      previous.sideEffect.reason = reason
+    }
+    previous.error = { code: 'external_result_unknown', message: reason, category: 'external_unknown', retryable: false }
+    run.status = 'blocked'
+    persistRun(workflowId, run, { type: 'side_effect_intervention_required', nodeId, payload: { reason } })
+    throw Error(reason)
+  }
   const started = startWorkflowNode(workflowId, runId, nodeId)
   const nodeRun = getNodeRun(started, nodeId)
   nodeRun.sideEffect = { idempotencyKey: nodeRun.actionId!, leaseId: randomUUID(), leaseExpiresAt: Date.now() + leaseDurationMs, status: 'executing' }
@@ -464,6 +477,22 @@ export function bindWorkflowAttemptSession(workflowId: string, runId: string, no
   persistRun(workflowId, run, { type: 'node_session_bound', nodeId, payload: { sessionId } })
 }
 
+function keyedAttempts(node: WorkflowNodeRun, archived: number): boolean {
+  const history = node.previousAttempts ?? []
+  return !!node.actionId && node.sideEffect?.dispatch === 'keyed' && node.sideEffect.idempotencyKey === node.actionId
+    && history.length === archived && history.every(attempt => attempt.sideEffect?.dispatch === 'keyed'
+      && attempt.sideEffect.idempotencyKey === node.actionId)
+}
+
+// 在外部调用前提交，崩溃后不能把未带键的动作误当作可去重重试。
+export function recordWorkflowDispatch(workflowId: string, runId: string, nodeId: string, attemptId: string, keyed: boolean): void {
+  const run = currentWorkflowAttempt(workflowId, runId, nodeId, attemptId)
+  const effect = getNodeRun(run, nodeId).sideEffect
+  if (effect?.status !== 'executing' || effect.dispatch) throw Error('工具派发权已失效')
+  effect.dispatch = keyed ? 'keyed' : 'unkeyed'
+  persistRun(workflowId, run, { type: 'side_effect_dispatch_claimed', nodeId, payload: { dispatch: effect.dispatch } })
+}
+
 /** 人工确认远端已完成、批准以相同幂等键重试、确认补偿已完成，或放弃本次副作用。 */
 export function resolveWorkflowSideEffect(workflowId: string, runId: string, nodeId: string, action: 'confirm' | 'retry' | 'compensate' | 'abandon'): WorkflowRun {
   const run = getWorkflowRun(workflowId, runId)
@@ -479,6 +508,7 @@ export function resolveWorkflowSideEffect(workflowId: string, runId: string, nod
   }
   if (run.status !== 'blocked' || nodeRun.status !== 'blocked' || nodeRun.sideEffect?.status !== 'requires_intervention') throw new Error('当前节点不需要副作用人工处置')
   if (action === 'retry') {
+    if (!keyedAttempts(nodeRun, nodeRun.attempt - 1)) throw Error('无法核实首次派发已带幂等键，请核账确认或补偿')
     archiveAttempt(nodeRun)
     nodeRun.status = 'ready'; nodeRun.finishedAt = undefined; nodeRun.error = undefined
     run.status = 'running'; run.finishedAt = undefined

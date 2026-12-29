@@ -1,3 +1,4 @@
+import { commitTransition } from './workflow-journal'
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,6 +23,7 @@ import {
   startWorkflowNode,
   revalidateWorkflowRunForResume,
   acquireWorkflowSideEffectLease,
+  recordWorkflowDispatch,
   requireWorkflowSideEffectIntervention,
   resolveWorkflowSideEffect,
 } from './workflow-service'
@@ -118,6 +120,8 @@ describe('Workflow Run 服务', () => {
     const run = createWorkflowRun(toolDefinition.id, {})
     const leased = acquireWorkflowSideEffectLease(toolDefinition.id, run.id, 'collect')
     const key = leased.nodeRuns?.collect!.sideEffect!.idempotencyKey
+    recordWorkflowDispatch(toolDefinition.id,run.id,'collect',leased.nodeRuns.collect!.attemptId!,true)
+    expect(() => recordWorkflowDispatch(toolDefinition.id,run.id,'collect',leased.nodeRuns.collect!.attemptId!,true)).toThrow()
     const blocked = requireWorkflowSideEffectIntervention(toolDefinition.id, run.id, 'collect', '进程中断')
     expect(blocked.status).toBe('blocked')
     expect(blocked.nodeRuns.collect?.error?.code).toBe('external_result_unknown')
@@ -125,6 +129,19 @@ describe('Workflow Run 服务', () => {
     const retried = resolveWorkflowSideEffect(toolDefinition.id, run.id, 'collect', 'retry')
     expect(retried.nodeRuns?.collect!.status).toBe('ready')
     expect(retried.nodeRuns?.collect!.sideEffect!.idempotencyKey).toBe(key)
+    for (const legacy of [false,true]) {
+      const unknown = createWorkflowRun(toolDefinition.id, {})
+      const lease = acquireWorkflowSideEffectLease(toolDefinition.id,unknown.id,'collect')
+      if (!legacy) recordWorkflowDispatch(toolDefinition.id,unknown.id,'collect',lease.nodeRuns.collect!.attemptId!,false)
+      requireWorkflowSideEffectIntervention(toolDefinition.id,unknown.id,'collect','断线')
+      expect(() => resolveWorkflowSideEffect(toolDefinition.id,unknown.id,'collect','retry')).toThrow('幂等键')
+    }
+    const legacyReady = structuredClone(retried)
+    delete legacyReady.nodeRuns.collect!.previousAttempts![0]!.sideEffect!.dispatch
+    commitTransition(toolDefinition.id,legacyReady,{type:'side_effect_resolved',id:'old',runId:run.id,nodeId:'collect',occurredAt:Date.now()},[])
+    expect(() => acquireWorkflowSideEffectLease(toolDefinition.id,run.id,'collect')).toThrow('历史派发')
+    expect(getWorkflowRun(toolDefinition.id,run.id)?.status).toBe('blocked')
+    expect(() => resolveWorkflowSideEffect(toolDefinition.id,run.id,'collect','retry')).toThrow('幂等键')
     const compensationRun = createWorkflowRun(toolDefinition.id, {})
     acquireWorkflowSideEffectLease(toolDefinition.id, compensationRun.id, 'collect')
     requireWorkflowSideEffectIntervention(toolDefinition.id, compensationRun.id, 'collect', '远端扣款状态未知')

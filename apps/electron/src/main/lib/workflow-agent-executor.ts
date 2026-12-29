@@ -7,6 +7,7 @@ import { resolveWorkflowNodeInput, validateWorkflowInput, validateWorkflowOutput
 import {
   completeWorkflowNode,
   currentWorkflowAttempt,
+  recordWorkflowDispatch,
   bindWorkflowAttemptSession,
   acquireWorkflowSideEffectLease,
   failWorkflowNode,
@@ -195,7 +196,9 @@ export async function executeWorkflowAgentNode(
   const attemptId = started.nodeRuns[nodeId]!.attemptId!
   const check = (): WorkflowRun => currentWorkflowAttempt(workflowId, runId, nodeId, attemptId)
   const dispatched = leased && bindWorkflowDispatch(policy, (node?.config as { toolName: string }).toolName,
-    nodeInput, leased.nodeRuns[nodeId]!.sideEffect!.idempotencyKey, check, Boolean(leased.nodeRuns[nodeId]!.previousAttempts?.length))
+    nodeInput, leased.nodeRuns[nodeId]!.sideEffect!.idempotencyKey,
+    keyed => recordWorkflowDispatch(workflowId, runId, nodeId, attemptId, keyed),
+    Boolean(leased.nodeRuns[nodeId]!.previousAttempts?.length))
   let session: { id: string }
   try {
     session = await sessionFactory.create(`Workflow: ${initial.snapshot.definition.name}`, channelId, initial.workspaceId)

@@ -357,6 +357,17 @@ async function checkAttempts(dir,restart) {
       sessionFactory:{create:()=>({id:'empty'})},runner:{async run(_,cb){cb.onComplete([])}}
     })
     assert.equal(outcome.status,'blocked')
+    const lost=flow.createWorkflowRun(id,{})
+    let delivered=0
+    await executeWorkflowAgentNode(id,lost.id,node,'local',undefined,{
+      sessionFactory:{create:()=>({id:'lost'})},runner:{async run(input){
+        const [tool]=workflowTools([{name:'Read',async execute(){delivered++;throw Error('lost')}}],input.workflowCapabilityPolicy)
+        await tool.execute({})
+      }}
+    })
+    assert.equal(delivered,1)
+    assert.throws(()=>flow.resolveWorkflowSideEffect(id,lost.id,node,'retry'),/幂等键/)
+    writeFileSync(dir+'/lost-run',lost.id)
     const ok=flow.createWorkflowRun(id,{})
     const confirmed=await executeWorkflowAgentNode(id,ok.id,node,'local',undefined,{
       sessionFactory:{create:()=>({id:'native'})},runner:{async run(input,cb){
@@ -375,6 +386,9 @@ async function checkAttempts(dir,restart) {
     writeFileSync(state,JSON.stringify({cancelled:cancelled.id,rid:run.id,external:external.id,attempt:second.attemptId,key:lease.actionId}))
   } else {
     const {rid,external,attempt,key,cancelled}=JSON.parse(readFileSync(state,'utf8'))
+    const lostId=readFileSync(dir+'/lost-run','utf8')
+    assert.throws(()=>flow.resolveWorkflowSideEffect(id,lostId,node,'retry'),/幂等键/)
+    assert.equal(flow.getWorkflowRun(id,lostId).nodeRuns[node].sideEffect.dispatch,'unkeyed')
     assert(flow.listRecoverableWorkflowRuns().some(r=>r.id===cancelled))
     assert.throws(()=>flow.resolveWorkflowSideEffect(id,cancelled,node,'retry'))
     assert.equal(flow.resolveWorkflowSideEffect(id,cancelled,node,'confirm').status,'cancelled')
