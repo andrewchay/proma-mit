@@ -9,7 +9,7 @@ import type React from 'react'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { fileToBase64, formatFileNames } from '@/lib/file-utils'
 import { MAX_ATTACHMENT_SIZE } from '@gravitas/shared'
-import { toast } from 'sonner'
+import { toast, Toaster } from 'sonner'
 
 /** 任务模式 */
 type TaskMode = 'chat' | 'agent'
@@ -31,10 +31,63 @@ interface ModelInfo {
   modelId: string
 }
 
+interface Draft { commandId: string; text: string; attachments: QuickAttachment[] }
+const emptyDraft = (): Draft => ({ commandId: crypto.randomUUID(), text: '', attachments: [] })
+const payload = (mode: TaskMode, draft: Draft) => ({
+  mode, commandId: draft.commandId, text: draft.text,
+  files: draft.attachments.map(({ filename, mediaType, base64, sourcePath, size }) =>
+    ({ filename, mediaType, base64, sourcePath, size })),
+})
+
 export function QuickTaskApp(): React.ReactElement {
   const [mode, setMode] = useState<TaskMode>('agent')
-  const [text, setText] = useState('')
-  const [attachments, setAttachments] = useState<QuickAttachment[]>([])
+  const [drafts, setDrafts] = useState(() => ({ agent: emptyDraft(), chat: emptyDraft() }))
+  const [ready, setReady] = useState(false)
+  const draft = drafts[mode]
+  const { text, attachments } = draft
+  const setText = (value: string) => setDrafts(prev => ({
+    ...prev, [mode]: { ...prev[mode], text: value, commandId: crypto.randomUUID() },
+  }))
+  const setAttachments = useCallback((change: (prev: QuickAttachment[]) => QuickAttachment[]) => {
+    setDrafts(prev => ({ ...prev, [mode]: { ...prev[mode], commandId: crypto.randomUUID(),
+      attachments: change(prev[mode].attachments) } }))
+  }, [mode])
+  const saved = useRef(new Set<string>())
+  useEffect(() => {
+    let active = true
+    void window.electronAPI.restoreQuickTasks().then(rows => {
+      if (!active) return
+      const restored = { agent: emptyDraft(), chat: emptyDraft() }
+      for (const row of rows) restored[row.mode] = { commandId: row.commandId, text: row.text,
+        attachments: (row.files ?? []).map(file => ({ ...file, id: crypto.randomUUID() })) }
+      saved.current = new Set([restored.chat.commandId, restored.agent.commandId])
+      setDrafts(restored)
+      setReady(true)
+    }).catch(() => toast.error('快速任务草稿无法恢复，已保留原文件'))
+    return () => { active = false }
+  }, [])
+  useEffect(() => {
+    if (!ready) return
+    const flush = () => {
+      for (const key of ['chat', 'agent'] as const) {
+        const value = drafts[key]
+        if (saved.current.has(value.commandId)) continue
+        void window.electronAPI.saveQuickTask(payload(key, value)).catch(() => {
+          saved.current.delete(value.commandId)
+          toast.error('快速任务草稿未保存')
+        })
+      }
+      saved.current = new Set([drafts.chat.commandId, drafts.agent.commandId])
+    }
+    const timer = window.setTimeout(flush, 250)
+    window.addEventListener('blur', flush)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('blur', flush)
+      window.removeEventListener('pagehide', flush)
+    }
+  }, [ready, drafts])
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null)
   const [isDragOver, setIsDragOver] = useState(false)
@@ -99,8 +152,6 @@ export function QuickTaskApp(): React.ReactElement {
   // 监听主进程的聚焦通知（窗口每次显示时）
   useEffect(() => {
     const cleanup = window.electronAPI.onQuickTaskFocus(() => {
-      setText('')
-      setAttachments([])
       focusInput()
       loadModelInfo()
     })
@@ -205,7 +256,7 @@ export function QuickTaskApp(): React.ReactElement {
     if (newAttachments.length > 0) {
       setAttachments((prev) => [...prev, ...newAttachments])
     }
-  }, [mode])
+  }, [mode, setAttachments])
 
   // 移除附件
   const removeAttachment = useCallback((id: string) => {
@@ -214,7 +265,7 @@ export function QuickTaskApp(): React.ReactElement {
       if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl)
       return prev.filter((a) => a.id !== id)
     })
-  }, [])
+  }, [setAttachments])
 
   // 粘贴事件
   const handlePaste = useCallback((e: React.ClipboardEvent) => {
@@ -253,7 +304,7 @@ export function QuickTaskApp(): React.ReactElement {
   // 提交任务
   const handleSubmit = useCallback(async () => {
     const trimmed = text.trim()
-    if ((!trimmed && attachments.length === 0) || isSubmitting) return
+    if (!ready || (!trimmed && attachments.length === 0) || isSubmitting) return
     const pathOnlyAttachments = attachments.filter((att) => att.sourcePath && !att.base64)
     if (mode === 'chat' && pathOnlyAttachments.length > 0) {
       toast.error(`Chat 暂不支持大文件附加，已保留在快速任务窗口：${formatFileNames(pathOnlyAttachments.map((att) => att.filename))}`)
@@ -262,21 +313,14 @@ export function QuickTaskApp(): React.ReactElement {
 
     setIsSubmitting(true)
     try {
-      await window.electronAPI.submitQuickTask({
-        text: trimmed,
-        mode,
-        files: attachments.map(({ filename, mediaType, base64, sourcePath, size }) => ({
-          filename, mediaType, base64, sourcePath, size,
-        })),
-      })
-      setText('')
-      setAttachments([])
+      await window.electronAPI.submitQuickTask(payload(mode, draft))
+      setDrafts(prev => prev[mode].commandId === draft.commandId ? { ...prev, [mode]: emptyDraft() } : prev)
     } catch (err) {
-      console.error('[快速任务] 提交失败:', err)
+      toast.error(err instanceof Error ? err.message : '提交失败，草稿已保留')
     } finally {
       setIsSubmitting(false)
     }
-  }, [text, mode, attachments, isSubmitting])
+  }, [text, mode, attachments, isSubmitting, draft, ready])
 
   // Enter 提交，Shift+Enter 换行
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -343,6 +387,7 @@ export function QuickTaskApp(): React.ReactElement {
 
         {/* 输入区域 */}
         <div className="flex-1 px-4 py-2">
+          <Toaster position="top-center" />
           <textarea
             ref={textareaRef}
             value={text}
@@ -352,7 +397,7 @@ export function QuickTaskApp(): React.ReactElement {
             placeholder={mode === 'agent' ? '向 Gravitas 描述你的任务，Enter 发送...' : '向 Gravitas 发送消息，Enter 发送...'}
             className="w-full resize-none bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/50 leading-relaxed"
             style={{ minHeight: '60px', maxHeight: '160px' }}
-            disabled={isSubmitting}
+            disabled={!ready || isSubmitting}
             rows={3}
           />
         </div>

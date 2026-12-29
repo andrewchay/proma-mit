@@ -199,6 +199,7 @@ export function GlobalShortcuts(): null {
   useEffect(() => {
     const cleanup = window.electronAPI.onQuickTaskOpenSession(async (data) => {
       try {
+        if (store.get(agentPendingPromptAtom) || store.get(chatPendingMessageAtom)) return false
         // 切换到对应模式
         store.set(appModeAtom, data.mode)
         store.set(activeViewAtom, 'conversations')
@@ -207,6 +208,7 @@ export function GlobalShortcuts(): null {
           // Agent 模式：创建会话 + 保存附件到 session 目录
           const channelId = store.get(agentChannelIdAtom) || undefined
           const workspaceId = store.get(currentAgentWorkspaceIdAtom) || undefined
+          if (data.files?.length && !store.get(agentWorkspacesAtom).some(w => w.id === workspaceId)) return false
           const meta = await window.electronAPI.createAgentSession(
             undefined,
             channelId,
@@ -222,6 +224,7 @@ export function GlobalShortcuts(): null {
           if (data.files && data.files.length > 0 && workspaceId) {
             const workspaces = store.get(agentWorkspacesAtom)
             const workspace = workspaces.find((w) => w.id === workspaceId)
+            if (!workspace) return false
             if (workspace) {
               try {
                 const allRefs: Array<{ filename: string; targetPath: string }> = []
@@ -241,7 +244,7 @@ export function GlobalShortcuts(): null {
                   if (parentPath) additionalDirectories.add(parentPath)
                 }
 
-                const filesToSave = data.files.filter((f) => f.base64).map((f) => ({
+                const filesToSave = data.files.filter((f) => f.base64 !== undefined).map((f) => ({
                   filename: f.filename,
                   data: f.base64!,
                 }))
@@ -254,16 +257,19 @@ export function GlobalShortcuts(): null {
                   allRefs.push(...saved)
                 }
 
+                if (allRefs.length !== data.files.length) return false
                 if (allRefs.length > 0) {
                   const refs = allRefs.map((f) => `- ${f.filename}: ${f.targetPath}`).join('\n')
                   fileReferences = `<attached_files>\n${refs}\n</attached_files>\n\n`
                 }
               } catch (error) {
                 console.error('[快速任务] 保存 Agent 附件失败:', error)
+                return false
               }
             }
           }
 
+          if (store.get(agentPendingPromptAtom)) return false
           openSessionInStore(store, { type: 'agent', sessionId: meta.id })
 
           // 设置待发送消息（附件引用已内联到消息文本中）
@@ -288,10 +294,7 @@ export function GlobalShortcuts(): null {
           const savedAttachments: import('@gravitas/shared').FileAttachment[] = []
           if (data.files && data.files.length > 0) {
             for (const file of data.files) {
-              if (!file.base64) {
-                console.warn('[快速任务] Chat 附件缺少 base64，已跳过:', file.filename)
-                continue
-              }
+              if (file.base64 === undefined) return false
               try {
                 const result = await window.electronAPI.saveAttachment({
                   conversationId: meta.id,
@@ -302,10 +305,12 @@ export function GlobalShortcuts(): null {
                 savedAttachments.push(result.attachment)
               } catch (error) {
                 console.error('[快速任务] 保存 Chat 附件失败:', error)
+                return false
               }
             }
           }
 
+          if (store.get(chatPendingMessageAtom)) return false
           openSessionInStore(store, { type: 'chat', sessionId: meta.id })
 
           // 设置待发送消息（含已保存的附件）
@@ -315,8 +320,10 @@ export function GlobalShortcuts(): null {
             attachments: savedAttachments.length > 0 ? savedAttachments : undefined,
           })
         }
+      return true
       } catch (error) {
         console.error('[快速任务] 创建会话失败:', error)
+        return false
       }
     })
     return cleanup

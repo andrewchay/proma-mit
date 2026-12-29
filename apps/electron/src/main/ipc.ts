@@ -1,4 +1,6 @@
-import { isQuickTask } from '../types/window-events'
+import { QuickTaskDelivery } from './lib/quick-task-delivery'
+import { getConfigDir as quickProfile } from './lib/config-paths'
+import { isQuickCommand } from '../types/window-events'
 /**
  * IPC 处理器模块
  *
@@ -4538,29 +4540,44 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
 
   // ===== 快速任务窗口 =====
 
-  // 提交快速任务 → 隐藏窗口 + 转发到主窗口（由渲染进程创建会话并发送消息）
-  ipcMain.handle(
-    QUICK_TASK_IPC_CHANNELS.SUBMIT,
-    async (event, input: unknown): Promise<void> => {
-      if (!isQuickTask(input)) throw new Error('快速任务参数无效')
-      const { getQuickTaskWindow, hideQuickTaskWindow } = await import('./lib/quick-task-window')
-      if (getQuickTaskWindow()?.webContents !== event.sender) throw new Error('快速任务来源窗口无效')
-      const { getMainWindow } = await import('./main-window')
-      hideQuickTaskWindow()
-
-      const mainWin = getMainWindow()
-      if (mainWin && !mainWin.isDestroyed()) {
-        // 转发到主窗口渲染进程，由 GlobalShortcuts 创建会话并触发发送
-        mainWin.webContents.send(QUICK_TASK_IPC_CHANNELS.OPEN_SESSION, {
-          mode: input.mode,
-          text: input.text,
-          files: input.files,
-        })
-        mainWin.show()
-        mainWin.focus()
-      }
+  const quick = new QuickTaskDelivery(quickProfile() + '/quick-tasks')
+  let receiver: Electron.WebContents | undefined
+  ipcMain.on(QUICK_TASK_IPC_CHANNELS.READY, (event, ready) => {
+    const { getMainWindow } = require('./main-window') as typeof import('./main-window')
+    if (event.sender !== getMainWindow()?.webContents || event.senderFrame !== event.sender.mainFrame) return
+    receiver = ready === true ? event.sender : undefined
+  })
+  ipcMain.on(QUICK_TASK_IPC_CHANNELS.ACK, (event, id, accepted) => {
+    if (event.sender === receiver && event.senderFrame === event.sender.mainFrame) quick.acknowledge(event.sender.id, id, accepted)
+  })
+  const requireQuickWindow = (event: Electron.IpcMainInvokeEvent) => {
+    const panel = require('./lib/quick-task-window') as typeof import('./lib/quick-task-window')
+    if (event.sender !== panel.getQuickTaskWindow()?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      throw Error('快速任务来源窗口无效')
     }
-  )
+    return panel
+  }
+  ipcMain.handle(QUICK_TASK_IPC_CHANNELS.RESTORE, event => {
+    requireQuickWindow(event)
+    return quick.restore()
+  })
+  ipcMain.handle(QUICK_TASK_IPC_CHANNELS.SAVE, (event, input: unknown) => {
+    requireQuickWindow(event)
+    if (!isQuickCommand(input, true)) throw Error('草稿无效')
+    quick.save(input)
+  })
+  ipcMain.handle(QUICK_TASK_IPC_CHANNELS.SUBMIT, async (event, input: unknown) => {
+    if (!isQuickCommand(input)) throw Error('快速任务参数无效')
+    const panel = requireQuickWindow(event)
+    const { getMainWindow } = await import('./main-window')
+    const target = getMainWindow()
+    if (!target || target.isDestroyed() || receiver !== target.webContents || receiver.isLoadingMainFrame()) {
+      throw Error('主窗口未就绪，草稿已保留')
+    }
+    await quick.send(input, receiver.id, () => target.webContents.send(QUICK_TASK_IPC_CHANNELS.OPEN_SESSION, input))
+    panel.hideQuickTaskWindow()
+    if (!target.isDestroyed()) { target.show(); target.focus() }
+  })
 
   // 隐藏快速任务窗口
   ipcMain.handle(

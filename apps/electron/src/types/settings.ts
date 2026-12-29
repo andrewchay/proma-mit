@@ -457,6 +457,10 @@ export const QUICK_TASK_IPC_CHANNELS = {
   /** 提交快速任务（渲染进程 → 主进程） */
   SUBMIT: 'quick-task:submit',
   OPEN_SESSION: 'quick-task:open-session',
+  ACK: 'quick-task:ack',
+  READY: 'quick-task:ready',
+  SAVE: 'quick-task:save',
+  RESTORE: 'quick-task:restore',
   /** 隐藏快速任务窗口 */
   HIDE: 'quick-task:hide',
   /** 通知渲染进程聚焦输入框 */
@@ -525,7 +529,7 @@ export interface QuickTaskFile {
 }
 
 /** 主窗口接收的快速任务打开会话数据 */
-export type QuickTaskOpenSessionData = QuickTaskSubmitInput
+export type QuickTaskOpenSessionData = QuickTaskSubmitInput & { commandId: string }
 
 /** 菜单栏打开 Agent 会话事件 */
 export interface TrayOpenAgentSessionData {

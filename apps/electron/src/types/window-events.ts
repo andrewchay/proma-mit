@@ -1,5 +1,5 @@
 import { MAX_ATTACHMENT_SIZE } from '@gravitas/shared'
-import type { QuickTaskSubmitInput, TrayOpenAgentSessionData, TrayCreateSessionData } from './settings'
+import type { QuickTaskOpenSessionData, QuickTaskSubmitInput, TrayOpenAgentSessionData, TrayCreateSessionData } from './settings'
 
 function record(data: unknown): data is Record<string, unknown> {
   return !!data && typeof data === 'object' && !Array.isArray(data)
@@ -52,4 +52,11 @@ export function subscribeWindowEvent<T>(ipc: Receiver, channel: string, valid: (
     active = false
     ipc.removeListener(channel, listener)
   }
+}
+
+export function isQuickCommand(data: unknown, allowEmpty = false): data is QuickTaskOpenSessionData {
+  if (!record(data) || typeof data.commandId !== 'string' ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(data.commandId)) return false
+  return isQuickTask(data) || (allowEmpty && isTrayCreate(data) && typeof data.text === 'string' &&
+    (data.files === undefined || (Array.isArray(data.files) && !data.files.length)))
 }

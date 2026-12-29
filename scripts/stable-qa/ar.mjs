@@ -86,6 +86,8 @@ export async function checkDesktop(win, dir) {
   checks.push('ipc-invalid-dispose')
   await checkProjectRefresh(dir,restart)
   checks.push('project-refresh-isolation')
+  await checkQuickDelivery(dir,restart,win)
+  checks.push('quick-drafts-ack-once')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -822,4 +824,36 @@ async function checkProjectRefresh(dir,restart) {
   assert.throws(()=>tasksForProject(a,data))
   assert.deepEqual(rows,[id])
   assert.deepEqual(errors,['纪要'])
+}
+
+import { QuickTaskDelivery } from '../../apps/electron/src/main/lib/quick-task-delivery'
+import { createQuickTaskWindow, getQuickTaskWindow } from '../../apps/electron/src/main/lib/quick-task-window'
+
+async function checkQuickDelivery(dir,restart,win) {
+  const service=new QuickTaskDelivery(dir+'/ar27')
+  const data={commandId:'00000000-0000-4000-8000-000000000027',mode:'agent',text:'QA27'}
+  let sent=0
+  const send=()=>service.send(data,win.webContents.id,()=>{
+    sent++
+    service.acknowledge(win.webContents.id,data.commandId,true)
+  })
+  if (!restart) {
+    await assert.rejects(service.send(data,undefined,()=>{sent++}),/未就绪/)
+    await send()
+  }
+  await send()
+  assert.equal(sent,restart?0:1)
+  createQuickTaskWindow()
+  const panel=getQuickTaskWindow().webContents
+  if (panel.isLoadingMainFrame()) await new Promise(resolve=>panel.once('did-finish-load',resolve))
+  const js=code=>panel.executeJavaScript(code)
+  if (!restart) await js('window.electronAPI.saveQuickTask('+JSON.stringify(data)+')')
+  const drafts=await js('window.electronAPI.restoreQuickTasks()')
+  assert.equal(drafts.find(item=>item.mode==='agent').text,'QA27')
+  if (restart) {
+    for (let i=0;i<40 && !await js("document.querySelector('textarea')?.value==='QA27'");i++) await new Promise(resolve=>setTimeout(resolve,100))
+    panel.send(quickChannels.FOCUS)
+    assert.equal(await js("document.querySelector('textarea')?.value"),'QA27')
+  }
+  await assert.rejects(win.webContents.executeJavaScript('window.electronAPI.restoreQuickTasks()'),/来源窗口无效/)
 }

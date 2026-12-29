@@ -1,4 +1,4 @@
-import { isQuickTask, isTrayOpen, isTrayCreate, subscribeWindowEvent } from '../types/window-events'
+import { isQuickCommand, isTrayOpen, isTrayCreate, subscribeWindowEvent } from '../types/window-events'
 /**
  * Preload 脚本
  *
@@ -181,7 +181,6 @@ import type {
   UserProfile,
   AppSettings,
   AgentAllowlist,
-  QuickTaskSubmitInput,
   QuickTaskOpenSessionData,
   VoiceDictationAudioChunkInput,
   VoiceDictationCommitInput,
@@ -1612,7 +1611,9 @@ export interface ElectronAPI {
   // ===== 快速任务窗口 =====
 
   /** 提交快速任务 */
-  submitQuickTask: (input: QuickTaskSubmitInput) => Promise<void>
+  saveQuickTask: (input: QuickTaskOpenSessionData) => Promise<void>
+  restoreQuickTasks: () => Promise<QuickTaskOpenSessionData[]>
+  submitQuickTask: (input: QuickTaskOpenSessionData) => Promise<void>
   /** 隐藏快速任务窗口 */
   hideQuickTask: () => Promise<void>
   /** 重新注册全局快捷键（设置变更后） */
@@ -1620,7 +1621,7 @@ export interface ElectronAPI {
   /** 订阅快速任务窗口聚焦事件 */
   onQuickTaskFocus: (callback: () => void) => () => void
   /** 订阅快速任务打开会话事件（主窗口接收，由渲染进程负责创建会话） */
-  onQuickTaskOpenSession: (callback: (data: QuickTaskOpenSessionData) => void) => () => void
+  onQuickTaskOpenSession: (callback: (data: QuickTaskOpenSessionData) => Promise<boolean>) => () => void
 
   // ===== 语音输入 =====
 
@@ -4759,7 +4760,9 @@ const electronAPI: ElectronAPI = {
 
   // ===== 快速任务窗口 =====
 
-  submitQuickTask: (input: QuickTaskSubmitInput) => {
+  saveQuickTask: input => ipcRenderer.invoke(QUICK_TASK_IPC_CHANNELS.SAVE, input),
+  restoreQuickTasks: () => ipcRenderer.invoke(QUICK_TASK_IPC_CHANNELS.RESTORE),
+  submitQuickTask: (input: QuickTaskOpenSessionData) => {
     return ipcRenderer.invoke(QUICK_TASK_IPC_CHANNELS.SUBMIT, input)
   },
 
@@ -4775,8 +4778,14 @@ const electronAPI: ElectronAPI = {
     return subscribeWindowEvent(ipcRenderer, QUICK_TASK_IPC_CHANNELS.FOCUS, (v): v is undefined => v === undefined, callback)
   },
 
-  onQuickTaskOpenSession: (callback: (data: QuickTaskOpenSessionData) => void) => {
-    return subscribeWindowEvent(ipcRenderer, QUICK_TASK_IPC_CHANNELS.OPEN_SESSION, isQuickTask, callback)
+  onQuickTaskOpenSession: (callback: (data: QuickTaskOpenSessionData) => Promise<boolean>) => {
+    const stop = subscribeWindowEvent(ipcRenderer, QUICK_TASK_IPC_CHANNELS.OPEN_SESSION, isQuickCommand, async data => {
+      let accepted = false
+      try { accepted = await callback(data) }
+      finally { ipcRenderer.send(QUICK_TASK_IPC_CHANNELS.ACK, data.commandId, accepted) }
+    })
+    ipcRenderer.send(QUICK_TASK_IPC_CHANNELS.READY, true)
+    return () => { stop(); ipcRenderer.send(QUICK_TASK_IPC_CHANNELS.READY, false) }
   },
 
   // ===== 语音输入 =====
