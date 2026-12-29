@@ -1,6 +1,7 @@
 import {checkHandoff} from './runtime-handoff.mjs'
 import {checkReconnect} from './mcp-reconnect.mjs'
 import {checkAttachmentRace} from './attachment-race.mjs'
+import {checkDesktop as checkRoundtrip} from './roundtrip.mjs'
 import {checkSpaces} from './dual-space.mjs'
 import {checkDelegation} from './delegation.mjs'
 import {checkOutcomes} from './outcomes.mjs'
@@ -30,6 +31,11 @@ export async function checkDesktop(win,dir) {
   const [expected,prototype]=readFileSync(dir+'/fingerprints','utf8').split('\n').map(s=>s.slice(0,64))
   assert.equal(fingerprint,expected,'包已变化，须复验')
   assert.equal(sha(dir+'/reference.html'),prototype,'原型已变化，须复验')
+  // 从旧版本复制的隔离数据仅进入往返测试，不能当作干净首启回执。
+  if (existsSync(dir+'/profile/owner-config/e12.json')) {
+    assert(existsSync(dir+'/roundtrip-mode'))
+    return checkRoundtrip(win,dir)
+  }
   const log=value=>appendFileSync(dir+'/events.jsonl',JSON.stringify(value)+'\n')
   const wc=win.webContents
   // 隔离包可能被其他窗口遮住，避免合成帧一直挂起。
