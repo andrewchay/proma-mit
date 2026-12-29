@@ -239,3 +239,22 @@ describe('真实 MCP stdio 连接', () => {
     expect(manager.getReapEvidence()[0]?.signals).toEqual([])
   }, 15_000)
 })
+
+import { mcpKey, revokeCapability } from '../capability-lease'
+test('同名冲突不注册，撤权只能使对应服务器的旧工具失效', async () => {
+  const entry = { enabled: true, type: 'http' as const, url: 'https://example.invalid' }
+  const manager = new McpClientManager({ a: entry, b: entry }, '/tmp', { workspaceSlug: 'qa21' })
+  let calls = 0
+  ;(manager as unknown as { servers: unknown[] }).servers = ['a', 'b'].map(name => ({
+    name, client: {
+      listTools: async () => ({ tools: ['echo', 'r.x', 'r/x'].map(name => ({ name })) }),
+      callTool: async () => { calls++ },
+    },
+  }))
+  const tools = await manager.listAllTools()
+  expect(tools.map(t => t.name)).toEqual(['mcp__a__echo', 'mcp__b__echo'])
+  revokeCapability(mcpKey('qa21', 'a'))
+  expect((await tools[0]!.execute({}, { sessionId: 's', cwd: '/tmp' })).isError).toBe(true)
+  expect((await manager.listAllTools()).map(t => t.name)).toEqual(['mcp__b__echo'])
+  expect(calls).toBe(0)
+})

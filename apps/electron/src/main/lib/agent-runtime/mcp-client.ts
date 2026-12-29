@@ -1,3 +1,4 @@
+import { mcpKey, leaseCurrent } from '../capability-lease'
 /**
  * MCP 客户端管理器（Provider-Agnostic Runtime）
  *
@@ -89,6 +90,10 @@ function describeReapStatus(evidence: ReapEvidence): string {
 
 export class McpClientManager {
   private servers: ConnectedServer[] = []
+  private readonly leases = new Map<string, () => boolean>()
+  private available(name: string) {
+    return !this.disconnected && (this.leases.get(name)?.() ?? true)
+  }
   private abortSignal?: AbortSignal
   private disconnected = false
   /** 最近一次 disconnect 的进程树回收证据，供审计与测试读取。 */
@@ -107,6 +112,9 @@ export class McpClientManager {
       disconnectOnAbort?: boolean
     },
   ) {
+    if (options?.workspaceSlug) for (const name of Object.keys(configs)) {
+      this.leases.set(name, leaseCurrent(mcpKey(options.workspaceSlug, name)))
+    }
     this.abortSignal = options?.abortSignal
     if (options?.disconnectOnAbort !== false) {
       this.abortSignal?.addEventListener('abort', () => {
@@ -183,9 +191,10 @@ export class McpClientManager {
     const tools: RuntimeToolDefinition[] = []
     for (const server of this.servers) {
       if ((abortSignal ?? this.abortSignal)?.aborted) break
-      if (server.closed) continue
+      if (server.closed || !this.available(server.name)) continue
       try {
         const result = await server.client.listTools(undefined, { signal: abortSignal ?? this.abortSignal })
+        if (!this.available(server.name)) continue
         for (const tool of result.tools) {
           const namespacedName = sanitizeMcpToolName(`mcp__${server.name}__${tool.name}`)
           tools.push({
@@ -205,7 +214,10 @@ export class McpClientManager {
         console.error(`[MCP 客户端] 列出服务器 ${server.name} 工具失败:`, message)
       }
     }
-    return tools
+    // 规范化后重名时两端都不暴露，禁止按连接顺序选择目标。
+    const names = new Map<string, number>()
+    for (const tool of tools) names.set(tool.name, (names.get(tool.name) ?? 0) + 1)
+    return tools.filter(tool => names.get(tool.name) === 1)
   }
 
   /**
@@ -226,7 +238,7 @@ export class McpClientManager {
       return { content: '操作已中止', isError: true, toolCallId: '' }
     }
 
-    const server = this.servers.find((s) => s.name === serverName && !s.closed)
+    const server = this.servers.find((s) => s.name === serverName && !s.closed && this.available(s.name))
     if (!server) {
       return { content: `MCP 服务器未连接: ${serverName}`, isError: true, toolCallId: '' }
     }
@@ -257,6 +269,12 @@ export class McpClientManager {
     const tracked = await beginTrackedAction({ sessionId: ctx.sessionId, tool: `MCP 工具 ${serverName}__${toolName}`, actionKey, detail: { server: serverName, tool: toolName }, reason: '动作已登记，结果待确认' })
     if (!tracked) return { content: '同一动作正在执行或等待核对，禁止重复派发', isError: true, toolCallId: '' }
 
+    if (!this.available(serverName) || ctx.abortSignal?.aborted) {
+      const reason = '发送前权限已撤回或执行已停止，未发送请求'
+      await finishTrackedAction(tracked, false, reason)
+      await resolveUnknownAction({ sessionId: ctx.sessionId, id: tracked.id, resolution: reason })
+      return { content: reason, isError: true, toolCallId: '' }
+    }
     try {
       const result = await server.client.callTool(
         { name: toolName, arguments: args as Record<string, unknown> },
@@ -329,7 +347,7 @@ export class McpClientManager {
     const result: Array<{ server: string; resources: unknown[] }> = []
     for (const server of this.servers) {
       if ((abortSignal ?? this.abortSignal)?.aborted) break
-      if (server.closed) continue
+      if (server.closed || !this.available(server.name)) continue
       try {
         const response = await server.client.listResources()
         result.push({ server: server.name, resources: response.resources as unknown[] })
@@ -343,7 +361,7 @@ export class McpClientManager {
 
   /** 连接代次绑定具体 transport；重连后旧来源必须重新注册。 */
   getConnectionIdentity(serverName: string): string | undefined {
-    const server = this.servers.find(item => item.name === serverName)
+    const server = this.servers.find(item => item.name === serverName && this.available(item.name))
     if (!server) return undefined
     let identity = connectionIdentities.get(server.transport)
     if (!identity) {
@@ -355,10 +373,11 @@ export class McpClientManager {
 
   /** 只从指定服务器读取，供工作台连接器避免同 URI 跨账户串用。 */
   async readResourceFromServer(serverName: string, uri: string, abortSignal?: AbortSignal, strictText = false): Promise<{ server: string; content: string; mimeType?: string } | undefined> {
-    const server = this.servers.find(item => item.name === serverName)
+    const server = this.servers.find(item => item.name === serverName && this.available(item.name))
     if (!server || server.closed || (abortSignal ?? this.abortSignal)?.aborted) return undefined
     try {
       const response = await server.client.readResource({ uri })
+      if (!this.available(serverName)) return undefined
       if (strictText) {
         const contents = response.contents
         const item = contents?.[0]
@@ -395,12 +414,12 @@ export class McpClientManager {
 
   /** 失效连接不再提供给新会话；已有会话仍可使用其余连接。 */
   get hasClosedConnection(): boolean {
-    return this.disconnected || this.servers.some(server => server.closed)
+    return this.disconnected || this.servers.some(server => server.closed || !this.available(server.name))
   }
 
   /** 当前是否已连接任意服务器 */
   get isConnected(): boolean {
-    return this.servers.some(server => !server.closed)
+    return this.servers.some(server => !server.closed && this.available(server.name))
   }
 
   /** 根据配置创建对应传输层 */

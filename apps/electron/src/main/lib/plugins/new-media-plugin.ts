@@ -1,3 +1,4 @@
+import { pluginSwitch } from '../plugin-preferences'
 import type { RuntimeToolDefinition } from '../agent-runtime/types'
 import type { BuiltinPluginRuntime } from '../plugin-manager'
 import type { PluginSkillContribution, WechatBodyImage } from '@gravitas/shared'
@@ -798,8 +799,7 @@ export function newMediaPluginRuntime(): BuiltinPluginRuntime {
       permissions: {},
       entrypoints: {},
     },
-    isEnabled: () => isNewMediaEnabled(),
-    setEnabled: async () => true,
+    ...pluginSwitch('com.gravitas.new-media', () => isNewMediaEnabled()),
     isSupported: () => true,
     contributeTools: contentTools,
     contributePrompts: () => isNewMediaEnabled() ? [

@@ -1,4 +1,7 @@
-import { describe, expect, mock, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, mock, test } from 'bun:test'
 import { buildElectronMock } from './testing/electron-mock'
 import type { PluginManifest } from '@gravitas/shared'
 
@@ -11,7 +14,17 @@ import type { PluginManifest } from '@gravitas/shared'
 
 mock.module('electron', () => buildElectronMock())
 
+const original = process.env.PROMA_TEST_CONFIG_DIR
+const dir = mkdtempSync(join(tmpdir(), 'plugin-prefs-'))
+process.env.PROMA_TEST_CONFIG_DIR = dir
+afterAll(() => {
+  if (original) process.env.PROMA_TEST_CONFIG_DIR = original
+  else delete process.env.PROMA_TEST_CONFIG_DIR
+  rmSync(dir, { recursive: true, force: true })
+})
+
 const {
+  collectContributingTools,
   registerPlugin,
   importPluginFromManifest,
   listPluginStates,
@@ -100,4 +113,31 @@ describe('插件/SDK 开放（PH2-F）', () => {
     expect(importPluginFromManifest({ ...makeManifest('x'.repeat(300)) })).toBe(false)
     expect(removePlugin('com.test.bad-surfaces')).toBe(true)
   })
+})
+
+test('停用再开启或重装同名插件时旧工具仍不可使用', async () => {
+  const id = 'qa.revocation'
+  let calls = 0
+  const runtime = { contributeTools: () => [{ name: 'qa_echo', description: 'qa', parameters: { type: 'object' as const, properties: {} },
+    async execute() { calls++; return { content: 'ok', isError: false, toolCallId: '' } } }] }
+  registerPlugin(makeManifest(id), runtime)
+  const get = () => collectContributingTools().find(t => t.name === 'qa_echo')!
+  const old = get()
+  const ctx = { sessionId: 'qa', cwd: dir }
+  await setPluginEnabled(id, false)
+  expect(get()).toBeUndefined()
+  await setPluginEnabled(id, true)
+  expect((await old.execute({}, ctx)).isError).toBe(true)
+  const fresh = get()
+  expect((await fresh.execute({}, ctx)).isError).toBe(false)
+  removePlugin(id)
+  registerPlugin(makeManifest(id), runtime)
+  expect((await fresh.execute({}, ctx)).isError).toBe(true)
+  expect(calls).toBe(1)
+})
+
+test('未真正改变状态的启停回调不能报告成功', async () => {
+  const id = 'qa.unchanged'
+  registerPlugin(makeManifest(id), { isEnabled: () => true, setEnabled: async () => true })
+  expect(await setPluginEnabled(id, false)).toBeNull()
 })

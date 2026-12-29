@@ -74,6 +74,8 @@ export async function checkDesktop(win, dir) {
   checks.push('4-entry-verdict')
   await checkRoomHandoff(dir,restart)
   checks.push('room-private-blind-handoff')
+  await checkCapabilityLease(dir,restart)
+  checks.push('plugin-disable-mcp-revoke')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -633,4 +635,41 @@ async function checkRoomHandoff(dir,restart) {
   }
   const round=read().rounds[0]
   assert.equal(sealed({...round,audience:'independent',replies:[...round.replies,...round.replies]}),true)
+}
+
+import * as extensions from '../../apps/electron/src/main/lib/plugin-manager'
+import { McpClientManager } from '../../apps/electron/src/main/lib/agent-runtime/mcp-client'
+
+async function checkCapabilityLease(dir,restart) {
+  const id='qa.persisted'
+  const state=()=>extensions.listPluginStates().find(item=>item.id===id)
+  if (!restart) {
+    assert.equal(extensions.importPluginFromManifest({id,name:'隔离清单',version:'1'}),true)
+    assert.equal((await extensions.setPluginEnabled(id,false)).enabled,false)
+  }
+  assert.equal(state().enabled,false)
+  let calls=0
+  const key='qa.temporary'
+  extensions.registerPlugin({id:key,name:'受控测试'}, {contributeTools:()=>[{
+    name:'qa_permission_test',description:'qa',parameters:{type:'object',properties:{}},
+    execute:async()=>{ calls++; return {content:'ok',isError:false,toolCallId:''} },
+  }]})
+  const tool=extensions.collectContributingTools().find(t=>t.name==='qa_permission_test')
+  const ctx={sessionId:'qa',cwd:dir}
+  assert.equal((await tool.execute({},ctx)).isError,false)
+  await extensions.setPluginEnabled(key,false)
+  assert.equal((await tool.execute({},ctx)).isError,true)
+  extensions.removePlugin(key)
+  const file=dir+'/ar21-workspace'
+  const slug=restart?readFileSync(file,'utf8'):ws.createAgentWorkspace('AR21').slug
+  if (restart) assert.equal(ws.getWorkspaceMcpConfig(slug).servers.qa.enabled,false)
+  else writeFileSync(file,slug)
+  const entry={type:'http',url:'https://example.invalid',enabled:true}
+  ws.saveWorkspaceMcpConfig(slug,{servers:{qa:entry}})
+  const manager=new McpClientManager(ws.getWorkspaceMcpConfig(slug).servers,dir,{workspaceSlug:slug})
+  manager.servers=[{name:'qa',client:{listTools:async()=>({tools:[{name:'read'}]}),callTool:async()=>{calls++}}}]
+  const [read]=await manager.listAllTools()
+  ws.saveWorkspaceMcpConfig(slug,{servers:{qa:{...entry,enabled:false}}})
+  assert.equal((await read.execute({},ctx)).isError,true)
+  assert.equal(calls,1)
 }

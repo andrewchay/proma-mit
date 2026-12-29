@@ -1,3 +1,4 @@
+import { mcpKey, revokeCapability } from './capability-lease'
 /**
  * Agent 工作区管理器
  *
@@ -610,6 +611,7 @@ export function getWorkspaceMcpConfig(workspaceSlug: string, strict = false): Wo
 }
 
 export function saveWorkspaceMcpConfig(workspaceSlug: string, config: WorkspaceMcpConfig): void {
+  const previous = getWorkspaceMcpConfig(workspaceSlug).servers
   // 自动快照：保存 MCP 配置前备份当前配置
   autoSnapshotBeforeUpdate(workspaceSlug, '保存 MCP 配置前')
 
@@ -631,6 +633,9 @@ export function saveWorkspaceMcpConfig(workspaceSlug: string, config: WorkspaceM
       toSave.servers[name] = cloned
     }
     writeFileSync(mcpPath, JSON.stringify(toSave, null, 2), 'utf-8')
+    for (const name of new Set([...Object.keys(previous), ...Object.keys(toSave.servers)])) {
+      if (JSON.stringify(previous[name]) !== JSON.stringify(config.servers[name])) revokeCapability(mcpKey(workspaceSlug, name))
+    }
     console.log(`[Agent 工作区] 已保存 MCP 配置: ${workspaceSlug}`)
 
     // 审计：MCP 配置保存

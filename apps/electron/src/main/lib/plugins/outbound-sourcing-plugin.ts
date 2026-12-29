@@ -1,3 +1,4 @@
+import { pluginSwitch } from '../plugin-preferences'
 /** 出海 sourcing 领域包：把 Redvia 的买家发现、线索判断和外联准备能力接入 Agent。 */
 import type { RuntimeToolDefinition } from '../agent-runtime/types'
 import type { BuiltinPluginRuntime } from '../plugin-manager'
@@ -34,8 +35,7 @@ export function outboundSourcingPluginRuntime(): BuiltinPluginRuntime {
       permissions: {},
       entrypoints: {},
     },
-    isEnabled: () => readEnabled().includes('outbound-sourcing'),
-    setEnabled: async () => true,
+    ...pluginSwitch('com.gravitas.outbound-sourcing', () => readEnabled().includes('outbound-sourcing')),
     isSupported: () => true,
     contributePrompts: () => [
       '出海 sourcing：当用户要找海外买家、生成国家/关键词计划、判断线索质量、准备首次外联或回复买家邮件时，优先使用 sourcing_* 工具。冷首触用 sourcing_draft_outreach（注入画像与知识库）；回复来信用 sourcing_draft_reply（线程头 + Calendly 意向判定，低意向来信不得附 Calendly）。邮件收发：用 sourcing_list_inbox 查看来信、sourcing_get_mail_status 查询往来状态，发送一律用 sourcing_queue_email 入队——邮件只会在用户于待发队列中逐封确认后才发出，你永远不能直接发送邮件。检索与核验：sourcing_search_buyers 收集候选公司与来源，sourcing_verify_company 抓官网返回证据（证据不等于结论），sourcing_build_persona 合成决策人画像假设；进度用 sourcing_outreach_metrics 查看漏斗。先核验公司、国家、网站和联系人，再给出结论；不要把候选公司当成已验证事实。',

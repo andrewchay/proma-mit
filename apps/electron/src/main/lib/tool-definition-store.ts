@@ -144,7 +144,8 @@ function readToolDirState(
  */
 export type DirectoryToolsetFilter = (pluginId: string, domain?: string) => boolean
 
-export function collectDirectoryTools(shouldInclude?: DirectoryToolsetFilter): RuntimeToolDefinition[] {
+export function collectDirectoryTools(shouldInclude?: DirectoryToolsetFilter,
+  bind?: (tool: RuntimeToolDefinition, pluginId: string, domain?: string) => RuntimeToolDefinition): RuntimeToolDefinition[] {
   const tools: RuntimeToolDefinition[] = []
   const toolsDir = getDefaultToolsUserDir()
   if (!existsSync(toolsDir)) return tools
@@ -155,10 +156,10 @@ export function collectDirectoryTools(shouldInclude?: DirectoryToolsetFilter): R
     if (!state) continue
 
     for (const toolState of state.tools) {
-    if (shouldInclude && !shouldInclude(pluginId, toolState.domain)) continue
+      if (shouldInclude && !shouldInclude(pluginId, toolState.domain)) continue
       try {
         const tool = loadToolFromDirState(toolState)
-        if (tool) tools.push(tool)
+        if (tool) tools.push(bind ? bind(tool, pluginId, toolState.domain) : tool)
       } catch (error) {
         console.warn(`[ToolDir] 加载工具失败: ${pluginId}/${toolState.domain}/${toolState.id}`, error)
       }

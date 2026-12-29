@@ -1,3 +1,4 @@
+import { pluginSwitch } from '../plugin-preferences'
 /**
  * 学术助手插件（com.gravitas.academic）
  *
@@ -366,8 +367,7 @@ export function academicPluginRuntime(): BuiltinPluginRuntime {
       permissions: {},
       entrypoints: {},
     },
-    isEnabled: () => hasAcademicEntitlement(),
-    setEnabled: async () => true,
+    ...pluginSwitch('com.gravitas.academic', () => hasAcademicEntitlement()),
     isSupported: () => true,
     // 仅在验签通过且权益授予 academic 时才注入工具
     contributeTools: () => {

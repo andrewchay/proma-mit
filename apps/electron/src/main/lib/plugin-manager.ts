@@ -1,3 +1,5 @@
+import { changePluginPreferences, pluginPreferences, pluginSwitch } from './plugin-preferences'
+import { guardTool, revokeCapability } from './capability-lease'
 /**
  * PluginManager — 扩展（Extension）管理器（P1-2a）。
  *
@@ -191,6 +193,14 @@ export function registerPlugin(
  */
 export function removePlugin(pluginId: string): boolean {
   if (!IMPORTED_RUNTIMES.has(pluginId)) return false
+  if (installed.has(pluginId)) {
+    changePluginPreferences(data => {
+      data.manifests = data.manifests.filter(m => m.id !== pluginId)
+      data.disabled = data.disabled.filter(id => id !== pluginId)
+    })
+    installed.delete(pluginId)
+  }
+  revokeCapability(pluginId)
   IMPORTED_RUNTIMES.delete(pluginId)
   enabledFlag.delete(pluginId)
   console.log(`[Diag][plugin] 已卸载第三方插件 ${pluginId}`)
@@ -199,13 +209,31 @@ export function removePlugin(pluginId: string): boolean {
 
 /** 按 manifest 注册（供 IPC/SDK 便捷导入，不覆盖内置）。空/非法 manifest 安全返回 false。 */
 export function importPluginFromManifest(manifest: unknown): boolean {
-  return registerPlugin(manifest)
+  const safe = sanitizePluginManifest(manifest)
+  if (!safe || !registerPlugin(safe, pluginSwitch(safe.id, () => true))) return false
+  try {
+    changePluginPreferences(data => { data.manifests.push(safe) })
+    installed.add(safe.id)
+    return true
+  } catch {
+    IMPORTED_RUNTIMES.delete(safe.id)
+    return false
+  }
 }
 
 /** 第三方导入插件注册表 */
 const IMPORTED_RUNTIMES = new Map<string, () => BuiltinPluginRuntime>()
 /** 简单启停标记（无能力句柄时用） */
 const enabledFlag = new Map<string, boolean>()
+
+// 只恢复声明，永不从用户清单加载可执行入口。
+const installed = new Set<string>()
+try {
+  for (const raw of pluginPreferences().manifests) {
+    const safe = sanitizePluginManifest(raw)
+    if (safe && registerPlugin(safe, pluginSwitch(safe.id, () => true))) installed.add(safe.id)
+  }
+} catch { console.warn('[PluginManager] 配置不可读，跳过导入插件') }
 
 // ===== 对外 API =====
 
@@ -249,7 +277,8 @@ export async function setPluginEnabled(pluginId: string, enabled: boolean): Prom
   if (!runtimeFactory) return null
   const runtime = runtimeFactory()
   const ok = await runtime.setEnabled(enabled)
-  if (!ok) return null
+  if (!ok || runtime.isEnabled() !== enabled) return null
+  if (!enabled) revokeCapability(pluginId)
   const views = listPluginStates()
   return views.find((v) => v.id === pluginId) ?? null
 }
@@ -260,6 +289,11 @@ const DIRECTORY_TOOLSET_RUNTIME_IDS: Record<string, string> = {
   marketing: 'com.gravitas.marketing',
   'outbound-sourcing': 'com.gravitas.outbound-sourcing',
   'computer-use': 'com.gravitas.computer-use',
+}
+
+function directoryAllowed(id: string, domain?: string) {
+  return isDirectoryToolsetEnabled(id) && (id !== 'marketing' || domain === 'shared' ||
+    (getSettings().marketingCapabilities ?? []).includes(domain ?? ''))
 }
 
 function isDirectoryToolsetEnabled(directoryId: string): boolean {
@@ -287,8 +321,8 @@ export function collectContributingTools(): RuntimeToolDefinition[] {
 
   // ★ Phase 1: 优先收集目录化工具
   try {
-    const directoryTools = collectDirectoryTools((id, domain) => isDirectoryToolsetEnabled(id)
-      && (id !== 'marketing' || domain === 'shared' || (getSettings().marketingCapabilities ?? []).includes(domain ?? '')))
+    const directoryTools = collectDirectoryTools(directoryAllowed, (tool, id, domain) =>
+      guardTool(tool, DIRECTORY_TOOLSET_RUNTIME_IDS[id]!, () => directoryAllowed(id, domain)))
     tools.push(...directoryTools)
   } catch (error) {
     console.warn('[PluginManager] 收集目录化工具失败:', error)
@@ -308,7 +342,12 @@ export function collectContributingTools(): RuntimeToolDefinition[] {
         // 去重：目录化工具已存在时跳过代码版本
         for (const tool of contributed) {
           if (!tools.some((t) => t.name === tool.name)) {
-            tools.push(tool)
+            tools.push(guardTool(tool, id, () => {
+              if ((BUILTIN_RUNTIMES.get(id) ?? IMPORTED_RUNTIMES.get(id)) !== factory) return false
+              const current = factory()
+              return current.isEnabled() && current.isSupported() &&
+                !!current.contributeTools?.().some(t => t.name === tool.name)
+            }))
           }
         }
       }
@@ -382,6 +421,7 @@ export function collectContributingSkills(): PluginSkillContribution[] {
 
 /** 重置插件管理器内部状态（仅测试用，避免跨用例污染全局注册表）。 */
 export function _resetPluginManagerForTests(): void {
+  installed.clear()
   IMPORTED_RUNTIMES.clear()
   enabledFlag.clear()
 }
