@@ -213,6 +213,17 @@ export async function executeWorkflowAgentNode(
     if (node?.kind === 'tool') return requireWorkflowSideEffectIntervention(workflowId, runId, nodeId, `工具执行返回错误，无法确认远端是否已生效：${error}`)
     return failWorkflowNode(workflowId, runId, nodeId, { code: stopped ? 'agent_stopped' : 'agent_execution_failed', message: error, category: 'transient', retryable: !stopped })
   }
+  if (leased) {
+    const expected = (node?.config as { toolName: string }).toolName
+    const events = messages.flatMap(m => m.role === 'assistant' || m.role === 'tool' ? m.events ?? [] : [])
+    const calls = events.filter(e => e.type === 'tool_start' || e.type === 'tool_result')
+    const [start, end] = calls
+    if (calls.length !== 2 || start?.type !== 'tool_start' || start.toolName !== expected || !start.toolUseId
+      || end?.type !== 'tool_result' || end.toolUseId !== start.toolUseId || end.isError !== false
+      || (end.toolName !== undefined && end.toolName !== expected) || !end.result?.trim()) {
+      return requireWorkflowSideEffectIntervention(workflowId, runId, nodeId, '缺少唯一匹配的成功工具回执，请核对远端结果')
+    }
+  }
   const result = extractResult(messages)
   const outputSchema = getOutputSchema(initial, nodeId)
   if (outputSchema) {

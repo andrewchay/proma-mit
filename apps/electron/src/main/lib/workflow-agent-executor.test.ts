@@ -87,6 +87,33 @@ describe('Workflow Agent 节点执行器', () => {
     expect(result.nodeRuns?.collect?.error).toEqual({ code: 'agent_execution_failed', message: '模型不可用', category: 'transient', retryable: true })
   })
 
+  test('工具无实际成功回执时阻断，取消后仍可核账且不能重发', async () => {
+    const published = setupWorkflow()
+    saveWorkflowDefinition({
+      ...published,
+      nodes: published.nodes.map((node) => node.id === 'collect'
+        ? { ...node, kind: 'tool', config: { toolName: 'mcp__nocobase__create_task' }, capabilityPolicy: { allowedTools: ['mcp__nocobase__create_task'], mcpServers: [{ name: 'nocobase' }] } }
+        : node),
+    })
+    const run = createWorkflowRun(published.id, { title: '受控任务' })
+    const result = await executeWorkflowAgentNode(published.id, run.id, 'collect', 'channel-1', undefined, {
+      runner: { async run(_input, cb) { cb.onComplete([]) } },
+      sessionFactory: { create: () => ({ id: 'empty' }) },
+    })
+    expect(result.status).toBe('blocked')
+    const flow = await import('./workflow-service')
+    const next = createWorkflowRun(published.id, {})
+    flow.acquireWorkflowSideEffectLease(published.id, next.id, 'collect')
+    flow.cancelWorkflowRun(published.id, next.id)
+    const pending = () => flow.listRecoverableWorkflowRuns().some(r => r.id === next.id)
+    expect(pending()).toBe(true)
+    expect(() => flow.resolveWorkflowSideEffect(published.id, next.id, 'collect', 'retry')).toThrow()
+    const done = flow.resolveWorkflowSideEffect(published.id, next.id, 'collect', 'confirm')
+    expect(done.status).toBe('cancelled')
+    expect(done.nodeRuns.collect?.sideEffect?.status).toBe('confirmed')
+    expect(pending()).toBe(false)
+  })
+
   test('Given 已授权 Tool 节点 When 受控 MCP 执行 Then 收到稳定幂等键且只获得声明工具', async () => {
     const published = setupWorkflow()
     saveWorkflowDefinition({
@@ -102,7 +129,10 @@ describe('Workflow Agent 节点执行器', () => {
       runner: { async run(input, callbacks) {
         idempotencyKey = input.userMessage.match(/<workflow_idempotency_key>\n([^\n]+)/)?.[1] ?? ''
         allowedTools = input.workflowCapabilityPolicy?.allowedTools
-        callbacks.onComplete([{ id: 'mcp-result', role: 'assistant', content: '{"created":true}', createdAt: 1 }])
+        callbacks.onComplete([{ id: 'mcp-result', role: 'assistant', events: [
+          { type: 'tool_start', toolUseId: 'call', toolName: 'mcp__nocobase__create_task', input: {} },
+          { type: 'tool_result', toolUseId: 'call', isError: false, result: 'created' },
+        ], content: '{"created":true}', createdAt: 1 }])
       } },
       sessionFactory: { create: () => ({ id: 'mcp-session-1' }) },
     })

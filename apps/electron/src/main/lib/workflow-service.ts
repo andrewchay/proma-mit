@@ -285,7 +285,7 @@ export function deleteWorkflowDefinition(workflowId: string): { deleted: boolean
   if (!definition) return { deleted: false, reason: 'Workflow 不存在' }
 
   const activeRun = listWorkflowRuns(workflowId).find((run) =>
-    ['queued', 'running', 'waiting_approval', 'blocked'].includes(run.status),
+    ['queued', 'running', 'waiting_approval', 'blocked'].includes(run.status) || pendingAfterCancel(run),
   )
   if (activeRun) {
     return { deleted: false, reason: `存在进行中的 Run（${activeRun.status}），请先取消或等待其完成` }
@@ -469,6 +469,14 @@ export function resolveWorkflowSideEffect(workflowId: string, runId: string, nod
   const run = getWorkflowRun(workflowId, runId)
   if (!run) throw new Error(`Workflow Run 不存在: ${runId}`)
   const nodeRun = getNodeRun(run, nodeId)
+  if (run.status === 'cancelled' && unresolved(nodeRun)) {
+    if (action !== 'confirm' && action !== 'compensate') throw new Error('已取消的流程只允许核账确认或补偿')
+    nodeRun.sideEffect!.status = action === 'confirm' ? 'confirmed' : 'compensated'
+    nodeRun.sideEffect!.reason = undefined
+    nodeRun.status = 'cancelled'
+    nodeRun.error = undefined
+    return persistRun(workflowId, run, { type: 'side_effect_resolved', nodeId, payload: { action } })
+  }
   if (run.status !== 'blocked' || nodeRun.status !== 'blocked' || nodeRun.sideEffect?.status !== 'requires_intervention') throw new Error('当前节点不需要副作用人工处置')
   if (action === 'retry') {
     archiveAttempt(nodeRun)
@@ -681,6 +689,15 @@ export function resolveWorkflowApproval(
   return run
 }
 
+function unresolved(node: WorkflowNodeRun): boolean {
+  return node.sideEffect?.status === 'executing' || node.sideEffect?.status === 'requires_intervention'
+}
+
+// 兼容旧版取消后仍停留在 executing 的记录。
+function pendingAfterCancel(run: WorkflowRun): boolean {
+  return run.status === 'cancelled' && Object.values(run.nodeRuns).some(unresolved)
+}
+
 /** 取消 Run，并将所有尚未结束的节点标记为 cancelled。 */
 export function cancelWorkflowRun(workflowId: string, runId: string): WorkflowRun {
   const run = getWorkflowRun(workflowId, runId)
@@ -688,6 +705,10 @@ export function cancelWorkflowRun(workflowId: string, runId: string): WorkflowRu
   if (run.status === 'completed' || run.status === 'cancelled') throw new Error(`当前 Run 状态不能取消: ${run.status}`)
   const now = Date.now()
   for (const nodeRun of Object.values(run.nodeRuns)) {
+    if (nodeRun.sideEffect?.status === 'executing') {
+      nodeRun.sideEffect.status = 'requires_intervention'
+      nodeRun.sideEffect.reason = '取消前已领取执行权，待核对外部结果'
+    }
     if (!isTerminalNodeStatus(nodeRun.status)) {
       nodeRun.status = 'cancelled'
       nodeRun.finishedAt = now
@@ -708,7 +729,7 @@ export function listRecoverableWorkflowRuns(): WorkflowRun[] {
       let run: WorkflowRun | null
       try { run = getWorkflowRun(definition.id, runId) }
       catch (error) { console.error('[Workflow] 未决记录暂停执行', error); continue }
-      if (run && (run.status === 'running' || run.status === 'waiting_approval' || run.status === 'blocked')) runs.push(run)
+      if (run && (run.status === 'running' || run.status === 'waiting_approval' || run.status === 'blocked' || pendingAfterCancel(run))) runs.push(run)
     }
   }
   return runs.sort((a, b) => a.updatedAt - b.updatedAt)

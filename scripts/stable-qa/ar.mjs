@@ -52,7 +52,7 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'note-reopen-switch':'note-unedited-reload-edit-switch')
   await checkWork(win,dir,restart)
   checks.push(restart?'work-resume':'work-idempotency-association-task-guard')
-  checkAttempts(dir,restart)
+  await checkAttempts(dir,restart)
   checks.push(restart?'retry-history-unknown-blocked':'action-attempt-session')
   await checkEvents(dir,restart)
   checks.push(restart?'event-replay':'revoke-late-rebind-once')
@@ -317,7 +317,8 @@ async function checkWork(win,dir,restart) {
 
 import * as flow from '../../apps/electron/src/main/lib/workflow-service'
 
-function checkAttempts(dir,restart) {
+import { executeWorkflowAgentNode } from '../../apps/electron/src/main/lib/workflow-agent-executor'
+async function checkAttempts(dir,restart) {
   const state=dir+'/attempt.json'
   const id='qa-identity'
   const node='check'
@@ -348,9 +349,21 @@ function checkAttempts(dir,restart) {
     const external=flow.createWorkflowRun(id,{})
     const lease=flow.acquireWorkflowSideEffectLease(id,external.id,node).nodeRuns[node]
     assert.equal(lease.actionId,lease.sideEffect.idempotencyKey)
-    writeFileSync(state,JSON.stringify({rid:run.id,external:external.id,attempt:second.attemptId,key:lease.actionId}))
+    const cancelled=flow.createWorkflowRun(id,{})
+    flow.acquireWorkflowSideEffectLease(id,cancelled.id,node)
+    flow.cancelWorkflowRun(id,cancelled.id)
+    const empty=flow.createWorkflowRun(id,{})
+    const outcome=await executeWorkflowAgentNode(id,empty.id,node,'local',undefined,{
+      sessionFactory:{create:()=>({id:'empty'})},runner:{async run(_,cb){cb.onComplete([])}}
+    })
+    assert.equal(outcome.status,'blocked')
+    writeFileSync(state,JSON.stringify({cancelled:cancelled.id,rid:run.id,external:external.id,attempt:second.attemptId,key:lease.actionId}))
   } else {
-    const {rid,external,attempt,key}=JSON.parse(readFileSync(state,'utf8'))
+    const {rid,external,attempt,key,cancelled}=JSON.parse(readFileSync(state,'utf8'))
+    assert(flow.listRecoverableWorkflowRuns().some(r=>r.id===cancelled))
+    assert.throws(()=>flow.resolveWorkflowSideEffect(id,cancelled,node,'retry'))
+    assert.equal(flow.resolveWorkflowSideEffect(id,cancelled,node,'confirm').status,'cancelled')
+    assert(!flow.listRecoverableWorkflowRuns().some(r=>r.id===cancelled))
     const final=flow.getWorkflowRun(id,rid).nodeRuns[node]
     assert.equal(final.attemptId,attempt)
     assert.equal(final.previousAttempts[0].agentSessionId,'qa-first')
