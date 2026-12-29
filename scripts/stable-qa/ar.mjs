@@ -70,6 +70,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'reopen-summary-no-dispatch':'approval-parser-command-query')
   await checkEngines()
   checks.push('pi-ai-cancel-responses-route')
+  checkEntryVerdicts(dir,restart)
+  checks.push('4-entry-verdict')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -575,4 +577,31 @@ async function checkEngines() {
   const model=createAgentAISDKModel(options)
   await assert.rejects(model.doGenerate({prompt:[{role:'user',content:[{type:'text',text:'合成'}]}]}))
   assert.deepEqual(urls,['https://example.invalid/v1/responses'])
+}
+
+import { admitAgentRun } from '../../apps/electron/src/main/lib/agent-run-admission'
+import { runtimeReceipt, runFailureSubtype } from '../../apps/electron/src/main/lib/agent-run-verdict'
+
+function checkEntryVerdicts(dir,restart) {
+  const file=dir+'/admission.json'
+  const ctx=restart?JSON.parse(readFileSync(file,'utf8')):qaPilot(1000,true)
+  const sessionId='private-'+ctx.sessionId
+  if (!restart) {
+    const e=project.getAgentExecution(ctx.executionId)
+    project.createAgentExecution({id:sessionId,projectId:e.projectId,entityType:'task',entityId:e.entityId,
+      sessionId,agentId:e.agentId,status:'running',prompt:'隔离执行'})
+    project.getProjectDb().prepare("UPDATE agent_executions SET owner_command_id=? WHERE id=?").run(ctx.commandId,sessionId)
+    writeFileSync(file,JSON.stringify(ctx))
+  }
+  const input={sessionId,userMessage:'只读',agentRuntime:'pi'}
+  for (const source of ['owner','agent','employee','workflow']) {
+    const binding=source==='owner'?{commandId:ctx.commandId,executionId:'stale'}:undefined
+    assert.throws(()=>admitAgentRun({...input,source},binding),/dispatcher/)
+  }
+  const tail={type:'result',subtype:'success',total_cost_usd:0.01}
+  const r=runtimeReceipt([{type:'user',message:{content:[{type:'tool_result',is_error:false}]}},
+    {type:'assistant',error:'rate_limit'},tail])
+  assert.equal(runFailureSubtype(r),'error_during_execution')
+  assert.equal(r.runtimeResult,tail)
+  assert.equal(runFailureSubtype({...r,stoppedByUser:true}),undefined)
 }

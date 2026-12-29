@@ -1,3 +1,4 @@
+import { runFailureSubtype } from './agent-run-verdict'
 /** Workflow Agent/Skill 节点执行适配器。 */
 
 import type { AgentExternalRunSource, AgentMessage, AgentSendInput, WorkflowCapabilityPolicy, WorkflowRun } from '@gravitas/shared'
@@ -57,7 +58,7 @@ export async function stopActiveWorkflowRun(workflowId: string, runId: string): 
 
 interface WorkflowAgentCallbacks {
   onError: (error: string) => void
-  onComplete: (messages?: AgentMessage[]) => void
+  onComplete: (messages?: AgentMessage[], receipt?: import('./agent-headless-runner-registry').HeadlessAgentRunResult) => void
   onTitleUpdated: (title: string) => void
   source?: AgentExternalRunSource
 }
@@ -176,6 +177,7 @@ export async function executeWorkflowAgentNode(
     return failWorkflowNode(workflowId, runId, nodeId, { code: 'session_create_failed', message, retryable: true })
   }
   bindWorkflowAttemptSession(workflowId, runId, nodeId, attemptId, session.id)
+  let stopped = false
   let error: string | undefined
   let messages: AgentMessage[] = []
   // 注册当前 agent 会话，供「停止运行中的 Workflow」中止执行
@@ -191,7 +193,12 @@ export async function executeWorkflowAgentNode(
       workflowCapabilityPolicy: policy,
     }, {
       onError: (message) => { error = message },
-      onComplete: (completedMessages) => { messages = completedMessages ?? [] },
+      onComplete: (completedMessages, receipt) => {
+        stopped ||= Boolean(receipt?.stoppedByUser)
+        const failure = runFailureSubtype(receipt)
+        if (receipt?.stoppedByUser || failure) error ||= receipt?.stoppedByUser ? '执行已停止' : `模型未完整结束（${failure}）`
+        else messages = completedMessages ?? []
+      },
       onTitleUpdated: () => {},
       source: 'workflow',
     })
@@ -204,7 +211,7 @@ export async function executeWorkflowAgentNode(
   check()
   if (error) {
     if (node?.kind === 'tool') return requireWorkflowSideEffectIntervention(workflowId, runId, nodeId, `工具执行返回错误，无法确认远端是否已生效：${error}`)
-    return failWorkflowNode(workflowId, runId, nodeId, { code: 'agent_execution_failed', message: error, category: 'transient', retryable: true })
+    return failWorkflowNode(workflowId, runId, nodeId, { code: stopped ? 'agent_stopped' : 'agent_execution_failed', message: error, category: 'transient', retryable: !stopped })
   }
   const result = extractResult(messages)
   const outputSchema = getOutputSchema(initial, nodeId)

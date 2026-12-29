@@ -3,7 +3,8 @@ import { assertNoOwnerBusinessSession } from './project-owner-task-evidence'
 import { assertToolAllowedForSessionPurpose, isOwnerWorkspaceFileActionCandidate } from './project-owner-execution-gates'
 import { bindRuntimeSessionIdentity, requireBoundSessionId } from './agent-runtime/runtime-session-identity'
 import { assertControlledPermissionChange, isControlledProviderSession } from './controlled-provider-boundary'
-import * as projectStore from './project-sqlite-store'
+import { admitAgentRun } from './agent-run-admission'
+import { runtimeReceipt } from './agent-run-verdict'
 import { assertOwnerCommandRuntimeContext } from './project-owner-execution-start'
 import { decideOwnerActionApproval, invalidateOwnerActionApproval, recordOwnerActionApprovalRequest } from './project-owner-action-approval'
 /**
@@ -904,19 +905,21 @@ export class AgentOrchestrator {
 
       const durationMs = startedAt ? Date.now() - startedAt : 0
       logInfo(sessionId, `[${agentRuntime} runtime] 会话完成 模型=${modelId ?? '-'} 耗时=${durationMs}ms 消息=${accumulatedMessages.length}`)
-      trackSessionFinished(sessionId, durationMs, { runtime: agentRuntime })
+      const receipt = runtimeReceipt(accumulatedMessages)
       // 某些 Provider 会将 abort 收敛为正常返回；完成终态仍以已接受的停止事实为准。
       const stoppedByUser = this.stoppedBySessions.delete(sessionId)
+      trackSessionFinished(sessionId, durationMs, { runtime: agentRuntime, failed: Boolean(receipt.resultSubtype) && !stoppedByUser })
       if (stoppedByUser) {
         try { updateAgentSessionMeta(sessionId, { stoppedByUser: true }) } catch { /* 会话可能已删除 */ }
       }
-      if (!stoppedByUser) {
+      if (!stoppedByUser && !receipt.resultSubtype) {
         this.generateTitleAsync(sessionId, userMessage, accumulatedMessages, channelId, modelId, callbacks, options.snapshotOnly)
       }
       callbacks.onComplete(accumulatedMessages as unknown as AgentMessage[], {
         startedAt,
         stoppedByUser,
-        runtimeResult: [...accumulatedMessages].reverse().find((message): message is SDKResultMessage => message.type === 'result'),
+        ...receipt,
+        ...(stoppedByUser ? { resultSubtype: undefined } : {}),
       })
     } catch (error) {
       // 只有已接受停止导致的 AbortError 才是预期取消；准备阶段的失效等错误仍必须向上抛出。
@@ -1232,11 +1235,8 @@ export class AgentOrchestrator {
 
       const durationMs = startedAt ? Date.now() - startedAt : 0
       logInfo(sessionId, `[Pi Runtime] 会话完成 模型=${modelId ?? '-'} 耗时=${durationMs}ms 消息=${accumulatedMessages.length}`)
-      // Pi 的 HTTP 错误有时仅作为终态 assistant 返回，不能将迭代结束等同于成功。
-      const terminal = accumulatedMessages.findLast((item): item is SDKAssistantMessage | SDKResultMessage => item.type === 'assistant' || item.type === 'result')
-      const failed = terminal?.type === 'assistant'
-        ? Boolean(terminal.error || terminal.message?.stop_reason === 'error')
-        : terminal?.type === 'result' && terminal.subtype !== 'success'
+      const receipt = runtimeReceipt(accumulatedMessages)
+      const failed = Boolean(receipt.resultSubtype)
       // 某些 Provider 会将 abort 收敛为正常返回；完成终态仍以已接受的停止事实为准。
       const stoppedByUser = this.stoppedBySessions.delete(sessionId)
       trackSessionFinished(sessionId, durationMs, { runtime: 'pi', failed: failed && !stoppedByUser })
@@ -1249,8 +1249,8 @@ export class AgentOrchestrator {
       callbacks.onComplete(accumulatedMessages as unknown as AgentMessage[], {
         startedAt,
         stoppedByUser,
-        ...(failed && !stoppedByUser ? { resultSubtype: terminal?.type === 'result' ? terminal.subtype : 'error_during_execution' } : {}),
-        runtimeResult: [...accumulatedMessages].reverse().find((message): message is SDKResultMessage => message.type === 'result'),
+        ...receipt,
+        ...(stoppedByUser ? { resultSubtype: undefined } : {}),
       })
     } catch (error) {
       // 只有已接受停止导致的 AbortError 才是预期取消；准备阶段的失效等错误仍必须向上抛出。
@@ -1995,7 +1995,7 @@ export class AgentOrchestrator {
       persisted = true
       callbacks.onComplete(messages as unknown as AgentMessage[], {
         startedAt,
-        runtimeResult: [...messages].reverse().find((message): message is SDKResultMessage => message.type === 'result'),
+        ...runtimeReceipt(messages),
       })
     } finally {
       if (!persisted && messages.length) this.runtimeServices.sessions.appendMessages(sessionId, messages)
@@ -2019,22 +2019,8 @@ export class AgentOrchestrator {
     // 损坏的用途证据由 resolver 抛错，绝不退回普通 Agent。
     let ownerBusinessRun = false
     try {
-      const ownerExecution = projectStore.getAgentExecutionBySessionId(input.sessionId)
-      if (ownerExecution?.ownerCommandId) {
-        ownerBusinessRun = true
-        if (!callbacks.ownerExecution || callbacks.ownerExecution.commandId !== ownerExecution.ownerCommandId
-          || callbacks.ownerExecution.executionId !== ownerExecution.id) throw new Error('Owner命令仅允许经专用dispatcher进入Runtime')
-        assertOwnerCommandRuntimeContext(ownerExecution.id, ownerExecution.ownerCommandId, input.sessionId, true)
-        const frozenRuntime = projectStore.getAgentEmployee(ownerExecution.agentId)?.runtime
-        if (!['ai-sdk', 'pi'].includes(input.agentRuntime ?? '') || input.agentRuntime !== frozenRuntime) throw new Error('Owner业务Runtime与已确认员工不匹配')
-        if (input.customMcpServers || input.mentionedMcpServers?.length
-          || input.mentionedSkills?.length || input.mentionedSessionIds?.length || input.mentionedAgentEmployees?.length
-          || input.workflowCapabilityPolicy || input.attachments?.length) throw new Error('Owner业务Runtime不允许MCP、Skills、Workflow、附件或委派上下文')
-      } else {
-        if (callbacks.ownerExecution) throw new Error('Owner dispatcher context不能用于非Owner execution')
-        assertNoOwnerBusinessSession(input.sessionId)
-      }
-      const owner = resolveOwnerPlanningSession(input.sessionId)
+      const { owner, business } = admitAgentRun(input, callbacks.ownerExecution)
+      ownerBusinessRun = business
       if (owner) {
         await this.runOwnerPlanningAgent(input, callbacks, owner)
         return
@@ -3546,6 +3532,7 @@ export class AgentOrchestrator {
             console.log(`[Agent 编排] Plan 模式：已注入计划确认建议`)
           }
 
+          capturedResultSubtype = runtimeReceipt(accumulatedMessages).resultSubtype ?? capturedResultSubtype
           if (!capturedResultSubtype || capturedResultSubtype === 'success') {
             this.generateTitleAsync(sessionId, userMessage, accumulatedMessages, channelId, resolvedModel, callbacks)
           }

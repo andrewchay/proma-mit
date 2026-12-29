@@ -223,4 +223,18 @@ describe('Workflow Agent 节点执行器', () => {
     expect(failed.nodeRuns.collect?.attemptId).not.toBe('only-session')
   })
 
+
+  for (const stoppedByUser of [false, true]) {
+    test('回执失败或停止不能推进后继节点 stopped=' + stoppedByUser, async () => {
+      const definition = setupWorkflow()
+      const run = createWorkflowRun(definition.id, {})
+      const result = await executeWorkflowAgentNode(definition.id, run.id, 'collect', 'channel-1', undefined, {
+        runner: { async run(_input, cb) { cb.onComplete([], { stoppedByUser, resultSubtype: 'error_during_execution' }) } },
+        sessionFactory: { create: () => ({ id: 'qa-failed' }) },
+      })
+      expect(result.nodeRuns?.collect?.status).toBe('failed')
+      expect(result.nodeRuns?.collect?.error?.retryable).toBe(!stoppedByUser)
+      expect(result.nodeRuns?.end?.status).not.toBe('ready')
+    })
+  }
 })

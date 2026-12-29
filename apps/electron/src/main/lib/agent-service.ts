@@ -493,6 +493,7 @@ export async function runAgentHeadless(
         callbacks.onComplete(messages, {
           stoppedByUser: opts?.stoppedByUser,
           runtimeResult: opts?.runtimeResult,
+          resultSubtype: opts?.resultSubtype,
         })
         // 同步到渲染进程
         if (wc && !wc.isDestroyed()) {

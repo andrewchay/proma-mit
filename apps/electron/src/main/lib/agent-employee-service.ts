@@ -1,3 +1,4 @@
+import { runFailureSubtype } from './agent-run-verdict'
 import { claimOwnerLocalStart, prepareOwnerLocalResourceSample, recheckOwnerLocalResources } from './project-owner-local-resources'
 import { ownerAssignmentFailureReason } from './project-owner-failure-reason'
 import { captureOwnerTextDelivery } from './project-owner-text-delivery'
@@ -1224,6 +1225,7 @@ async function startAgentHeadless(executionId: string, employee: AgentEmployee, 
           result?.stoppedByUser || getAgentSessionMeta(sessionId)?.stoppedByUser,
           employee.runtime,
           result?.runtimeResult,
+          result?.resultSubtype,
         )
       },
       onTitleUpdated: () => {
@@ -1646,12 +1648,15 @@ function handleExecutionComplete(
   stoppedByUser = false,
   runtimeSource = 'unknown',
   runtimeResult?: SDKResultMessage,
+  resultSubtype?: string,
 ): void {
   const execution = store.getAgentExecution(executionId)
   if (!execution) return
+  const failure = runFailureSubtype({ runtimeResult, resultSubtype, stoppedByUser })
   if (execution.ownerCommandId && handleOwnerCommandRunCallback(execution, messages, stoppedByUser,
-    runtimeResult && runtimeResult.subtype !== 'success' ? `Owner模型未完整结束（${runtimeResult.subtype}），过程说明不能作为成果` : undefined,
+    failure ? `Owner模型未完整结束（${failure}），过程说明不能作为成果` : undefined,
     runtimeResult)) return
+  if (failure) return handleExecutionError(executionId, `模型未完整结束（${failure}），过程说明不能作为成果`, startedAt, runtimeSource, runtimeResult)
   if (quarantineOwnerBusinessExecution(execution)) return
   if (handleOwnerRunCallback(execution, runtimeSource, runtimeResult, stoppedByUser)) return
   if (execution.status !== 'running') return

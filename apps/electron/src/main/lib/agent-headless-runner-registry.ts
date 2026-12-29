@@ -13,6 +13,7 @@ import type {
 } from '@gravitas/shared'
 
 export interface HeadlessAgentRunResult {
+  resultSubtype?: string
   stoppedByUser?: boolean
   /** Runtime 原样返回的终态 result；仅供受控审计与费用结算，不能直接视为 Provider 回执。 */
   runtimeResult?: SDKResultMessage
