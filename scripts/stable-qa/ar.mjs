@@ -938,6 +938,25 @@ async function checkQuickDelivery(dir,restart,win) {
     for (let i=0;i<40 && !await js("document.querySelector('textarea')?.value==='QA27'");i++) await new Promise(resolve=>setTimeout(resolve,100))
     panel.send(quickChannels.FOCUS)
     assert.equal(await js("document.querySelector('textarea')?.value"),'QA27')
+    const result=await js(`(async()=>{
+      const original=FileReader.prototype.readAsDataURL
+      let resume
+      try {
+        FileReader.prototype.readAsDataURL=function(file){resume=()=>original.call(this,file)}
+        const dt=new DataTransfer()
+        dt.items.add(new File(['qa'],'pending-ar27.txt',{type:'text/plain'}))
+        const input=document.querySelector('input[type=file]')
+        input.files=dt.files
+        input.dispatchEvent(new Event('change',{bubbles:true}))
+        const send=[...document.querySelectorAll('button')].find(b=>b.innerText.includes('发送'))
+        await new Promise(r=>setTimeout(r,100))
+        const blocked=send.disabled
+        resume()
+        for(let i=0;i<40 && send.disabled;i++) await new Promise(r=>setTimeout(r,50))
+        return [blocked,!send.disabled,document.body.innerText.includes('pending-ar27.txt')]
+      } finally { FileReader.prototype.readAsDataURL=original }
+    })()`)
+    assert.deepEqual(result,[true,true,true])
   }
   await assert.rejects(win.webContents.executeJavaScript('window.electronAPI.restoreQuickTasks()'),/来源窗口无效/)
 }

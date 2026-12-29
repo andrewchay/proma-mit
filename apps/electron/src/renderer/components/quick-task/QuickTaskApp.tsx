@@ -49,6 +49,8 @@ export function QuickTaskApp(): React.ReactElement {
     ...prev, [mode]: { ...prev[mode], text: value, commandId: crypto.randomUUID() },
   }))
   const sending = useRef(false)
+  const reading = useRef(0)
+  const [readingFiles, setReadingFiles] = useState(false)
   const setAttachments = useCallback((change: (prev: QuickAttachment[]) => QuickAttachment[]) => {
     if (sending.current) return
     setDrafts(prev => ({ ...prev, [mode]: { ...prev[mode], commandId: crypto.randomUUID(),
@@ -202,7 +204,7 @@ export function QuickTaskApp(): React.ReactElement {
   }, [])
 
   // 添加文件为附件
-  const addFiles = useCallback(async (files: File[]) => {
+  const readFiles = useCallback(async (files: File[]) => {
     if (sending.current) return
     const newAttachments: QuickAttachment[] = []
     const pathBackedFiles: string[] = []
@@ -261,6 +263,19 @@ export function QuickTaskApp(): React.ReactElement {
     }
   }, [mode, setAttachments])
 
+  // 同一草稿的多次粘贴可并发，全部读完并更新草稿后才允许提交。
+  const addFiles = useCallback(async (files: File[]) => {
+    if (!ready || sending.current) return
+    reading.current++
+    setReadingFiles(true)
+    try {
+      await readFiles(files)
+    } finally {
+      reading.current--
+      if (!reading.current) setReadingFiles(false)
+    }
+  }, [ready, readFiles])
+
   // 移除附件
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => {
@@ -307,7 +322,7 @@ export function QuickTaskApp(): React.ReactElement {
   // 提交任务
   const handleSubmit = useCallback(async () => {
     const trimmed = text.trim()
-    if (!ready || (!trimmed && attachments.length === 0) || isSubmitting) return
+    if (reading.current || readingFiles || !ready || (!trimmed && attachments.length === 0) || isSubmitting) return
     const pathOnlyAttachments = attachments.filter((att) => att.sourcePath && !att.base64)
     if (mode === 'chat' && pathOnlyAttachments.length > 0) {
       toast.error(`Chat 暂不支持大文件附加，已保留在快速任务窗口：${formatFileNames(pathOnlyAttachments.map((att) => att.filename))}`)
@@ -326,7 +341,7 @@ export function QuickTaskApp(): React.ReactElement {
       sending.current = false
       setIsSubmitting(false)
     }
-  }, [text, mode, attachments, isSubmitting, draft, ready])
+  }, [text, mode, attachments, isSubmitting, draft, ready, readingFiles])
 
   // Enter 提交，Shift+Enter 换行
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -457,7 +472,7 @@ export function QuickTaskApp(): React.ReactElement {
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={!hasContent || isSubmitting}
+            disabled={!hasContent || isSubmitting || readingFiles}
             className="flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-30 disabled:cursor-not-allowed"
           >
             {isSubmitting ? (
