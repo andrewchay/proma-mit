@@ -1,3 +1,4 @@
+import { withPilotDispatchGrant } from './project-pilot-budget-ledger'
 import { randomUUID } from 'node:crypto'
 import { derivePilotRequestEnvelope, getPilotReviewedPriceEvidence } from './project-pilot-request-evidence'
 import { getAgentExecutionBySessionId } from './project-sqlite-store'
@@ -24,7 +25,8 @@ export interface PilotBudgetContext {
 export function resolvePilotBudgetForSession(sessionId: string): PilotBudgetContext | undefined {
   if (typeof sessionId !== 'string' || !sessionId) return undefined
   const execution = getAgentExecutionBySessionId(sessionId)
-  if (!execution?.pilotCommandId || execution.status !== 'running' || execution.sessionId !== sessionId) return undefined
+  if (!execution?.pilotCommandId) return undefined
+  if (execution.status !== 'running' || execution.sessionId !== sessionId) throw new Error('Pilot 受控会话已失效')
   return { commandId: execution.pilotCommandId, executionId: execution.id, sessionId }
 }
 
@@ -50,15 +52,15 @@ export function createPilotRequestFetch(input: PilotRequestFetchInput): typeof g
     })
     // requestId 只需全局唯一即可；崩溃后是否重复发送由请求体指纹唯一约束兜底。
     const requestId = `pilot-${randomUUID()}`
-    reservePilotRequest({
-      requestId,
-      commandId: input.commandId,
-      executionId: input.executionId,
-      sessionId: input.sessionId,
-      envelope,
+    const evidence = getPilotReviewedPriceEvidence(envelope.priceEvidenceId)
+    if (!evidence) throw new Error('Pilot 价格证据不可用')
+    const { commandId, executionId, sessionId, baseFetch } = input
+    const request = { ...init, body: finalBody }
+    const response = await withPilotDispatchGrant({ commandId, executionId, sessionId }, evidence.model, () => {
+      reservePilotRequest({ requestId, commandId, executionId, sessionId, envelope })
+      verifyPilotRequestBody(requestId, finalBody)
+      return baseFetch(rawInput, request)
     })
-    verifyPilotRequestBody(requestId, finalBody)
-    const response = await input.baseFetch(rawInput, { ...init, body: finalBody })
     return settleAfterResponse(requestId, response)
   }
   return Object.assign(pilotFetch, { preconnect: () => {} })

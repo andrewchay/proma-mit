@@ -380,6 +380,28 @@ function assertPilotCommandStartRecordLocked(
   return fromRow(row)
 }
 
+/** 每次实际派发前核对当前版本。策略锁只覆盖同步核验和请求提交，不等待网络。 */
+export function withPilotDispatchGrant<T>(
+  input: { executionId: string; commandId: string; sessionId: string },
+  model: string,
+  dispatch: () => T,
+): T {
+  const { executionId, commandId, sessionId } = input
+  const db = getProjectDb()
+  if (!sessionId || db.isTransactionActive()) throw new Error('Pilot 请求派发边界无效')
+  const command = db.prepare('SELECT project_id, grant_id FROM pilot_commands WHERE id = ? AND execution_id = ?')
+    .get(commandId, executionId) as { project_id: string; grant_id: string } | undefined
+  if (!command) throw new Error('Pilot 请求无法关联原授权')
+  return withGrantPolicySnapshot(command.project_id, command.grant_id, (policy) => {
+    assertNoOwnerExecutionPreparation(command.project_id)
+    const current = assertPilotCommandStartRecordLocked(executionId, commandId, policy.revision, Date.now(), policy, sessionId)
+    if (current.grantId !== command.grant_id || current.projectId !== command.project_id || model !== policy.modelId) {
+      throw new Error('Pilot 请求与原授权不一致')
+    }
+    return dispatch()
+  })
+}
+
 export function assertPilotCommandStartRecord(executionId: string, commandId: string, expectedPolicyRevision: number, now = Date.now()): PilotCommandReservation {
   assertValidClock(now)
   const execution = getAgentExecution(executionId)

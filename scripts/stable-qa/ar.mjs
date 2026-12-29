@@ -58,6 +58,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'event-replay':'revoke-late-rebind-once')
   checkJournal(dir,restart)
   checks.push(restart?'reconciled-once-blocked':'interrupted-event-write')
+  await checkGrant(dir,restart)
+  checks.push(restart?'stale-grants-still-blocked':'live-grant-before-http')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -385,4 +387,45 @@ function checkJournal(dir,restart) {
     assert.throws(()=>flow.retryWorkflowNode(id,rid,'check'))
     assert.throws(()=>flow.acquireWorkflowSideEffectLease(id,rid,'check'))
   }
+}
+
+import { insertPilotGrantFixture } from '../../apps/electron/src/main/lib/project-pilot-test-helpers'
+import * as budget from '../../apps/electron/src/main/lib/project-pilot-budget-ledger'
+import { createPilotRequestFetch } from '../../apps/electron/src/main/lib/project-pilot-request-exit'
+
+function qaPilot(maxCostMicros=1000) {
+  const p=project.createProject({title:'隔离授权',description:''})
+  const task=project.createTask(p.id,{title:'测试',description:'',workspaceId:'workspace-a',assignee:{userId:'agent-executor',displayName:'执行员工'}})
+  const grantId='grant-'+p.id
+  const sessionId='session-'+p.id
+  const commandId='cmd-'+p.id
+  const executionId='exec-'+p.id
+  insertPilotGrantFixture({grantId,projectId:p.id,workspaceId:'workspace-a',channelId:'channel-a',modelId:'glm-5.3-flash',
+    maxCostMicros,maxRuns:2,maxRework:0,expiresAt:Date.now()+3600000,createdAt:Date.now()})
+  budget.reserveAndQueuePilotCommand({commandId,projectId:p.id,grantId,idempotencyKey:'run',
+    taskId:task.id,sourceVersion:task.updatedAt,sourceHash:budget.hashPilotTaskSource(task),
+    employeeId:'executor',role:'executor',reworkOrdinal:0},{executionId,prompt:'执行'})
+  budget.claimPilotCommandStart(executionId,commandId,1,sessionId)
+  return {grantId,commandId,executionId,sessionId}
+}
+
+function qaBody(content) {
+  return JSON.stringify({model:'glm-5.3-flash',max_tokens:100,messages:[{role:'user',content}]})
+}
+
+async function checkGrant(dir,restart) {
+  const db=project.getProjectDb()
+  const bad=["state='paused'",'expires_at=1','policy_revision=policy_revision+1',"approval_fingerprint='old'"]
+  const path=dir+'/grants.json'
+  const list=restart?JSON.parse(readFileSync(path,'utf8')):bad.map(()=>qaPilot())
+  let hits=0
+  for (const [i,ctx] of list.entries()) {
+    const send=createPilotRequestFetch({...ctx,baseFetch:async()=>{hits++;throw Error('unexpected')}})
+    if (!restart) db.prepare('UPDATE pilot_runtime_grants SET '+bad[i]+' WHERE id=?').run(ctx.grantId)
+    await assert.rejects(send('https://example.invalid',{method:'POST',body:qaBody('grant')}),/Pilot/)
+    assert(db.prepare('SELECT id FROM pilot_commands WHERE id=?').get(ctx.commandId))
+    assert(!db.prepare('SELECT request_id FROM pilot_request_reservations WHERE command_id=?').get(ctx.commandId))
+  }
+  assert.equal(hits,0)
+  if (!restart) writeFileSync(path,JSON.stringify(list))
 }

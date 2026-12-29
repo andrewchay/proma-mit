@@ -201,3 +201,23 @@ test('Given 构建 Pilot 运行时 When 使用默认证据 Then 输出上限来�
   expect(response.status).toBe(200)
   expect(hits).toEqual([GLM_BODY])
 })
+
+for (const [condition, update] of [
+  ['授权撤销', "state = 'paused'"],
+  ['已到期', 'expires_at = 1'],
+  ['授权换版', 'policy_revision = policy_revision + 1'],
+  ['审批内容漂移', "approval_fingerprint = 'stale'"],
+  ['席位变化', "executor_employee_id = 'other'"],
+] as const) {
+  test('Given 已建立受控出口 When ' + condition + ' Then 不发请求且保留原命令', async () => {
+    const ctx = fixture()
+    const hits: string[] = []
+    const send = createPilotRequestFetch({ ...ctx, baseFetch: fakeFetchRecording(hits) })
+    const db = getProjectDb()
+    db.prepare('UPDATE pilot_runtime_grants SET ' + update + ' WHERE project_id = ?').run(ctx.project.id)
+    await expect(send('https://api.example', { method: 'POST', body: GLM_BODY })).rejects.toThrow()
+    expect(hits).toHaveLength(0)
+    expect(db.prepare('SELECT id FROM pilot_commands WHERE id = ?').get(ctx.commandId)).toBeTruthy()
+    expect(db.prepare('SELECT request_id FROM pilot_request_reservations WHERE command_id = ?').get(ctx.commandId)).toBeFalsy()
+  })
+}
