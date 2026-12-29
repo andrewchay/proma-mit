@@ -513,7 +513,7 @@ export function resolveWorkflowSideEffect(workflowId: string, runId: string, nod
   const run = getWorkflowRun(workflowId, runId)
   if (!run) throw new Error(`Workflow Run 不存在: ${runId}`)
   const nodeRun = getNodeRun(run, nodeId)
-  if (nodeRun.status !== 'blocked' || nodeRun.sideEffect?.status !== 'requires_intervention') throw new Error('当前节点不需要副作用人工处置')
+  if (run.status !== 'blocked' || nodeRun.status !== 'blocked' || nodeRun.sideEffect?.status !== 'requires_intervention') throw new Error('当前节点不需要副作用人工处置')
   if (action === 'retry') {
     archiveAttempt(nodeRun)
     nodeRun.status = 'ready'; nodeRun.finishedAt = undefined; nodeRun.error = undefined
@@ -705,7 +705,7 @@ export function resolveWorkflowApproval(
   const approval = run.approvals.find((item) => item.id === approvalId)
   if (!approval || approval.status !== 'pending') throw new Error('审批不存在或已处理')
   const nodeRun = getNodeRun(run, approval.nodeId)
-  if (nodeRun.status !== 'waiting_approval') throw new Error('审批节点当前不在等待状态')
+  if ((run.status as WorkflowRun['status']) !== 'waiting_approval' || nodeRun.status !== 'waiting_approval') throw new Error('审批节点当前不在等待状态')
   if (!decision.resolvedBy || !approval.assigneeIds.includes(decision.resolvedBy)) {
     throw new Error('当前主体不在该审批的冻结审批人列表中')
   }

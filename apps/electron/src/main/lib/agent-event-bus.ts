@@ -9,6 +9,7 @@
  * - use(middleware): 注册中间件（事件经过中间件链后再分发）
  */
 
+import { agentAttempt, isLiveAttempt } from './agent-run-context'
 import type { AgentStreamPayload } from '@gravitas/shared'
 
 /** 事件监听器 */
@@ -32,7 +33,12 @@ export class AgentEventBus {
    * 中间件可以通过不调用 next() 来拦截事件。
    */
   emit(sessionId: string, payload: AgentStreamPayload): void {
+    const attempt = agentAttempt(sessionId)
+    if (payload.kind !== 'queue_state' && !isLiveAttempt(attempt)) return
+    let delivered = false
     const dispatch = (): void => {
+      if (delivered || (payload.kind !== 'queue_state' && !isLiveAttempt(attempt))) return
+      delivered = true
       for (const handler of this.handlers) {
         try {
           handler(sessionId, payload)

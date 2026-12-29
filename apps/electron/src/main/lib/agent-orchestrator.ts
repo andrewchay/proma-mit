@@ -29,6 +29,7 @@ import { join, dirname } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { app } from 'electron'
+import { nextAgentAttempt, withAgentRun } from './agent-run-context'
 import type { AgentSendInput, AgentQueueMessageInput, AgentMessage, AgentGenerateTitleInput, AgentProviderAdapter, AgentSessionMeta, TypedError, RetryAttempt, SDKMessage, SDKAssistantMessage, SDKResultMessage, AgentStreamPayload, RewindSessionResult, SdkBeta, ProviderType, FileAttachment, ForkSessionInput, AgentGoalCheckpoint, AgentGoalPreparedRequest } from '@gravitas/shared'
 import {
   PROMA_DEFAULT_PERMISSION_MODE,
@@ -2246,7 +2247,8 @@ export class AgentOrchestrator {
     if (snapshotOnly && (!disableTools || !runtimeInstruction || effectiveAgentRuntime === 'claude')) {
       throw new Error('当前会话无法保证仅发送预览的快照，请切换到 Pi 或通用只读运行模式')
     }
-    await runWithAgentTrace(ownerBusinessRun ? undefined : {
+    await withAgentRun(sessionId, () => this.activeRunTokens.get(sessionId) === runToken, sessionMeta?.goalId,
+      () => runWithAgentTrace(ownerBusinessRun ? undefined : {
       sessionId, runtime: effectiveAgentRuntime, workspaceId: workspaceId ?? sessionMeta?.workspaceId,
       projectId: sessionMeta?.projectId, parentSessionId: sessionMeta?.parentSessionId, channelId, modelId, provider: channel.provider,
       triggeredBy: triggeredBy ?? 'user', permissionMode: permissionModeOverride ?? PROMA_DEFAULT_PERMISSION_MODE,
@@ -3243,6 +3245,7 @@ export class AgentOrchestrator {
       const queryStartedAt = Date.now()
 
       for (let attempt = 1; attempt <= MAX_AUTO_RETRIES + 1; attempt++) {
+        if (attempt > 1) nextAgentAttempt(sessionId)
         // 非首次尝试：等待 + 发送重试事件到 UI
         if (attempt > 1) {
           if (skipNextRetryDelay) {
@@ -3766,7 +3769,7 @@ export class AgentOrchestrator {
         callbacks.onError(`${retryFailureMessage}: ${lastRetryableError}`)
         callbacks.onComplete(getAgentSessionMessages(sessionId), { startedAt: streamStartedAt })
       }
-    })
+    }))
 
     } finally {
       // 客户端generation可能重复；内部token同时匹配才拥有本轮槽位。

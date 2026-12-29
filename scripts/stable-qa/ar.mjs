@@ -54,8 +54,12 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'work-resume':'work-idempotency-association-task-guard')
   checkAttempts(dir,restart)
   checks.push(restart?'retry-history-unknown-blocked':'action-attempt-session')
+  await checkEvents(dir,restart)
+  checks.push(restart?'event-replay':'revoke-late-rebind-once')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
+  // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
+  if (!restart) app.relaunch()
 }
 
 import * as ws from '../../apps/electron/src/main/lib/agent-workspace-manager'
@@ -314,5 +318,43 @@ function checkAttempts(dir,restart) {
     assert.equal(pending.sideEffect.idempotencyKey,key)
     assert.throws(()=>flow.retryWorkflowNode(id,external,node))
     assert.throws(()=>flow.acquireWorkflowSideEffectLease(id,external,node))
+  }
+}
+
+import { withAgentRun, nextAgentAttempt } from '../../apps/electron/src/main/lib/agent-run-context'
+import { getAppEventBus } from '../../apps/electron/src/main/lib/app-event-bus'
+import { getRunStore } from '../../apps/electron/src/main/lib/run-store'
+import { createAgentSession } from '../../apps/electron/src/main/lib/agent-session-manager'
+
+async function checkEvents(dir,restart) {
+  const state=dir+'/events-state.json'
+  const store=getRunStore()
+  const events=getAppEventBus()
+  if (!restart) {
+    const {id}=createAgentSession('AR11')
+    const old=goals.createGoal({title:'旧目标',objective:'A'})
+    const fresh=goals.createGoal({title:'新目标',objective:'B'})
+    goals.bindSessionToGoal(id,old.id)
+    const complete=()=>events.dispatch(id,{kind:'agent_event',event:{type:'complete'}})
+    await withAgentRun(id,()=>true,old.id,async()=>{
+      goals.bindSessionToGoal(id,fresh.id)
+      const before=goals.getGoal(fresh.id).evidence.length
+      events.dispatch(id,{kind:'agent_event',event:{type:'error',message:'重试'}})
+      nextAgentAttempt(id)
+      complete()
+      complete()
+      assert.equal(goals.getGoal(fresh.id).evidence.length,before)
+    })
+    await withAgentRun(id,()=>false,fresh.id,async()=>complete())
+    const records=store.query().filter(r=>r.sessionId===id)
+    assert.equal(records.length,2)
+    assert.equal(records[0].runId,records[1].runId)
+    assert.notEqual(records[0].attemptId,records[1].attemptId)
+    writeFileSync(state,JSON.stringify({id,run:records[0].runId}))
+  } else {
+    const {id,run}=JSON.parse(readFileSync(state,'utf8'))
+    const records=store.query().filter(r=>r.sessionId===id && r.runId===run)
+    assert.deepEqual(records.map(r=>r.status).sort(),['completed','failed'])
+    assert.equal(new Set(records.map(r=>r.id)).size,2)
   }
 }

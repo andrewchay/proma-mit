@@ -9,6 +9,7 @@
  * 统一从这里订阅高层任务事件。
  */
 
+import { agentAttempt, goalBindingVersion, isLiveAttempt } from './agent-run-context'
 import type { AppEventEnvelope, AgentStreamPayload } from '@gravitas/shared'
 
 type AppEventHandler = (event: AppEventEnvelope) => void
@@ -161,8 +162,18 @@ class AppEventBus {
 
   /** 测试/内部：手动派发一条底层事件 */
   dispatch(sessionId: string, payload: AgentStreamPayload): void {
+    const attempt = agentAttempt(sessionId)
+    if (!isLiveAttempt(attempt) || attempt?.terminal) return
     const event = toAppEvent(sessionId, payload)
     if (!event) return
+    if (attempt) {
+      const terminal = event.type === 'completed' || event.type === 'failed'
+      event.runId = attempt.runId
+      event.attemptId = attempt.attemptId
+      event.sequence = ++attempt.sequence
+      event.id = attempt.attemptId + ':' + event.sequence
+      if (terminal) attempt.terminal = true
+    }
     // P1-3: Goal 证据自动沉淀（completed/failed 且会话绑定 Goal 时）
     this.sinkGoalEvidence(event)
     this.recent.unshift(event)
@@ -184,7 +195,9 @@ class AppEventBus {
       // 延迟 require，避免模块加载期循环依赖
       const { getAgentSessionMeta } = require('./agent-session-manager') as { getAgentSessionMeta: (id: string) => { goalId?: string } | undefined }
       const goalId = getAgentSessionMeta(event.sessionId)?.goalId
-      if (!goalId) return
+      const attempt = agentAttempt(event.sessionId)
+      if (!goalId || !attempt || attempt.goalId !== goalId || !isLiveAttempt(attempt)) return
+      if (!attempt.goalRevision || goalBindingVersion(goalId) !== attempt.goalRevision) return
       const { buildSessionEvidence, formatEvidenceSummary } = require('./evidence-service') as {
         buildSessionEvidence: (sid: string, state: 'completed' | 'failed') => import('@gravitas/shared').RunEvidence
         formatEvidenceSummary: (e: import('@gravitas/shared').RunEvidence) => string

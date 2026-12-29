@@ -20,7 +20,13 @@ export type AppEventSource = 'agent' | 'workflow' | 'automation' | 'bridge' | 'e
 export type AppEventActionKind = 'permission' | 'ask_user_question' | 'plan_review'
 
 /** 统一任务事件（消费端只依赖此结构） */
-export type AppEventEnvelope =
+export type AppEventEnvelope = {
+  runId?: string
+  attemptId?: string
+  sequence?: number
+} & AppTaskEvent
+
+type AppTaskEvent =
   | {
       /** 事件 ID（幂等） */
       id: string

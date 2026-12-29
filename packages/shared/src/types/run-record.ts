@@ -7,6 +7,8 @@
 
 /** 运行记录条目（对应 AppEventEnvelope 五态） */
 export interface RunRecord {
+  attemptId?: string
+  sequence?: number
   /** 记录 ID（事件 id） */
   id: string
   /** 运行 ID（taskId：Agent sessionId / Workflow runId / Automation runId） */

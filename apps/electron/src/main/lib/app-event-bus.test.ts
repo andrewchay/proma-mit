@@ -77,3 +77,42 @@ describe('toAppEvent 归一化', () => {
     expect(out?.memberId).toBe('agent-employee')
   })
 })
+
+test('Given 相同会话的多次尝试 When 旧结果迟到、终态重放或撤回 Then 只有当前尝试第一次终态生效', async () => {
+  const { withAgentRun, nextAgentAttempt } = await import('./agent-run-context')
+  const { getAppEventBus } = await import('./app-event-bus')
+  const bus = getAppEventBus()
+  const records: import('@gravitas/shared').AppEventEnvelope[] = []
+  const off = bus.on(e => records.push(e))
+  const complete = () => bus.dispatch('scope', { kind: 'agent_event', event: { type: 'complete' } })
+  try {
+    let live = true
+    await withAgentRun('scope', () => live, undefined, async () => {
+      let late!: () => void
+      const deferred = new Promise<void>(resolve => { late = resolve }).then(complete)
+      bus.dispatch('scope', { kind: 'agent_event', event: { type: 'error', message: '断线' } })
+      nextAgentAttempt('scope')
+      late()
+      await deferred
+      expect(records).toHaveLength(1)
+      complete()
+      complete()
+      expect(records.map(x => x.type)).toEqual(['failed','completed'])
+      expect(records[0]?.runId).toBe(records[1]?.runId)
+      expect(records[0]?.attemptId).not.toBe(records[1]?.attemptId)
+      expect(records[1]?.sequence).toBe(1)
+    })
+    await withAgentRun('scope', () => live, undefined, async () => { live = false; complete() })
+    expect(records).toHaveLength(2)
+  } finally { off() }
+})
+
+test('Given 重入中间件 When 重复派发并抛错 Then 消费者只收到一次', async () => {
+  const { AgentEventBus } = await import('./agent-event-bus')
+  const bus = new AgentEventBus()
+  let received = 0
+  bus.on(() => { received++ })
+  bus.use((_, __, next) => { next(); next(); throw new Error('模拟异常') })
+  bus.emit('scope', { kind: 'agent_event', event: { type: 'complete' } })
+  expect(received).toBe(1)
+})

@@ -32,7 +32,8 @@ function monthFile(ts: number): string {
 export function toRunRecord(event: AppEventEnvelope): RunRecord {
   return {
     id: event.id,
-    runId: event.taskId,
+    runId: event.runId ?? event.taskId,
+    ...(event.attemptId && { attemptId: event.attemptId, sequence: event.sequence }),
     source: event.source,
     title: event.title,
     status: event.type,
@@ -55,6 +56,7 @@ class RunStore {
   /** 记录一条运行事件（供 AppEventBus 订阅 / 测试直接调用） */
   record(event: AppEventEnvelope): void {
     try {
+      if (this.cache.some(r => r.id === event.id)) return
       const record = toRunRecord(event)
       appendFileSync(monthFile(event.timestamp), `${JSON.stringify(record)}\n`, 'utf-8')
       this.cache.unshift(record)
@@ -110,7 +112,8 @@ class RunStore {
         const lines = readFileSync(join(dir, file), 'utf-8').trim().split('\n').filter(Boolean)
         for (const line of lines.reverse()) {
           try {
-            this.cache.push(JSON.parse(line) as RunRecord)
+            const record = JSON.parse(line) as RunRecord
+            if (!this.cache.some(r => r.id === record.id)) this.cache.push(record)
           } catch { /* 跳过损坏行 */ }
           if (this.cache.length >= MAX_RECORDS) break
         }
