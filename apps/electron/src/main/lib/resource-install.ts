@@ -7,7 +7,7 @@ export function recoverResource(target: string): void {
   if (!existsSync(target) && existsSync(previous)) renameSync(previous, target)
 }
 
-export function installResource(source: string, target: string, filter?: (path: string) => boolean): void {
+export function installResource(source: string, target: string, filter?: (path: string) => boolean, prepare?: (staged: string) => void): void {
   recoverResource(target)
   const previous = join(dirname(target), '.gravitas-previous-' + basename(target))
   const temp = mkdtempSync(join(dirname(target), '.install-'))
@@ -15,6 +15,7 @@ export function installResource(source: string, target: string, filter?: (path: 
   try {
     cpSync(source, staged, { recursive: Boolean(filter), filter })
     if (filter && !readdirSync(staged).length) throw new Error('拒绝安装空资源')
+    prepare?.(staged)
     if (existsSync(target)) {
       if (existsSync(previous)) throw new Error('上次升级副本仍存在，保留两版待核实')
       renameSync(target, previous)

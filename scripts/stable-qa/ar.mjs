@@ -44,6 +44,8 @@ export async function checkDesktop(win, dir) {
   checks.push('profile','resource')
   checkRestore(dir,restart)
   checks.push(restart?'restore-full-config-skill':'backup-refusal-retention')
+  checkSkill(dir,restart)
+  checks.push(restart?'inactive-upgrade-local-protected':'origin-conflict')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
 }
@@ -85,5 +87,43 @@ function checkRestore(dir,restart) {
     assert.equal(readFileSync(paths.getWorkspaceSkillsDir(slug)+'/example/SKILL.md','utf8'),'AR06 original')
     assert(versions.getWorkspaceSnapshot(slug,id))
     assert.equal(versions.listWorkspaceSnapshots(slug).length,50)
+  }
+}
+
+import { installMarketplaceSkill } from '../../apps/electron/src/main/lib/skill-marketplace-service'
+
+function checkSkill(dir,restart) {
+  const state=dir+'/skill.json'
+  const seed=(slug,name,version)=>{
+    const folder=paths.getWorkspaceSkillsDir(slug)+'/test-origin'
+    mkdirSync(folder,{recursive:true})
+    writeFileSync(folder+'/SKILL.md',`---\nname: ${name}\nversion: ${version}.0.0\n---\n${name}`)
+  }
+  const install=(from,to)=>installMarketplaceSkill(to,{source:'workspace',sourceWorkspaceSlug:from},'test-origin')
+  if (!restart) {
+    const a=ws.createAgentWorkspace('AR07 source').slug
+    const b=ws.createAgentWorkspace('AR07 independent').slug
+    const c=ws.createAgentWorkspace('AR07 target').slug
+    seed(a,'New',2)
+    seed(b,'Independent',1)
+    ws.toggleWorkspaceSkill(b,'test-origin',false)
+    assert.throws(()=>install(a,b),/已存在|冲突/)
+    assert.match(readFileSync(paths.getInactiveSkillsDir(b)+'/test-origin/SKILL.md','utf8'),/Independent/)
+    install(a,c)
+    ws.toggleWorkspaceSkill(c,'test-origin',false)
+    writeFileSync(state,JSON.stringify({a,b,c}))
+  } else {
+    const {a,b,c}=JSON.parse(readFileSync(state,'utf8'))
+    seed(a,'New',3)
+    const updated=install(a,c)
+    assert.equal(updated.enabled,false)
+    assert.equal(updated.version,'3.0.0')
+    assert.throws(()=>install(b,c),/冲突/)
+    const local=paths.getInactiveSkillsDir(c)+'/test-origin/custom.txt'
+    writeFileSync(local,'preserve')
+    seed(a,'New',4)
+    assert.throws(()=>install(a,c),/已修改/)
+    assert.equal(readFileSync(local,'utf8'),'preserve')
+    assert(!existsSync(paths.getWorkspaceSkillsDir(c)+'/test-origin'))
   }
 }

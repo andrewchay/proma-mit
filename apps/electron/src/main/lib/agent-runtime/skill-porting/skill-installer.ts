@@ -5,7 +5,9 @@
  * 复用 workspace 的 skill 目录约定（getWorkspaceSkillsDir），使 agent runtime 能直接读到。
  */
 
-import { cpSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, writeFileSync, readFileSync } from 'node:fs'
+import { assertComponent, checkSkillOrigin, installSkillFiles } from '../../skill-files'
+import { recoverResource } from '../../resource-install'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type { SkillExternalSource } from '@gravitas/shared'
@@ -58,12 +60,20 @@ export function detectSkillDrift(skillDir: string): string | null | undefined {
 /** 安装 skill 到 workspace。同 rev 且未漂移时幂等跳过；漂移时拒绝（除非 force）。 */
 export function installSkillToWorkspace(input: InstallSkillInput): InstallSkillResult {
   const skillSlug = sanitizeSlug(input.name || input.sourceSkillDir.split('/').filter(Boolean).pop()!)
+  assertComponent(skillSlug)
+  assertComponent(input.workspaceSlug)
   const activeDir = getWorkspaceSkillsDir(input.workspaceSlug)
-  const enabled = input.enabled !== false
-  const targetRoot = enabled ? activeDir : getInactiveSkillsDir(input.workspaceSlug)
-  const targetDir = join(targetRoot, skillSlug)
-
+  const active = join(activeDir, skillSlug)
+  const inactive = join(getInactiveSkillsDir(input.workspaceSlug), skillSlug)
+  recoverResource(active)
+  recoverResource(inactive)
+  if (existsSync(active) && existsSync(inactive)) throw new Error('Skill 启用状态冲突')
+  const enabled = existsSync(active) || (!existsSync(inactive) && input.enabled !== false)
+  const targetDir = enabled ? active : inactive
+  const source = input.externalSource
+  const origin = JSON.stringify([source.kind, source.repo || source.originalSpec, source.subdir ?? '', skillSlug])
   if (existsSync(targetDir)) {
+    checkSkillOrigin(targetDir, origin, input.force)
     const drift = detectSkillDrift(targetDir)
     const existing = readExternalSource(targetDir)
     if (drift) {
@@ -74,18 +84,13 @@ export function installSkillToWorkspace(input: InstallSkillInput): InstallSkillR
     }
   }
 
-  mkdirSync(targetRoot, { recursive: true })
-  // 原子替换：先复制到临时目录再 rename（与 updateSkillFromSource 一致）
-  const tmp = join(targetRoot, `.${skillSlug}.porting`)
-  rmSync(tmp, { recursive: true, force: true })
-  cpSync(input.sourceSkillDir, tmp, { recursive: true })
-  rmSync(targetDir, { recursive: true, force: true })
-  const { renameSync } = require('node:fs') as typeof import('node:fs')
-  renameSync(tmp, targetDir)
-
-  // 记录外部来源 + SKILL.md 内容哈希（漂移检测基线）
-  const sourceWithHash: SkillExternalSource = { ...input.externalSource, contentHash: hashSkillMd(targetDir) }
-  writeFileSync(join(targetDir, EXTERNAL_SOURCE_FILE), JSON.stringify(sourceWithHash, null, 2), 'utf-8')
+  installSkillFiles(input.sourceSkillDir, targetDir, origin, {
+    force: input.force,
+    prepare: dir => {
+      const meta = { ...source, contentHash: hashSkillMd(dir) }
+      writeFileSync(join(dir, EXTERNAL_SOURCE_FILE), JSON.stringify(meta, null, 2))
+    },
+  })
 
   return { workspaceSlug: input.workspaceSlug, skillSlug, path: targetDir, enabled }
 }

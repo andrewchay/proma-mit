@@ -2,11 +2,13 @@
 /** Skills 集市：汇总内置模板与其他工作区，并以原子目录替换方式安装。 */
 
 import { createHash } from "node:crypto"
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { getDefaultSkillsDir, getInactiveSkillsDir, getWorkspaceSkillsDir, getAgentWorkspacesDir } from "./config-paths"
 import { homedir } from 'node:os'
-import { getAllWorkspaceSkills, listAgentWorkspaces } from "./agent-workspace-manager"
+import { assertComponent, checkSkillOrigin, installSkillFiles } from './skill-files'
+import { recoverResource } from './resource-install'
+import { getAllWorkspaceSkills, listAgentWorkspaces, workspaceOrigin, skillCopyFilter } from "./agent-workspace-manager"
 import type { SkillMarketplaceItem, SkillMeta } from "@gravitas/shared"
 
 export interface MarketplaceSkillSource {
@@ -74,7 +76,7 @@ function findSkillDir(workspaceSlug: string, skillSlug: string): string | null {
 function scanDirectory(dir: string, source: MarketplaceSkillSource, sourceName?: string): MarketplaceSkillCandidate[] {
   try {
     return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      if (!entry.isDirectory()) return []
+      if (!entry.isDirectory() || entry.name.startsWith(".")) return []
       const meta = readSkillMeta(join(dir, entry.name), entry.name, true)
       return meta ? [{ ...meta, id: `${source.source}:${source.sourceWorkspaceSlug ?? "default"}:${entry.name}`, source: source.source, sourceWorkspaceSlug: source.sourceWorkspaceSlug, sourceWorkspaceName: sourceName, installStatus: "available" as const, contentSignature: readSkillContentSignature(join(dir, entry.name)) }] : []
     })
@@ -159,6 +161,11 @@ export function deduplicateMarketplaceSkills(items: MarketplaceSkillCandidate[])
   })
 }
 
+function origin(source: MarketplaceSkillSource, slug: string): string {
+  if (source.source === 'workspace') return workspaceOrigin(source.sourceWorkspaceSlug ?? '', slug)
+  return source.source + ':' + (source.sourceRelativePath ?? slug)
+}
+
 export function getSkillMarketplace(workspaceSlug: string): SkillMarketplaceItem[] {
   const installed = new Map(getAllWorkspaceSkills(workspaceSlug).map((skill) => [skill.slug, skill]))
   const items: MarketplaceSkillCandidate[] = scanDirectory(getDefaultSkillsDir(), { source: "builtin" }, "内置 Skills")
@@ -178,11 +185,28 @@ export function getSkillMarketplace(workspaceSlug: string): SkillMarketplaceItem
   return deduplicateMarketplaceSkills(items).map(({ contentSignature: _, ...item }) => {
     const categorized = { ...item, ...classifySkillSet(item) }
     const current = installed.get(item.slug)
-    return current ? { ...categorized, installStatus: isNewer(item.version, current.version) ? "update_available" as const : "installed" as const } : categorized
+    if (!current) return categorized
+    if (isNewer(item.version, current.version)) {
+      const dir = findSkillDir(workspaceSlug, item.slug)
+      try {
+        if (dir) {
+          checkSkillOrigin(dir, origin(item, item.slug))
+          return { ...categorized, installStatus: 'update_available' as const }
+        }
+      } catch { /* 未核实来源或存在本地改动，不能展示为可升级。 */ }
+    }
+    return { ...categorized, installStatus: 'installed' as const }
   }).sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
 }
 
 export function installMarketplaceSkill(workspaceSlug: string, source: MarketplaceSkillSource, skillSlug: string): SkillMeta {
+  assertComponent(workspaceSlug)
+  assertComponent(skillSlug)
+  if (source.source === 'personal' || source.source === 'claude') {
+    if (source.sourceRelativePath?.replaceAll('/', '--') !== skillSlug) throw new Error('Skill 来源与名称不一致')
+  } else if (source.source !== 'workspace' && source.source !== 'builtin') throw new Error('未知 Skill 来源')
+  const key = origin(source, skillSlug)
+  if (source.source === 'workspace' && source.sourceWorkspaceSlug === workspaceSlug) throw new Error('不能从当前工作区覆盖自身')
   const sourceDir = source.source === "builtin"
     ? join(getDefaultSkillsDir(), skillSlug)
     : source.source === "personal" || source.source === "claude"
@@ -192,20 +216,18 @@ export function installMarketplaceSkill(workspaceSlug: string, source: Marketpla
   const activeDir = getWorkspaceSkillsDir(workspaceSlug)
   const inactiveDir = getInactiveSkillsDir(workspaceSlug)
   const inactivePath = join(inactiveDir, skillSlug)
+  recoverResource(inactivePath)
+  recoverResource(join(activeDir, skillSlug))
+  if (existsSync(inactivePath) && existsSync(join(activeDir, skillSlug))) throw new Error('Skill 启用状态冲突')
   const enabled = !existsSync(inactivePath)
   const targetDir = enabled ? activeDir : inactiveDir
   const targetPath = join(targetDir, skillSlug)
-  mkdirSync(targetDir, { recursive: true })
-  const staging = join(targetDir, `.${skillSlug}.marketplace-installing`)
-  rmSync(staging, { recursive: true, force: true })
-  try {
-    cpSync(sourceDir, staging, { recursive: true })
-    rmSync(targetPath, { recursive: true, force: true })
-    renameSync(staging, targetPath)
-  } catch (error) {
-    rmSync(staging, { recursive: true, force: true })
-    throw error
-  }
+  installSkillFiles(sourceDir, targetPath, key, {
+    filter: skillCopyFilter,
+    prepare: dir => {
+      if (!readSkillMeta(dir, skillSlug, enabled)) throw new Error('Skill 内容无效')
+    },
+  })
   const meta = readSkillMeta(targetPath, skillSlug, enabled)
   if (!meta) throw new Error(`安装后的 Skill 缺少 SKILL.md: ${skillSlug}`)
   return meta

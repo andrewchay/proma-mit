@@ -1,0 +1,2 @@
+{"version":"0.14.233","electron":"39.8.10","hash":"826064516a947b7f388562c5f7217a4f36d9b2d458ed48e287c1375dbcd57516","restart":false,"checks":["profile","resource","backup-refusal-retention","origin-conflict"]}
+{"version":"0.14.233","electron":"39.8.10","hash":"826064516a947b7f388562c5f7217a4f36d9b2d458ed48e287c1375dbcd57516","restart":true,"checks":["profile","resource","restore-full-config-skill","inactive-upgrade-local-protected"]}

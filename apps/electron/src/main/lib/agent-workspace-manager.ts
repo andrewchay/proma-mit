@@ -7,6 +7,8 @@
  */
 
 import { readFileSync, writeFileSync, existsSync, readdirSync, cpSync, rmSync, mkdirSync, statSync, renameSync, openSync, readSync, closeSync, realpathSync } from 'node:fs'
+import { assertComponent, checkSkillOrigin, installSkillFiles } from './skill-files'
+import { recoverResource } from './resource-install'
 import { resolveDevelopmentWorktree } from './agent-development-worktree'
 import { writeJsonFileAtomic, readJsonFileSafe } from './safe-file'
 import { safeParseJSON } from './safe-json'
@@ -180,7 +182,7 @@ function copyDefaultSkills(workspaceSlug: string): void {
       if (!DEFAULT_WORKSPACE_SKILL_SLUGS.has(entry.name)) continue
       const source = join(defaultDir, entry.name)
       const target = join(targetDir, entry.name)
-      cpSync(source, target, { recursive: true })
+      installSkillFiles(source, target, 'builtin:' + entry.name, { filter: skillCopyFilter })
     }
     console.log(`[Agent 工作区] 已复制默认 Skills 到: ${workspaceSlug}`)
   } catch (err) {
@@ -403,7 +405,7 @@ export function upgradeDefaultSkillsInWorkspaces(): void {
   try {
     const entries = readdirSync(defaultDir, { withFileTypes: true })
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue
+      if (entry.name.startsWith('.') || !entry.isDirectory()) continue
       const sourcePath = join(defaultDir, entry.name)
       defaultSkills.set(entry.name, {
         version: parseSkillVersion(sourcePath),
@@ -426,6 +428,9 @@ export function upgradeDefaultSkillsInWorkspaces(): void {
       const activePath = join(activeDir, slug)
       const inactivePath = join(inactiveDir, slug)
 
+      recoverResource(activePath)
+      recoverResource(inactivePath)
+      if (existsSync(activePath) && existsSync(inactivePath)) continue
       if (existsSync(activePath)) {
         const currentVer = parseSkillVersion(activePath)
         if (compareSemver(info.version, currentVer) > 0) {
@@ -461,7 +466,7 @@ export function upgradeDefaultSkillsInWorkspaces(): void {
       if (!DEFAULT_WORKSPACE_SKILL_SLUGS.has(slug)) continue
       try {
         if (!existsSync(activeDir)) mkdirSync(activeDir, { recursive: true })
-        cpSync(info.sourcePath, activePath, { recursive: true, filter: skillCopyFilter })
+        installSkillFiles(info.sourcePath, activePath, 'builtin:' + slug, { filter: skillCopyFilter })
         console.log(`[Agent 工作区] 已注入新默认 Skill: ${workspace.slug}/${slug} → active`)
       } catch (err) {
         console.warn(`[Agent 工作区] 注入默认 Skill 失败 (${workspace.slug}/${slug}):`, err)
@@ -470,20 +475,10 @@ export function upgradeDefaultSkillsInWorkspaces(): void {
   }
 }
 
-/**
- * 安全替换一个 skill 目录：先 rmSync 再 cpSync，每步独立 try/catch。
- *
- * 直接 cpSync({ force: true }) 在目标存在只读文件（如 .git/objects/ 下的 0444
- * 文件）时会因 EACCES 失败；rmSync({ force: true }) 不依赖目标文件的写权限，
- * 仅需父目录可写即可 unlink。这种"先删后拷"也修正了 cpSync 的合并语义——
- * bundle 已删除的文件能从用户目录中真正消失。
- *
- * @returns 成功返回 true；任何步骤失败返回 false（已记录日志，不抛出）
- */
+// 旧版没有来源回执时保留用户文件，禁止仅凭文件夹同名自动升级。
 export function safeReplaceSkillDir(sourcePath: string, targetPath: string): boolean {
   try {
-    rmSync(targetPath, { recursive: true, force: true })
-    cpSync(sourcePath, targetPath, { recursive: true, filter: skillCopyFilter })
+    installSkillFiles(sourcePath, targetPath, 'builtin:' + basename(sourcePath), { filter: skillCopyFilter })
     return true
   } catch (err) {
     console.warn(`[Agent 工作区] safeReplaceSkillDir 失败 (${targetPath}):`, err)
@@ -823,9 +818,18 @@ function scanSkillsInDir(dir: string, enabled: boolean): SkillMeta[] {
   const skills: SkillMeta[] = []
 
   try {
+    const prefix = '.gravitas-previous-'
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith(prefix)) continue
+      const slug = name.slice(prefix.length)
+      if (slug && !slug.startsWith('.') && existsSync(join(dir, name, '.gravitas-origin.json'))) {
+        recoverResource(join(dir, slug))
+      }
+    }
     const entries = readdirSync(dir, { withFileTypes: true })
 
     for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
       const isDir = entry.isDirectory() || (entry.isSymbolicLink() && statSync(join(dir, entry.name)).isDirectory())
       if (!isDir) continue
 
@@ -843,7 +847,12 @@ function scanSkillsInDir(dir: string, enabled: boolean): SkillMeta[] {
           const sourceSkillDir = resolveSkillDir(importSource.sourceWorkspaceSlug, entry.name)
           if (sourceSkillDir) {
             const currentSourceVersion = parseSkillVersion(sourceSkillDir)
-            meta.hasUpdate = isNewerVersion(currentSourceVersion, importSource.sourceVersion)
+            if (isNewerVersion(currentSourceVersion, importSource.sourceVersion)) {
+              try {
+                checkSkillOrigin(join(dir, entry.name), workspaceOrigin(importSource.sourceWorkspaceSlug, entry.name))
+                meta.hasUpdate = true
+              } catch { meta.hasUpdate = false }
+            }
           }
         }
 
@@ -980,6 +989,9 @@ export function importSkillFromWorkspace(
   sourceSlug: string,
   skillSlug: string,
 ): SkillMeta {
+  assertComponent(sourceSlug)
+  assertComponent(targetSlug)
+  assertComponent(skillSlug)
   // 自动快照：导入 Skill 前备份
   autoSnapshotBeforeUpdate(targetSlug, `导入 Skill ${skillSlug} 前`)
 
@@ -1002,7 +1014,6 @@ export function importSkillFromWorkspace(
     throw new Error(`当前工作区已存在同名 Skill: ${skillSlug}`)
   }
 
-  cpSync(sourcePath, targetPath, { recursive: true })
 
   // 写入来源元数据
   const sourceWorkspace = listAgentWorkspaces().find((w) => w.slug === sourceSlug)
@@ -1012,7 +1023,9 @@ export function importSkillFromWorkspace(
     importedAt: new Date().toISOString(),
     sourceVersion: parseSkillVersion(sourcePath),
   }
-  writeSkillImportSource(targetPath, importSource)
+  installSkillFiles(sourcePath, targetPath, workspaceOrigin(sourceSlug, skillSlug), {
+    prepare: dir => writeSkillImportSource(dir, importSource),
+  })
 
   console.log(`[Agent 工作区] 已从 ${sourceSlug} 导入 Skill: ${targetSlug}/${skillSlug}`)
 
@@ -1042,12 +1055,17 @@ export function updateSkillFromSource(
   targetSlug: string,
   skillSlug: string,
 ): SkillMeta {
+  assertComponent(targetSlug)
+  assertComponent(skillSlug)
   // 自动快照：更新 Skill 前备份
   autoSnapshotBeforeUpdate(targetSlug, `更新 Skill ${skillSlug} 前`)
 
   const activeDir = getWorkspaceSkillsDir(targetSlug)
   const inactiveDir = getInactiveSkillsDir(targetSlug)
 
+  recoverResource(join(activeDir, skillSlug))
+  recoverResource(join(inactiveDir, skillSlug))
+  if (existsSync(join(activeDir, skillSlug)) && existsSync(join(inactiveDir, skillSlug))) throw new Error('Skill 启用状态冲突')
   const targetPath = existsSync(join(activeDir, skillSlug))
     ? join(activeDir, skillSlug)
     : existsSync(join(inactiveDir, skillSlug))
@@ -1063,6 +1081,7 @@ export function updateSkillFromSource(
     throw new Error(`Skill ${skillSlug} 不是从其他工作区导入的，无法从源更新`)
   }
 
+  assertComponent(existingSource.sourceWorkspaceSlug)
   const sourcePath = resolveSkillDir(existingSource.sourceWorkspaceSlug, skillSlug)
   if (!sourcePath) {
     throw new Error(`源工作区中不再存在 Skill: ${skillSlug}（来源: ${existingSource.sourceWorkspaceName}）`)
@@ -1072,19 +1091,6 @@ export function updateSkillFromSource(
     throw new Error(`源 Skill 缺少 SKILL.md: ${skillSlug}`)
   }
 
-  // 先复制到临时目录，成功后再替换旧目录，确保原子性
-  const parentDir = join(targetPath, '..')
-  const tmpPath = join(parentDir, `.${skillSlug}.updating`)
-  try {
-    cpSync(sourcePath, tmpPath, { recursive: true })
-  } catch (err) {
-    // 复制失败时清理临时目录，保留原目录不变
-    if (existsSync(tmpPath)) rmSync(tmpPath, { recursive: true, force: true })
-    throw err
-  }
-  rmSync(targetPath, { recursive: true, force: true })
-  renameSync(tmpPath, targetPath)
-
   // 更新来源元数据（保留原始 importedAt）
   const sourceWorkspace = listAgentWorkspaces().find((w) => w.slug === existingSource.sourceWorkspaceSlug)
   const updatedSource: SkillImportSource = {
@@ -1093,7 +1099,9 @@ export function updateSkillFromSource(
     importedAt: existingSource.importedAt,
     sourceVersion: parseSkillVersion(sourcePath),
   }
-  writeSkillImportSource(targetPath, updatedSource)
+  installSkillFiles(sourcePath, targetPath, workspaceOrigin(existingSource.sourceWorkspaceSlug, skillSlug), {
+    prepare: dir => writeSkillImportSource(dir, updatedSource),
+  })
 
   const enabled = targetPath === join(activeDir, skillSlug)
   const content = readFileSync(join(targetPath, 'SKILL.md'), 'utf-8')
@@ -1118,12 +1126,22 @@ export function updateSkillFromSource(
 
 // ===== Skill 来源追踪 helpers =====
 
+export function workspaceOrigin(slug: string, skill: string): string {
+  assertComponent(slug)
+  const source = listAgentWorkspaces().find(w => w.slug === slug)
+  if (!source) throw new Error('Skill 来源工作区不存在')
+  return 'workspace:' + source.id + ':' + skill
+}
+
 const SOURCE_META_FILE = '.source.json'
 
 function readSkillImportSource(skillDir: string): SkillImportSource | undefined {
   const p = join(skillDir, SOURCE_META_FILE)
   if (!existsSync(p)) return undefined
-  return safeParseJSON<SkillImportSource | undefined>(readFileSync(p, 'utf-8'), undefined)
+  const info = safeParseJSON<SkillImportSource | undefined>(readFileSync(p, 'utf-8'), undefined)
+  if (!info?.sourceWorkspaceSlug) return undefined
+  assertComponent(info.sourceWorkspaceSlug)
+  return info
 }
 
 function writeSkillImportSource(skillDir: string, source: SkillImportSource): void {

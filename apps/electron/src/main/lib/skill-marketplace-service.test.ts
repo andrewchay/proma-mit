@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { createAgentWorkspace, getAllWorkspaceSkills, toggleSkillSet, toggleWorkspaceSkill, upgradeDefaultSkillsInWorkspaces } from "./agent-workspace-manager"
+import { importSkillFromWorkspace, updateSkillFromSource, createAgentWorkspace, getAllWorkspaceSkills, toggleSkillSet, toggleWorkspaceSkill, upgradeDefaultSkillsInWorkspaces } from "./agent-workspace-manager"
 import { getDefaultSkillsDir, getInactiveSkillsDir, getWorkspaceSkillsDir } from "./config-paths"
 import { deduplicateMarketplaceSkills, getSkillMarketplace, installMarketplaceSkill } from "./skill-marketplace-service"
 import type { MarketplaceSkillCandidate } from "./skill-marketplace-service"
@@ -99,6 +99,26 @@ describe("Skills 集市与 Skill Set", () => {
     const installed = getAllWorkspaceSkills(target.slug).find((skill) => skill.slug === "marketing-brand")
     expect(installed?.enabled).toBe(false)
     expect(installed?.version).toBe("1.1.0")
+  })
+
+  test("来源一致也不得覆盖本地附件，失效来源不能接管禁用项", () => {
+    const a = createAgentWorkspace("Origin A")
+    const b = createAgentWorkspace("Independent B")
+    const c = createAgentWorkspace("Destination C")
+    const slug = "same"
+    writeSkill(getWorkspaceSkillsDir(a.slug), slug, "1.0.0", "工具")
+    writeSkill(getWorkspaceSkillsDir(b.slug), slug, "3.0.0", "工具")
+    importSkillFromWorkspace(c.slug,a.slug,slug)
+    toggleWorkspaceSkill(c.slug,slug,false)
+    const local = join(getInactiveSkillsDir(c.slug),slug,"notes.txt")
+    writeFileSync(local,"personal")
+    writeSkill(getWorkspaceSkillsDir(a.slug),slug,"2.0.0","工具")
+    expect(() => updateSkillFromSource(c.slug,slug)).toThrow(/本地/)
+    expect(() => installMarketplaceSkill(c.slug,{source:"workspace",sourceWorkspaceSlug:b.slug},slug)).toThrow(/冲突/)
+    expect(existsSync(local)).toBe(true)
+    rmSync(local)
+    expect(updateSkillFromSource(c.slug,slug).enabled).toBe(false)
+    expect(existsSync(join(getWorkspaceSkillsDir(c.slug),slug))).toBe(false)
   })
 
   test("Given 同名镜像和增长调度包装 When 构建集市 Then 只保留优先来源与可执行 Skill", () => {

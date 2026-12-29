@@ -76,7 +76,8 @@ describe('skill-installer', () => {
     installSkillToWorkspace({ workspaceSlug: 'ws1', sourceSkillDir: src1, name: 'dup-skill', externalSource: { kind: 'github', rev: 'v1', originalSpec: 'a', importedAt: '' } })
     const src2 = makeSourceSkill('dup-skill') // 同名不同内容
     writeFileSync(join(src2, 'SKILL.md'), 'updated', 'utf-8')
-    installSkillToWorkspace({ workspaceSlug: 'ws1', sourceSkillDir: src2, name: 'dup-skill', externalSource: { kind: 'github', rev: 'v2', originalSpec: 'b', importedAt: '' } })
+    expect(() => installSkillToWorkspace({ workspaceSlug: 'ws1', sourceSkillDir: src2, name: 'dup-skill', externalSource: { kind: 'github', rev: 'v2', originalSpec: 'b', importedAt: '' } })).toThrow(/来源冲突/)
+    installSkillToWorkspace({ workspaceSlug: 'ws1', sourceSkillDir: src2, name: 'dup-skill', externalSource: { kind: 'github', rev: 'v2', originalSpec: 'a', importedAt: '' } })
     expect(readFileSync(join(getWorkspaceSkillsDir('ws1'), 'dup-skill', 'SKILL.md'), 'utf-8')).toBe('updated')
     rmSync(src1, { recursive: true, force: true })
     rmSync(src2, { recursive: true, force: true })
