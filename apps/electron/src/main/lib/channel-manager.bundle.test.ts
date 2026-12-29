@@ -34,7 +34,9 @@ test('给定 CommonJS 主进程包，读取已加密的渠道凭据时使用 Ele
         resolveDir: import.meta.dir,
         contents: `
           import { decryptApiKey } from './channel-manager';
-          console.log(decryptApiKey('fixture'));
+          import { strictEqual } from 'node:assert';
+          strictEqual(decryptApiKey('fixture'), 'decrypted:fixture-ciphertext');
+          console.log('FIXTURE_DECRYPT_OK');
         `,
       },
     })
@@ -43,7 +45,7 @@ test('给定 CommonJS 主进程包，读取已加密的渠道凭据时使用 Ele
       env: { ...process.env, PROMA_TEST_CONFIG_DIR: root },
       timeout: 10_000,
     })
-    expect(result.trim()).toBe('decrypted:fixture-ciphertext')
+    expect(result.trim().split(/\r?\n/)).toContain('FIXTURE_DECRYPT_OK')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

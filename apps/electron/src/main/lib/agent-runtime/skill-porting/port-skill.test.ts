@@ -1,12 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs'
 
 const testDir = join(tmpdir(), `gravitas-port-skill-${Date.now()}`)
 beforeAll(() => {
   process.env.PROMA_TEST_CONFIG_DIR = testDir
-  mkdirSync(join(testDir, 'agent-workspaces', 'ws1'), { recursive: true })
+  for (const workspace of ['ws1', 'review', 'conflict']) {
+    mkdirSync(join(testDir, 'agent-workspaces', workspace), { recursive: true })
+  }
 })
 afterAll(() => {
   delete process.env.PROMA_TEST_CONFIG_DIR
@@ -53,11 +55,23 @@ describe('portSkill 编排（审计门控）', () => {
 
   it('可疑 skill（回连）→ review，force 后安装', async () => {
     const { portSkill } = await import('./index')
-    const withoutForce = await portSkill('ws1', { spec: 'acme/suspicious-skill' })
+    const withoutForce = await portSkill('review', { spec: 'acme/suspicious-skill' })
     expect(withoutForce.audit.verdict).toBe('review')
     expect(withoutForce.installed).toBe(false)
 
-    const withForce = await portSkill('ws1', { spec: 'acme/suspicious-skill' }, { force: true })
+    const withForce = await portSkill('review', { spec: 'acme/suspicious-skill' }, { force: true })
     expect(withForce.installed).toBe(true)
+  })
+
+  it('确认 review 也不能覆盖同名异源技能', async () => {
+    const { portSkill } = await import('./index')
+    const first = await portSkill('conflict', { spec: 'acme/benign-skill' })
+    expect(first.installed).toBe(true)
+    const dir = first.installPath!
+    const origin = readFileSync(join(dir, '.gravitas-origin.json'), 'utf8')
+    await expect(portSkill('conflict', { spec: 'acme/suspicious-skill' }, { force: true }))
+      .rejects.toThrow('Skill 来源冲突')
+    expect(readFileSync(join(dir, '.gravitas-origin.json'), 'utf8')).toBe(origin)
+    expect(existsSync(join(dir, 'run.py'))).toBe(false)
   })
 })

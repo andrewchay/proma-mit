@@ -1,3 +1,4 @@
+import type { AISDKAgentTurnInput } from './ai-sdk-runtime-core'
 import { bindAISDKSessionIdentity } from './ai-sdk-session-identity'
 /**
  * D03 接线：ai-sdk runtime 的独立工具加载（opt-in）。
@@ -86,11 +87,12 @@ afterAll(() => {
 const readTool = bindCoreToolEffects({ ...createReadToolDefinition(), execute: executeReadTool })
 const writeTool = bindCoreToolEffects({ ...createWriteToolDefinition(), execute: executeWriteTool })
 
-function turnInput(overrides: Record<string, unknown> = {}) {
-  const input = {
+function turnInput(overrides: Partial<AISDKAgentTurnInput> = {}) {
+  const input: AISDKAgentTurnInput = {
     sessionId: 'd03-session',
     cwd: testDir,
-    provider: 'deepseek' as const,
+    provider: 'deepseek',
+    protocol: 'openai-chat',
     apiKey: 'key',
     baseUrl: 'https://example.test',
     modelId: 'deepseek-flash',
@@ -100,7 +102,7 @@ function turnInput(overrides: Record<string, unknown> = {}) {
     runtimeTools: [readTool, writeTool],
     maxTurns: 1,
     maxRetries: 0,
-    activeSession: { controller: new AbortController() },
+    activeSession: { controller: new AbortController(), permissionMode: 'safe', planModeEntered: false },
     ...overrides,
   }
   bindAISDKSessionIdentity(input.activeSession, input.sessionId, input.cwd)
@@ -108,13 +110,20 @@ function turnInput(overrides: Record<string, unknown> = {}) {
 }
 
 describe('D03 ai-sdk 接线（opt-in）', () => {
+  test('渠道协议不匹配时在模型调用之前拒绝', async () => {
+    resetAiMock()
+    const core = new AISDKRuntimeCore()
+    await expect(core.runAgentTurn(turnInput({ protocol: 'anthropic-messages' }))).rejects.toThrow('需要 openai-chat')
+    expect(streamTextCalls).toBe(0)
+  })
+
   test('传入 toolLoading：toolSet 只含选中工具，系统提示词注入能力摘要', async () => {
     resetAiMock()
     const catalog = buildToolCapabilityCatalog([readTool, writeTool]).catalog
     const core = new AISDKRuntimeCore()
     await core.runAgentTurn(turnInput({
       toolLoading: { catalog, query: 'read file', tokenBudget: 80 },
-    }) as never)
+    }))
     expect(streamTextCalls).toBe(1)
     const tools = Object.keys(lastStreamParams!.tools ?? {})
     expect(tools).toEqual(['Read'])
@@ -126,7 +135,7 @@ describe('D03 ai-sdk 接线（opt-in）', () => {
   test('不传 toolLoading：全量 toolSet、无摘要注入（行为兼容）', async () => {
     resetAiMock()
     const core = new AISDKRuntimeCore()
-    await core.runAgentTurn(turnInput() as never)
+    await core.runAgentTurn(turnInput())
     expect(streamTextCalls).toBe(1)
     expect(Object.keys(lastStreamParams!.tools ?? {}).sort()).toEqual(['Read', 'Write'])
     expect(lastStreamParams!.system).toContain('base prompt')
@@ -144,7 +153,7 @@ describe('D03 ai-sdk 接线（opt-in）', () => {
     await core.runAgentTurn(turnInput({
       runtimeTools: [readTool, trackingWrite],
       toolLoading: { catalog, query: 'read file', tokenBudget: 300, requiredIds: ['builtin:Write'] },
-    }) as never)
+    }))
     const entries = lastStreamParams!.tools as Record<string, { execute: (args: Record<string, unknown>, options: { toolCallId?: string }) => Promise<{ content: string; isError?: boolean }> }>
     const writeEntry = entries.Write
     expect(writeEntry).toBeDefined()
