@@ -1,3 +1,4 @@
+import {checkVersionChoice} from './version-choice.mjs'
 import {checkReuse} from './reuse.mjs'
 import {checkHandoff} from './runtime-handoff.mjs'
 import {checkReconnect} from './mcp-reconnect.mjs'
@@ -90,6 +91,7 @@ export async function checkDesktop(win,dir) {
     await checkAttachmentRace(win,true)
     log({scenario:'E10',restart:true,drafts:2,attachments:[0,1]})
     await checkHandoff(dir,log,restart)
+    checkVersionChoice(dir,log,restart)
     if(existsSync(dir+'/interrupt-after-handoff')) log({scenario:'E05',phase:'recovered',pid:process.pid})
     appendFileSync(dir+'/status','PASS restart\n')
     return
@@ -138,6 +140,7 @@ export async function checkDesktop(win,dir) {
   log({scenario:'E10',restart:false,drafts:2,attachments:[0,1]})
   checkReuse(dir,log,ids[0],fingerprint,prototype,false)
   await checkHandoff(dir,log,restart)
+  checkVersionChoice(dir,log,restart)
   appendFileSync(dir+'/status','PASS first\n')
   // 只在指定本次隔离实物的故障实验中停止当前测试进程。
   const crash=dir+'/interrupt-after-handoff'
