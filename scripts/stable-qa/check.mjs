@@ -1,3 +1,4 @@
+import {checkAttachmentRace} from './attachment-race.mjs'
 import {checkSpaces} from './dual-space.mjs'
 import {checkDelegation} from './delegation.mjs'
 import {checkOutcomes} from './outcomes.mjs'
@@ -74,6 +75,9 @@ export async function checkDesktop(win,dir) {
     await checkDelegation(wc,dir,log,true)
     await checkLateFile(dir,log,true)
     checkSpaces(dir,log,true)
+    await checkAttachmentRace(win,true)
+    log({scenario:'E10',restart:true,drafts:2,attachments:[0,1]})
+    if(existsSync(dir+'/interrupt-after-handoff')) log({scenario:'E05',phase:'recovered',pid:process.pid})
     appendFileSync(dir+'/status','PASS restart\n')
     return
   }
@@ -117,5 +121,15 @@ export async function checkDesktop(win,dir) {
   await checkDelegation(wc,dir,log,false)
   await checkLateFile(dir,log,false)
   checkSpaces(dir,log,false)
+  await checkAttachmentRace(win,false)
+  log({scenario:'E10',restart:false,drafts:2,attachments:[0,1]})
   appendFileSync(dir+'/status','PASS first\n')
+  // 只在指定本次隔离实物的故障实验中停止当前测试进程。
+  const crash=dir+'/interrupt-after-handoff'
+  if (existsSync(crash)) {
+    assert.equal(readFileSync(crash,'utf8').trim(),fingerprint)
+    assert(existsSync(dir+'/dispatch.json') && existsSync(dir+'/receiver.log'))
+    log({scenario:'E05',phase:'before-kill',pid:process.pid})
+    process.kill(process.pid,'SIGKILL')
+  }
 }
