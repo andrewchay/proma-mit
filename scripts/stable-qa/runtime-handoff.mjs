@@ -10,7 +10,7 @@ import {createAgentWorkspace} from '../../apps/electron/src/main/lib/agent-works
 import {getWorkspaceSkillsDir} from '../../apps/electron/src/main/lib/config-paths'
 
 // 仅替代模型端的回答。父、子会话分别走 AI SDK 和 Proma，使用实际注册表和本地技能。
-export async function checkHandoff(dir,log,restart) {
+export async function checkHandoff(dir,log,restart,textOnly=false) {
   const ws=createAgentWorkspace('E09 权限 '+restart)
   const canaries={allowed:randomUUID(),denied:randomUUID()}
   for(const [slug,marker] of Object.entries(canaries)) {
@@ -60,20 +60,25 @@ export async function checkHandoff(dir,log,restart) {
   try {
     const channel=createChannel({name:'仅限本地的委派验收',provider:'openai',apiKey:'qa-only',enabled:true,
       baseUrl:'http://127.0.0.1:'+server.address().port+'/v1',models:[{id:model,name:model,enabled:true}]})
-    for(const choice of ['skill allowed','skill denied','delegate']) {
+    for(const choice of textOnly?['text']:['skill allowed','skill denied','delegate']) {
       const session=createAgentSession('验收 '+choice,channel.id,ws.id,model,'ai-sdk')
       const start=requests.length
       const errors=[]
       let completed=false
       await runAgentHeadless({
-        sessionId:session.id,userMessage:'qa-parent-request '+choice,channelId:channel.id,modelId:model,
+        sessionId:session.id,userMessage:textOnly?'qa-text-only':'qa-parent-request '+choice,channelId:channel.id,modelId:model,
         agentRuntime:'ai-sdk',workspaceId:ws.id,permissionMode:'auto',startedAt:Date.now(),
         workflowCapabilityPolicy:{skills:[{slug:'allowed'}],allowedTools:['Agent','ReadSkill'],mcpServers:[]},
       },{onComplete(){completed=true},onError(error){errors.push(String(error).slice(0,120))},onTitleUpdated(){}})
       const rows=requests.slice(start)
-      log({scenario:'AR19',choice,restart,rows,errors,completed})
+      log({scenario:textOnly?'Q06':'AR19',choice,restart,rows,errors,completed})
       assert.deepEqual(errors,[])
       assert(completed)
+      if(textOnly) {
+        assert.equal(rows.length,1)
+        assert.equal(rows[0].child,false)
+        return session.id
+      }
       assert(rows.length>=2 && rows.every(row=>!row.leaked))
       assert(rows.every(row=>row.tools.every(name=>['Agent','ReadSkill'].includes(name))))
       if(choice==='delegate') {

@@ -18,7 +18,7 @@
  * 保留 pending 继续拦截重试，并补一条可审计的中断事件说明为什么结果未知。
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getConfigDir } from '../config-paths'
@@ -218,6 +218,11 @@ function stableStringify(value: unknown): string {
   return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(',')}}`
 }
 
+/** 别名共用的动作指纹。登记文件中不写入地址、启动参数或请求正文。 */
+export function operationDigest(value: unknown): string {
+  return createHash('sha256').update(stableStringify(value)).digest('hex')
+}
+
 /** 稳定的短哈希，用于把长参数压进指纹（不追求密码学强度）。 */
 export function hashDetail(value: unknown): string {
   let hash = 5381
@@ -274,16 +279,32 @@ export async function beginTrackedAction(input: {
   actionKey: string
   detail?: Record<string, unknown>
   reason: string
+  operationKeys?: string[]
 }): Promise<UnknownActionRecord | undefined> {
   await ensureLoaded()
   const key = cacheKey(input.sessionId, input.actionKey)
   if (pending.has(key) || inFlight.has(key)) return undefined
+  const aliases = input.operationKeys ?? []
+  const locks = aliases.map(alias => cacheKey(input.sessionId, alias))
+  if (locks.some(lock => inFlight.has(lock))) return undefined
+  if (aliases.length) {
+    for (const record of pending.values()) {
+      if (record.sessionId !== input.sessionId) continue
+      const stored = record.detail.operationKeys
+      if (Array.isArray(stored) && stored.some(alias => aliases.includes(alias))) return undefined
+    }
+  }
+  // 先同时占用主键和别名，待登记可见后由 pending 负责跨调用、跨重启拦截。
   inFlight.add(key)
+  for (const lock of locks) inFlight.add(lock)
   try {
-    return await recordUnknownAction({ ...input, phase: 'dispatched' })
+    const detail = aliases.length ? { ...input.detail, operationKeys: aliases } : input.detail
+    return await recordUnknownAction({ ...input, detail, phase: 'dispatched' })
   } catch (error) {
     inFlight.delete(key)
     throw error
+  } finally {
+    for (const lock of locks) inFlight.delete(lock)
   }
 }
 

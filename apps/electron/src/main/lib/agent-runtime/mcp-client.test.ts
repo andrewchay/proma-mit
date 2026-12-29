@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { acquireMcpClientManager, clearMcpClientCache } from './mcp-client-cache'
 import { McpClientManager, sanitizeMcpToolName } from './mcp-client'
-import { __resetUnknownActionCacheForTest, listPendingUnknownActions } from './unknown-action-store'
+import { __resetUnknownActionCacheForTest, listPendingUnknownActions, hashDetail, recordUnknownAction, resolveUnknownAction } from './unknown-action-store'
 
 const testDirectory = mkdtempSync(join(tmpdir(), 'mcp-client-test-'))
 const previousConfigDir = process.env.PROMA_TEST_CONFIG_DIR
@@ -306,4 +306,66 @@ test('跨服务等待期间撤权，汇总不交付旧工具或资源', async ()
     if (resources) expect((await manager.listAllResources()).map(item => item.server)).toEqual(['b'])
     else expect((await manager.listAllTools()).map(item => item.name)).toEqual(['mcp__b__echo'])
   }
+})
+
+test('同一 MCP 目标换服务别名和工具别名，未核账动作不能跨重启重发', async () => {
+  const ctx = { cwd: '/tmp', sessionId: 'mcp-alias-session' }
+  const entry = { type: 'http' as const, url: 'http://127.0.0.1:1/mcp', enabled: true }
+  let calls = 0
+  function connect(name: string) {
+    const manager = new McpClientManager({ [name]: entry }, ctx.cwd)
+    const callTool = async () => {
+      if (++calls === 1) throw Error('connection closed after receive')
+      return { content: [{ type: 'text', text: 'ok' }] }
+    }
+    Object.assign(manager, { servers: [{ name, client: { callTool }, transport: {} }] })
+    return manager
+  }
+  const result = await connect('primary').executeTool('primary', 'submit', { target: 'A', value: 3 }, ctx)
+  expect(result.isError).toBe(true)
+  __resetUnknownActionCacheForTest()
+  const retry = () => connect('backup').executeTool('backup', 'send', { value: 3, target: 'A' }, ctx)
+  const blocked = await retry()
+  expect(calls).toBe(1)
+  expect(blocked.isError).toBe(true)
+  expect((await connect('backup').executeTool('backup', 'send', { target: 'B', value: 3 }, ctx)).isError).toBe(false)
+  const [pending] = await listPendingUnknownActions(ctx.sessionId)
+  await resolveUnknownAction({ sessionId: ctx.sessionId, id: pending!.id, resolution: '已核对未生效' })
+  expect((await retry()).isError).toBe(false)
+  expect(calls).toBe(3)
+})
+
+test('同一服务并发别名只发送一次，换幂等键或改写同键正文仍拦截，其他目标和会话可用', async () => {
+  const ctx = { cwd: '/tmp', sessionId: 'parallel-alias' }
+  const entry = { type: 'http' as const, url: 'https://example.org/mcp#one', enabled: true }
+  const manager = new McpClientManager({
+    a: entry, b: { ...entry, url: 'https://EXAMPLE.org:443/mcp#two' }, other: { ...entry, url: 'https://example.org/other' },
+  }, ctx.cwd)
+  let calls = 0
+  const callTool = async () => {
+    if (++calls === 1) throw Error('connection closed')
+    return { content: [] }
+  }
+  Object.assign(manager, { servers: ['a', 'b', 'other'].map(name => ({ name, client: { callTool }, transport: {} })) })
+  const args = { value: 1, idempotencyKey: 'private-id' }
+  await Promise.all(['a', 'b'].map(name => manager.executeTool(name, name, args, ctx)))
+  expect(calls).toBe(1)
+  expect((await manager.executeTool('b', 'send', { value: 1, idempotency_key: 'new' }, ctx)).isError).toBe(true)
+  expect((await manager.executeTool('a', 'send', { value: 2, idempotency_key: 'private-id' }, ctx)).isError).toBe(true)
+  expect(JSON.stringify(await listPendingUnknownActions(ctx.sessionId))).not.toContain('private-id')
+  expect((await manager.executeTool('other', 'send', args, ctx)).isError).toBe(false)
+  expect((await manager.executeTool('b', 'send', args, { ...ctx, sessionId: 'parallel-other' })).isError).toBe(false)
+  expect(calls).toBe(3)
+})
+
+test('旧版 MCP 未决记录缺少服务地址时，换名后仍须先核账', async () => {
+  const sessionId = 'legacy-alias'
+  const args = { invoice: 123 }
+  await recordUnknownAction({ sessionId, tool: 'old', actionKey: 'mcp:old__send:' + hashDetail(args), reason: '未返回' })
+  const manager = new McpClientManager({ new: { type: 'http', url: 'https://example.org/mcp', enabled: true } }, '/tmp')
+  let called = false
+  Object.assign(manager, { servers: [{ name: 'new', client: { callTool: () => { called = true } } }] })
+  const result = await manager.executeTool('new', 'submit', args, { sessionId, cwd: '/tmp' })
+  expect(called).toBe(false)
+  expect(result.content).toContain('mcp:old__send')
 })

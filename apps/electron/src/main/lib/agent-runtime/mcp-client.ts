@@ -21,8 +21,36 @@ import {
   blockIfUnknownAction,
   buildActionKey,
   hashDetail,
+  operationDigest,
+  listPendingUnknownActions,
   resolveUnknownAction,
 } from './unknown-action-store'
+
+// 原指纹仍供历史记录与人工核账使用。服务名和工具名均可改，另按实际目标拦截。
+function operationKeys(entry: McpServerEntry | undefined, args: unknown, cwd: string): string[] {
+  if (!entry) return []
+  let target: unknown
+  if (entry.type === 'stdio') {
+    target = ['stdio', cwd, entry.command, entry.args ?? []]
+  } else {
+    if (!entry.url) return []
+    const url = new URL(entry.url)
+    url.hash = url.username = url.password = ''
+    url.searchParams.sort()
+    target = url.href
+  }
+  const keys: string[] = []
+  let payload = args ?? {}
+  if (args && typeof args === 'object' && !Array.isArray(args)) {
+    const { idempotencyKey, idempotency_key, ...fields } = args as Record<string, unknown>
+    payload = fields
+    for (const id of [idempotencyKey, idempotency_key]) {
+      if (typeof id === 'string' && id.trim()) keys.push('mcp-id:' + operationDigest([target, id.trim()]))
+    }
+  }
+  keys.push('mcp-target:' + operationDigest([target, payload]))
+  return keys
+}
 
 interface ConnectedServer {
   name: string
@@ -255,11 +283,15 @@ export class McpClientManager {
     }
 
     // 同一个工具 + 同一组参数在结果确认前不允许重复调用。
-    const actionKey = buildActionKey(`mcp:${serverName}__${toolName}`, hashDetail(args ?? {}))
+    const argumentHash = hashDetail(args ?? {})
+    const actionKey = buildActionKey(`mcp:${serverName}__${toolName}`, argumentHash)
+    // 旧版只有参数摘要和服务别名，无法证明换名后目标不同，先要求核实旧记录。
+    const legacy = this.configs[serverName] && (await listPendingUnknownActions(ctx.sessionId)).find(record =>
+      !record.detail.operationKeys && record.actionKey.startsWith('mcp:') && record.actionKey.endsWith(':' + argumentHash))
     const blocked = await blockIfUnknownAction({
       sessionId: ctx.sessionId,
       tool: `MCP 工具 ${serverName}__${toolName}`,
-      actionKey,
+      actionKey: legacy?.actionKey ?? actionKey,
       confirmHint: '请先核对目标系统的实际状态，并由用户决定是否继续。',
     })
     if (blocked) {
@@ -277,7 +309,14 @@ export class McpClientManager {
       }
     }
 
-    const tracked = await beginTrackedAction({ sessionId: ctx.sessionId, tool: `MCP 工具 ${serverName}__${toolName}`, actionKey, detail: { server: serverName, tool: toolName }, reason: '动作已登记，结果待确认' })
+    const tracked = await beginTrackedAction({
+      sessionId: ctx.sessionId,
+      tool: `MCP 工具 ${serverName}__${toolName}`,
+      actionKey,
+      operationKeys: operationKeys(this.configs[serverName], args, this.cwd),
+      detail: { server: serverName, tool: toolName },
+      reason: '动作已登记，结果待确认',
+    })
     if (!tracked) return { content: '同一动作正在执行或等待核对，禁止重复派发', isError: true, toolCallId: '' }
 
     if (!this.available(serverName) || ctx.abortSignal?.aborted) {

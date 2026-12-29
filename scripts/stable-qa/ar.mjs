@@ -1,5 +1,6 @@
 // 仅由 build.sh --ar 在隔离包中注入，不提供生产入口。
 import assert from 'node:assert/strict'
+import { checkReconnect } from './mcp-reconnect.mjs'
 import { checkAttachmentRace } from './attachment-race.mjs'
 import { app } from 'electron'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -57,6 +58,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'retry-history-unknown-blocked':'action-attempt-session')
   await checkEvents(dir,restart)
   checks.push(restart?'event-replay':'revoke-late-rebind-once')
+  await checkReconnect(dir,()=>{},restart)
+  checks.push('mcp-alias-blocked-text-read')
   checkLocalFailure()
   checks.push('owner-local-failure-evidence')
   checkJournal(dir,restart)
