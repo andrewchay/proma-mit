@@ -1,3 +1,4 @@
+import { RuntimeStarts } from './runtime-starts'
 import { bindAISDKSessionIdentity, revokeAISDKSessionIdentity } from '../agent-runtime/ai-sdk-session-identity'
 import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
 import { assertBoundToolSession, assertToolAllowedForSessionPurpose, getOwnerExecutionToolNames, isOwnerWorkspaceFileActionCandidate } from '../project-owner-execution-gates'
@@ -108,11 +109,23 @@ interface ActiveAISDKSession {
 
 export class AISDKAgentAdapter implements AgentProviderAdapter {
   private readonly activeSessions = new Map<string, ActiveAISDKSession>()
+  private readonly pendingStarts = new RuntimeStarts()
   private readonly runtimeCore = new AISDKRuntimeCore()
 
   constructor(private readonly mcpService: RuntimeMcpService = new ElectronRuntimeMcpService()) {}
 
   async *query(input: AISDKAgentQueryOptions): AsyncIterable<SDKMessage> {
+    const token = this.pendingStarts.begin(input.sessionId, input.abortSignal, false, 'AI SDK 会话已有活动运行')
+    const signal = input.abortSignal ? AbortSignal.any([input.abortSignal, token.signal]) : token.signal
+    try {
+      signal.throwIfAborted()
+      yield* this.querySession({ ...input, abortSignal: signal }, token)
+    } finally {
+      this.pendingStarts.release(input.sessionId, token)
+    }
+  }
+
+  private async *querySession(input: AISDKAgentQueryOptions, token: AbortController): AsyncIterable<SDKMessage> {
     assertNoOwnerBusinessSession(input.sessionId)
     // 先按权威 execution 识别用途；不接受 query 参数授予 Owner 权限。
     const owner = resolveOwnerPlanningSession(input.sessionId)
@@ -148,6 +161,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
     }
 
     const capability = await resolveChannelContextWindow({ provider, modelId: model, channelId: input.channelId })
+    abortSignal?.throwIfAborted()
     const protocol = getAgentProviderProtocol(provider, 'ai-sdk')
     // P01：策略 required 保证不满足时，在普通与Owner路径调用Provider前统一拒绝。
     assertRuntimePolicy('ai-sdk')
@@ -172,7 +186,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
     if (owner && !controlled) throw new Error('Owner规划缺少受控模型出口')
     const activeSession: ActiveAISDKSession = {
       state: {
-        controller: createAbortController(abortSignal),
+        controller: new AbortController(),
         permissionMode: owner ? 'safe' : input.permissionMode ?? 'auto',
         planModeEntered: !owner && input.permissionMode === 'plan',
         worktreeScopedWrite: !owner && input.worktreeScopedWrite === true,
@@ -187,6 +201,11 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
     // 授权判定与工具执行包装都用它校验：调用方替换 sessionId / cwd 不能绕过 Owner 门禁。
     const boundToolSession = { sessionId, cwd, boundSession: activeSession.state, runtime: 'ai-sdk' as const }
     this.activeSessions.set(sessionId, activeSession)
+    this.pendingStarts.release(sessionId, token)
+    const cancel = (): void => {
+      if (this.activeSessions.get(sessionId) === activeSession) this.abort(sessionId)
+    }
+    abortSignal?.addEventListener('abort', cancel, { once: true })
     let mcpRelease: (() => void) | undefined
     try {
       const baseFetch = traceModelFetch(sessionId, getFetchFn(local ? undefined : await getEffectiveProxyUrl(), { omitAuthorization: local && !apiKey }))
@@ -401,7 +420,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
           ]
           currentPrompt = queuedMessage.message.content
           currentAttachments = undefined
-          activeSession.state.controller = createAbortController(abortSignal)
+          activeSession.state.controller = new AbortController()
           continue
         }
         for (const message of messages) {
@@ -420,6 +439,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
         currentAttachments = undefined
       }
     } finally {
+      abortSignal?.removeEventListener('abort', cancel)
       revokeAISDKSessionIdentity(activeSession.state)
       if (this.activeSessions.get(sessionId) === activeSession) this.activeSessions.delete(sessionId)
       mcpRelease?.()
@@ -427,6 +447,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
   }
 
   abort(sessionId: string): void {
+    this.pendingStarts.cancel(sessionId)
     const active = this.activeSessions.get(sessionId)
     if (!active) return
     revokeAISDKSessionIdentity(active.state)
@@ -487,6 +508,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
   }
 
   dispose(): void {
+    this.pendingStarts.dispose()
     for (const [sessionId, active] of this.activeSessions) {
       revokeAISDKSessionIdentity(active.state)
       active.state.controller.abort()
@@ -495,15 +517,6 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
       this.activeSessions.delete(sessionId)
     }
   }
-}
-
-function createAbortController(parentSignal: AbortSignal | undefined): AbortController {
-  const controller = new AbortController()
-  if (parentSignal?.aborted) controller.abort(parentSignal.reason)
-  else if (parentSignal) {
-    parentSignal.addEventListener('abort', () => controller.abort(parentSignal.reason), { once: true })
-  }
-  return controller
 }
 
 function waitForQueuedMessage(active: ActiveAISDKSession): Promise<void> {

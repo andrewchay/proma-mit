@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { Api, Model } from '@earendil-works/pi-ai'
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { ProviderType } from '@gravitas/shared'
-import { allowsKeylessChannel, getAgentProviderProtocol, PROVIDER_DEFAULT_URLS, resolveKimiRequiredThinkingProfile } from '@gravitas/shared'
+import { allowsKeylessChannel, resolveAgentWireProtocol, PROVIDER_DEFAULT_URLS, resolveKimiRequiredThinkingProfile } from '@gravitas/shared'
 import { getConfigDir } from '../config-paths'
 import { getEffectiveProxyUrl } from '../proxy-settings-service'
 import { loadPiCodingAgent } from './pi-sdk-loader'
@@ -52,14 +52,14 @@ interface PiProviderConfigInput {
 }
 
 export function resolvePiApi(provider: ProviderType): Api {
-  if (provider === 'openai-responses') return 'openai-responses'
-  if (provider === 'openai-codex') return 'openai-codex-responses'
-  switch (getAgentProviderProtocol(provider, 'pi')) {
+  switch (resolveAgentWireProtocol(provider, 'pi')) {
+    case 'openai-responses': return 'openai-responses'
+    case 'openai-codex-responses': return 'openai-codex-responses'
     case 'google-generative': return 'google-generative-ai'
     case 'openai-chat': return 'openai-completions'
     case 'anthropic-messages': return 'anthropic-messages'
   }
-  return 'anthropic-messages'
+  throw new Error(`Pi 不支持渠道 ${provider} 的请求协议`)
 }
 
 export function shouldUsePiAuthHeader(provider: ProviderType): boolean {

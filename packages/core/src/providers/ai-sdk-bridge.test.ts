@@ -188,3 +188,17 @@ describe('AI SDK bridge', () => {
     expect(accumulator.consume({ type: 'finish', finishReason: 'stop', rawFinishReason: 'stop', totalUsage: usage() })).toEqual([])
   })
 })
+
+test('Given Responses 渠道 When 实际组装请求 Then 仅调用 responses，协议冲突不回退', async () => {
+  const urls: string[] = []
+  const input = { provider: 'openai-responses' as const, protocol: 'openai-chat' as const, modelId: 'offline',
+    apiKey: 'offline', baseUrl: 'https://example.invalid/v1',
+    fetch: Object.assign(async (url: RequestInfo | URL) => {
+      urls.push(String(url))
+      throw new Error('离线截断')
+    }, { preconnect: globalThis.fetch.preconnect }) }
+  const model = createAgentAISDKModel(input)
+  await expect(generateText({ model, prompt: '测试', maxRetries: 0 })).rejects.toThrow('离线截断')
+  expect(urls).toEqual(['https://example.invalid/v1/responses'])
+  expect(() => createAgentAISDKModel({ ...input, protocol: 'anthropic-messages' })).toThrow('协议')
+})

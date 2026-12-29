@@ -1,3 +1,4 @@
+import { resolveAgentWireProtocol } from '@gravitas/shared'
 /**
  * Vercel AI SDK 兼容桥接层。
  *
@@ -102,7 +103,7 @@ function toDoneStopReason(finishReason: string): string {
 }
 
 /** 创建 OpenAI Chat Completions 兼容的 AI SDK 模型实例。 */
-export function createOpenAICompatibleAISDKModel(input: AISDKOpenAICompatibleModelInput): LanguageModel {
+export function createOpenAICompatibleAISDKModel(input: AISDKOpenAICompatibleModelInput, responses = false): LanguageModel {
   const provider = createOpenAI({
     apiKey: input.apiKey,
     baseURL: normalizeBaseUrl(input.baseUrl),
@@ -111,7 +112,7 @@ export function createOpenAICompatibleAISDKModel(input: AISDKOpenAICompatibleMod
     fetch: input.fetch,
   })
 
-  return provider.chat(input.modelId)
+  return responses ? provider.responses(input.modelId) : provider.chat(input.modelId)
 }
 
 /** 创建 Anthropic Messages API 的 AI SDK 模型实例。 */
@@ -142,6 +143,11 @@ export function createGoogleAISDKModel(input: AISDKOpenAICompatibleModelInput): 
 
 /** 根据 Agent runtime 协议族创建对应的 AI SDK 模型实例。 */
 export function createAgentAISDKModel(input: AISDKProviderModelInput): LanguageModel {
+  const transport = resolveAgentWireProtocol(input.provider, 'ai-sdk')
+  if ((transport === 'openai-responses' ? 'openai-chat' : transport) !== input.protocol) {
+    throw new Error(`渠道 ${input.provider} 需要 ${transport}，与请求协议 ${input.protocol} 不符`)
+  }
+  if (transport === 'openai-responses') return createOpenAICompatibleAISDKModel(input, true)
   if (input.protocol === 'anthropic-messages') {
     return createAnthropicAISDKModel(input)
   }

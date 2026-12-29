@@ -68,6 +68,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'one-start-after-reopen':'rival-claim-blocked')
   await checkReadModels(dir,restart)
   checks.push(restart?'reopen-summary-no-dispatch':'approval-parser-command-query')
+  await checkEngines()
+  checks.push('pi-ai-cancel-responses-route')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -549,4 +551,28 @@ async function checkReadModels(dir,restart) {
   assert.deepEqual(listOwnerExecutionCommands({projectId}),[])
   assert.deepEqual(listOwnerTaskMaterializationHistory({projectId}),[])
   assert.equal(project.listAgentExecutionsByProject(projectId).length,0)
+}
+
+import { AISDKAgentAdapter } from '../../apps/electron/src/main/lib/adapters/ai-sdk-agent-adapter'
+import { PiAgentAdapter } from '../../apps/electron/src/main/lib/adapters/pi-agent-adapter'
+import { resolvePiApi } from '../../apps/electron/src/main/lib/adapters/pi-model-registry'
+import { createAgentAISDKModel } from '@gravitas/core/providers/ai-sdk-bridge'
+
+async function checkEngines() {
+  for (const adapter of [new PiAgentAdapter(),new AISDKAgentAdapter()]) {
+    const input={sessionId:'qa-runtime',prompt:'offline',abortSignal:AbortSignal.abort()}
+    for (let pass=0;pass<2;pass++) {
+      await assert.rejects(adapter.query(input)[Symbol.asyncIterator]().next(),err=>err.name==='AbortError')
+    }
+    adapter.dispose()
+  }
+  assert.equal(resolvePiApi('openai-responses'),'openai-responses')
+  const urls=[]
+  const options={provider:'openai-responses',protocol:'openai-chat',modelId:'offline',
+    apiKey:'test',baseUrl:'https://example.invalid/v1',
+    fetch:async url=>{urls.push(String(url));throw new Error('offline')}}
+  assert.throws(()=>createAgentAISDKModel({...options,protocol:'anthropic-messages'}),/协议/)
+  const model=createAgentAISDKModel(options)
+  await assert.rejects(model.doGenerate({prompt:[{role:'user',content:[{type:'text',text:'合成'}]}]}))
+  assert.deepEqual(urls,['https://example.invalid/v1/responses'])
 }

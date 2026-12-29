@@ -1,3 +1,4 @@
+import { RuntimeStarts } from './runtime-starts'
 import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
 import { currentOwnerPiTools, assertToolAllowedForSessionPurpose, getOwnerExecutionToolNames, isOwnerWorkspaceFileActionCandidate } from '../project-owner-execution-gates'
 import { READ_OWNER_SNAPSHOT_TOOL } from '../project-owner-snapshot-pages'
@@ -266,23 +267,21 @@ function createAsyncQueue<T>(): AsyncQueue<T> {
 export class PiAgentAdapter implements AgentProviderAdapter {
   private readonly activeSessions = new Map<string, ActivePiSession>()
   private readonly activeCompactions = new Map<string, AbortController>()
-  private readonly pendingStarts = new Map<string, AbortController>()
+  private readonly pendingStarts = new RuntimeStarts()
   constructor(private readonly mcpService: RuntimeMcpService = new ElectronRuntimeMcpService()) {}
 
   async *query(input: PiAgentQueryOptions): AsyncIterable<SDKMessage> {
-    if (this.pendingStarts.has(input.sessionId) || this.activeSessions.has(input.sessionId) || this.activeCompactions.has(input.sessionId)) {
-      throw new Error('Pi 会话已有活动运行')
-    }
-    const startController = new AbortController()
-    this.pendingStarts.set(input.sessionId, startController)
+    const startController = this.pendingStarts.begin(input.sessionId, input.abortSignal,
+      this.activeSessions.has(input.sessionId) || this.activeCompactions.has(input.sessionId), 'Pi 会话已有活动运行')
     const abortSignal = input.abortSignal
       ? AbortSignal.any([input.abortSignal, startController.signal])
       : startController.signal
     const resources: PiQueryResources = {}
     try {
+      abortSignal.throwIfAborted()
       yield* this.querySession({ ...input, abortSignal }, startController, resources)
     } finally {
-      if (this.pendingStarts.get(input.sessionId) === startController) this.pendingStarts.delete(input.sessionId)
+      this.pendingStarts.release(input.sessionId, startController)
       try {
         resources.pendingTools?.abort()
         resources.pendingSession?.dispose()
@@ -356,6 +355,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       channelId: input.channelId,
     })
 
+    abortSignal?.throwIfAborted()
     guardControlledPiModelRuntime(sessionId, registration.modelRuntime, actualProvider, controlledFetch)
     let effectiveHistoryMessages = historyMessages ?? []
 
@@ -929,7 +929,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     this.activeSessions.set(sessionId, activePiSession)
     resources.pendingSession = undefined
     resources.pendingTools = undefined
-    if (this.pendingStarts.get(sessionId) === startController) this.pendingStarts.delete(sessionId)
+    this.pendingStarts.release(sessionId, startController)
 
     // HR09：调用方 abortSignal 此前只在压缩路径生效；主 prompt 链必须同样响应，
     // 否则中止后会话继续发起 Provider 请求与工具调用（真实运行已观测到该缺口）。
@@ -1034,13 +1034,14 @@ export class PiAgentAdapter implements AgentProviderAdapter {
           } catch (error) {
             // interrupt 软中断：abort 产生的错误被吞掉，继续处理 interrupt 队列
             const active = this.activeSessions.get(sessionId)
-            if (!active?.interrupting) throw error
+            if (active !== activePiSession || !active.interrupting) throw error
             active.interrupting = false
           }
 
           // interrupt 队列：用户打断后要立即处理的新消息
           const active = this.activeSessions.get(sessionId)
-          const pending = active?.pendingInterruptPrompts.shift()
+          if (active !== activePiSession) return
+          const pending = active.pendingInterruptPrompts.shift()
           if (pending) {
             interrupted = true
             pendingOverflow = undefined
@@ -1072,7 +1073,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
             const message = error instanceof Error ? error.message : String(error)
             const active = this.activeSessions.get(sessionId)
             // active 不存在说明会话已被 abort/release；interrupting 时由 interrupt 路径处理
-            if (!active || active.interrupting || budgetGate?.blocked) throw error
+            if (active !== activePiSession || active.interrupting || budgetGate?.blocked) throw error
             // 未收到可归属的费用回执时一次网络重试也可能重复计费；有限阈值
             // 模式必须先停等，不能借现有 prompt 断流重试绕开未知费用门禁。
             if (budgetGate) throw error
@@ -1177,7 +1178,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
   }
 
   abort(sessionId: string): void {
-    this.pendingStarts.get(sessionId)?.abort()
+    this.pendingStarts.cancel(sessionId)
     this.activeCompactions.get(sessionId)?.abort()
     this.activeCompactions.delete(sessionId)
     const active = this.activeSessions.get(sessionId)
@@ -1246,7 +1247,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
   }
 
   dispose(): void {
-    for (const controller of this.pendingStarts.values()) controller.abort()
+    this.pendingStarts.dispose()
     for (const controller of this.activeCompactions.values()) controller.abort()
     this.activeCompactions.clear()
     for (const sessionId of this.activeSessions.keys()) {

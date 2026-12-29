@@ -200,6 +200,22 @@ describe('AISDKAgentAdapter', () => {
     releaseHeldStreams = []
   })
 
+  test('Given AI SDK 等待模型信息 When 同会话并发和登记前取消 Then 首次不发请求且允许新运行', async () => {
+    const adapter = new AISDKAgentAdapter()
+    const input = { sessionId: 'pending-ai', prompt: 'hi', provider: 'openai' as const,
+      apiKey: 'test', baseUrl: 'https://example.invalid/v1', model: 'gpt-test', cwd: '/tmp' }
+    const first = adapter.query(input)[Symbol.asyncIterator]().next()
+    const second = adapter.query(input)[Symbol.asyncIterator]().next()
+    adapter.abort(input.sessionId)
+    const results = await Promise.allSettled([first, second])
+    expect(results.map(r => r.status)).toEqual(['rejected', 'rejected'])
+    expect(results[0]?.status === 'rejected' && results[0].reason.name).toBe('AbortError')
+    expect(results[1]?.status === 'rejected' && results[1].reason.message).toContain('已有活动运行')
+    expect(capturedInputs).toHaveLength(0)
+    for await (const _message of adapter.query(input)) { /* 离线替身 */ }
+    expect(capturedInputs).toHaveLength(1)
+  })
+
   test('缺少必要渠道字段时返回清晰错误', async () => {
     const adapter = new AISDKAgentAdapter()
 

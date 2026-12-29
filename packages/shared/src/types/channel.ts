@@ -553,6 +553,15 @@ export function getAgentProviderProtocol(provider: ProviderType, runtime?: Agent
   return runtime ? capability.runtimeProtocols?.[runtime] ?? capability.protocol : capability.protocol
 }
 
+/** 区分渠道协议族与实际请求端点。运行时不可用时不按默认协议派发。 */
+export function resolveAgentWireProtocol(provider: ProviderType, runtime: 'pi' | 'ai-sdk') {
+  if (!isAgentCompatibleProvider(provider, runtime)) throw new Error(`${runtime} 不支持渠道 ${provider} 的请求协议`)
+  if (provider === 'openai-responses') return 'openai-responses'
+  if (provider === 'openai-codex') return 'openai-codex-responses'
+  return getAgentProviderProtocol(provider, runtime)
+}
+
+
 /**
  * 根据 Agent runtime 解析实际请求使用的 baseUrl。
  *

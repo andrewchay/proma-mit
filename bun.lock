@@ -28,7 +28,7 @@
     },
     "apps/electron": {
       "name": "@gravitas/electron",
-      "version": "0.14.243",
+      "version": "0.14.244",
       "dependencies": {
         "@a2ui/react": "0.17.0",
         "@a2ui/web_core": "0.17.0",
@@ -249,7 +249,7 @@
     },
     "packages/core": {
       "name": "@gravitas/core",
-      "version": "0.2.42",
+      "version": "0.2.43",
       "dependencies": {
         "@ai-sdk/anthropic": "4.0.16",
         "@ai-sdk/google": "4.0.18",
@@ -270,7 +270,7 @@
     },
     "packages/shared": {
       "name": "@gravitas/shared",
-      "version": "0.2.267",
+      "version": "0.2.268",
       "devDependencies": {
         "typescript": "^5.0.0",
       },
