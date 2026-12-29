@@ -1,0 +1,556 @@
+{
+  "base": "086d7d0704340e1228c17ed4ec83686fa58eeb87",
+  "release": false,
+  "platform": "macOS arm64",
+  "packages": {
+    "AR31": {
+      "version": "0.14.255",
+      "asarSha256": "a60d682983a103a68460f5f609033761a7c50bcbf269b2bb4d72fac8831c4cd8",
+      "status": [
+        "PASS",
+        "PASS"
+      ],
+      "checksPerBoot": [
+        26,
+        26
+      ]
+    },
+    "AR29": {
+      "version": "0.14.256",
+      "asarSha256": "6ca55713595ae54e1f2b17f7854079edd79d86702dc0a443bc8c7acf2644b932",
+      "status": [
+        "PASS",
+        "PASS"
+      ],
+      "checksPerBoot": [
+        27,
+        27
+      ]
+    },
+    "AR30": {
+      "version": "0.14.257",
+      "asarSha256": "fa647248ebb904de32f6072fb9aa4dda23662b5f491e5582ba724fe25cef7f9b",
+      "status": [
+        "PASS",
+        "PASS"
+      ],
+      "checksPerBoot": [
+        28,
+        28
+      ]
+    },
+    "AR32": {
+      "version": "0.14.258",
+      "asarSha256": "be66e51d0f1aeeef2c029776f5fbf9460ab02a90788574f61820aa9649c0ae88",
+      "status": [
+        "PASS",
+        "PASS"
+      ],
+      "checksPerBoot": [
+        28,
+        28
+      ]
+    },
+    "joint32": {
+      "version": "0.14.258",
+      "asarSha256": "9156a5a0e1fc6ee54be9d8019c3b2238055825786d9695cd73e1192ace29c035",
+      "status": [
+        "FAIL Error: Owner技能含链接、隐藏或敏感资源，不能安全冻结"
+      ],
+      "prototype": "c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16",
+      "geometry": [
+        {
+          "name": "home",
+          "expected": [
+            [
+              0,
+              0,
+              1440,
+              51
+            ],
+            [
+              0,
+              51,
+              245,
+              699
+            ],
+            [
+              305,
+              187,
+              1069,
+              237
+            ],
+            [
+              305,
+              448,
+              1069,
+              213
+            ]
+          ],
+          "actual": [
+            [
+              0,
+              0,
+              1440,
+              51
+            ],
+            [
+              0,
+              51,
+              245,
+              699
+            ],
+            [
+              305,
+              187,
+              1069,
+              237
+            ],
+            [
+              305,
+              448,
+              1069,
+              213
+            ]
+          ],
+          "matches": true
+        },
+        {
+          "name": "work",
+          "expected": [
+            [
+              0,
+              51,
+              230,
+              699
+            ],
+            [
+              230,
+              51,
+              778,
+              50
+            ],
+            [
+              1008,
+              51,
+              432,
+              699
+            ],
+            [
+              1009,
+              465,
+              431,
+              285
+            ],
+            [
+              1009,
+              51,
+              431,
+              50
+            ]
+          ],
+          "actual": [
+            [
+              0,
+              51,
+              230,
+              699
+            ],
+            [
+              230,
+              51,
+              778,
+              50
+            ],
+            [
+              1008,
+              51,
+              432,
+              699
+            ],
+            [
+              1009,
+              465,
+              431,
+              285
+            ],
+            [
+              1009,
+              51,
+              431,
+              50
+            ]
+          ],
+          "matches": true
+        }
+      ],
+      "eventKeys": [
+        "q02",
+        "q07",
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13",
+        "q16",
+        "q19",
+        "q20",
+        "q21",
+        "q22",
+        "q23",
+        "q24",
+        "q25"
+      ],
+      "dispatch": []
+    },
+    "diagnostic32": {
+      "version": "0.14.258",
+      "asarSha256": "5b7fd4498bba978aafd579ee66974b9bc5465d6bc922a57bf20d9c575ae86a21",
+      "status": [
+        "PASS first",
+        "PASS restart"
+      ],
+      "prototype": "c9ca745b8f5955f400325ff5ee099df9a11b049985cc9237fa24f6248663cd16",
+      "geometry": [
+        {
+          "name": "home",
+          "expected": [
+            [
+              0,
+              0,
+              1440,
+              51
+            ],
+            [
+              0,
+              51,
+              245,
+              699
+            ],
+            [
+              305,
+              187,
+              1069,
+              237
+            ],
+            [
+              305,
+              448,
+              1069,
+              213
+            ]
+          ],
+          "actual": [
+            [
+              0,
+              0,
+              1440,
+              51
+            ],
+            [
+              0,
+              51,
+              245,
+              699
+            ],
+            [
+              305,
+              187,
+              1069,
+              237
+            ],
+            [
+              305,
+              448,
+              1069,
+              213
+            ]
+          ],
+          "matches": true
+        },
+        {
+          "name": "work",
+          "expected": [
+            [
+              0,
+              51,
+              230,
+              699
+            ],
+            [
+              230,
+              51,
+              778,
+              50
+            ],
+            [
+              1008,
+              51,
+              432,
+              699
+            ],
+            [
+              1009,
+              465,
+              431,
+              285
+            ],
+            [
+              1009,
+              51,
+              431,
+              50
+            ]
+          ],
+          "actual": [
+            [
+              0,
+              51,
+              230,
+              699
+            ],
+            [
+              230,
+              51,
+              778,
+              50
+            ],
+            [
+              1008,
+              51,
+              432,
+              699
+            ],
+            [
+              1009,
+              465,
+              431,
+              285
+            ],
+            [
+              1009,
+              51,
+              431,
+              50
+            ]
+          ],
+          "matches": true
+        }
+      ],
+      "eventKeys": [
+        "q02",
+        "q07",
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13",
+        "q16",
+        "q17",
+        "q18",
+        "q19",
+        "q20",
+        "q21",
+        "q22",
+        "q23",
+        "q24",
+        "q25"
+      ],
+      "dispatch": [
+        {
+          "q17": "sent-without-receipt",
+          "received": 1,
+          "runReservations": 1,
+          "committedCostMicros": 500000
+        },
+        {
+          "extraAssignments": 0,
+          "executions": 1,
+          "q18": "claimed",
+          "runReservations": 1,
+          "committedCostMicros": 180000,
+          "status": "running",
+          "limits": {
+            "starts24h": 1,
+            "cost24hMicros": 180000,
+            "perStartMicros": 180000
+          },
+          "blockedBefore24h": true,
+          "unresolvedHeld": true
+        },
+        {
+          "q17": "reopened",
+          "state": "needs_reconcile",
+          "actual": null,
+          "status": "stale",
+          "grantState": "paused",
+          "runReservations": 1,
+          "committedCostMicros": 500000,
+          "received": 1,
+          "lateRejected": true
+        },
+        {
+          "extraAssignments": 0,
+          "executions": 1,
+          "q18": "reopened",
+          "runReservations": 1,
+          "committedCostMicros": 180000,
+          "status": "stale",
+          "limits": {
+            "starts24h": 1,
+            "cost24hMicros": 180000,
+            "perStartMicros": 180000
+          },
+          "blockedBefore24h": true,
+          "unresolvedHeld": true
+        }
+      ]
+    },
+    "tab32": {
+      "version": "0.14.258",
+      "asarSha256": "db0ddfa67a7550d534b95de8c405b34c74ead40ea7f555c9c41a3ea5c6de12ad",
+      "status": [
+        "PASS",
+        "PASS"
+      ],
+      "events": [
+        {
+          "second": false,
+          "visible": true,
+          "match": true,
+          "original": 1
+        },
+        {
+          "second": true,
+          "visible": true,
+          "match": true,
+          "original": 1
+        }
+      ]
+    }
+  },
+  "exploratorySuite": {
+    "files": [
+      "apps/electron/src/main/lib/adapters/ai-sdk-agent-adapter.test.ts",
+      "apps/electron/src/main/lib/adapters/pi-agent-abort-signal.test.ts",
+      "apps/electron/src/main/lib/adapters/pi-agent-adapter.test.ts",
+      "apps/electron/src/main/lib/adapters/pi-model-registry.test.ts",
+      "apps/electron/src/main/lib/agent-employee-capability-conflict.test.ts",
+      "apps/electron/src/main/lib/agent-employee-capability-migration.test.ts",
+      "apps/electron/src/main/lib/agent-employee-capability-service.test.ts",
+      "apps/electron/src/main/lib/agent-orchestrator.goal-run.test.ts",
+      "apps/electron/src/main/lib/agent-orchestrator.owner-planning.test.ts",
+      "apps/electron/src/main/lib/agent-orchestrator.owner-runtime-input.test.ts",
+      "apps/electron/src/main/lib/agent-orchestrator.queue.test.ts",
+      "apps/electron/src/main/lib/agent-prompt-builder.design-context.test.ts",
+      "apps/electron/src/main/lib/agent-prompt-builder.traffic-light.test.ts",
+      "apps/electron/src/main/lib/agent-run-verdict.test.ts",
+      "apps/electron/src/main/lib/agent-runtime/mcp-client.test.ts",
+      "apps/electron/src/main/lib/agent-runtime/skill-porting/skill-installer.test.ts",
+      "apps/electron/src/main/lib/agent-runtime/tool-impls/bash-sandbox.test.ts",
+      "apps/electron/src/main/lib/agent-runtime/tool-impls/knowledge-tool.test.ts",
+      "apps/electron/src/main/lib/agent-runtime/tool-impls/project-memory-tool.test.ts",
+      "apps/electron/src/main/lib/agent-runtime/tool-scheduler-service.test.ts",
+      "apps/electron/src/main/lib/agent-session-project-service.test.ts",
+      "apps/electron/src/main/lib/app-channel.test.ts",
+      "apps/electron/src/main/lib/app-event-attribution.test.ts",
+      "apps/electron/src/main/lib/app-event-bus.test.ts",
+      "apps/electron/src/main/lib/app-startup-path.test.ts",
+      "apps/electron/src/main/lib/config-paths.attachments.test.ts",
+      "apps/electron/src/main/lib/document-parser.test.ts",
+      "apps/electron/src/main/lib/domain-workflow-installer.test.ts",
+      "apps/electron/src/main/lib/employee-capability-transfer.test.ts",
+      "apps/electron/src/main/lib/file-preview-service.test.ts",
+      "apps/electron/src/main/lib/goal-service.test.ts",
+      "apps/electron/src/main/lib/knowledge-index-service.test.ts",
+      "apps/electron/src/main/lib/marketing-skills-sync.test.ts",
+      "apps/electron/src/main/lib/marketing/marketing-workflow-installer.test.ts",
+      "apps/electron/src/main/lib/memory-governance.test.ts",
+      "apps/electron/src/main/lib/memory-plugin-service.scoped.test.ts",
+      "apps/electron/src/main/lib/memory-plugin-service.test.ts",
+      "apps/electron/src/main/lib/new-media/adapters/wechat-direct-publish-service.test.ts",
+      "apps/electron/src/main/lib/new-media/adapters/wechat-publish-executor.test.ts",
+      "apps/electron/src/main/lib/new-media/controlled-actions.test.ts",
+      "apps/electron/src/main/lib/new-media/controlled-execution.test.ts",
+      "apps/electron/src/main/lib/new-media/director-orchestration.test.ts",
+      "apps/electron/src/main/lib/new-media/director-runtime.test.ts",
+      "apps/electron/src/main/lib/new-media/editorial-topics.test.ts",
+      "apps/electron/src/main/lib/new-media/editorial-video-history.test.ts",
+      "apps/electron/src/main/lib/new-media/new-media-audit.test.ts",
+      "apps/electron/src/main/lib/new-media/new-media-feature-flags.test.ts",
+      "apps/electron/src/main/lib/new-media/new-media-sqlite-store.test.ts",
+      "apps/electron/src/main/lib/plugin-manager.test.ts",
+      "apps/electron/src/main/lib/plugins/academic-plugin.test.ts",
+      "apps/electron/src/main/lib/plugins/computer-use-plugin.test.ts",
+      "apps/electron/src/main/lib/plugins/marketing-plugin.test.ts",
+      "apps/electron/src/main/lib/plugins/official-delegation.test.ts",
+      "apps/electron/src/main/lib/plugins/outbound-sourcing-plugin.test.ts",
+      "apps/electron/src/main/lib/project-member-identity.test.ts",
+      "apps/electron/src/main/lib/project-memory-scope.bundle.test.ts",
+      "apps/electron/src/main/lib/project-owner-accepted-artifact.test.ts",
+      "apps/electron/src/main/lib/project-owner-dispatch-recovery.test.ts",
+      "apps/electron/src/main/lib/project-owner-execution-revalidation.test.ts",
+      "apps/electron/src/main/lib/project-owner-execution-source.test.ts",
+      "apps/electron/src/main/lib/project-owner-execution-stage-b.test.ts",
+      "apps/electron/src/main/lib/project-owner-goal-service.test.ts",
+      "apps/electron/src/main/lib/project-owner-management-execution.test.ts",
+      "apps/electron/src/main/lib/project-owner-native-recovery.test.ts",
+      "apps/electron/src/main/lib/project-owner-plan-service.test.ts",
+      "apps/electron/src/main/lib/project-owner-quality-actions.test.ts",
+      "apps/electron/src/main/lib/project-owner-rework-replay.test.ts",
+      "apps/electron/src/main/lib/project-owner-task-materialization.test.ts",
+      "apps/electron/src/main/lib/project-owner-technical-review.test.ts",
+      "apps/electron/src/main/lib/project-pilot-approval.test.ts",
+      "apps/electron/src/main/lib/project-pilot-budget-ledger.test.ts",
+      "apps/electron/src/main/lib/project-pilot-native-crash.test.ts",
+      "apps/electron/src/main/lib/project-pilot-reconcile.test.ts",
+      "apps/electron/src/main/lib/project-pilot-recovery.test.ts",
+      "apps/electron/src/main/lib/project-pilot-request-exit.test.ts",
+      "apps/electron/src/main/lib/project-pilot-request-reservation.test.ts",
+      "apps/electron/src/main/lib/project-pilot-request-settlement.test.ts",
+      "apps/electron/src/main/lib/project-pilot-start-receipt.test.ts",
+      "apps/electron/src/main/lib/project-service.test.ts",
+      "apps/electron/src/main/lib/quick-task-delivery.test.ts",
+      "apps/electron/src/main/lib/run-store.test.ts",
+      "apps/electron/src/main/lib/scratch-pad-storage.test.ts",
+      "apps/electron/src/main/lib/skill-marketplace-service.test.ts",
+      "apps/electron/src/main/lib/startup-profile.test.ts",
+      "apps/electron/src/main/lib/task-draft-rule.test.ts",
+      "apps/electron/src/main/lib/test-build-identity.test.ts",
+      "apps/electron/src/main/lib/workbench-browser-service.test.ts",
+      "apps/electron/src/main/lib/workbench-file-source.test.ts",
+      "apps/electron/src/main/lib/workflow-agent-executor.test.ts",
+      "apps/electron/src/main/lib/workflow-journal.test.ts",
+      "apps/electron/src/main/lib/workflow-run-executor.test.ts",
+      "apps/electron/src/main/lib/workflow-service.test.ts",
+      "apps/electron/src/main/lib/workflow-template-service.test.ts",
+      "apps/electron/src/main/lib/workspace-config-version-service.test.ts",
+      "apps/electron/src/main/lib/workspace-mcp-settings.test.ts",
+      "apps/electron/src/main/lib/workspace-room-adoption.test.ts",
+      "apps/electron/src/main/lib/workspace-room-flow.browser.test.ts",
+      "apps/electron/src/main/lib/workspace-room-monthly.test.ts",
+      "apps/electron/src/main/lib/workspace-room-recovery.test.ts",
+      "apps/electron/src/main/lib/workspace-room-review.test.ts",
+      "apps/electron/src/main/lib/workspace-room-transfer.test.ts",
+      "apps/electron/src/main/lib/workspace-room.test.ts",
+      "apps/electron/src/renderer/atoms/chat-atoms.test.ts",
+      "apps/electron/src/renderer/atoms/preview-atoms.test.ts",
+      "apps/electron/src/renderer/components/projects/OwnerManagementDelegationCard.browser.test.ts",
+      "apps/electron/src/renderer/components/projects/project-task-view-sync.test.ts",
+      "apps/electron/src/renderer/components/workbench/WorkbenchView.browser.test.ts",
+      "apps/electron/src/renderer/components/workbench/studio-migration.test.ts",
+      "apps/electron/src/renderer/lib/right-workspace-split.test.ts",
+      "apps/electron/src/renderer/lib/session-state.test.ts",
+      "apps/electron/src/types/window-events.test.ts",
+      "scripts/owner-verification-pilot.test.ts",
+      "scripts/run-tests.test.ts",
+      "scripts/verify-promotion.test.ts"
+    ],
+    "failedFiles": [
+      "bash-sandbox.test.ts",
+      "project-owner-quality-actions.test.ts"
+    ]
+  }
+}
