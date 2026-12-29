@@ -1,3 +1,4 @@
+import {checkReuse} from './reuse.mjs'
 import {checkHandoff} from './runtime-handoff.mjs'
 import {checkReconnect} from './mcp-reconnect.mjs'
 import {checkAttachmentRace} from './attachment-race.mjs'
@@ -79,6 +80,7 @@ export async function checkDesktop(win,dir) {
     assert.equal(ids.length,2)
     assert.notEqual(ids[0],ids[1])
     ids.forEach((id,i)=>assert.equal(getProject(id)?.description,'样例'+i))
+    checkReuse(dir,log,ids[0],fingerprint,prototype,true)
     if (existsSync(dir+'/studio')) await verifyStudio(dir,wc,log,shot)
     await shot('reopened',wc)
     await checkIndex(dir,ids[0],log)
@@ -134,6 +136,7 @@ export async function checkDesktop(win,dir) {
   checkSpaces(dir,log,false)
   await checkAttachmentRace(win,false)
   log({scenario:'E10',restart:false,drafts:2,attachments:[0,1]})
+  checkReuse(dir,log,ids[0],fingerprint,prototype,false)
   appendFileSync(dir+'/status','PASS first\n')
   // 只在指定本次隔离实物的故障实验中停止当前测试进程。
   const crash=dir+'/interrupt-after-handoff'
