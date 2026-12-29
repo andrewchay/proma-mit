@@ -89,18 +89,11 @@ export function tryApplyOwnerLocalTextEdit(input: SendOwnerManagementMessageRequ
 }
 
 
-/** 从最新交付中取出仍绑定原命令验收证据的本地修订，旧成果作为来源保留。 */
-export function readOwnerLocalTextRevision(projectId: string, taskId: string | null, grantId: string, stepKey: string, baseArtifactHash: string): OwnerManagementDeliveryItem | 'returned' | null {
+/** 局部修订随同批其他成果更新而被原样带入新消息。退回绑定修订本身，换消息不重置。 */
+export function readOwnerRevisionDecision(projectId: string, taskId: string | null, item: OwnerManagementDeliveryItem): 'accepted' | 'returned' | null {
+  const amendment = item.localTextRevision
+  if (!amendment) return null
   const db = store.getProjectDb()
-  const row = db.prepare(`SELECT m.id FROM project_owner_management_messages m, json_each(m.payload, '$.delivery.items') item
-    WHERE m.project_id=? AND json_extract(m.payload,'$.taskId') IS ? AND json_extract(m.payload,'$.kind')='delivery'
-      AND json_extract(item.value,'$.stepKey')=? ORDER BY m.rowid DESC LIMIT 1`).get(projectId, taskId, stepKey) as { id: string } | undefined
-  const current = row ? getOwnerManagementMessage(projectId, row.id) : null
-  const item = current?.delivery?.items.find(entry => entry.stepKey === stepKey)
-  const amendment = item?.localTextRevision
-  if (!item || !amendment || amendment.baseArtifactHash !== baseArtifactHash) return null
-  // 只有用户认可过准确的新版本，才可把本地差异当成后继任务的依据。
-  // 修订稿可能随另一交付项的修改出现在多条消息中。按修订请求和步骤追踪原有决定。
   const decision = db.prepare(`SELECT m.id FROM project_owner_management_messages m JOIN project_owner_management_messages d
     ON d.id=json_extract(m.payload,'$.deliveryReference.messageId') AND d.project_id=m.project_id
     JOIN json_each(d.payload,'$.delivery.items') entry
@@ -112,11 +105,25 @@ export function readOwnerLocalTextRevision(projectId: string, taskId: string | n
         OR json_extract(m.payload,'$.deliveryReference.stepKey')=json_extract(entry.value,'$.stepKey'))
       AND json_extract(entry.value,'$.stepKey')=? AND json_extract(entry.value,'$.artifactHash')=?
       AND json_extract(entry.value,'$.localTextRevision.requestMessageId')=?
-    ORDER BY m.rowid DESC LIMIT 1`)
-    .get(projectId, taskId, item.artifactHash, stepKey, item.artifactHash, amendment.requestMessageId) as { id: string } | undefined
+    ORDER BY (json_extract(m.payload,'$.deliveryReviewDecision')='changes_requested') DESC, m.rowid DESC LIMIT 1`)
+    .get(projectId, taskId, item.artifactHash, item.stepKey, item.artifactHash, amendment.requestMessageId) as { id: string } | undefined
   if (!decision) return null
   const review = getOwnerManagementMessage(projectId, decision.id)
-  if (review?.deliveryReviewDecision !== 'accepted') return 'returned'
+  return review?.deliveryReviewDecision === 'accepted' ? 'accepted' : 'returned'
+}
+
+/** 从最新交付中取出仍绑定原命令验收证据的本地修订，旧成果作为来源保留。 */
+export function readOwnerLocalTextRevision(projectId: string, taskId: string | null, grantId: string, stepKey: string, baseArtifactHash: string): OwnerManagementDeliveryItem | 'returned' | null {
+  const db = store.getProjectDb()
+  const row = db.prepare(`SELECT m.id FROM project_owner_management_messages m, json_each(m.payload, '$.delivery.items') item
+    WHERE m.project_id=? AND json_extract(m.payload,'$.taskId') IS ? AND json_extract(m.payload,'$.kind')='delivery'
+      AND json_extract(item.value,'$.stepKey')=? ORDER BY m.rowid DESC LIMIT 1`).get(projectId, taskId, stepKey) as { id: string } | undefined
+  const current = row ? getOwnerManagementMessage(projectId, row.id) : null
+  const item = current?.delivery?.items.find(entry => entry.stepKey === stepKey)
+  const amendment = item?.localTextRevision
+  if (!item || !amendment || amendment.baseArtifactHash !== baseArtifactHash) return null
+  const decision = readOwnerRevisionDecision(projectId, taskId, item)
+  if (decision !== 'accepted') return decision
   const base = getOwnerManagementMessage(projectId, amendment.baseMessageId)
   const previous = getOwnerManagementMessage(projectId, amendment.previousMessageId)
   const request = getOwnerManagementMessage(projectId, amendment.requestMessageId)

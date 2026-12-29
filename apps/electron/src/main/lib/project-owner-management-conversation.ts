@@ -163,6 +163,14 @@ export function sendOwnerManagementMessage(raw: unknown, fileInput?: { fileReque
           throw new Error('该交付版本已退回，请核对修订稿后再采纳')
         }
         const source = getOwnerManagementMessage(input.projectId, input.deliveryReference.messageId)!
+        const item = source.delivery!.items.find(entry => entry.artifactHash === feedback.artifactHash
+          && (!feedback.stepKey || entry.stepKey === feedback.stepKey))!
+        if (item.localTextRevision) {
+          const local = require('./project-owner-local-text-revision') as typeof import('./project-owner-local-text-revision')
+          if (local.readOwnerRevisionDecision(input.projectId, input.taskId ?? null, item) === 'returned') {
+            throw new Error('该交付版本已退回，请核对修订稿后再采纳')
+          }
+        }
         const records = (require('./project-owner-management-delivery') as typeof import('./project-owner-management-delivery')).listOwnerDeliveryValidations(input.projectId, [source])
         const blocker = ownerDeliveryValidationBlocker(records.find(record => record.messageId === source.id && record.artifactHash === feedback.artifactHash && (!feedback.stepKey || record.stepKey === feedback.stepKey)))
         if (blocker) throw new Error(blocker)

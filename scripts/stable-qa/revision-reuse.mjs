@@ -1,3 +1,4 @@
+import {sendOwnerManagementMessage} from '../../apps/electron/src/main/lib/project-owner-management-conversation'
 import assert from 'node:assert/strict'
 import {createHash, randomUUID} from 'node:crypto'
 import {readFileSync, writeFileSync} from 'node:fs'
@@ -22,7 +23,8 @@ export function checkRevisionReuse(dir, log, restart) {
       return appendOwnerManagementMessage({projectId,eventId:'owner-delivery:'+grantId+':'+ownerExecutionHash(delivery),
         role:'assistant',kind:'delivery',content:'隔离交付',delivery})
     }
-    const first=deliver({schemaVersion:1,planVersion:1,items:[base]})
+    const appendix={...base,stepKey:'appendix',title:'附件',content:'签到名单',artifactHash:digest('签到名单')}
+    const first=deliver({schemaVersion:1,planVersion:1,items:[base,appendix]})
     const instruction='请只在「# 活动信息」之后新增一行「签到桌 13:45 开放」。'
     const request=appendOwnerManagementMessage({projectId,eventId:randomUUID(),role:'user',kind:'conversation',
       content:instruction,deliveryReference:{messageId:first.id,stepKey,artifactHash:base.artifactHash},
@@ -31,7 +33,7 @@ export function checkRevisionReuse(dir, log, restart) {
     assert(edited?.includes('签到桌'))
     const revised={...base,content:edited,artifactHash:digest(edited),localTextRevision:{requestMessageId:request.id,
       previousMessageId:first.id,baseMessageId:first.id,baseArtifactHash:base.artifactHash}}
-    const next=deliver({schemaVersion:1,planVersion:1,localTextRevisionOf:first.id,items:[revised]})
+    const next=deliver({schemaVersion:1,planVersion:1,localTextRevisionOf:first.id,items:[revised,appendix]})
     const deliveryReference={messageId:next.id,stepKey,artifactHash:revised.artifactHash}
     const input=[projectId,null,grantId,stepKey,base.artifactHash]
     assert.equal(readOwnerLocalTextRevision(...input),null)
@@ -40,8 +42,22 @@ export function checkRevisionReuse(dir, log, restart) {
     assert.equal(readOwnerLocalTextRevision(...input)?.artifactHash,revised.artifactHash)
     appendOwnerManagementMessage({projectId,eventId:randomUUID(),role:'user',kind:'conversation',content:'退回核实',
       deliveryReference,deliveryReviewDecision:'changes_requested'})
-    writeFileSync(path,JSON.stringify(input))
+    // 同批只更新附件，退回的活动正文原样出现在另一条交付消息。
+    const content2='签到名单第二版'
+    const changed={...appendix,content:content2,artifactHash:digest(content2)}
+    const copy=deliver({schemaVersion:1,planVersion:1,localTextRevisionOf:next.id,items:[revised,changed]})
+    const review={projectId,conversationId:copy.conversationId,expectedGoalRevision:1,content:'采纳',
+      deliveryReviewDecision:'accepted',deliveryReference:{...deliveryReference,messageId:copy.id}}
+    const approve=sendOwnerManagementMessage({...review,requestId:randomUUID(),
+      deliveryReference:{messageId:copy.id,stepKey:changed.stepKey,artifactHash:changed.artifactHash}})
+    assert.equal(approve.deliveryReviewDecision,'accepted')
+    writeFileSync(path,JSON.stringify({input,review}))
   }
-  assert.equal(readOwnerLocalTextRevision(...JSON.parse(readFileSync(path,'utf8'))),'returned')
-  log({scenario:'Q10',restart,localRevision:'returned',reuseBlocked:true})
+  const {input,review}=JSON.parse(readFileSync(path,'utf8'))
+  for (const stepKey of [review.deliveryReference.stepKey,undefined]) {
+    assert.throws(()=>sendOwnerManagementMessage({...review,requestId:randomUUID(),
+      deliveryReference:{...review.deliveryReference,stepKey}}),/已退回/)
+  }
+  assert.equal(readOwnerLocalTextRevision(...input),'returned')
+  log({scenario:'Q10',restart,localRevision:'returned',reuseBlocked:true,copiedRevisionBlocked:true})
 }
