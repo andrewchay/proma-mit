@@ -8,7 +8,7 @@ import {checkAdoption} from './adoption.mjs'
 import {checkDispatch,checkDispatchWindow} from './dispatch.mjs'
 import {checkConversation} from './conversation.mjs'
 import {verifyStudio} from './studio.mjs'
-import {checkWatches} from './watch.mjs'
+import {checkWatches,checkLateFile} from './watch.mjs'
 import assert from 'node:assert/strict'
 import {app,BrowserWindow} from 'electron'
 import {createHash} from 'node:crypto'
@@ -71,6 +71,7 @@ export async function checkDesktop(win,dir) {
     await checkIndex(dir,ids[0],log)
     await checkNotice(dir,wc,log,shot,true)
     await checkDelegation(wc,dir,log,true)
+    await checkLateFile(dir,log,true)
     appendFileSync(dir+'/status','PASS restart\n')
     return
   }
@@ -112,5 +113,6 @@ export async function checkDesktop(win,dir) {
   checkDispatchWindow(dir,log)
   writeFileSync(checkpoint,JSON.stringify(ids))
   await checkDelegation(wc,dir,log,false)
+  await checkLateFile(dir,log,false)
   appendFileSync(dir+'/status','PASS first\n')
 }
