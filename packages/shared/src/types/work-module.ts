@@ -2351,6 +2351,8 @@ export interface NewMediaControlledAction {
   approvedAt?: number
   approvedBy?: string
   /** 审批时冻结的动作载荷摘要；执行前必须重验，旧记录缺失时不得产生新副作用。 */
+  /** 申请时冻结的本地发布内容，防同一草稿标识下的内容替换。 */
+  targetVersionHash?: string
   approvalPayloadHash?: string
   /** 审批绑定的请求版本；当前新请求从 1 开始。 */
   approvalRevision?: number

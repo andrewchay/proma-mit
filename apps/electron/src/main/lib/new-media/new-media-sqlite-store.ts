@@ -495,6 +495,11 @@ export async function getNewMediaRecord<T>(kind: string, id: string): Promise<T 
 
 export async function listNewMediaRecords<T>(kind: string, scope?: { idFrom: string; idBefore: string }): Promise<T[]> {
   await initNewMediaDb()
+  return readInitializedMediaRecords<T>(kind, scope)
+}
+
+/** 已初始化的主进程存储。同步读取用于写前比较和发送前复核，中间不可 await。 */
+export function readInitializedMediaRecords<T>(kind: string, scope?: { idFrom: string; idBefore: string }): T[] {
   const statement = requireDb().prepare(scope
     ? 'SELECT payload FROM nm_record WHERE kind = ? AND id >= ? AND id < ? ORDER BY created_at DESC, id DESC'
     : 'SELECT payload FROM nm_record WHERE kind = ? ORDER BY created_at DESC')

@@ -24,7 +24,7 @@ import {
   retryControlledExecution,
   simulateControlledAction,
 } from './controlled-actions'
-import { clearNewMediaRecordsForTests, closeNewMediaDb } from './new-media-sqlite-store'
+import { putNewMediaRecord, clearNewMediaRecordsForTests, closeNewMediaDb } from './new-media-sqlite-store'
 
 let testDir = ''
 beforeAll(() => { testDir = mkdtempSync(join(tmpdir(), 'gravitas-nm-exec-')); process.env.PROMA_TEST_CONFIG_DIR = testDir })
@@ -217,7 +217,8 @@ describe('P2-06 失败分类与重试边界', () => {
     executor.setBehavior(async () => ({ platform: 'wechat-official-account', externalId: 'PUBLISH-3', summary: '已提交', receivedAt: 3_000 }))
     expect((await retryControlledExecution(notStarted.id)).status).toBe('executed')
 
-    const rejected = await approvedAction()
+    const next = await requestControlledAction({kind:'publish', platform:'wechat-official-account', targetId:'draft-2', summary:'另一份稿件'})
+    const rejected = await approveControlledAction(next.id)
     executor.setBehavior(async () => { throw new ControlledExecutionError('confirmed_failure', 'platform_rejected', '平台审核拒绝') })
     await expect(executeControlledAction(rejected.id)).rejects.toThrow('平台审核拒绝')
     expect((await listControlledActions()).find((item) => item.id === rejected.id)?.retryRequiresReconciliation).toBe(false)
@@ -240,4 +241,40 @@ describe('P2-06 失败分类与重试边界', () => {
     await expect(retryControlledExecution(action.id)).rejects.toThrow('只有失败的请求可以重试')
     await expect(reconcileControlledExecution(action.id, { platformAccepted: true, note: 'x' })).rejects.toThrow('只有失败的请求需要对账')
   })
+})
+
+test('Given 相同目标的独立批准 When 两个入口并发外发 Then 只有一条平台请求且换入口不重发', async () => {
+  const executor = fakeExecutor()
+  const a = await approvedAction()
+  const b = await approvedAction()
+  const result = await Promise.allSettled([executeControlledAction(a.id), executeControlledAction(b.id, 'scheduler')])
+  expect(result.filter(item => item.status === 'fulfilled')).toHaveLength(1)
+  await expect(executeControlledAction(result[0]?.status === 'fulfilled' ? b.id : a.id)).rejects.toThrow('已经外发')
+  expect(executor.calls).toHaveLength(1)
+  expect(getClaimedActionCount()).toBe(0)
+})
+
+test('Given 外发结果未知 When 重新批准、拒绝或另建申请 Then 必须先对账', async () => {
+  const executor = fakeExecutor()
+  executor.setBehavior(async () => { throw new Error('断流') })
+  const first = await approvedAction()
+  await expect(executeControlledAction(first.id)).rejects.toThrow('断流')
+  await expect(approveControlledAction(first.id)).rejects.toThrow('重新批准')
+  await expect(rejectControlledAction(first.id, '撤回')).rejects.toThrow('对账')
+  const other = await approvedAction()
+  await expect(executeControlledAction(other.id)).rejects.toThrow('对账')
+  expect(executor.calls).toHaveLength(1)
+})
+
+test('Given 同标识草稿 When 审批后正文被替换 Then 旧批准失效且原尝试未被消费', async () => {
+  const executor = fakeExecutor()
+  const draft = { id: 'draft-1', accountId: 'one', platformMediaId: 'same', articles: [{ content: 'A' }] }
+  await putNewMediaRecord('wechat-draft', draft)
+  const first = await approvedAction()
+  await putNewMediaRecord('wechat-draft', { ...draft, articles: [{ content: 'B' }] })
+  await expect(executeControlledAction(first.id)).rejects.toThrow('换版')
+  expect(executor.calls).toHaveLength(0)
+  expect(getClaimedActionCount()).toBe(0)
+  const next = await approvedAction()
+  expect((await executeControlledAction(next.id)).status).toBe('executed')
 })

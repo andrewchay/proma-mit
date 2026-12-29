@@ -125,11 +125,13 @@ async function defaultTransport(input: {
 async function callPublishApi(input: {
   credentialRef: string
   endpoint: string
+  beforeSend?: () => void
   body: Record<string, unknown>
   dependencies: WechatPublishDependencies
 }): Promise<PublishPayload> {
   const transport = input.dependencies.publishTransport ?? defaultTransport
   return withWechatAccessToken(input.credentialRef, async (accessToken) => {
+    input.beforeSend?.()
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
     try {
@@ -196,6 +198,7 @@ export async function findActivePublishForDraft(accountId: string, draftId: stri
 }
 
 export interface SubmitWechatPublishInput {
+  beforeSend?: () => void
   draftId: string
   /** 仅为保持接口一致；真实发布必须由受控动作审批门控触发。 */
   now?: number
@@ -233,6 +236,7 @@ export async function submitWechatPublish(
     const payload = await callPublishApi({
       credentialRef: context.credentialRef,
       endpoint: SUBMIT_URL,
+      beforeSend: input.beforeSend,
       body: { media_id: draft.platformMediaId },
       dependencies,
     })
@@ -472,7 +476,7 @@ export function registerWechatPublishExecutor(): void {
       try {
         const record = await submitWechatPublish(
           { credentialRef: account.credentialRef, accountId: input.accountId },
-          { draftId: input.targetId },
+          { draftId: input.targetId, beforeSend: input.beforeSend },
           executorDependencies,
         )
         return {

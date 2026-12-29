@@ -12,7 +12,8 @@ import {
   ControlledExecutorUnavailableError,
   requireControlledActionExecutor,
 } from './new-media-controlled-executor'
-import { clearNewMediaRecordsForTests, getNewMediaRecord, listNewMediaRecords } from './new-media-sqlite-store'
+import { CAPABILITY_FLAG_KIND, isCapabilityActive } from './new-media-feature-flags'
+import { clearNewMediaRecordsForTests, readInitializedMediaRecords, initNewMediaDb, getNewMediaRecord, listNewMediaRecords } from './new-media-sqlite-store'
 
 export type ControlledActionKind = 'publish' | 'send-reply'
 export type ControlledActionStatus = NewMediaControlledAction['status']
@@ -36,6 +37,7 @@ function computeApprovalPayloadHash(action: ControlledActionRequest): string {
     kind: action.kind,
     platform: action.platform,
     targetId: action.targetId,
+    targetVersionHash: action.targetVersionHash,
     accountId: action.accountId ?? null,
     summary: action.summary,
     revision: action.revision ?? 1,
@@ -70,8 +72,43 @@ function createAudit(actionId: string, event: ControlledActionAuditEntry['event'
   return createNewMediaAuditEntry({ domain: 'governance', event, actor, subjectId: actionId, detail, metadata })
 }
 
-async function persistAction(record: ControlledActionRequest, entry: Promise<NewMediaAuditEntry>): Promise<void> {
-  await appendNewMediaAudit(await entry, [{ kind: ACTION_KIND, value: record }])
+function targetVersion(action: Pick<ControlledActionRequest, 'platform' | 'kind' | 'targetId'>): string | undefined {
+  if (action.platform !== 'wechat-official-account' || action.kind !== 'publish') return
+  const draft = readInitializedMediaRecords<{ id: string; platformMediaId?: string; accountId: string; articles: unknown; status: string }>('wechat-draft')
+    .find(d => d.id === action.targetId)
+  if (!draft) return
+  return createHash('sha256').update(JSON.stringify([draft.accountId, draft.platformMediaId, draft.articles, draft.status === 'deleted'])).digest('hex')
+}
+
+function assertDispatchable(action: ControlledActionRequest, all: ControlledActionRequest[]): void {
+  assertApprovalMatchesCurrentPayload(action)
+  if (targetVersion(action) !== action.targetVersionHash) throw new Error('外发目标已换版，必须重新审批')
+  if (!isCapabilityActive({ capability: 'controlled-outbound', platform: action.platform, accountId: action.accountId },
+    readInitializedMediaRecords(CAPABILITY_FLAG_KIND))) throw new Error('外发能力当前已被关闭')
+  for (const other of all) {
+    if (other.id === action.id || other.kind !== action.kind || other.platform !== action.platform ||
+        other.accountId !== action.accountId || other.targetId !== action.targetId) continue
+    if (other.status === 'executing' || other.retryRequiresReconciliation) throw new Error('同一目标已有外发在途或待对账')
+    if (other.status === 'executed' && (action.kind === 'publish'
+      ? other.targetVersionHash === action.targetVersionHash : other.summary === action.summary)) {
+      throw new Error('该版本已经外发，禁止重复发送')
+    }
+  }
+}
+
+function checkBeforeSend(action: ControlledActionRequest): void {
+  const all = readInitializedMediaRecords<ControlledActionRequest>(ACTION_KIND)
+  if (JSON.stringify(all.find(a => a.id === action.id)) !== JSON.stringify(action)) throw new Error('外发执行权已变更')
+  assertDispatchable(action, all)
+}
+
+async function persistAction(previous: ControlledActionRequest | undefined, record: ControlledActionRequest, entry: Promise<NewMediaAuditEntry>): Promise<void> {
+  await appendNewMediaAudit(await entry, [{ kind: ACTION_KIND, value: record }], () => {
+    const all = readInitializedMediaRecords<ControlledActionRequest>(ACTION_KIND)
+    if (JSON.stringify(all.find(a => a.id === record.id)) !== JSON.stringify(previous)) throw new Error('外发状态已变化，请刷新')
+    if (record.status === 'executing') assertDispatchable(record, all)
+    if (record.status === 'approved' && targetVersion(record) !== record.targetVersionHash) throw new Error('外发目标已换版，必须重新申请')
+  })
 }
 
 async function requireAction(actionId: string): Promise<ControlledActionRequest> {
@@ -82,16 +119,18 @@ async function requireAction(actionId: string): Promise<ControlledActionRequest>
 
 export async function requestControlledAction(input: Pick<ControlledActionRequest, 'kind' | 'platform' | 'targetId' | 'summary'> & { accountId?: string }, requester = 'local-user'): Promise<ControlledActionRequest> {
   if (!input.targetId.trim() || !input.summary.trim()) throw new Error('操作目标和摘要不能为空')
+  await initNewMediaDb()
   const action: ControlledActionRequest = {
     id: randomUUID(),
-    ...input,
+    kind: input.kind, platform: input.platform, targetId: input.targetId, summary: input.summary,
+    targetVersionHash: targetVersion(input),
     accountId: input.accountId?.trim() || undefined,
     status: 'pending_approval',
     requestedAt: Date.now(),
     revision: 1,
     attempts: 0,
   }
-  await persistAction(action, createAudit(action.id, 'requested', requester, '已创建待审批外发请求；未获批准前不会有任何平台调用。', {
+  await persistAction(undefined, action, createAudit(action.id, 'requested', requester, '已创建待审批外发请求；未获批准前不会有任何平台调用。', {
     kind: action.kind,
     platform: action.platform,
   }))
@@ -99,12 +138,17 @@ export async function requestControlledAction(input: Pick<ControlledActionReques
 }
 
 export async function listControlledActions(): Promise<ControlledActionRequest[]> {
-  return listNewMediaRecords(ACTION_KIND)
+  const rows = await listNewMediaRecords<ControlledActionRequest>(ACTION_KIND)
+  // 重启后进程内领取权消失。保留原始尝试供人工对账，禁止自动重发。
+  return rows.map(row => row.status === 'executing' && !claimedActions.has(row.id)
+    ? { ...row, status: 'failed', failureOutcome: 'unknown', retryRequiresReconciliation: true }
+    : row)
 }
 
 /** 只允许可信主进程交互入口调用；Renderer/模型不得提供审批主体。 */
 export async function approveControlledAction(actionId: string): Promise<ControlledActionRequest> {
   const current = await requireAction(actionId)
+  if (current.status === 'failed') throw new Error('失败请求不得重新批准，请先核对原尝试')
   if (current.status === 'rejected') throw new Error('已拒绝的请求不能批准')
   if (current.status === 'executed' || current.status === 'executing') throw new Error('已执行的请求不能重新批准')
   if (current.status === 'simulated' || current.status === 'approved') return current
@@ -116,7 +160,7 @@ export async function approveControlledAction(actionId: string): Promise<Control
     approvalRevision: current.revision ?? 1,
     approvalPayloadHash: computeApprovalPayloadHash(current),
   }
-  await persistAction(approved, createAudit(actionId, 'approved', TRUSTED_LOCAL_ACTOR, '已由可信本地主体批准；等待受控执行，一次批准只允许一次执行。', {
+  await persistAction(current, approved, createAudit(actionId, 'approved', TRUSTED_LOCAL_ACTOR, '已由可信本地主体批准；等待受控执行，一次批准只允许一次执行。', {
     platform: current.platform,
     approvalRevision: approved.approvalRevision ?? 1,
     approvalPayloadHash: approved.approvalPayloadHash ?? '',
@@ -127,11 +171,12 @@ export async function approveControlledAction(actionId: string): Promise<Control
 /** 只允许可信主进程交互入口调用；拒绝主体固定为本地用户。 */
 export async function rejectControlledAction(actionId: string, reason: string): Promise<ControlledActionRequest> {
   const current = await requireAction(actionId)
+  if (current.retryRequiresReconciliation) throw new Error('未知结果请先对账')
   if (current.status === 'simulated') throw new Error('已模拟执行的请求不能拒绝')
   if (current.status === 'executed' || current.status === 'executing') throw new Error('已执行的请求不能拒绝')
   if (!reason.trim()) throw new Error('拒绝原因不能为空')
   const rejected: ControlledActionRequest = { ...current, status: 'rejected' }
-  await persistAction(rejected, createAudit(actionId, 'rejected', TRUSTED_LOCAL_ACTOR, reason.trim(), { platform: current.platform }))
+  await persistAction(current, rejected, createAudit(actionId, 'rejected', TRUSTED_LOCAL_ACTOR, reason.trim(), { platform: current.platform }))
   return rejected
 }
 
@@ -148,7 +193,7 @@ export async function simulateControlledAction(actionId: string): Promise<Contro
     executionMode: 'simulated',
     simulationReceipt: `simulation:${current.platform}:${current.id}`,
   }
-  await persistAction(simulated, createAudit(actionId, 'simulated', 'system:simulation', '已生成模拟平台回执；未发生真实外部发布或消息发送。', {
+  await persistAction(current, simulated, createAudit(actionId, 'simulated', 'system:simulation', '已生成模拟平台回执；未发生真实外部发布或消息发送。', {
     platform: current.platform,
     receipt: simulated.simulationReceipt ?? '',
   }))
@@ -213,14 +258,21 @@ export async function executeControlledAction(actionId: string, actor = 'local-u
     failureOutcome: undefined,
     retryRequiresReconciliation: undefined,
   }
-  await persistAction(executing, createAudit(actionId, 'executing', actor, '已取得该审批的单次执行权，开始调用平台执行器。', {
-    platform: current.platform,
-    attemptId,
-    attempt: executing.attempts,
-  }))
+  try {
+    await persistAction(current, executing, createAudit(actionId, 'executing', actor, '已取得该审批的单次执行权，开始调用平台执行器。', {
+      platform: current.platform,
+      attemptId,
+      attempt: executing.attempts,
+    }))
+  } catch (error) {
+    claimedActions.delete(actionId)
+    throw error
+  }
 
   try {
+    checkBeforeSend(executing)
     const receipt = await executor.execute({
+      beforeSend: () => checkBeforeSend(executing),
       actionId,
       kind: current.kind,
       platform: current.platform,
@@ -238,7 +290,7 @@ export async function executeControlledAction(actionId: string, actor = 'local-u
       failureCode: undefined,
       failureOutcome: undefined,
     }
-    await persistAction(executed, createAudit(actionId, 'executed', actor, `平台执行器返回结果：${executed.receipt?.summary ?? '已提交'}`, {
+    await persistAction(executing, executed, createAudit(actionId, 'executed', actor, `平台执行器返回结果：${executed.receipt?.summary ?? '已提交'}`, {
       platform: current.platform,
       attemptId,
       externalId: executed.receipt?.externalId ?? '',
@@ -256,7 +308,7 @@ export async function executeControlledAction(actionId: string, actor = 'local-u
       // 结果不确定时禁止直接重试：请求可能已被平台接受。
       retryRequiresReconciliation: outcome === 'unknown',
     }
-    await persistAction(failed, createAudit(actionId, 'execution_failed', actor, `执行失败（${outcome}）：${error instanceof Error ? error.message : String(error)}`, {
+    await persistAction(executing, failed, createAudit(actionId, 'execution_failed', actor, `执行失败（${outcome}）：${error instanceof Error ? error.message : String(error)}`, {
       platform: current.platform,
       attemptId,
       outcome,
@@ -277,7 +329,9 @@ export async function reconcileControlledExecution(
   input: { platformAccepted: boolean; note: string },
 ): Promise<ControlledActionRequest> {
   const current = await requireAction(actionId)
-  if (current.status !== 'failed') throw new Error('只有失败的请求需要对账')
+  const interrupted = current.status === 'executing' && !claimedActions.has(actionId)
+  if (!interrupted && current.status !== 'failed') throw new Error('只有失败的请求需要对账')
+  if (typeof input.platformAccepted !== 'boolean') throw new Error('请明确确认平台是否已接收')
   if (!input.note.trim()) throw new Error('对账说明不能为空')
 
   const reconciled: ControlledActionRequest = {
@@ -295,7 +349,7 @@ export async function reconcileControlledExecution(
       }
       : current.receipt,
   }
-  await persistAction(reconciled, createAudit(actionId, 'execution_reconciled', TRUSTED_LOCAL_ACTOR, `已对账：平台${input.platformAccepted ? '已接收' : '未接收'}。${input.note.trim()}`, {
+  await persistAction(current, reconciled, createAudit(actionId, 'execution_reconciled', TRUSTED_LOCAL_ACTOR, `已对账：平台${input.platformAccepted ? '已接收' : '未接收'}。${input.note.trim()}`, {
     platform: current.platform,
     platformAccepted: input.platformAccepted,
   }))
@@ -314,7 +368,7 @@ export async function retryControlledExecution(actionId: string): Promise<Contro
     throw new Error('上次执行结果未知，可能已被平台接受；请先对账确认后再重试，避免重复外发')
   }
   const retried: ControlledActionRequest = { ...current, status: 'approved', retryRequiresReconciliation: undefined }
-  await persistAction(retried, createAudit(actionId, 'execution_retried', TRUSTED_LOCAL_ACTOR, '已重置为待执行，将开始新的执行尝试。', {
+  await persistAction(current, retried, createAudit(actionId, 'execution_retried', TRUSTED_LOCAL_ACTOR, '已重置为待执行，将开始新的执行尝试。', {
     platform: current.platform,
     previousFailureCode: current.failureCode ?? '',
     previousOutcome: current.failureOutcome ?? '',

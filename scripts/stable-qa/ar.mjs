@@ -62,6 +62,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'stale-grants-still-blocked':'live-grant-before-http')
   await checkBudget(dir,restart)
   checks.push(restart?'overage-held-reopen':'concurrent-limit-overage')
+  await checkOutbound(dir,restart)
+  checks.push(restart?'manual-receipt-no-replay':'independent-actions-one-dispatch')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -458,4 +460,47 @@ async function checkBudget(dir,restart) {
   assert.equal(rows()[0].observed_cost_micros,'650')
   assert.equal(rows()[0].settled_cost_micros,null)
   assert.equal(budget.getPilotGrantBudgetUsage(ctx.grantId).committedCostMicros,650)
+}
+
+import * as outbound from '../../apps/electron/src/main/lib/new-media/controlled-actions'
+import { registerControlledActionExecutor } from '../../apps/electron/src/main/lib/new-media/new-media-controlled-executor'
+
+async function checkOutbound(dir,restart) {
+  const file=dir+'/outbound.json'
+  let entered
+  const started=new Promise(resolve=>{entered=resolve})
+  let hits=0
+  registerControlledActionExecutor({
+    kind:'publish', platform:'douyin', describe:()=> '离线验收',
+    execute:async input=>{
+      input.beforeSend()
+      hits++
+      entered(input)
+      return new Promise(()=>{})
+    }
+  })
+  const submit=async actor=>{
+    const action=await outbound.requestControlledAction({kind:'publish',platform:'douyin',targetId:'qa-version-1',summary:'合成稿'},actor)
+    return outbound.approveControlledAction(action.id)
+  }
+  if (!restart) {
+    const a=await submit('qa-user')
+    const b=await submit('qa-scheduler')
+    void outbound.executeControlledAction(a.id).catch(entered)
+    const first=await started
+    assert.equal(first.actionId,a.id)
+    await assert.rejects(outbound.executeControlledAction(b.id,'scheduler'),/待对账/)
+    assert.equal(hits,1)
+    writeFileSync(file,JSON.stringify({a:a.id,b:b.id,attempt:first.attemptId}))
+  } else {
+    const {a,b,attempt}=JSON.parse(readFileSync(file,'utf8'))
+    const interrupted=(await outbound.listControlledActions()).find(x=>x.id===a)
+    assert(interrupted.retryRequiresReconciliation)
+    assert.equal(interrupted.executionAttemptId,attempt)
+    await assert.rejects(outbound.executeControlledAction(b),/待对账/)
+    const done=await outbound.reconcileControlledExecution(a,{platformAccepted:true,note:'合成回执'})
+    assert.equal(done.status,'executed')
+    await assert.rejects(outbound.executeControlledAction(b),/已经外发/)
+    assert.equal(hits,0)
+  }
 }

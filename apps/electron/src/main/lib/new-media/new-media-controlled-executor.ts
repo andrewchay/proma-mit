@@ -28,6 +28,7 @@ export interface ControlledExecutionReceipt {
 }
 
 export interface ControlledExecutionInput {
+  beforeSend?: () => void
   actionId: string
   kind: ControlledActionKind
   platform: NewMediaPlatform
