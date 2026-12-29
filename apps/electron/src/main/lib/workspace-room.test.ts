@@ -167,7 +167,7 @@ test('定向问答按当前员工和模型渠道隔离，临时席位换模型�
   const service=new RoomService(store)
   const access={
     id:key('private'),sessionId:'session',sources:()=>[page],
-    provider:({modelId}:{modelId:string})=>({fingerprint:modelId,destination:'测试',
+    provider:()=>({fingerprint:'shared-endpoint',destination:'测试',
       run:async()=>JSON.stringify({message:'个人结论',citations:[1]})}),
   }
   const ask={question:'复核',channelId:'c',modelId:'one',snapshotId:'snap',audience:'reviewer' as const}
@@ -176,6 +176,7 @@ test('定向问答按当前员工和模型渠道隔离，临时席位换模型�
   await Bun.sleep(0)
   const revision=service.request(access,{kind:'read'}).room.revision
   expect(service.request(access,{kind:'preview',revision,ask}).preview!.prompt).toContain('个人结论')
+  expect(service.request(access,{kind:'preview',revision,ask:{...ask,channelId:'other'}}).preview!.prompt).not.toContain('个人结论')
   expect(service.request(access,{kind:'preview',revision,ask:{...ask,modelId:'two'}}).preview!.prompt).not.toContain('个人结论')
 })
 
@@ -548,4 +549,23 @@ test('本地模拟断网后保留单方交卷封存，冷启动不会重发',asy
   expect(JSON.stringify(room)).not.toContain('不能提前发布')
   expect(()=>restarted.request(access,{kind:'preview',revision:room.revision,ask:{...ask,audience:'discussion'}})).toThrow('独立交卷')
   expect(requests).toBe(2)
+})
+
+test('独立提交缺席、重复或被其他轮次污染不能转交讨论', () => {
+  store.change(key('missing-peer'), 0, room => {
+    beginRound(room, '核对', 'independent', 'mock', [page])
+    const r = room.rounds[0]!
+    for (const m of r.replies) { m.state = 'done'; m.message = '单方意见' }
+    const peer = r.replies.pop()!
+    expect(contextFor(room, 'discussion')).toEqual([])
+    r.replies.push({ ...r.replies[0]! })
+    expect(contextFor(room, 'discussion')).toEqual([])
+    r.replies[1] = peer
+    r.contexts = r.replies.map(({ agent }) => ({ agent, destination: 'local', channelId: 'c', modelId: 'm',
+      system: '', promptDigest: 'd', evidenceRefs: r.evidence, historyRounds: ['private'],
+      tools: [], retrieval: false, privateMemory: false }))
+    expect(contextFor(room, 'discussion')).toEqual([])
+    for (const c of r.contexts) c.historyRounds = []
+    expect(contextFor(room, 'discussion')).toHaveLength(1)
+  })
 })

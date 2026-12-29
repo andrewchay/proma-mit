@@ -46,7 +46,9 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
       round.evidence.length===sources.length && sources.every(s=>round.evidence.includes(s.id)))
     const chosen=room.rounds.find(r=>r.id===ask.archiveRoundId && r.audience==='independent')
     anchorId=chosen?.id ?? last?.id
-    if (!last || sealed(last) || (chosen && sealed(chosen))) throw new Error('请先让两位成员对本轮资料独立交卷，再进入全体讨论')
+    const revision = latestGuidance(room)?.revision
+    if (!last || sealed(last) || last.guidanceRevision !== revision ||
+        (chosen && (sealed(chosen) || chosen.guidanceRevision !== revision))) throw new Error('请先让两位成员对本轮资料独立交卷，再进入全体讨论')
   }
   const members = agents.map(agent => {
     const employee = room.bindings[agent]
@@ -60,11 +62,11 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
       grant.modelId === modelId && grant.channelId === channelId ? grant.nonce : undefined
     return {agent, employee, channelId, modelId, provider, grantId}
   })
-  if (access.recheck && members[0]?.employee && members[0].employee.id===members[1]?.employee?.id) {
-    throw new Error('换版核对请绑定两位不同的员工')
+  if (members[0]?.employee && members[0].employee.id===members[1]?.employee?.id) {
+    throw new Error('请绑定两位不同的员工')
   }
   if (!anchorId && ask.archiveRoundId && ask.audience!=='independent') anchorId=ask.archiveRoundId
-  const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint,anchorId)
+  const history = ask.edit ? [] : contextFor({ ...room, focus: sources.map(s => s.id) }, ask.audience, members[0]?.provider.fingerprint,anchorId,members[0])
   const calculations = sources.flatMap(({text}, i) => {
     // 月度复算由同一整数规则校验，避免额外的浮点近似值影响交卷。
     const ratios = isMonthlyRate(sources[i]!) ? undefined : ratioChecks(text)

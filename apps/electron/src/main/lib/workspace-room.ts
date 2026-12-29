@@ -215,21 +215,35 @@ export function recipients(audience: RoomAudience): RoomAgent[] {
 }
 
 export function sealed(round:RoomRound) {
-  return round.audience==='independent' && !agents.every(agent=>
-    round.replies.some(m=>m.agent===agent && m.state==='done'))
+  return round.audience === 'independent' && !completeRoomHandoff(round)
+}
+
+// 旧轮次允许没有请求清单，但缺席、重复交卷或污染的独立上下文不能转交。
+export function completeRoomHandoff(round: RoomRound) {
+  const expected = recipients(round.audience)
+  if (round.replies.length !== expected.length ||
+    !expected.every(agent => round.replies.some(m => m.agent === agent && m.state === 'done'))) return false
+  const contexts = round.contexts
+  if (!contexts) return true
+  if (contexts.length !== expected.length || !expected.every(agent => contexts.some(c => c.agent === agent))) return false
+  if (round.audience !== 'independent') return true
+  const employees = contexts.flatMap(c => c.employee ? [c.employee.id] : [])
+  return new Set(employees).size === employees.length && contexts.every(c =>
+    Array.isArray(c.historyRounds) && c.historyRounds.length === 0 && roomDigest(c.evidenceRefs) === roomDigest(round.evidence))
 }
 
 export function latestGuidance(room: WorkspaceSession) {
   return room.guidance?.findLast(item => item.action !== 'suggest')
 }
 
-export function contextFor(room: WorkspaceSession, audience: RoomAudience, providerFingerprint?:string, anchorId?:string) {
+export function contextFor(room: WorkspaceSession, audience: RoomAudience, providerFingerprint?:string, anchorId?:string, target?: {channelId:string; modelId:string}) {
   if (audience === 'independent') return []
   // 只共享已经结束的轮次，私人追问仅交给目标成员。
   const revision = latestGuidance(room)?.revision
-  const eligible = room.rounds.filter(r => r.guidanceRevision === revision && !r.edit && r.replies.every(m => m.state === 'done') &&
+  const eligible = room.rounds.filter(r => r.guidanceRevision === revision && !r.edit && completeRoomHandoff(r) &&
     (r.audience === 'independent' || r.audience === 'discussion' ||
       (r.audience === audience && !!providerFingerprint && r.contexts?.[0]?.providerFingerprint===providerFingerprint &&
+        !!target && r.contexts[0].channelId === target.channelId && r.contexts[0].modelId === target.modelId &&
         roomDigest([r.contexts[0].employee]) === roomDigest([room.bindings[audience]]))) &&
     r.evidence.every(id => room.focus.includes(id) && !room.outdated.includes(id)))
   const recent=eligible.slice(-4)

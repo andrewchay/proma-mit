@@ -72,6 +72,8 @@ export async function checkDesktop(win, dir) {
   checks.push('pi-ai-cancel-responses-route')
   checkEntryVerdicts(dir,restart)
   checks.push('4-entry-verdict')
+  await checkRoomHandoff(dir,restart)
+  checks.push('room-private-blind-handoff')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -604,4 +606,31 @@ function checkEntryVerdicts(dir,restart) {
   assert.equal(runFailureSubtype(r),'error_during_execution')
   assert.equal(r.runtimeResult,tail)
   assert.equal(runFailureSubtype({...r,stoppedByUser:true}),undefined)
+}
+
+import { WorkspaceRoomStore, roomKey, sealed } from '../../apps/electron/src/main/lib/workspace-room'
+import { RoomService } from '../../apps/electron/src/main/lib/workspace-room-service'
+
+async function checkRoomHandoff(dir,restart) {
+  const root=dir+'/room'
+  mkdirSync(root,{recursive:true})
+  const service=new RoomService(new WorkspaceRoomStore(root))
+  const access={id:roomKey({workspaceId:'ar20'}),sessionId:'qa',
+    sources:()=>[{id:'x',sourceId:'doc',version:'1',text:'QA',location:'A1',title:'QA',gaps:[],capturedAt:10}],
+    provider:()=>({fingerprint:'shared',destination:'qa',run:async()=>JSON.stringify({message:'定向答卷',citations:[1]})})}
+  const read=()=>service.request(access,{kind:'read'}).room
+  const ask={audience:'reviewer',question:'审核',channelId:'a',modelId:'m',snapshotId:'s'}
+  const preview=change=>service.request(access,{kind:'preview',revision:read().revision,ask:{...ask,...change}}).preview
+  if (!restart) {
+    const {token}=preview({})
+    service.request(access,{kind:'submit',revision:0,token})
+    await new Promise(resolve=>setImmediate(resolve))
+  }
+  assert.equal(read().rounds.length,1)
+  assert.match(preview({}).prompt,/定向答卷/)
+  for (const changed of [{channelId:'b'},{modelId:'m2'},{audience:'analyst'},{audience:'independent'}]) {
+    assert.doesNotMatch(preview(changed).prompt,/定向答卷/)
+  }
+  const round=read().rounds[0]
+  assert.equal(sealed({...round,audience:'independent',replies:[...round.replies,...round.replies]}),true)
 }

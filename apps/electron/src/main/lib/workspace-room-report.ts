@@ -99,7 +99,9 @@ function retryFeedback(room: WorkspaceSession, ask: RoomAsk, sources: RoomEviden
   }
   const previous = draft(room, {...edit, draftId})
   const author = authorContext(room, previous.round)
-  if (previous.reply.agent !== ask.audience || !author || !fingerprint || author.providerFingerprint !== fingerprint ||
+  const target = room.bindings[previous.reply.agent] ?? ask
+  if (author?.channelId !== target.channelId || author?.modelId !== target.modelId ||
+      previous.reply.agent !== ask.audience || !author || !fingerprint || author.providerFingerprint !== fingerprint ||
       roomDigest([author.employee]) !== roomDigest([room.bindings[previous.reply.agent]])) {
     throw new Error('原作者或模型已变化，请重新改写')
   }
