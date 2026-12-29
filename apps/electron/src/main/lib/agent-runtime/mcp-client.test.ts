@@ -291,3 +291,19 @@ test('撤权后丢弃在途工具和资源，过期配置不能领取新授权',
   } }]
   expect(await resources.listAllResources()).toEqual([])
 })
+
+test('跨服务等待期间撤权，汇总不交付旧工具或资源', async () => {
+  for (const resources of [false, true]) {
+    const entry = { enabled: true, type: 'http' as const, url: 'https://example.invalid' }
+    const manager = new McpClientManager({ a: entry, b: entry }, '/tmp', { workspaceSlug: 'batch' })
+    ;(manager as unknown as { servers: unknown[] }).servers = ['a', 'b'].map(name => {
+      const list = async () => {
+        if (name === 'b') revokeCapability(mcpKey('batch', 'a'))
+        return { tools: [{ name: 'echo' }], resources: [{ name }] }
+      }
+      return { name, client: { listTools: list, listResources: list } }
+    })
+    if (resources) expect((await manager.listAllResources()).map(item => item.server)).toEqual(['b'])
+    else expect((await manager.listAllTools()).map(item => item.name)).toEqual(['mcp__b__echo'])
+  }
+})

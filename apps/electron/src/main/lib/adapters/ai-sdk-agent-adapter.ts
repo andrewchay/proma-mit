@@ -260,6 +260,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
       let mcpManager: import('../agent-runtime/mcp-client').McpClientManager | undefined
       if (!input.disableTools && ownerToolNames === null && mcpServers && Object.keys(mcpServers).length > 0 && workspaceSlug) {
         try {
+          activeSession.state.controller.signal.throwIfAborted()
           const acquired = await this.mcpService.acquireClientManager({
             workspaceSlug,
             mcpServers,
@@ -268,6 +269,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
           })
           mcpManager = acquired.manager
           mcpRelease = acquired.release
+          activeSession.state.controller.signal.throwIfAborted()
           tools.push(...await mcpManager.listAllTools(activeSession.state.controller.signal))
           console.log(`[AI SDK Runtime] 已加载 ${tools.length} 个工具（含 MCP）`)
         } catch (err) {

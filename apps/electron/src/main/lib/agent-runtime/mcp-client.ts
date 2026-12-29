@@ -56,9 +56,12 @@ export function buildMcpRequestHeaders(entry: McpServerEntry, oauthToken?: strin
 
 /** 设置页只对指定的远端 MCP 做初始化探测，不调用工具。 */
 export async function connectRemoteMcpServer(workspaceSlug: string, name: string, entry: McpServerEntry, cwd: string): Promise<McpConnectionResult> {
+  const key = mcpKey(workspaceSlug, name)
+  const current = leaseCurrent(key)
   const { validateMcpServer } = await import('../mcp-validator')
   const validation = await validateMcpServer(name, entry)
   if (!validation.valid) return { status: 'failed', message: validation.reason ?? 'MCP 配置有误' }
+  if (!current() || !mcpSnapshotCurrent(entry, key)) return { status: 'failed', message: 'MCP 授权已变化' }
   let authorizationUrl: string | undefined
   let connectionError: string | undefined
   const manager = new McpClientManager({ [name]: { ...entry, enabled: true } }, cwd, {
@@ -70,6 +73,7 @@ export async function connectRemoteMcpServer(workspaceSlug: string, name: string
   })
   try {
     await manager.connectAll()
+    if (!current()) return { status: 'failed', message: 'MCP 授权已变化' }
     if (manager.isConnected) return { status: 'connected' }
     if (authorizationUrl) return { status: 'authorization_required', authorizationUrl }
     return { status: 'failed', message: connectionError ?? '未能连接 MCP 服务器' }
@@ -193,6 +197,7 @@ export class McpClientManager {
    */
   async listAllTools(abortSignal?: AbortSignal): Promise<RuntimeToolDefinition[]> {
     const tools: RuntimeToolDefinition[] = []
+    const owners = new Map<RuntimeToolDefinition, string>()
     for (const server of this.servers) {
       if ((abortSignal ?? this.abortSignal)?.aborted) break
       if (server.closed || !this.available(server.name)) continue
@@ -201,7 +206,7 @@ export class McpClientManager {
         if (!this.available(server.name)) continue
         for (const tool of result.tools) {
           const namespacedName = sanitizeMcpToolName(`mcp__${server.name}__${tool.name}`)
-          tools.push({
+          const definition: RuntimeToolDefinition = {
             name: namespacedName,
             description: tool.description ?? `${server.name} 的 ${tool.name} 工具`,
             parameters: (tool.inputSchema as RuntimeToolDefinition['parameters']) ?? {
@@ -211,7 +216,9 @@ export class McpClientManager {
             execute: async (input: unknown, ctx: ToolContext): Promise<ToolResult> => {
               return this.executeTool(server.name, tool.name, input, ctx)
             },
-          })
+          }
+          owners.set(definition, server.name)
+          tools.push(definition)
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -221,7 +228,7 @@ export class McpClientManager {
     // 规范化后重名时两端都不暴露，禁止按连接顺序选择目标。
     const names = new Map<string, number>()
     for (const tool of tools) names.set(tool.name, (names.get(tool.name) ?? 0) + 1)
-    return tools.filter(tool => names.get(tool.name) === 1)
+    return tools.filter(tool => names.get(tool.name) === 1 && this.available(owners.get(tool)!))
   }
 
   /**
@@ -363,7 +370,7 @@ export class McpClientManager {
         console.error(`[MCP 客户端] 列出服务器 ${server.name} 资源失败:`, message)
       }
     }
-    return result
+    return result.filter(item => this.available(item.server))
   }
 
   /** 连接代次绑定具体 transport；重连后旧来源必须重新注册。 */

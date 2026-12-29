@@ -727,6 +727,13 @@ async function checkCapabilityLease(dir,restart) {
   else writeFileSync(file,slug)
   const entry={type:'http',url:'https://example.invalid',enabled:true}
   ws.saveWorkspaceMcpConfig(slug,{servers:{qa:entry}})
+  const group=new McpClientManager({qa:entry,b:entry},dir,{workspaceSlug:slug})
+  group.servers=['qa','b'].map(name=>({name,client:{listResources:async()=>{
+    if(name==='b') ws.saveWorkspaceMcpConfig(slug,{servers:{}})
+    return {resources:[{name}]}
+  }}}))
+  assert.deepEqual((await group.listAllResources()).map(row=>row.server),['b'])
+  ws.saveWorkspaceMcpConfig(slug,{servers:{qa:entry}})
   const snapshot=ws.getWorkspaceMcpConfig(slug).servers
   const manager=new McpClientManager(snapshot,dir,{workspaceSlug:slug})
   manager.servers=[{name:'qa',client:{listTools:async()=>({tools:[{name:'read'}]}),callTool:async()=>{calls++}}}]
