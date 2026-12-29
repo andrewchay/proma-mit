@@ -160,7 +160,7 @@ test('Given 非 2xx 响应 When 费用无法证明未计费 Then 转入待对账
   await waitForState(executionId, 'needs_reconcile')
 })
 
-test('Given 崩溃导致响应永不到达 When 请求中断 Then 保持 reserved 占额且重复发送被拒', async () => {
+test('派发后断线保留占额转待核账，换请求体也不得重发', async () => {
   const { commandId, executionId, sessionId } = fixture()
   let crashReject: (error: unknown) => void = () => {}
   const crashingBase = Object.assign(async () => {
@@ -176,7 +176,12 @@ test('Given 崩溃导致响应永不到达 When 请求中断 Then 保持 reserve
     .get(executionId) as { state: string; reserved: number }).toEqual({ state: 'reserved', reserved: expectedReserve })
   crashReject(new Error('connection lost'))
   await pending
-  // 崩溃后换出口重发同一 body：指纹唯一约束兜底。
+  await waitForState(executionId, 'needs_reconcile')
+  const hits: string[] = []
+  const changed = createPilotRequestFetch({ commandId, executionId, sessionId, baseFetch: fakeFetchRecording(hits) })
+  await expect(changed('https://api.example', { method: 'POST', body: GLM_BODY + ' ' })).rejects.toThrow('待对账')
+  expect(hits).toHaveLength(0)
+  // 相同请求仍由指纹约束拒绝。
   const second = createPilotRequestFetch({ commandId, executionId, sessionId, baseFetch: fakeFetchRecording([]) })
   await expect(second('https://api.example', { method: 'POST', body: GLM_BODY })).rejects.toThrow('指纹已预留')
 })

@@ -482,6 +482,17 @@ async function checkGrant(dir,restart) {
 }
 
 async function checkBudget(dir,restart) {
+  const lostFile=dir+'/ar14-lost.json'
+  const lost=restart?JSON.parse(readFileSync(lostFile,'utf8')):qaPilot()
+  let sent=0
+  const dispatch=createPilotRequestFetch({...lost,baseFetch:()=>{sent++;throw Error('offline')}})
+  const post=body=>dispatch('https://example.invalid',{method:'POST',body})
+  if (!restart) {
+    writeFileSync(lostFile,JSON.stringify(lost))
+    await assert.rejects(post(qaBody('lost')),/offline/)
+  }
+  await assert.rejects(post(qaBody('lost')+' '),/Pilot/)
+  assert.equal(sent,restart?0:1)
   const file=dir+'/budget.json'
   const ctx=restart?JSON.parse(readFileSync(file,'utf8')):qaPilot(200)
   const db=project.getProjectDb()

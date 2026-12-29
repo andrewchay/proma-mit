@@ -59,7 +59,11 @@ export function createPilotRequestFetch(input: PilotRequestFetchInput): typeof g
     const response = await withPilotDispatchGrant({ commandId, executionId, sessionId }, evidence.model, () => {
       reservePilotRequest({ requestId, commandId, executionId, sessionId, envelope })
       verifyPilotRequestBody(requestId, finalBody)
-      return baseFetch(rawInput, request)
+      // 将同步抛错也转为拒绝的 Promise，避免派发边界回滚已经领取的占额。
+      return (async () => baseFetch(rawInput, request))()
+    }).catch((error: unknown) => {
+      markPilotRequestNeedsReconcile(requestId)
+      throw error
     })
     return settleAfterResponse(requestId, response)
   }
