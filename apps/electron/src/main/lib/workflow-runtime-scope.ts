@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { isWorkflowToolAllowed, type McpServerEntry, type WorkflowCapabilityPolicy } from '@gravitas/shared'
 
 interface ScopedInput {
@@ -23,4 +24,12 @@ export function workflowTools<T extends { name: string }>(tools: T[], policy?: W
   if (!policy) return tools
   const names = (policy.mcpServers ?? []).map(server => server.name)
   return tools.filter(tool => isWorkflowToolAllowed(tool.name, policy, names))
+}
+
+export function workflowSkillPaths(root: string | undefined, policy: WorkflowCapabilityPolicy): string[] {
+  if (!root) return []
+  return (policy.skills ?? []).map(({ slug }) => {
+    if (!slug || slug === '.' || slug === '..' || /[\\/\0]/.test(slug)) throw Error('工作流技能目录无效')
+    return join(root, slug)
+  })
 }

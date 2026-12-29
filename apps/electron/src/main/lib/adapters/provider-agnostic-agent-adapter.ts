@@ -346,7 +346,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
       const toolMap = new Map(tools.map((t) => [t.name, t]))
       const effectiveSystemPrompt = systemPromptMode === 'direct'
         ? (systemPrompt?.trim() || '请根据提供的任务直接回答。')
-        : buildAgentSystemPrompt(systemPrompt, cwd, buildSkillPromptContext(workspaceSlug))
+        : buildAgentSystemPrompt(systemPrompt, cwd, buildSkillPromptContext(workspaceSlug, input.workflowCapabilityPolicy))
       // 用户在消息中显式要求读取的 Skill：注入指令块引导模型先 ReadSkill 再执行
       const skillRequestedBlock = disableTools ? undefined : buildSkillRequestedBlock(skillMentions, prompt)
 
@@ -1207,10 +1207,10 @@ const SKILL_COMMAND_PATTERN = /\/skill:([A-Za-z0-9][A-Za-z0-9._-]*)/g
  * 构建 Skill 系统提示词上下文（available_skills 清单）。
  * workspaceSlug 为空或无可读 skills 目录时返回 undefined，不注入 skill 块。
  */
-function buildSkillPromptContext(workspaceSlug: string | undefined): SkillPromptContext | undefined {
+function buildSkillPromptContext(workspaceSlug: string | undefined, policy?: import('@gravitas/shared').WorkflowCapabilityPolicy): SkillPromptContext | undefined {
   if (!workspaceSlug) return undefined
   try {
-    const skills = getWorkspaceSkills(workspaceSlug).filter((s) => s.enabled)
+    const skills = getWorkspaceSkills(workspaceSlug).filter(s => s.enabled && (!policy || policy.skills?.some(ref => ref.slug === s.slug)))
     if (skills.length === 0) return undefined
     return { workspaceSlug, skills }
   } catch (error) {

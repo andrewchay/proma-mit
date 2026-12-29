@@ -638,7 +638,7 @@ async function checkEngines() {
 }
 
 import { admitAgentRun } from '../../apps/electron/src/main/lib/agent-run-admission'
-import { scopeWorkflowInput, workflowTools } from '../../apps/electron/src/main/lib/workflow-runtime-scope'
+import { scopeWorkflowInput, workflowTools, workflowSkillPaths } from '../../apps/electron/src/main/lib/workflow-runtime-scope'
 import { runtimeReceipt, runFailureSubtype } from '../../apps/electron/src/main/lib/agent-run-verdict'
 
 function checkEntryVerdicts(dir,restart) {
@@ -660,6 +660,8 @@ function checkEntryVerdicts(dir,restart) {
   const tail={type:'result',subtype:'success',total_cost_usd:0.01}
   const scope=scopeWorkflowInput({workflowCapabilityPolicy:{allowedTools:[]},mcpServers:{a:{enabled:true}}})
   assert.equal(scope.disableTools,true)
+  assert.deepEqual(workflowSkillPaths('/skills',{allowedTools:['Agent']}),[])
+  assert.deepEqual(workflowTools([{name:'Read'}],{allowedTools:['Agent']}),[])
   assert.deepEqual(scope.mcpServers,{})
   assert.deepEqual(workflowTools([{name:'Read'},{name:'Write'}],{allowedTools:['Read']}),[{name:'Read'}])
   const r=runtimeReceipt([{type:'user',message:{content:[{type:'tool_result',is_error:false}]}},

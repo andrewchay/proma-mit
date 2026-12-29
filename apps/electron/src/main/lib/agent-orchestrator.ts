@@ -862,6 +862,7 @@ export class AgentOrchestrator {
         },
         runSubAgent: async (input: SubAgentInput): Promise<string> => {
           return this.runProviderAgnosticSubAgent(sessionId, {
+            workflowCapabilityPolicy: options.workflowCapabilityPolicy,
             provider,
             adapterProvider,
             apiKey,
@@ -1150,6 +1151,7 @@ export class AgentOrchestrator {
           runSubAgent: async (toolInput) => {
             const protocol = getAgentProviderProtocol(provider, 'proma')
             return this.runProviderAgnosticSubAgent(sessionId, {
+            workflowCapabilityPolicy: options.workflowCapabilityPolicy,
               provider,
               adapterProvider: protocol === 'openai-chat' ? 'openai' : undefined,
               apiKey,
@@ -1315,6 +1317,7 @@ export class AgentOrchestrator {
       baseUrl: string
       model?: string
       cwd: string
+      workflowCapabilityPolicy?: import('@gravitas/shared').WorkflowCapabilityPolicy
       mcpServers?: Record<string, import('@gravitas/shared').McpServerEntry>
       permissionMode: PromaPermissionMode
     },
@@ -1391,6 +1394,7 @@ export class AgentOrchestrator {
         // 只读子代理强制 safe：Runtime 层会拒绝 Bash、Write、Edit、MCP 写入等副作用工具。
         // 这不能被父会话的 bypassPermissions 覆盖。
         ...policy,
+        workflowCapabilityPolicy: ctx.workflowCapabilityPolicy,
         mcpServers: ctx.mcpServers,
         maxTurns: subAgent.maxTurns ?? 10,
         abortSignal: subAgent.abortSignal,

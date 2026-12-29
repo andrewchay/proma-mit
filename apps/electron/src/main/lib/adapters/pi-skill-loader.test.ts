@@ -1,3 +1,4 @@
+import { workflowSkillPaths, workflowTools } from '../workflow-runtime-scope'
 import { describe, expect, test, afterAll } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs'
@@ -262,4 +263,16 @@ describe('preparePromptWithPromaSkills', () => {
     const result = await preparePromptWithPromaSkills(loader, '处理一下', ['unknown-skill'])
     expect(result).toBe('处理一下')
   })
+})
+
+test('工作流子会话保持父权限且只加载已声明技能目录', () => {
+  const policy = { allowedTools: ['Agent'], skills: [{slug: 'inside', version: '1'}] }
+  const tools = workflowTools([{name:'Agent'}, {name:'Read'}], policy)
+  expect(tools).toEqual([{name:'Agent'}])
+  const root = join(tmpdir(), 'proma-skill-test-ws')
+  const skills = ['inside','outside'].map(name => makeSkill({name, baseDir:join(root,name), filePath:join(root,name,'SKILL.md')}))
+  const select = createPromaSkillsOverride(workflowSkillPaths(root, policy))
+  expect(select({skills, diagnostics:[]}).skills).toEqual([skills[0]!])
+  expect(workflowSkillPaths(root, {})).toEqual([])
+  expect(() => workflowSkillPaths(root, {skills:[{slug:'../outside', version:'1'}]})).toThrow()
 })

@@ -1,4 +1,4 @@
-import { scopeWorkflowInput, workflowTools } from '../workflow-runtime-scope'
+import { scopeWorkflowInput, workflowTools, workflowSkillPaths } from '../workflow-runtime-scope'
 import { RuntimeStarts } from './runtime-starts'
 import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
 import { currentOwnerPiTools, assertToolAllowedForSessionPurpose, getOwnerExecutionToolNames, isOwnerWorkspaceFileActionCandidate } from '../project-owner-execution-gates'
@@ -538,6 +538,9 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       ? '\n当前模型无法查看工具生成的截图。网页操作可使用 WebBridgeSnapshot 的文本结果。若任务依赖截图，请告知用户切换到支持图片的模型。'
       : ''
     const effectiveSystemPrompt = `${systemPrompt ?? ''}\n${ownerToolGuidance}${goalGuidance}${screenshotGuidance}`
+    const skillPaths = input.workflowCapabilityPolicy
+      ? workflowSkillPaths(workspaceSkillsDir, input.workflowCapabilityPolicy)
+      : workspaceSkillsDir ? [workspaceSkillsDir] : []
     const resourceLoader = new DefaultResourceLoader({
       cwd,
       agentDir: registration.agentDir,
@@ -547,8 +550,8 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       // 只加载 Proma 工作区 skills 目录内的 Skill；SDK 默认会扫描用户全局/项目目录，
       // 用 skillsOverride 白名单过滤，防止外部 Skill 混入。
       noSkills: true,
-      additionalSkillPaths: workspaceSkillsDir ? [workspaceSkillsDir] : [],
-      skillsOverride: createPromaSkillsOverride(workspaceSkillsDir ? [workspaceSkillsDir] : []),
+      additionalSkillPaths: skillPaths,
+      skillsOverride: createPromaSkillsOverride(skillPaths),
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
