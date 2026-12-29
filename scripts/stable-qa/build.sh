@@ -4,6 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../../apps/electron"
 test "$(uname -m)" = arm64 && test "$(uname)" = Darwin || exit 2
 prototype=${1:?请传入已确认原型的绝对路径}
+check=check
+if [ "$prototype" = '--ar' ]; then
+  check=ar
+  prototype=../../scripts/stable-qa/ar.mjs
+fi
 test -f "$prototype"
 qa=$(mktemp -d /tmp/gravitas-accept.XXXXXXXX)
 tag=${qa##*.}
@@ -26,10 +31,10 @@ git diff --binary HEAD -- ../../apps ../../packages ../../scripts | shasum -a 25
 cp "$prototype" "$qa/reference.html"
 bun run build:renderer > "$qa/render" 2>&1
 bun run build:preload >> "$qa/render" 2>&1
-python3 - "$qa" "$entry" <<'PY'
+python3 - "$qa" "$entry" "$check" <<'PY'
 from pathlib import Path
 import sys
-d,entry=sys.argv[1:]
+d,entry,check=sys.argv[1:]
 s=Path('src/main/index.ts').read_text()
 key='app.setName(APP_DISPLAY_NAME)'
 start='  // Create main window (will be shown when ready)\n  createWindow()'
@@ -49,7 +54,7 @@ process.env.PROMA_ALLOW_MULTI_INSTANCE='1'
     } finally { app.quit() }
   },3600)
 """)
-Path(entry).write_text(s.replace('__RUN__',d))
+Path(entry).write_text(s.replace('__RUN__',d).replace('/stable-qa/check.mjs','/stable-qa/'+check+'.mjs'))
 PY
 build=$(bun -e 'console.log(require("./package.json").scripts["build:main"].replace("src/main/index.ts",process.argv[1]))' "$entry")
 if [ -f dist/main.cjs ]; then

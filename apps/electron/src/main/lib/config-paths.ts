@@ -6,8 +6,9 @@
  */
 
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { mkdirSync, existsSync, cpSync, rmSync, readdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { mkdirSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { configRoot, isolatedConfigDir } from './startup-profile'
+import { installResource, recoverResource } from './resource-install'
 import { APP_CONFIG_DIR_NAME } from './app-identity'
 import { readJsonFileSafe } from './safe-file'
 
@@ -29,33 +30,15 @@ export function getConfigDirName(): string {
 
 /** 提示中的应用资料路径与当前配置目录一致，默认保留波浪号。 */
 export function getConfigPathForPrompt(...segments: string[]): string {
-  const overrideDir = process.env.PROMA_TEST_CONFIG_DIR?.trim()
+  const overrideDir = isolatedConfigDir()
   return overrideDir ? resolve(overrideDir, ...segments) : join('~', getConfigDirName(), ...segments)
 }
 
-/**
- * 获取配置目录路径
- *
- * 统一返回 ~/.proma-mit/。
- * 如果目录不存在则自动创建。
- */
+// 主进程启动后不再根据环境变量切换资料根。
 export function getConfigDir(): string {
-  const overrideDir = process.env.PROMA_TEST_CONFIG_DIR?.trim()
-  if (overrideDir) {
-    if (!existsSync(overrideDir)) {
-      mkdirSync(overrideDir, { recursive: true })
-    }
-    return overrideDir
-  }
-
-  const configDir = join(homedir(), getConfigDirName())
-
-  if (!existsSync(configDir)) {
-    mkdirSync(configDir, { recursive: true })
-    console.log(`[配置] 已创建配置目录: ${configDir}`)
-  }
-
-  return configDir
+  const dir = configRoot(getConfigDirName())
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  return dir
 }
 
 /**
@@ -952,16 +935,16 @@ export function seedDefaultAgents(): void {
       const target = join(userDir, entry.name)
 
       try {
+        recoverResource(target)
         if (!existsSync(target)) {
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已同步默认 Agent: ${entry.name}`)
           continue
         }
         const bundledVer = parseAgentDirVersion(source)
         const existingVer = parseAgentDirVersion(target)
         if (bundledVer > existingVer) {
-          rmSync(target, { recursive: true, force: true })
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已升级默认 Agent: ${entry.name} v${existingVer}→v${bundledVer}`)
         }
       } catch (error) {
@@ -1006,8 +989,9 @@ export function seedDefaultSkills(): void {
       const target = join(userDir, entry.name)
 
       try {
+        recoverResource(target)
         if (!existsSync(target)) {
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已同步默认 Skill: ${entry.name}`)
           continue
         }
@@ -1016,11 +1000,7 @@ export function seedDefaultSkills(): void {
         const existingVer = parseSkillVersion(target)
 
         if (compareSemver(bundledVer, existingVer) > 0) {
-          // rm-then-cp：rmSync 不依赖目标文件写权限（只读 .git/objects/ 等
-          // 0444 文件用 cpSync({ force: true }) 无法覆盖会 EACCES，但
-          // rmSync({ force: true }) 只需父目录可写就能 unlink）。
-          rmSync(target, { recursive: true, force: true })
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已升级默认 Skill: ${entry.name} (${existingVer} → ${bundledVer})`)
         }
       } catch (err) {
@@ -1060,16 +1040,16 @@ export function seedNewMediaSkills(): void {
       const source = join(bundledDir, entry.name)
       const target = join(userDir, entry.name)
       try {
+        recoverResource(target)
         if (!existsSync(target)) {
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已同步新媒体 Skill: ${entry.name}`)
           continue
         }
         const bundledVer = parseSkillVersion(source)
         const existingVer = parseSkillVersion(target)
         if (compareSemver(bundledVer, existingVer) > 0) {
-          rmSync(target, { recursive: true, force: true })
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已升级新媒体 Skill: ${entry.name} (${existingVer} → ${bundledVer})`)
         }
       } catch (err) {
@@ -1104,8 +1084,9 @@ export function seedMarketingSkills(): void {
       const target = join(userDir, entry.name)
 
       try {
+        recoverResource(target)
         if (!existsSync(target)) {
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已同步营销 Skill: ${entry.name}`)
           continue
         }
@@ -1114,8 +1095,7 @@ export function seedMarketingSkills(): void {
         const existingVer = parseSkillVersion(target)
 
         if (compareSemver(bundledVer, existingVer) > 0) {
-          rmSync(target, { recursive: true, force: true })
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已升级营销 Skill: ${entry.name} (${existingVer} → ${bundledVer})`)
         }
       } catch (err) {
@@ -1349,16 +1329,16 @@ export function seedDefaultTools(): void {
       const target = join(userDir, entry.name)
 
       try {
+        recoverResource(target)
         if (!existsSync(target)) {
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已同步默认 Tools: ${entry.name}`)
           continue
         }
         const bundledVer = parseToolDirVersion(source)
         const existingVer = parseToolDirVersion(target)
         if (bundledVer > existingVer) {
-          rmSync(target, { recursive: true, force: true })
-          cpSync(source, target, { recursive: true, filter: defaultSkillCopyFilter })
+          installResource(source, target, defaultSkillCopyFilter)
           console.log(`[配置] 已升级默认 Tools: ${entry.name} v${existingVer}→v${bundledVer}`)
         }
       } catch (error) {
@@ -1423,10 +1403,11 @@ export function seedBundledWorkflowTemplates(): void {
         }
 
         const target = getWorkflowTemplatePath(template.id)
+        recoverResource(target)
         const existing = readJsonFileSafe<BundledWorkflowTemplateMeta>(target)
         if (existing && compareTemplateVersions(template.version, existing.version) <= 0) continue
 
-        cpSync(source, target)
+        installResource(source, target)
         console.log(`[配置] 已同步领域 Workflow 模板: ${pluginEntry.name}/${template.id} v${template.version}`)
       }
     }

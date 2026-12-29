@@ -8,6 +8,7 @@ import { PERFORMANCE_REVIEW_NOTIFICATION } from '../types/performance-monitor'
 import {
   APP_DEEP_LINK_PROTOCOL,
   APP_DISPLAY_NAME,
+  APP_CONFIG_DIR_NAME,
   APP_PROCESS_NAME,
   APP_IS_DEV,
   APP_DEV_USER_DATA_DIR_NAME,
@@ -16,10 +17,13 @@ import {
   APP_SERVICE_PORTS,
 } from './lib/app-identity'
 export { getMainWindow } from './main-window'
+import { bindStartupProfile, validateIsolatedPath } from './lib/startup-profile'
 import { assertSmokeTestConfigDir, getPackagedTestConfigDir } from './lib/test-build-identity'
 
 app.setName(APP_DISPLAY_NAME)
-const allowMultipleInstancesForTest = process.env.PROMA_ALLOW_MULTI_INSTANCE === '1'
+const requestedRoot = process.env.PROMA_TEST_CONFIG_DIR
+if (requestedRoot !== undefined) validateIsolatedPath(requestedRoot, app.getPath('appData'))
+const allowMultipleInstancesForTest = process.env.PROMA_ALLOW_MULTI_INSTANCE === '1' && requestedRoot !== undefined
 const packagedMetadata: unknown = app.isPackaged
   ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))
   : undefined
@@ -31,13 +35,18 @@ const packagedTestConfigDir = getPackagedTestConfigDir(
   allowMultipleInstancesForTest,
 )
 assertSmokeTestConfigDir(process.env.GRAVITAS_PACKAGE_SMOKE === '1', packagedTestConfigDir, process.env.PROMA_TEST_CONFIG_DIR)
-if (packagedTestConfigDir) {
-  process.env.PROMA_TEST_CONFIG_DIR = packagedTestConfigDir
-  app.setPath('userData', join(dirname(packagedTestConfigDir), 'electron'))
-} else if (process.env.PROMA_TEST_CONFIG_DIR
-  && (process.env.GRAVITAS_PACKAGE_SMOKE === '1' || allowMultipleInstancesForTest)) {
-  // 测试包与显式隔离目录优先于Dev默认目录，避免覆盖Owner独立profile。
-  app.setPath('userData', join(process.env.PROMA_TEST_CONFIG_DIR, 'electron'))
+const explicitIsolation = process.env.GRAVITAS_PACKAGE_SMOKE === '1' || allowMultipleInstancesForTest
+if (!packagedTestConfigDir && requestedRoot !== undefined && !explicitIsolation) {
+  throw new Error('测试配置必须显式启用隔离模式')
+}
+const isolatedRoot = packagedTestConfigDir ?? requestedRoot
+const isolatedUserData = packagedTestConfigDir
+  ? join(dirname(packagedTestConfigDir), 'electron')
+  : isolatedRoot ? join(isolatedRoot, 'electron') : undefined
+bindStartupProfile(APP_CONFIG_DIR_NAME, app.getPath('appData'), isolatedRoot, isolatedUserData)
+if (isolatedUserData && isolatedRoot) {
+  process.env.PROMA_TEST_CONFIG_DIR = isolatedRoot
+  app.setPath('userData', isolatedUserData)
 } else if (APP_IS_DEV) {
   // 必须在获取单实例锁之前设置，Stable 的原 userData 路径保持不变。
   app.setPath('userData', join(app.getPath('appData'), APP_DEV_USER_DATA_DIR_NAME))

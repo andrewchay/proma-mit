@@ -1,3 +1,4 @@
+import { isolatedConfigDir } from './startup-profile'
 /**
  * 轻量文件日志（零依赖）— Agent 运行诊断落盘
  *
@@ -15,7 +16,7 @@ import { homedir } from 'node:os'
 
 /** Dev 日志独立，Stable 保留原诊断目录；测试尊重隔离根。 */
 function getLogsDir(): string {
-  const dir = APP_IS_DEV || process.env.PROMA_TEST_CONFIG_DIR
+  const dir = APP_IS_DEV || isolatedConfigDir()
     ? join(getConfigDir(), 'logs')
     : join(homedir(), '.proma-mit', 'logs')
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })

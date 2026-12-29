@@ -1,0 +1,2 @@
+{"version":"0.14.231","electron":"39.8.10","hash":"922f6a38a7356f9a9593d518d79d346fe85fd81140f0a2190c391e3dcc163237","restart":false,"checks":["profile","resource"]}
+{"version":"0.14.231","electron":"39.8.10","hash":"922f6a38a7356f9a9593d518d79d346fe85fd81140f0a2190c391e3dcc163237","restart":true,"checks":["profile","resource"]}
