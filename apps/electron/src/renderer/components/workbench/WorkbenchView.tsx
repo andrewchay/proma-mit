@@ -250,7 +250,8 @@ export function WorkbenchView(): React.ReactElement {
   const { createChat } = useCreateSession()
   const project = focus?.row.project
   const follow = focus?.row.snapshot?.followUp
-  const title = focus?.reason || project?.title
+  const description = project?.description?.trim()
+  const title = focus?.reason && focus.reason.trim() !== description ? focus.reason : project?.title
   const knowledge = isViewVisible('knowledge', modules)
   const insights = () => project ? enterStudio(project.id, 'insights') : setView('analysis')
   const all = () => {navigateOwner(null); setView('projects')}
@@ -287,9 +288,9 @@ export function WorkbenchView(): React.ReactElement {
       </p>}
       {!browserOpen && !checking && <section aria-label="项目焦点" className="gv-hero">
         <Ribbon/>
-        <div className="gv-over truncate">{project?.title ?? '项目总览'}　 ·　 {focus?.label ?? '个人空间'}</div>
+        <div className="gv-over truncate">{project && title !== project.title ? project.title : '个人空间'}　 ·　 {focus?.label ?? '项目总览'}</div>
         <h2 className="gv-heading truncate">{title || (projectLoading ? '正在读取项目…' : projectSource.status === 'error' ? '未能读取项目' : '开始新的工作')}</h2>
-        <p className="line-clamp-2">{focus ? focus.row.project.description || (follow ? "下次跟进 · "+dateTime.format(follow.dueAt) : projectStatusLabels[focus.row.status]) : '创建或打开项目，也可以在下方继续最近的对话。'}</p>
+        <p className="line-clamp-2">{focus ? description || (follow ? "下次跟进 · "+dateTime.format(follow.dueAt) : projectStatusLabels[focus.row.status]) : '创建或打开项目，也可以在下方继续最近的对话。'}</p>
         <div className="flex flex-wrap items-center gap-2">
           <button className="gv-button" onClick={() => focus ? openTarget(focus.target) : all()}>{focus ? 'focus' in focus.target ? '处理这件事' : '打开 Owner 任务' : '全部项目'}　→</button>
           <button className="gv-button" onClick={insights}><Focus size={16}/>查看内观</button>

@@ -1,5 +1,7 @@
+import {createSource,createKnowledgeBase,bindProject} from '../../apps/electron/src/main/lib/knowledge-catalog-service'
+import {indexSource} from '../../apps/electron/src/main/lib/knowledge-index-service'
 import assert from 'node:assert/strict'
-import {writeFileSync,readFileSync,existsSync} from 'node:fs'
+import {mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs'
 import {appendSDKMessages,createAgentSession,updateAgentSessionMeta,getAgentSessionMeta} from '../../apps/electron/src/main/lib/agent-session-manager'
 
 export async function verifyStudio(dir,wc,log,shot,scopes) {
@@ -30,6 +32,17 @@ export async function verifyStudio(dir,wc,log,shot,scopes) {
     if(!again){
       const channel=await run("window.electronAPI.createChannel({name:'QA',provider:'openai',baseUrl:'http://127.0.0.1:1/v1',apiKey:'qa-only',models:[{id:'review-fixture',name:'QA',enabled:true}],enabled:true}).then(c=>c.id)")
       await run('window.electronAPI.updateSettings('+JSON.stringify({themeMode:'light',onboardingCompleted:true,tutorialBannerDismissed:true,agentRuntime:'pi',agentChannelId:channel,agentChannelIds:[channel],agentModelId:'review-fixture'})+').then(()=>true)')
+      // 同名项目各自绑定本地资料，显示的索引和读取权限来自正式服务。
+      for (const [i,scope] of scopes.entries()) {
+        const root=dir+'/studio-source-'+i
+        mkdirSync(root)
+        writeFileSync(root+'/核对记录.md','项目标识 '+i+'，本项目的资料仅供当前会话核对。')
+        writeFileSync(root+'/验收范围.md','核对资料来源与项目归属。')
+        const source=createSource({type:'vault',name:'隔离资料'+i,locator:root})
+        const base=createKnowledgeBase({name:'项目核对'+i,sourceIds:[source.id]})
+        bindProject({projectId:scope.projectId,knowledgeBaseId:base.id})
+        assert.equal((await indexSource({sourceId:source.id,sourceType:'vault'})).indexed,2)
+      }
       const sessions=scopes.map(({workspaceId,projectId},i)=>{
         const {id}=createAgentSession('同名核对',channel,workspaceId,'review-fixture','pi')
         updateAgentSessionMeta(id,{projectId})
@@ -46,12 +59,28 @@ export async function verifyStudio(dir,wc,log,shot,scopes) {
     if(!await run('!!document.querySelector(".gv-hero")')) await click('首页')
     await wait('!!document.querySelector(".gv-hero")')
     await wait('document.querySelectorAll(\'[aria-label="项目工作台 · 同名项目"]\').length===2')
+    const nav=await run(`(()=>{
+      const rail=document.querySelector('.gv-global')
+      const bottom=rail.getBoundingClientRect().bottom
+      const actions=[...rail.querySelectorAll('button')].filter(b=>['系统健康','设置与账户'].includes(b.innerText.trim()))
+      return {visible:actions.filter(b=>b.getBoundingClientRect().bottom<=bottom).length,
+        recent:rail.querySelectorAll('.gv-recent button').length,
+        font:getComputedStyle(rail).fontFamily}
+    })()`)
+    assert.equal(nav.visible,2)
+    assert(nav.recent>=2)
+    log({scenario:'Q04',restart:again,nav})
     if(!again) await measure('actualhome',['.gv-bar','.gv-rail','.gv-hero','.gv-columns'])
     const observed=[]
     for(const idx of again?[0]:[0,1]){
       await click('项目工作台 · 同名项目',idx)
       await wait('!!document.querySelector(".gv-chat")')
+      await wait('document.querySelector(".gv-tabs")?.innerText.includes("核对记录")')
       if(idx===0&&!again) await measure('actualwork',['.gv-rail','.gv-tabs','.gv-chat','.gv-bottom','.gv-chathead'])
+      await click('核对记录')
+      await wait('document.querySelector(".gv-board")?.innerText.includes("项目标识")')
+      const identity=await run('document.querySelector(".gv-board").innerText.match(/项目标识 ([01])/)[1]')
+      await click('项目看板')
       if(!again) {
         await wait('!!document.querySelector(".gv-compose textarea")')
         const draft='项目草稿'+idx
@@ -70,6 +99,8 @@ export async function verifyStudio(dir,wc,log,shot,scopes) {
       const expected=sessions.find(item=>item.id===session)
       assert(expected)
       const meta=getAgentSessionMeta(session)
+      assert.equal(Number(identity),expected.i)
+      log({scenario:'Q04',restart:again,documentScope:expected.i})
       assert.equal(meta.projectId,expected.projectId)
       assert.equal(meta.workspaceId,expected.workspaceId)
       await wait('document.body.innerText.includes("样例'+expected.i+' 第99条")')

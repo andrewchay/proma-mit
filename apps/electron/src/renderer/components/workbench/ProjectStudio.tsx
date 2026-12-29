@@ -170,7 +170,9 @@ function Studio({ projectId }: { projectId: string }) {
             <option disabled value="">选择执行环境</option>
             {scope.entries.map(row=><option key={keyOf(row)} value={keyOf(row)}>{row.workspace} · {row.accountRef ? '第二身份' : '默认身份'}</option>)}
           </select>}
-          <div className="gv-label">项目资料</div>
+          <div className="gv-label flex items-center justify-between">项目资料
+            {knowledge && !!scope.board.docs.length && <button title="浏览项目资料" aria-label="资料与知识库" onClick={()=>go('knowledge')}><BookOpen size={14}/></button>}
+          </div>
           <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>go('overview')}><TabIcon/>项目看板</button>
           {scope.board.docs.slice(0,4).map(item=><button className="gv-button" key={item.documentId} title={item.location}
             aria-pressed={page==='document' && doc===item} onClick={()=>showDocument(item.documentId)}>
@@ -183,11 +185,10 @@ function Studio({ projectId }: { projectId: string }) {
             <span className="gv-face">{name[0]}</span><span className="truncate">{name}</span><small className="gv-caption">负责人</small></button>)}
           <div className="gv-foot"><div>
             {nav('people','AI 员工',Bot)}
-            {nav('catalog','应用与能力',LayoutGrid)}
             {nav('models','模型管理',Boxes)}
+            {nav('catalog','应用与能力',LayoutGrid)}
             {nav('health','系统健康',Activity)}
             {nav('prefs','设置与账户',SlidersHorizontal)}
-            {knowledge && !!scope.board.docs.length && nav('knowledge','资料与知识库',BookOpen)}
             {nav('room','网页与协同', Globe)}
             {nav('agenda','日程与自动化',CalendarDays)}
             <button className="gv-button" onClick={owner}><ArrowUpRight size={16}/>完整 Owner 对话</button>
@@ -358,8 +359,10 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
           <div className="gv-day truncate">今天　 ·　 {title}</div>
           <div className="mb-2 flex items-center gap-2 text-[13px]"><span className="gv-face"><Bot size={18}/></span>
             <b>项目助手</b><span className="gv-pill truncate">{entry?.workspace ?? '未选择环境'}</span></div>
-          <p>{description || '在这里向 Agent 提问，或继续上次对话。'}</p>
-          <p>{entry ? '点击「资料」打开网页或文件，读取并引用选区后，就能请成员独立核对。' : hint}</p>
+          {description && <p>{description}</p>}
+          <p>{!entry ? hint : scope.board.docs.length
+            ? '选择项目资料，点「问这份资料」即可核对原文。'
+            : '打开「资料」选择文件或网页，引用选区后可请成员复核。'}</p>
           <button className="gv-button gv-pill mt-2 max-w-full" onClick={ask}><Link2 size={14}/><span className="truncate">{context}</span></button>
         </div>
   return <ProjectThread><div className="gv-desk" data-compose={team ? 'team' : 'agent'}>
@@ -370,6 +373,8 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
         <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>setPage('overview')}><TabIcon/>项目看板</button>
         {scope.board.docs.map(item=><button className="gv-button" key={item.documentId} title={item.location} aria-pressed={page==='document' && item===doc} onClick={()=>showDocument(item.documentId)}>
           <TabIcon doc={item}/><span className="max-w-36 truncate">{filename(item).replace(/\.[^.]+$/,'')}</span></button>)}
+        {isViewVisible('knowledge', modules) && !scope.board.docs.length &&
+          <button className="gv-button" aria-pressed={page==='knowledge'} onClick={()=>setPage('knowledge')}><BookOpen size={15}/>项目资料</button>}
         {page==='room' && <span className="gv-button" aria-current="page"><Globe size={15}/>网页与协同</span>}
         <button className="gv-button" aria-label="打开资料与网页" onClick={()=>setPage('room')}><Plus size={18}/></button>
       </div>}

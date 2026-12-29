@@ -28,7 +28,7 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
   returnToProject?: () => void
   open: boolean
   close: () => void
-  projects: { id: string; title: string }[]
+  projects: { id: string; title: string; description?: string | null }[]
   knowledge: boolean
 }) {
   const [choosing,pick] = useAtom(useMemo(()=>atom<'people'|'knowledge'|'agenda'|null>(null),[]))
@@ -62,14 +62,22 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
     {knowledge && <button className="gv-button" aria-current={current==='knowledge'?'page':undefined} onClick={()=>browse('knowledge')}><FileText size={16}/>知识库</button>}
     <button className="gv-button" aria-current={current==='agenda'?'page':undefined} onClick={()=>browse('agenda')}><History size={16}/>日程与自动化</button>
     <div className="gv-label">最近项目</div>
-    {projects.slice(0,4).map(p => <button key={p.id} className="gv-button" onClick={returnToProject ?? (() => enter(p.id))}><ChartLine size={16}/><span className="truncate">{p.title}</span></button>)}
+    <div className="gv-recent gv-scroll">
+      {projects.slice(0,4).map(p => {
+        const detail = projects.some(other => other.id !== p.id && other.title === p.title) ? p.description : null
+        return <button key={p.id} className="gv-button" title={detail || p.title} onClick={returnToProject ?? (() => enter(p.id))}>
+          <ChartLine size={16}/><span className="truncate">{p.title}</span>
+          {detail && <small className="truncate max-w-[46%]">{detail}</small>}
+        </button>
+      })}
+    </div>
     <div className="gv-foot"><div>
-      {returnToProject && <button className="gv-button" onClick={() => view('analysis')}><ChartLine size={16}/>全部工作分析</button>}
+      {returnToProject && <button className="gv-button gv-wide" onClick={() => view('analysis')}><ChartLine size={16}/>全部工作分析</button>}
       <button className="gv-button" aria-current={current==='health'?'page':undefined} onClick={()=>{close();hub('health')}}><Activity size={16}/>系统健康</button>
+      <button className="gv-button gv-extra" title="迁移台账" aria-label="迁移台账" aria-current={current==='ledger'?'page':undefined} onClick={()=>{close();hub('ledger')}}><BookOpen size={16}/></button>
       <button className="gv-button" aria-current={current==='prefs'?'page':undefined} onClick={()=>{close();hub('prefs')}}><SlidersHorizontal size={16}/>设置与账户</button>
-      <button className="gv-button" aria-current={current==='ledger'?'page':undefined} onClick={()=>{close();hub('ledger')}}><BookOpen size={16}/>迁移台账</button>
-      {returnToProject ? <button className="gv-button" onClick={returnToProject}><PanelsTopLeft size={16}/>返回项目工作台</button>
-        : <button className="gv-button" onClick={() => {close();home?.();requestAnimationFrame(()=>document.getElementById('studio-tools')?.scrollIntoView())}}><BookOpen size={16}/>功能索引</button>}
+      {returnToProject ? <button className="gv-button gv-extra" aria-label="返回项目工作台" title="返回项目工作台" onClick={returnToProject}><PanelsTopLeft size={16}/></button>
+        : <button className="gv-button gv-extra" title="功能索引" aria-label="功能索引" onClick={() => {close();home?.();requestAnimationFrame(()=>document.getElementById('studio-tools')?.scrollIntoView())}}><LayoutGrid size={16}/></button>}
     </div></div>
   </nav>
 }

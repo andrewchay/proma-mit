@@ -3,7 +3,7 @@
   --gv-fg: #202c28;
   --gv-muted: #738079;
   --gv-line: #e5eae6;
-  --gv-green: #126449;
+  --gv-green: #106549;
   --gv-bg: #f6f8f6;
   --gv-canvas: #fafbf9;
   --gv-paper: #fff;
@@ -41,10 +41,13 @@
   height:51px; flex:none; display:flex; align-items:center; gap:13px; font-size:13px;
   border-bottom:1px solid var(--gv-line); background:var(--gv-canvas); padding:0 18px;
 }
-.gv-mac .gv-bar { padding-left:94px }
+/* 让出原生红黄绿按钮，沉浸模式下恢复原型边距。 */
+.gv-mac .gv-bar { padding-left:88px }
+:fullscreen .gv-mac .gv-bar,.gv-mac:fullscreen .gv-bar { padding-left:18px }
 .gv-win .gv-bar { padding-right:135px }
 .gv-bar button { -webkit-app-region:no-drag }
-.gv-brand { display:flex; align-items:center; gap:9px; color:var(--gv-green); cursor:pointer }
+.gv-brand { display:flex; align-items:center; gap:9px; color:#153e30; cursor:pointer }
+.dark .gv-brand { color:var(--gv-green) }
 .gv-brand strong { font-size:18px; letter-spacing:-.7px }
 .gv-brand span { background:var(--gv-mint); border-radius:5px; padding:1px 5px; font-size:10px; font-weight:600 }
 .gv-divider { width:1px; height:16px; background:var(--gv-border); margin:0 5px }
@@ -96,6 +99,18 @@
 .gv-rail.gv-global { padding:20px 14px 15px; gap:5px }
 .gv-global .gv-button { font-size:14px; min-height:40px }
 .gv-global .gv-label { margin-top:24px }
+.gv-global .gv-identity { padding-bottom:15px }
+.gv-recent { display:flex; flex-direction:column; gap:5px; flex:none; max-height:clamp(40px,calc(100vh - 710px),175px) }
+.gv-recent .gv-button small { color:var(--gv-muted); font-size:11px; min-width:0; margin-left:auto }
+.gv-global .gv-foot { position:sticky; bottom:-15px; background:var(--gv-bg); padding-bottom:10px }
+.gv-global .gv-foot>div { display:grid; grid-template-columns:minmax(0,1fr) auto }
+.gv-global .gv-foot .gv-wide { grid-column:1/-1 }
+.gv-global .gv-foot .gv-extra { width:34px; justify-content:center; padding-inline:0; color:var(--gv-muted) }
+@media(max-height:550px) { .gv-global .gv-foot { position:static } }
+@media(min-width:971px) and (max-width:1130px) {
+  .gv-rail.gv-global { padding-inline:9px }
+  .gv-global .gv-button { font-size:13px }
+}
 .gv-identity { display:flex; align-items:center; gap:10px; padding:3px 5px 12px }
 .gv-identity b,.gv-row b { font-weight:590 }
 .gv-identity small,.gv-row small,.gv-stats small { display:block; margin-top:3px; font:400 12px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; color:var(--gv-muted); letter-spacing:0 }
@@ -126,13 +141,16 @@
 .gv-work,.gv-desk { flex:1; min-height:0; min-width:0; display:grid; grid-template-columns:var(--gv-rail) minmax(0,1fr) }
 .gv-desk { grid-template-columns:minmax(0,1fr) var(--gv-chat) }
 .gv-caption,.gv-metrics small { color:var(--gv-muted); font-size:12px }
-.gv-local .gv-button { font-size:14px }
+.gv-local .gv-button { font-size:13px }
+.gv-local .gv-button small { margin-left:auto; font-weight:400 }
+.gv-local .gv-label button { color:var(--gv-muted); cursor:pointer }
+.gv-local .gv-label button:hover { color:var(--gv-green) }
 .gv-local .gv-caption { font-size:12px }
 .gv-local .gv-identity { padding:0 6px 13px }
 .gv-file { width:20px; height:22px; border-radius:5px; display:inline-grid; place-items:center; flex-shrink:0 }
 .gv-tabs,.gv-chathead { height:50px; flex-shrink:0; border-bottom:1px solid var(--gv-line); display:flex; align-items:center; gap:5px; overflow:auto; padding:0 12px }
 .gv-tabs::-webkit-scrollbar { display:none }
-.gv-tabs .gv-button { border-radius:0; height:49px; padding:0 12px; flex-shrink:0; color:var(--gv-muted); border-bottom:2px solid transparent; font-size:14px }
+.gv-tabs .gv-button { border-radius:0; height:49px; padding:0 12px; flex-shrink:0; color:var(--gv-muted); border-bottom:2px solid transparent; font-size:13px }
 .gv-tabs .gv-button[aria-pressed=true] { border-color:var(--gv-green); color:var(--gv-green); font-weight:570 }
 .gv-board { max-width:950px; margin:auto; padding:clamp(20px,2.75vw,52px) clamp(21px,3vw,55px) 46px; overflow-wrap:anywhere }
 .gv-board b,.gv-chat b,.gv-chat strong { font-weight:600 }
@@ -151,7 +169,8 @@
 .gv-table td:first-child,.gv-table th:first-child { text-align:left }
 .gv-table th { font-weight:500; color:var(--gv-muted); font-size:12px }
 .gv-chat { min-width:0; min-height:0; overflow:hidden; display:flex; flex-direction:column; border-left:1px solid var(--gv-line) }
-.gv-chathead { padding:0 16px; gap:9px; font-size:15px; white-space:nowrap }
+.gv-chathead { padding:0 16px; gap:9px; white-space:nowrap }
+.gv-chathead strong { font-size:15px }
 .gv-faces { display:flex; cursor:pointer }
 .gv-face { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; background:var(--gv-mint); color:var(--gv-green); border-radius:50%; flex-shrink:0; font-weight:600 }
 .gv-faces .gv-face+.gv-face { margin-left:-6px; box-shadow:0 0 0 2px var(--gv-paper) }
@@ -166,6 +185,7 @@
 .gv-button.gv-primary,.gv-button.gv-send { background:#176a4e; color:white }
 .gv-primary { width:100%; justify-content:space-between; padding:11px 13px }
 .gv-compose { border:1px solid var(--gv-border); box-shadow:0 3px 10px #253b2c0c; border-radius:15px; padding:10px 10px 8px }
+.gv-compose textarea::placeholder { color:var(--gv-muted) }
 .gv-compose:focus-within { border-color:#70a88b; box-shadow:0 0 0 3px var(--gv-mint) }
 .gv-compose textarea { width:100%; resize:none; border:0; outline:none; padding:10px 2px; display:block; height:72px; background:transparent }
 .gv-compose .gv-button { padding:5px 6px; font-size:12px }
