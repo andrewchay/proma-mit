@@ -14,7 +14,7 @@ import Placeholder from '@tiptap/extension-placeholder'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { useAtom, useAtomValue } from 'jotai'
 import { FileDown } from 'lucide-react'
-import { scratchPadContentAtom, scratchPadLoadedAtom } from '@/atoms/scratch-pad'
+import { scratchPadContentAtom, scratchPadLoadedAtom, scratchPadLoadFailedAtom } from '@/atoms/scratch-pad'
 import { currentAgentWorkspaceIdAtom, agentWorkspacesAtom, currentAgentSessionIdAtom, agentSessionsAtom } from '@/atoms/agent-atoms'
 import {
   DropdownMenu,
@@ -49,6 +49,7 @@ import {
 export function ScratchPadView(): React.ReactElement {
   const [content, setContent] = useAtom(scratchPadContentAtom)
   const loaded = useAtomValue(scratchPadLoadedAtom)
+  const failed = useAtomValue(scratchPadLoadFailedAtom)
   const containerRef = React.useRef<HTMLDivElement>(null)
 
   // 用 ref 追踪最新内容，避免在 useEffect deps 里包含 content 导致循环
@@ -160,7 +161,7 @@ export function ScratchPadView(): React.ReactElement {
     if (!loaded || !editor) return
     const latestContent = contentRef.current
     if (latestContent && editor.getHTML() !== latestContent) {
-      editor.commands.setContent(latestContent)
+      editor.commands.setContent(latestContent, { emitUpdate: false })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, editor])
@@ -255,7 +256,7 @@ export function ScratchPadView(): React.ReactElement {
             />
           ) : (
             <div className="min-h-[200px] flex items-center justify-center">
-              <span className="text-sm text-muted-foreground/40">加载中…</span>
+              <span className="text-sm text-muted-foreground/40">{failed ? '便签读取失败，已暂停写入。请检查文件权限后重新打开应用。' : '加载中…'}</span>
             </div>
           )}
         </div>

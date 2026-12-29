@@ -1,0 +1,2 @@
+{"version":"0.14.234","electron":"39.8.10","hash":"5a5398e2777902c96607f6deacdff4f368f76c3f72805545dfd47f8565b656d9","restart":false,"checks":["profile","resource","backup-refusal-retention","origin-conflict","workspace-workflows","note-unedited-reload-edit-switch"]}
+{"version":"0.14.234","electron":"39.8.10","hash":"5a5398e2777902c96607f6deacdff4f368f76c3f72805545dfd47f8565b656d9","restart":true,"checks":["profile","resource","restore-full-config-skill","inactive-upgrade-local-protected","draft-reopen","note-reopen-switch"]}

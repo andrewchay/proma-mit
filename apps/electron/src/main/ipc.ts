@@ -11,7 +11,7 @@ import { getCompanionStatus } from './lib/companion-server'
 import { ipcMain, nativeTheme, shell, dialog, BrowserWindow, app } from 'electron'
 import { join, resolve, sep, dirname } from 'node:path'
 import { existsSync, realpathSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { readScratchPad, writeScratchPad } from './lib/scratch-pad-storage'
 import { tmpdir, networkInterfaces } from 'node:os'
 import { buildHarnessPolicyState } from './lib/agent-runtime/harness-policy'
 import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, MEMORY_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, isAgentRuntime, isRetiredAgentRuntime, isPromaPermissionMode, DYNAMIC_ISLAND_IPC_CHANNELS, PLUGIN_IPC_CHANNELS, HARNESS_POLICY_IPC_CHANNELS, type HarnessPolicyState, RUN_RECORD_IPC_CHANNELS, TOKEN_USAGE_IPC_CHANNELS, GOAL_IPC_CHANNELS, KNOWLEDGE_IPC_CHANNELS, ANALYSIS_IPC_CHANNELS, ACADEMIC_IPC_CHANNELS, TELEMETRY_IPC_CHANNELS, type DynamicIslandNotifyInput } from '@gravitas/shared'
@@ -1615,16 +1615,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // 从磁盘加载 scratch-pad.md
   ipcMain.handle(
     SCRATCH_PAD_IPC_CHANNELS.LOAD,
-    async (): Promise<string> => {
-      const path = getScratchPadPath()
-      try {
-        if (!existsSync(path)) return ''
-        return readFileSync(path, 'utf-8')
-      } catch (err) {
-        console.error('[ScratchPad] 加载失败:', err)
-        return ''
-      }
-    }
+    () => readScratchPad(getScratchPadPath())
   )
 
   // 异步保存 scratch-pad.md
@@ -1633,7 +1624,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     async (_, content: string): Promise<boolean> => {
       const path = getScratchPadPath()
       try {
-        await writeFile(path, content, 'utf-8')
+        writeScratchPad(path, content)
         return true
       } catch (err) {
         console.error('[ScratchPad] 保存失败:', err)
@@ -1647,7 +1638,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     SCRATCH_PAD_IPC_CHANNELS.SAVE_SYNC,
     (event, content: string) => {
       try {
-        writeFileSync(getScratchPadPath(), content, 'utf-8')
+        writeScratchPad(getScratchPadPath(), content)
         event.returnValue = true
       } catch (err) {
         console.error('[ScratchPad] 同步保存失败:', err)

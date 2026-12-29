@@ -46,6 +46,10 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'restore-full-config-skill':'backup-refusal-retention')
   checkSkill(dir,restart)
   checks.push(restart?'inactive-upgrade-local-protected':'origin-conflict')
+  checkWorkflow(dir,restart)
+  checks.push(restart?'draft-reopen':'workspace-workflows')
+  await checkNote(win,restart)
+  checks.push(restart?'note-reopen-switch':'note-unedited-reload-edit-switch')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
 }
@@ -126,4 +130,91 @@ function checkSkill(dir,restart) {
     assert.equal(readFileSync(local,'utf8'),'preserve')
     assert(!existsSync(paths.getWorkspaceSkillsDir(c)+'/test-origin'))
   }
+}
+
+import { ensureDomainWorkflowForWorkspace, DOMAIN_WORKFLOW_BINDINGS } from '../../apps/electron/src/main/lib/domain-workflow-installer'
+import { ensureMarketingWorkflowForWorkspace } from '../../apps/electron/src/main/lib/marketing/marketing-workflow-installer'
+import { getWorkflowDefinition, saveWorkflowDefinition } from '../../apps/electron/src/main/lib/workflow-service'
+import { updateSettings } from '../../apps/electron/src/main/lib/settings-service'
+
+function checkWorkflow(dir,restart) {
+  const state = dir+'/workflows.json'
+  const record = restart ? JSON.parse(readFileSync(state,'utf8')) : {
+    a:ws.createAgentWorkspace('AR08 Alpha').id, b:ws.createAgentWorkspace('AR08 Beta').id,
+  }
+  const {a,b} = record
+  for (const [pkg,install] of [
+    ['marketing',ensureMarketingWorkflowForWorkspace],
+    ['outbound',id=>ensureDomainWorkflowForWorkspace(DOMAIN_WORKFLOW_BINDINGS[0],id)],
+  ]) {
+    if (!restart) {
+      const first=install(a)
+      assert(first.installed,pkg+first.message)
+      const draft=saveWorkflowDefinition({...getWorkflowDefinition(first.workflowId),status:'draft',name:'custom '+pkg})
+      const second=install(b)
+      assert(second.installed,pkg+second.message)
+      assert.notEqual(draft.id,second.workflowId)
+      record[pkg]=[draft.id,second.workflowId,draft.updatedAt]
+    }
+    const [one,two,time]=record[pkg]
+    assert.equal(install(b).workflowId,two)
+    assert.equal(install(a).workflowId,one)
+    const kept=getWorkflowDefinition(one)
+    assert.equal(kept.workspaceId,a)
+    assert.equal(kept.updatedAt,time)
+    assert.equal(kept.name,'custom '+pkg)
+    assert.equal(kept.status,'draft')
+    assert.equal(getWorkflowDefinition(two).workspaceId,b)
+    for (const [id,owner] of [[one,a],[two,b]]) {
+      assert(ws.getAgentWorkspace(owner))
+      assert.equal(JSON.parse(readFileSync(paths.getWorkflowTemplateInstallationPath(id),'utf8')).workspaceId,owner)
+    }
+  }
+  if (!restart) writeFileSync(state,JSON.stringify(record))
+}
+
+async function checkNote(win,restart) {
+  const web=win.webContents
+  const file=paths.getScratchPadPath()
+  if (!restart) {
+    updateSettings({onboardingCompleted:true})
+    // 另一窗口留下内容，未编辑的原窗口卸载时不能空写覆盖。
+    writeFileSync(file,'AR08-existing')
+    const loaded=new Promise(resolve=>web.once('did-finish-load',resolve))
+    web.reload()
+    await loaded
+  }
+  const expected=restart?'AR08-edited':'AR08-existing'
+  assert.equal(readFileSync(file,'utf8').trim(),expected)
+  await web.executeJavaScript(`(async()=>{
+    const wait=async read=>{
+      for(let i=0;i<70;i++) {
+        const result=read()
+        if(result) return result
+        await new Promise(resolve=>setTimeout(resolve,80))
+      }
+      throw Error('未找到 '+read+' '+document.body.innerText.slice(0,120))
+    }
+    const button=name=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===name)
+    await wait(()=>button('便签') || document.querySelector('[aria-label="展开侧边栏"]'))
+    document.querySelector('[aria-label="展开侧边栏"]')?.click()
+    ;(await wait(()=>button('便签'))).click()
+    const editor=await wait(()=>[...document.querySelectorAll('.ProseMirror')].find(e=>e.innerText.trim()===${JSON.stringify(expected)}))
+    if (!${restart}) {
+      editor.focus()
+      const range=document.createRange()
+      range.selectNodeContents(editor)
+      const sel=getSelection()
+      sel.removeAllRanges()
+      sel.addRange(range)
+      document.execCommand('insertText',false,'AR08-edited')
+      await wait(()=>editor.innerText.trim()==='AR08-edited')
+    }
+    ;(await wait(()=>button('首页'))).click()
+    await wait(()=>!editor.isConnected)
+    ;(await wait(()=>button('便签'))).click()
+    await wait(()=>[...document.querySelectorAll('.ProseMirror')].some(e=>e.innerText.trim()==='AR08-edited'))
+    window.dispatchEvent(new Event('beforeunload'))
+  })()`,true)
+  assert.equal(readFileSync(file,'utf8').trim(),'AR08-edited')
 }

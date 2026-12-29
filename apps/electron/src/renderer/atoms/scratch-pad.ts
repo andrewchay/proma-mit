@@ -12,6 +12,7 @@ export const scratchPadContentAtom = atom<string>('')
 
 /** Scratch Pad 内容是否已从磁盘加载 */
 export const scratchPadLoadedAtom = atom<boolean>(false)
+export const scratchPadLoadFailedAtom = atom(false)
 
 /**
  * 便签是否占据主区。

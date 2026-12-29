@@ -9,17 +9,17 @@
  * - 营销订阅变更时（marketing-plugin.setEnabled / 用户切换订阅）
  *
  * 设计要点：
- * - 幂等：已安装且版本不低于模板版本时跳过；已发布则不重复发布。
+ * - 幂等：保留既有定义及发布状态。
  * - 能力预检：发布前校验工作区 Skill/MCP 是否满足模板要求，失败时保留 Draft
  *   并输出警告，不阻断订阅流程（用户可补齐能力后手动发布）。
  * - 多工作区：遍历所有工作区，只为已订阅营销域的工作区安装。
  */
 
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import type { WorkflowDefinition } from '@gravitas/shared'
-import { getWorkflowTemplatePath, getWorkflowTemplatesDir } from '../config-paths'
-import { getWorkflowDefinition, publishWorkflowDefinition, saveWorkflowDefinition } from '../workflow-service'
+import { getWorkflowTemplatePath } from '../config-paths'
+import { ensureBundledWorkflow } from '../workflow-template-service'
+import { publishWorkflowDefinition } from '../workflow-service'
 import { readJsonFileSafe } from '../safe-file'
 import { listAgentWorkspaces } from '../agent-workspace-manager'
 
@@ -30,7 +30,7 @@ import { listAgentWorkspaces } from '../agent-workspace-manager'
 /** 营销 Campaign 工作流模板 ID（与 default-tools/marketing/workflows/marketing-campaign.json 的 id 一致） */
 const MARKETING_CAMPAIGN_TEMPLATE_ID = 'marketing-campaign'
 
-/** 安装到工作区后的 Workflow 固定 ID（便于幂等检查和 UI 定位） */
+/** 首个实例兼容的旧 Workflow ID */
 const MARKETING_CAMPAIGN_WORKFLOW_ID = 'marketing-campaign-workflow'
 
 // =====================================================================
@@ -66,7 +66,7 @@ export interface MarketingWorkflowInstallResult {
  *
  * 行为：
  * 1. 模板不存在 → 返回失败（seedBundledWorkflowTemplates 可能未运行）
- * 2. 已安装且版本 >= 模板版本 → 跳过（幂等）
+ * 2. 已安装（含草稿） → 跳过（幂等）
  * 3. 未安装 → 导入为 Draft → 尝试发布 → 返回结果
  */
 export function ensureMarketingWorkflowForWorkspace(workspaceId: string): MarketingWorkflowInstallResult {
@@ -80,49 +80,19 @@ export function ensureMarketingWorkflowForWorkspace(workspaceId: string): Market
     }
   }
 
-  const existing = getWorkflowDefinition(MARKETING_CAMPAIGN_WORKFLOW_ID)
-
-  // 已安装且版本不低于模板 → 幂等跳过
-  if (existing && existing.workspaceId === workspaceId) {
-    if (existing.status === 'published') {
-      return {
-        installed: true,
-        published: true,
-        workflowId: MARKETING_CAMPAIGN_WORKFLOW_ID,
-        message: '营销工作流已安装并发布，跳过',
-      }
-    }
-    // 已存在但是 Draft → 尝试发布
-    return tryPublish(existing, workspaceId)
+  const { definition, created } = ensureBundledWorkflow(MARKETING_CAMPAIGN_TEMPLATE_ID, workspaceId, MARKETING_CAMPAIGN_WORKFLOW_ID)
+  if (created) return tryPublish(definition)
+  return {
+    installed: true,
+    published: definition.status === 'published',
+    workflowId: definition.id,
+    message: '已安装，保留现有版本和发布状态，跳过',
   }
-
-  // 未安装 → 导入为 Draft
-  const { importWorkflowDefinition } = require('@gravitas/shared/workflow') as {
-    importWorkflowDefinition: (input: unknown, options: { workspaceId: string; workflowId: string }) => WorkflowDefinition
-  }
-
-  const exportFile = {
-    format: 'paa.workflow.export' as const,
-    formatVersion: '1.0' as const,
-    exportedAt: Date.now(),
-    definition: template.definition,
-  }
-
-  const draft = importWorkflowDefinition(exportFile, {
-    workspaceId,
-    workflowId: MARKETING_CAMPAIGN_WORKFLOW_ID,
-  })
-
-  const saved = saveWorkflowDefinition(draft)
-  console.log(`[营销工作流] 已安装 Draft: ${saved.id} v${saved.version} → 工作区 ${workspaceId}`)
-
-  return tryPublish(saved, workspaceId)
 }
 
 /** 尝试发布工作流；能力预检失败时保留 Draft 并返回警告。 */
 function tryPublish(
   definition: WorkflowDefinition,
-  workspaceId: string,
 ): MarketingWorkflowInstallResult {
   if (definition.status === 'published') {
     return {
@@ -180,10 +150,10 @@ export function ensureMarketingWorkflowForAllWorkspaces(): void {
   }
 
   try {
-    const workspaces = listAgentWorkspaces()
+    const workspaces = listAgentWorkspaces().reverse()
     for (const ws of workspaces) {
       try {
-        const result = ensureMarketingWorkflowForWorkspace(ws.slug)
+        const result = ensureMarketingWorkflowForWorkspace(ws.id)
         if (result.installed) {
           console.log(`[营销工作流] 工作区 ${ws.slug}: ${result.message}`)
         }

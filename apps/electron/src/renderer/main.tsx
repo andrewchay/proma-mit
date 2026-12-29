@@ -63,7 +63,7 @@ import { useGlobalAgentListeners } from './hooks/useGlobalAgentListeners'
 import { OwnerTodoScanController } from './components/projects/OwnerTodoScanPanel'
 import { pollStatusChangedAtom } from './atoms/project-atoms'
 import { useGlobalChatListeners } from './hooks/useGlobalChatListeners'
-import { scratchPadContentAtom, scratchPadLoadedAtom } from './atoms/scratch-pad'
+import { scratchPadContentAtom, scratchPadLoadedAtom, scratchPadLoadFailedAtom } from './atoms/scratch-pad'
 import type { PersistedSessionState } from '@/types/settings'
 import { migrateLegacyTabState, persistSessionOnUnload, sessionRestoreFailedAtom, sessionRestoreReadyAtom } from '@/lib/session-state'
 import { activeViewAtom } from '@/atoms/active-view'
@@ -815,59 +815,51 @@ function SessionStatePersistenceInitializer(): null {
  */
 function ScratchPadPersistence(): null {
   const store = useStore()
-  const loadedRef = useRef(false)
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout>>()
-
-  // 启动：加载文件内容
   useEffect(() => {
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let unsubscribe: (() => void) | undefined
+    let revision = 0
+    let saved = 0
+    const markdown = (): string => htmlToMarkdown(store.get(scratchPadContentAtom))
+    const save = async (): Promise<void> => {
+      const current = revision
+      try {
+        if (await window.electronAPI.saveScratchPad(markdown())) saved = Math.max(saved, current)
+        else console.error('[ScratchPad] 保存失败')
+      } catch (error) {
+        console.error('[ScratchPad] 保存失败', error)
+      }
+    }
+    const flush = (): void => {
+      clearTimeout(timer)
+      if (saved !== revision && window.electronAPI.saveScratchPadSync(markdown())) saved = revision
+    }
     const init = async (): Promise<void> => {
       try {
-        const loadedMd = window.electronAPI.loadScratchPad
-          ? await window.electronAPI.loadScratchPad()
-          : ''
-        store.set(scratchPadContentAtom, loadedMd ? markdownToHtml(loadedMd) : '')
+        const md = await window.electronAPI.loadScratchPad()
+        if (cancelled) return
+        store.set(scratchPadContentAtom, md ? markdownToHtml(md) : '')
+        store.set(scratchPadLoadFailedAtom, false)
         store.set(scratchPadLoadedAtom, true)
-        console.log('[ScratchPad] 初始化完成，已加载内容:', !!loadedMd)
-      } catch (err) {
-        console.error('[ScratchPad] 初始化失败:', err)
-      } finally {
-        loadedRef.current = true
+        // 首次回填和加载失败均不产生写入；显式清空仍算编辑。
+        unsubscribe = store.sub(scratchPadContentAtom, () => {
+          revision++
+          clearTimeout(timer)
+          timer = setTimeout(save, 500)
+        })
+        window.addEventListener('beforeunload', flush)
+      } catch (error) {
+        if (!cancelled) store.set(scratchPadLoadFailedAtom, true)
+        console.error('[ScratchPad] 初始化失败', error)
       }
     }
-    init()
-  }, [store])
-
-  // 自动保存：监听 scratchPadContentAtom 变化，防抖写入磁盘
-  useEffect(() => {
-    const save = (): void => {
-      const html = store.get(scratchPadContentAtom)
-      if (!window.electronAPI.saveScratchPad) return
-      window.electronAPI.saveScratchPad(htmlToMarkdown(html)).then((ok) => {
-        if (!ok) console.error('[ScratchPad] 保存失败')
-      }).catch(console.error)
-    }
-
-    const debouncedSave = (): void => {
-      if (!loadedRef.current) return
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = setTimeout(save, 500)
-    }
-
-    const unsub = store.sub(scratchPadContentAtom, debouncedSave)
-
-    // beforeunload 时同步写入
-    const handleBeforeUnload = (): void => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-      if (window.electronAPI.saveScratchPadSync) {
-        window.electronAPI.saveScratchPadSync(htmlToMarkdown(store.get(scratchPadContentAtom)))
-      }
-    }
-    window.addEventListener('beforeunload', handleBeforeUnload)
-
+    void init()
     return () => {
-      unsub()
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-      window.removeEventListener('beforeunload', handleBeforeUnload)
+      cancelled = true
+      unsubscribe?.()
+      window.removeEventListener('beforeunload', flush)
+      flush()
     }
   }, [store])
 

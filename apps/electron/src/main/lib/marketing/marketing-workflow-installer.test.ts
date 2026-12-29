@@ -5,7 +5,7 @@
  * - 模板不存在时返回失败
  * - 未安装时导入为 Draft 并尝试发布
  * - 已安装且已发布时幂等跳过
- * - 已安装但为 Draft 时尝试发布
+ * - 已有手工 Draft 不自动发布
  * - 发布失败（能力预检不通过）时保留 Draft
  */
 
@@ -133,7 +133,7 @@ test('已安装且已发布时幂等跳过', async () => {
   expect(second.message).toContain('跳过')
 })
 
-test('已安装但为 Draft 时尝试发布', async () => {
+test('已有手工 Draft 不自动发布', async () => {
   const definition = createMinimalDefinition('marketing-campaign-template', 'template')
   seedTemplate('marketing-campaign', '1.0.0', definition)
   seedWorkspaceIndex('test-workspace')
@@ -153,19 +153,21 @@ test('已安装但为 Draft 时尝试发布', async () => {
     workspaceId: 'test-workspace',
     workflowId: 'marketing-campaign-workflow',
   })
-  saveWorkflowDefinition(draft)
+  saveWorkflowDefinition({ ...draft, name: '手工草稿' })
 
   // 确认是 Draft
   const before = getWorkflowDefinition('marketing-campaign-workflow')
   expect(before?.status).toBe('draft')
 
-  // 再次调用应尝试发布
+  // 再次安装不应发布或改写用户草稿
   const result = ensureMarketingWorkflowForWorkspace('test-workspace')
   expect(result.installed).toBe(true)
-  expect(result.published).toBe(true)
+  expect(result.published).toBe(false)
 
   const after = getWorkflowDefinition('marketing-campaign-workflow')
-  expect(after?.status).toBe('published')
+  expect(after?.status).toBe('draft')
+  expect(after?.name).toBe('手工草稿')
+  expect(after).toEqual(before)
 })
 
 test('工作流文件确实被创建', async () => {
@@ -178,4 +180,75 @@ test('工作流文件确实被创建', async () => {
 
   const workflowPath = join(tempDir, 'workflows', 'marketing-campaign-workflow', 'definition.json')
   expect(existsSync(workflowPath)).toBe(true)
+})
+
+for (const pkg of ['marketing', 'outbound-sourcing']) {
+  test(pkg + ' 按真实工作区 ID 安装，反向重装保留用户草稿和各自安装记录', async () => {
+    const { createAgentWorkspace } = await import('../agent-workspace-manager')
+    const { getWorkflowDefinition, saveWorkflowDefinition } = await import('../workflow-service')
+    const { getWorkflowTemplateInstallationPath } = await import('../config-paths')
+    const { ensureMarketingWorkflowForWorkspace } = await import('./marketing-workflow-installer')
+    const { ensureDomainWorkflowForWorkspace, DOMAIN_WORKFLOW_BINDINGS } = await import('../domain-workflow-installer')
+    const binding = DOMAIN_WORKFLOW_BINDINGS[0]!
+    const template = pkg === 'marketing' ? 'marketing-campaign' : binding.templateId
+    const ensure = pkg === 'marketing' ? ensureMarketingWorkflowForWorkspace
+      : (id: string) => ensureDomainWorkflowForWorkspace(binding, id)
+    seedTemplate(template, '1.0.0', createMinimalDefinition(template, 'template'))
+    const a = createAgentWorkspace('Alpha')
+    const b = createAgentWorkspace('Beta')
+    expect(() => ensure(a.slug)).toThrow('工作区不存在')
+    const first = ensure(a.id).workflowId
+    const saved = saveWorkflowDefinition({ ...getWorkflowDefinition(first), name: 'Alpha draft', status: 'draft' })
+    const second = ensure(b.id).workflowId
+    expect(first).not.toBe(second)
+    expect(getWorkflowDefinition(second)?.workspaceId).toBe(b.id)
+    expect(ensure(b.id).workflowId).toBe(second)
+    expect(ensure(a.id).published).toBe(false)
+    expect(getWorkflowDefinition(first)).toEqual(saved)
+    for (const [id, owner] of [[first, a.id], [second, b.id]] as const) {
+      const record = await Bun.file(getWorkflowTemplateInstallationPath(id)).json()
+      expect(record).toMatchObject({ workspaceId: owner, workflowId: id, templateId: template })
+    }
+  })
+}
+
+test('安装记录冲突时拒绝重新绑定或发布', async () => {
+  const { ensureMarketingWorkflowForWorkspace: ensure } = await import('./marketing-workflow-installer')
+  const { getWorkflowTemplateInstallationPath } = await import('../config-paths')
+  const { getWorkflowDefinition } = await import('../workflow-service')
+  seedWorkspaceIndex('alpha')
+  seedTemplate('marketing-campaign', '1.0.0', createMinimalDefinition('marketing', 'template'))
+  const id = ensure('alpha').workflowId
+  const before = getWorkflowDefinition(id)
+  writeFileSync(getWorkflowTemplateInstallationPath(id), JSON.stringify({ workflowId: id, workspaceId: 'other' }))
+  expect(() => ensure('alpha')).toThrow('安装记录冲突')
+  expect(getWorkflowDefinition(id)).toEqual(before)
+})
+
+test('旧 slug 草稿保留原文，不自动认领工作区', async () => {
+  const { ensureMarketingWorkflowForWorkspace: ensure } = await import('./marketing-workflow-installer')
+  const { createAgentWorkspace } = await import('../agent-workspace-manager')
+  const { getWorkflowDefinition, saveWorkflowDefinition } = await import('../workflow-service')
+  const a = createAgentWorkspace('Alpha')
+  seedTemplate('marketing-campaign', '1.0.0', createMinimalDefinition('marketing', 'template'))
+  const old = saveWorkflowDefinition({ ...createMinimalDefinition('marketing-campaign-workflow', a.slug), status: 'draft' })
+  const scoped = ensure(a.id)
+  expect(scoped.workflowId).not.toBe(old.id)
+  expect(ensure(a.id).workflowId).toBe(scoped.workflowId)
+  expect(getWorkflowDefinition(scoped.workflowId)?.workspaceId).toBe(a.id)
+  expect(getWorkflowDefinition(old.id)).toEqual(old)
+})
+
+test('新安装索引不可写时撤回新定义，解除故障可重试', async () => {
+  const { ensureMarketingWorkflowForWorkspace: ensure } = await import('./marketing-workflow-installer')
+  const { getWorkflowTemplateInstallationPath, getWorkflowDefinitionPath } = await import('../config-paths')
+  seedWorkspaceIndex('alpha')
+  seedTemplate('marketing-campaign', '1.0.0', createMinimalDefinition('marketing', 'template'))
+  const id = 'marketing-campaign-workflow'
+  const blocked = getWorkflowTemplateInstallationPath(id) + '.tmp'
+  mkdirSync(blocked)
+  expect(() => ensure('alpha')).toThrow()
+  expect(existsSync(getWorkflowDefinitionPath(id))).toBe(false)
+  rmSync(blocked, { recursive: true })
+  expect(ensure('alpha').published).toBe(true)
 })

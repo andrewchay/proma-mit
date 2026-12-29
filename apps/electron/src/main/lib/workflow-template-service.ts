@@ -1,7 +1,7 @@
 /** 本地 Workflow 模板库。
  * 模板与安装副本均只保存 DSL Definition，凭证继续由目标工作区的渠道/MCP 配置托管。
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type {
   WorkflowDefinition,
   WorkflowTemplate,
@@ -10,7 +10,7 @@ import type {
 } from '@gravitas/shared'
 import { exportWorkflowDefinition, importWorkflowDefinition } from '@gravitas/shared/workflow'
 import { getAgentWorkspace } from './agent-workspace-manager'
-import { getWorkflowTemplateInstallationPath, getWorkflowTemplatePath, getWorkflowTemplatesDir } from './config-paths'
+import { getWorkflowDefinitionPath, getWorkflowTemplateInstallationPath, getWorkflowTemplatePath, getWorkflowTemplatesDir } from './config-paths'
 import { readJsonFileSafe, writeJsonFileAtomic } from './safe-file'
 import { getWorkflowDefinition, saveWorkflowDefinition } from './workflow-service'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
@@ -88,15 +88,52 @@ function installation(workflowId: string): WorkflowTemplateInstallation {
   return record
 }
 
+/** 首份保留旧入口。既有定义（包括旧 slug 和手工草稿）绝不换绑或自动发布。 */
+export function ensureBundledWorkflow(templateId: string, workspaceId: string, legacyId: string): {
+  definition: WorkflowDefinition
+  created: boolean
+} {
+  if (!getAgentWorkspace(workspaceId)) throw new Error(`Workflow 所属工作区不存在: ${workspaceId}`)
+  const scopedId = legacyId + '-' + createHash('sha256').update(workspaceId).digest('hex').slice(0, 24)
+  // 即使旧入口后来被删除，也优先复用本空间已创建的独立副本。
+  for (const id of [scopedId, legacyId]) {
+    if (!existsSync(getWorkflowDefinitionPath(id))) continue
+    const existing = getWorkflowDefinition(id)
+    if (!existing || existing.id !== id) throw new Error(`Workflow 定义损坏: ${id}`)
+    if (existing.workspaceId !== workspaceId) {
+      if (id === legacyId) continue
+      throw new Error(`Workflow 工作区冲突: ${id}`)
+    }
+    if (existsSync(getWorkflowTemplateInstallationPath(id))) {
+      const record = installation(id)
+      if (record.workflowId !== id || record.workspaceId !== workspaceId || record.templateId !== templateId) {
+        throw new Error(`Workflow 安装记录冲突: ${id}`)
+      }
+    }
+    return { definition: existing, created: false }
+  }
+  const id = existsSync(getWorkflowDefinitionPath(legacyId)) || existsSync(getWorkflowTemplateInstallationPath(legacyId))
+    ? scopedId : legacyId
+  return { definition: installWorkflowTemplate(templateId, workspaceId, id), created: true }
+}
+
 /** 安装模板为目标工作区的新 Draft，等待目标工作区的能力预检和发布。 */
 export function installWorkflowTemplate(templateId: string, workspaceId: string, workflowId?: string): WorkflowDefinition {
   if (!getAgentWorkspace(workspaceId)) throw new Error(`Workflow 所属工作区不存在: ${workspaceId}`)
   const template = getTemplate(templateId)
   const id = workflowId?.trim() || `workflow-${randomUUID()}`
-  if (getWorkflowDefinition(id)) throw new Error(`Workflow 已存在: ${id}`)
+  if (existsSync(getWorkflowDefinitionPath(id)) || existsSync(getWorkflowTemplateInstallationPath(id))) {
+    throw new Error(`Workflow 已存在: ${id}`)
+  }
   const definition = { ...importWorkflowDefinition(exportWorkflowDefinition(template.definition), { workspaceId, workflowId: id }), teamId: getAgentWorkspace(workspaceId)?.teamId ?? 'personal' }
   const saved = saveWorkflowDefinition(definition)
-  saveInstallation({ templateId, templateVersion: template.version, workflowId: id, workspaceId, history: [], installedAt: Date.now(), updatedAt: Date.now() })
+  try {
+    saveInstallation({ templateId, templateVersion: template.version, workflowId: id, workspaceId, history: [], installedAt: Date.now(), updatedAt: Date.now() })
+  } catch (error) {
+    // 本次新建且尚未发布，不能留下缺失安装记录的半成品。
+    rmSync(getWorkflowDefinitionPath(id), { force: true })
+    throw error
+  }
   return saved
 }
 

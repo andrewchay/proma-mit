@@ -1,0 +1,15 @@
+AR04 PASS skill-origin {"offer":"installed","kept":true,"name":"Independent B","enabled":false}
+AR04 PASS restore-config {"reported":true,"enabled":true}
+AR04 PASS restore-skill {"file":true}
+AR04 PASS offline-copy {"byteIdentical":true,"enabled":true}
+AR04 PASS backup-failure {"refused":true,"file":true}
+AR04 PASS retention-auto {"count":50}
+AR04 PASS retention-pre-update {"count":50}
+AR04 PASS full-restore {"reported":true,"targetKept":true}
+AR04 PASS marketing-auto-id {"valid":true}
+AR04 PASS marketing-template {"separate":true}
+AR04 PASS marketing-draft {"movedToB":false,"keptName":true}
+AR04 PASS outbound-sourcing-auto-id {"valid":true}
+AR04 PASS outbound-sourcing-template {"separate":true}
+AR04 PASS outbound-sourcing-draft {"movedToB":false,"keptName":true}
+AR04 END 14

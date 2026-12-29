@@ -12,7 +12,7 @@
  * - 领域订阅变更时（settings.domainCapabilities 更新）
  *
  * 设计要点：
- * - 幂等：已安装且已发布则跳过；已安装为 Draft 则重试发布。
+ * - 幂等：仅新建时尝试发布，保留既有草稿。
  * - 能力预检：发布由 workflow-service 校验，失败时保留 Draft 不阻断。
  * - 只为已启用对应领域包的工作区安装（订阅门禁与插件 isEnabled 同源）。
  */
@@ -20,7 +20,8 @@
 import { existsSync } from 'node:fs'
 import type { WorkflowDefinition } from '@gravitas/shared'
 import { getWorkflowTemplatePath } from './config-paths'
-import { getWorkflowDefinition, publishWorkflowDefinition, saveWorkflowDefinition } from './workflow-service'
+import { ensureBundledWorkflow } from './workflow-template-service'
+import { publishWorkflowDefinition } from './workflow-service'
 import { readJsonFileSafe } from './safe-file'
 import { listAgentWorkspaces } from './agent-workspace-manager'
 import { getSettings } from './settings-service'
@@ -37,7 +38,7 @@ export interface DomainWorkflowBinding {
   settingsKey: 'marketingCapabilities' | 'domainCapabilities'
   /** 随包模板 id（与 default-tools/<pkg>/workflows/<id>.json 的 id 一致） */
   templateId: string
-  /** 安装到工作区后的固定 Workflow id */
+  /** 首个实例兼容的旧 Workflow id */
   workflowId: string
   /** 日志前缀 */
   label: string
@@ -112,37 +113,14 @@ export function ensureDomainWorkflowForWorkspace(
     }
   }
 
-  const existing = getWorkflowDefinition(binding.workflowId)
-
-  // 已安装且版本不低于模板 → 幂等跳过
-  if (existing && existing.workspaceId === workspaceId) {
-    if (existing.status === 'published') {
-      return { installed: true, published: true, workflowId: binding.workflowId, message: '已安装并发布，跳过' }
-    }
-    return tryPublish(binding, existing)
+  const { definition, created } = ensureBundledWorkflow(binding.templateId, workspaceId, binding.workflowId)
+  if (created) return tryPublish(binding, definition)
+  return {
+    installed: true,
+    published: definition.status === 'published',
+    workflowId: definition.id,
+    message: '已安装，保留现有版本和发布状态，跳过',
   }
-
-  // 未安装 → 导入为 Draft
-  const { importWorkflowDefinition } = require('@gravitas/shared/workflow') as {
-    importWorkflowDefinition: (input: unknown, options: { workspaceId: string; workflowId: string }) => WorkflowDefinition
-  }
-
-  const exportFile = {
-    format: 'paa.workflow.export' as const,
-    formatVersion: '1.0' as const,
-    exportedAt: Date.now(),
-    definition: template.definition,
-  }
-
-  const draft = importWorkflowDefinition(exportFile, {
-    workspaceId,
-    workflowId: binding.workflowId,
-  })
-
-  const saved = saveWorkflowDefinition(draft)
-  console.log(`[${binding.label}] 已安装 Draft: ${saved.id} v${saved.version} → 工作区 ${workspaceId}`)
-
-  return tryPublish(binding, saved)
 }
 
 /** 尝试发布工作流；能力预检失败时保留 Draft 并返回警告。 */
@@ -184,10 +162,10 @@ export function ensureDomainWorkflowsForAllWorkspaces(): void {
     }
 
     try {
-      const workspaces = listAgentWorkspaces()
+      const workspaces = listAgentWorkspaces().reverse()
       for (const ws of workspaces) {
         try {
-          const result = ensureDomainWorkflowForWorkspace(binding, ws.slug)
+          const result = ensureDomainWorkflowForWorkspace(binding, ws.id)
           if (result.installed) {
             console.log(`[${binding.label}] 工作区 ${ws.slug}: ${result.message}`)
           }
