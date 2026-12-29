@@ -357,6 +357,14 @@ async function checkAttempts(dir,restart) {
       sessionFactory:{create:()=>({id:'empty'})},runner:{async run(_,cb){cb.onComplete([])}}
     })
     assert.equal(outcome.status,'blocked')
+    const ok=flow.createWorkflowRun(id,{})
+    const confirmed=await executeWorkflowAgentNode(id,ok.id,node,'local',undefined,{
+      sessionFactory:{create:()=>({id:'native'})},runner:{async run(_,cb){cb.onComplete([
+        {type:'assistant',message:{content:[{type:'tool_use',id:'use',name:'Read'}]}},
+        {type:'user',message:{content:[{type:'tool_result',tool_use_id:'use',is_error:false,content:'ok'}]}}
+      ])}}
+    })
+    assert.equal(confirmed.nodeRuns[node].sideEffect.status,'confirmed')
     writeFileSync(state,JSON.stringify({cancelled:cancelled.id,rid:run.id,external:external.id,attempt:second.attemptId,key:lease.actionId}))
   } else {
     const {rid,external,attempt,key,cancelled}=JSON.parse(readFileSync(state,'utf8'))

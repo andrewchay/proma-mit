@@ -86,10 +86,28 @@ function displayRunValue(value: unknown): string {
   return JSON.stringify(redact(value), null, 2)
 }
 
-function RunInspector({ run, events }: { run: WorkflowRun; events: WorkflowRunEvent[] }): React.ReactElement {
+function RunInspector({ run, events, onResolved }: { run: WorkflowRun; events: WorkflowRunEvent[]; onResolved: (run: WorkflowRun) => void }): React.ReactElement {
   const nodes = run.snapshot.definition.nodes
   return <section className="border-t border-border/60 bg-muted/20 p-3">
     <div className="flex items-center justify-between gap-2"><div><div className="text-sm font-medium">Run Inspector</div><div className="text-[11px] text-muted-foreground">{run.id} · {run.trigger} · {run.status}</div></div><span className="text-[11px] text-muted-foreground">{new Date(run.updatedAt).toLocaleString()}</span></div>
+    {Object.values(run.nodeRuns).map(node => {
+      if (node.sideEffect?.status !== 'requires_intervention' && !(run.status === 'cancelled' && node.sideEffect?.status === 'executing')) return null
+      const resolve = async (action: 'confirm' | 'compensate') => {
+        if (!window.confirm(action === 'confirm' ? '已核对外部系统，确认该动作已执行？' : '已核对外部系统，确认补偿已完成？')) return
+        try {
+          onResolved(await window.electronAPI.resolveWorkflowSideEffect({
+            workflowId: run.snapshot.definitionId, runId: run.id, nodeId: node.nodeId, action,
+          }))
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : '核账失败')
+        }
+      }
+      return <div key={node.nodeId} className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+        <span>待核账 · {node.nodeId} · {node.sideEffect.idempotencyKey}</span>
+        <button type="button" onClick={() => void resolve('confirm')}>已核实执行</button>
+        <button type="button" onClick={() => void resolve('compensate')}>已核实补偿</button>
+      </div>
+    })}
     <div className="mt-3 grid gap-3 xl:grid-cols-[1.1fr_1fr]">
       <div className="space-y-2"><div className="text-xs font-medium">节点状态</div><div className="max-h-52 space-y-1 overflow-y-auto rounded-md bg-background/70 p-2">{nodes.map((node) => { const nodeRun = run.nodeRuns[node.id]; return <div key={node.id} className="rounded-md bg-muted/50 px-2 py-1.5 text-xs"><div className="flex justify-between gap-2"><span className="truncate font-medium">{node.title}</span><span>{nodeRun?.status ?? 'pending'} · #{nodeRun?.attempt ?? 0}</span></div>{nodeRun?.error && <div className="mt-1 text-destructive">{nodeRun.error.code}: {nodeRun.error.message}</div>}{nodeRun?.sideEffect?.reason && <div className="mt-1 text-amber-700 dark:text-amber-300">副作用待处置：{nodeRun.sideEffect.reason}</div>}{nodeRun?.output && <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">查看输出</summary><pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap rounded bg-background p-1.5 text-[10px]">{displayRunValue(nodeRun.output)}</pre></details>}</div> })}</div></div>
       <div className="space-y-2"><div className="text-xs font-medium">审计时间线</div><div className="max-h-52 space-y-1 overflow-y-auto rounded-md bg-background/70 p-2 text-[11px]">{events.length === 0 ? <span className="text-muted-foreground">暂无审计事件</span> : events.map((event) => <div key={event.id} className="rounded bg-muted/50 px-2 py-1.5"><span className="text-muted-foreground">{new Date(event.occurredAt).toLocaleTimeString()} · </span>{event.type}{event.nodeId ? ` · ${event.nodeId}` : ''}{event.payload && <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">事件数据</summary><pre className="mt-1 max-h-20 overflow-auto whitespace-pre-wrap rounded bg-background p-1.5 text-[10px]">{displayRunValue(event.payload)}</pre></details>}</div>)}</div></div>
@@ -340,7 +358,10 @@ export function WorkflowView(): React.ReactElement {
               <WorkflowCanvas draft={draft} selectedNodeId={selectedNodeId} onSelect={setSelectedNodeId} onRemoveNode={removeNode} onMove={(nodeId, position) => setDraft({ ...draft, layout: { ...draft.layout, nodes: { ...draft.layout.nodes, [nodeId]: position } }, updatedAt: Date.now() })} onDropNode={addNode} />
             </div>
             <div className="border-t border-border/60 bg-background/70 p-3"><div className="flex gap-2"><Textarea value={intent} onChange={(event) => setIntent(event.target.value)} placeholder="用自然语言补充步骤，例如：添加人工审批，确认预算后再继续" className="min-h-9 h-9 resize-none py-2" onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void proposeIntent() } }} /><Button onClick={() => void proposeIntent()} title="生成受校验的 Workflow patch"><Send />建议</Button></div>{proposal ? <div className="mt-2 rounded-md bg-primary/8 p-2 text-xs"><p className="leading-5">{proposal.reply}</p><div className="mt-2 rounded border border-primary/20 bg-background/60 p-2"><div className="mb-1 font-medium">建议差异（尚未写入）</div>{proposal.patches.map((patch, index) => <div key={index} className="font-mono text-[11px] leading-5">{JSON.stringify(patch)}</div>)}</div><div className="mt-2 flex items-center gap-2"><Button size="sm" onClick={applyProposal}>确认并应用 {proposal.patches.length} 个建议</Button><Button size="sm" variant="ghost" onClick={() => setProposal(null)}>忽略</Button></div></div> : <p className="mt-1 text-[11px] text-muted-foreground">设计器只返回受限 patch；你预览并确认后才会修改 Draft，更不会直接写入文件。</p>}{latestRun?.status === 'waiting_approval' && <div className="mt-2 flex items-center justify-between rounded-md bg-amber-500/10 px-3 py-2 text-xs"><span>Run 正在等待已冻结的审批主体；当前工作台以 local-user 决策。</span><div className="flex gap-1"><Button size="sm" onClick={() => void resolveLatestApproval(true)}>通过</Button><Button size="sm" variant="outline" onClick={() => void resolveLatestApproval(false)}>拒绝</Button></div></div>}</div>
-            {inspectedRun && <RunInspector run={inspectedRun} events={inspectedRun.id === selectedRunId && runEvents.runId === inspectedRun.id ? runEvents.events : []} />}
+            {inspectedRun && <RunInspector run={inspectedRun} onResolved={resolved => {
+              store.set(workflowRunsAtom, prev => prev.map(item => item.id === resolved.id ? resolved : item))
+              setLatestRun(resolved)
+            }} events={inspectedRun.id === selectedRunId && runEvents.runId === inspectedRun.id ? runEvents.events : []} />}
           </main>
           <WorkflowInspector
             node={selectedNode}

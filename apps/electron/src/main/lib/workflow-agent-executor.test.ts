@@ -114,6 +114,35 @@ describe('Workflow Agent 节点执行器', () => {
     expect(pending()).toBe(false)
   })
 
+  test('SDK 原生工具调用和成功回执可以确认并恢复结构化结果', async () => {
+    const published = setupWorkflow()
+    saveWorkflowDefinition({
+      ...published,
+      nodes: published.nodes.map((node) => node.id === 'collect'
+        ? { ...node, kind: 'tool', config: { toolName: 'mcp__nocobase__create_task' }, capabilityPolicy: { allowedTools: ['mcp__nocobase__create_task'], mcpServers: [{ name: 'nocobase' }] } }
+        : node),
+    })
+    const run = createWorkflowRun(published.id, { title: '受控任务' })
+    let idempotencyKey = ''
+    let allowedTools: string[] | undefined
+    const result = await executeWorkflowAgentNode(published.id, run.id, 'collect', 'channel-1', undefined, {
+      runner: { async run(input, callbacks) {
+        idempotencyKey = input.userMessage.match(/<workflow_idempotency_key>\n([^\n]+)/)?.[1] ?? ''
+        allowedTools = input.workflowCapabilityPolicy?.allowedTools
+        callbacks.onComplete([
+          { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'invoke', name: 'mcp__nocobase__create_task' }] } },
+          { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'invoke', is_error: false, content: [{ type: 'text', text: 'created' }] }] } },
+          { type: 'assistant', message: { content: [{ type: 'text', text: '{"created":true}' }] } },
+        ] as unknown as import('@gravitas/shared').AgentMessage[])
+      } },
+      sessionFactory: { create: () => ({ id: 'mcp-session-1' }) },
+    })
+    expect(result.nodeRuns.collect?.output).toMatchObject({result:{created:true}})
+    expect(idempotencyKey).toBe(`${published.id}:${run.id}:collect`)
+    expect(allowedTools).toEqual(['mcp__nocobase__create_task'])
+    expect(result.nodeRuns?.collect?.sideEffect?.status).toBe('confirmed')
+  })
+
   test('Given 已授权 Tool 节点 When 受控 MCP 执行 Then 收到稳定幂等键且只获得声明工具', async () => {
     const published = setupWorkflow()
     saveWorkflowDefinition({

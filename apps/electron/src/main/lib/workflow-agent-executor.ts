@@ -115,6 +115,32 @@ function getInputSchema(run: WorkflowRun, nodeId: string): Record<string, unknow
   return schema && typeof schema === 'object' && !Array.isArray(schema) ? schema as Record<string, unknown> : undefined
 }
 
+// 无界面运行可能直接返回 SDK 消息。只信任结构化调用与回执，不从模型正文推断执行结果。
+export function workflowMessages(messages: AgentMessage[], sessionId: string): AgentMessage[] {
+  return messages.flatMap((raw): AgentMessage[] => {
+    if ('role' in raw && !('type' in raw)) return [raw]
+    const row = raw as unknown as { type?: string; session_id?: string; isReplay?: boolean; message?: { content?: unknown } }
+    if (row.isReplay || (row.session_id && row.session_id !== sessionId)) return []
+    if (row.type !== 'assistant' && row.type !== 'user') return []
+    const blocks = row.message?.content
+    if (!Array.isArray(blocks)) return []
+    const events: NonNullable<AgentMessage['events']> = []
+    const text: string[] = []
+    for (const block of blocks) {
+      if (row.type === 'assistant' && block?.type === 'text' && typeof block.text === 'string') text.push(block.text)
+      if (row.type === 'assistant' && block?.type === 'tool_use') {
+        events.push({ type: 'tool_start', toolName: block.name, toolUseId: typeof block.id === 'string' ? block.id : '', input: {} })
+      }
+      if (row.type === 'user' && block?.type === 'tool_result') {
+        const result = typeof block.content === 'string' ? block.content : Array.isArray(block.content)
+          ? (block.content as Array<{ type?: unknown; text?: unknown }>).filter(item => item?.type === 'text' && typeof item.text === 'string').map(item => item.text).join('\n') : ''
+        events.push({ type: 'tool_result', toolUseId: block.tool_use_id, isError: block.is_error !== false, result })
+      }
+    }
+    return [{ id: sessionId, createdAt: 0, role: row.type === 'assistant' ? 'assistant' : 'tool', content: text.join('\n'), events }]
+  })
+}
+
 function extractResult(messages: AgentMessage[]): unknown {
   const text = [...messages].reverse().find((message) => message.role === 'assistant')?.content?.trim()
   if (!text) return undefined
@@ -197,7 +223,7 @@ export async function executeWorkflowAgentNode(
         stopped ||= Boolean(receipt?.stoppedByUser)
         const failure = runFailureSubtype(receipt)
         if (receipt?.stoppedByUser || failure) error ||= receipt?.stoppedByUser ? '执行已停止' : `模型未完整结束（${failure}）`
-        else messages = completedMessages ?? []
+        else messages = workflowMessages(completedMessages ?? [], session.id)
       },
       onTitleUpdated: () => {},
       source: 'workflow',
