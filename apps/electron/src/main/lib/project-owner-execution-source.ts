@@ -1,3 +1,4 @@
+import { skillDigest } from './skill-files'
 import { freezeOwnerEmployeeRuntime } from './project-owner-employee-runtime'
 import { ownerExecutionHash } from './project-owner-execution-hash'
 import type { AgentEmployee } from './project-types'
@@ -55,22 +56,29 @@ export function capabilityHash(slug: string): string {
     Array.isArray(mcp.servers)
   )
     throw new Error('Owner执行准备MCP配置无效')
-  const directory = getWorkspaceSkillsDir(slug)
+  return ownerExecutionHash({ mcp, skills: freezeSkillFiles(getWorkspaceSkillsDir(slug)) })
+}
+
+export function freezeSkillFiles(directory: string): Array<{ path: string; hash: string }> {
   const skills: Array<{ path: string; hash: string }> = []
   let bytes = 0,
     entries = 0
   function walk(root: string, relative = '', depth = 0): void {
     if (depth > 16) throw new Error('Owner技能资源层级超限，不能完整冻结')
+    let expectedDigest: string | undefined
     for (const name of readdirSync(root).sort()) {
       if (name === '.DS_Store') continue
       if (++entries > 2048) throw new Error('Owner技能资源数量超限，不能完整冻结')
       const path = join(root, name),
         key = relative ? `${relative}/${name}` : name,
         stat = lstatSync(path)
+      const builtinReceipt = depth === 1 && name === '.gravitas-origin.json'
+        && stat.isFile() && stat.size <= 4096
       // 不跟随任何资源symlink；不能沿技能引用读取无关Vault或密钥。
       if (
         stat.isSymbolicLink() ||
-        name.startsWith('.') ||
+        (stat.isFile() && stat.nlink !== 1) ||
+        (name.startsWith('.') && !builtinReceipt) ||
         /\.(pem|key|p12|pfx)$/i.test(name) ||
         /^(secrets?|credentials?)([._-]|$)/i.test(name) ||
         /^id_(rsa|dsa|ecdsa|ed25519)(?:_sk)?$/i.test(name)
@@ -83,17 +91,28 @@ export function capabilityHash(slug: string): string {
       if (!stat.isFile() || stat.size > 4 * 1024 * 1024 || bytes + stat.size > 32 * 1024 * 1024)
         throw new Error('Owner技能资源类型或大小超限')
       bytes += stat.size
+      const content = readFileSync(path)
+      if (builtinReceipt) {
+        const record = JSON.parse(content.toString('utf8'))
+        if (record?.origin !== 'builtin:' + relative || typeof record.digest !== 'string'
+          || !/^[0-9a-f]{64}$/.test(record.digest) || Object.keys(record).length !== 2)
+          throw new Error('Owner 内置技能来源回执无效')
+        expectedDigest = record.digest
+      }
       skills.push({
         path: key,
-        hash: createHash('sha256').update(readFileSync(path)).digest('hex'),
+        hash: createHash('sha256').update(content).digest('hex'),
       })
     }
+    // 先对全部资源执行边界检查，再按安装器相同的路径顺序验证摘要。
+    if (expectedDigest && skillDigest(root, true) !== expectedDigest)
+      throw new Error('Owner 内置技能内容与安装回执不符')
   }
   if (existsSync(directory)) {
     if (lstatSync(directory).isSymbolicLink()) throw new Error('Owner技能根目录不能是链接')
     walk(directory)
   }
-  return ownerExecutionHash({ mcp, skills })
+  return skills
 }
 export function buildOwnerExecutionSource(
   subject: ProjectOwnerGoalSubject,

@@ -142,6 +142,8 @@ function checkRestore(dir,restart) {
 
 import { installMarketplaceSkill } from '../../apps/electron/src/main/lib/skill-marketplace-service'
 
+import { capabilityHash } from '../../apps/electron/src/main/lib/project-owner-execution-source'
+
 function checkSkill(dir,restart) {
   const state=dir+'/skill.json'
   const seed=(slug,name,version)=>{
@@ -159,11 +161,13 @@ function checkSkill(dir,restart) {
     ws.toggleWorkspaceSkill(b,'test-origin',false)
     assert.throws(()=>install(a,b),/已存在|冲突/)
     assert.match(readFileSync(paths.getInactiveSkillsDir(b)+'/test-origin/SKILL.md','utf8'),/Independent/)
+    writeFileSync(dir+'/ar07-freeze',capabilityHash(a))
     install(a,c)
     ws.toggleWorkspaceSkill(c,'test-origin',false)
     writeFileSync(state,JSON.stringify({a,b,c}))
   } else {
     const {a,b,c}=JSON.parse(readFileSync(state,'utf8'))
+    assert.equal(capabilityHash(a),readFileSync(dir+'/ar07-freeze','utf8'))
     seed(a,'New',3)
     const updated=install(a,c)
     assert.equal(updated.enabled,false)
