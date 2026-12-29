@@ -17,7 +17,7 @@
 
 源分支固定区间为 `903cbe2d36654c7aa1a2603e438ca92964552d42..733f3499224b1aaf112600bc22f9be85b815122f`。下表 AR01–04 的四个源提交之后，`c2e34d9b` 补齐逐层依据，`733f3499` 归档纪要。整合只取本目录增量。AR03 样本、AR04 反例与 C3 复跑均冻结在 903cbe2d，不能代表整合版本的测试结果。
 
-状态按设计（Designed）、实现（Implemented）、入口接通（Connected）、技术验证（Verified）、验收（QA Accepted）、发布（Released）、效果验证（Outcome Validated）分别记录。Partial、Blocked、Unknown、Failed、Retired 单列。复核记录需含版本、入口、前置、输入、应得、实得、证据、未测、撤回路径与独立复核人。AR01 的退出条件为三份主文档与迁移清单可互查、旧记录和编号保留、基点可定位。所有批次的独立复核留待 AR32。
+状态按设计（Designed）、实现（Implemented）、入口接通（Connected）、技术验证（Verified）、验收（QA Accepted）、发布（Released）、效果验证（Outcome Validated）分别记录。Partial、Blocked、Unknown、Failed、Retired 单列。复核记录需含版本、入口、前置、输入、应得、实得、证据、未测、撤回路径与独立复核人。AR01 的退出条件为三份主文档与迁移清单可互查、旧记录和编号保留、基点可定位。所有批次的独立复核由 AR32 统一记录。
 
 ## AR02 去重与实施顺序
 
@@ -136,11 +136,11 @@ node "$d/entry-map.cjs" --all
 
 ### 贯穿场景与缺口
 
-[E01–E12 场景与 Q 用例](Verification-QA.md#架构验收场景对照)统一维护完整判据。AR04 只为 E04、E12 提供局部对照，最终候选包仍需独立验收。
+[E01–E12 场景与 Q 用例](Verification-QA.md#架构验收场景对照)统一维护完整判据。AR04 只为 E04、E12 提供局部对照，最终候选的独立验收见下节。
 
 ## 移交与状态
 
-[AR32 独立审计](qa-ar/AR32-audit.md)判定禁止放行。失败退原批，历史实测保留，当前状态见[架构整改实测](Gravitas-2.0-Ledger.md#架构整改实测)。
+[AR32 独立审计](qa-ar/AR32-audit.md#工程验收结论)保留首次退回、逐项复验和证据边界。工程验收、Q24 持续验证及放行状态统一见[架构整改实测](Gravitas-2.0-Ledger.md#架构整改实测)。
 
 原批交付、补验与阻塞按[开发总台账](Gravitas-2.0-Ledger.md#按批验收记录)核对。下表为源分支交接记录，提交号用于追溯，四项均不新增产品分数。
 
