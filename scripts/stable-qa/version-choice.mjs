@@ -37,6 +37,7 @@ export function checkVersionChoice(dir,log,restart) {
     // 在合成修订样例中加入已经确认的截止日，不能用两份自动答卷越过待裁定状态。
     const complete=ownerFinalChecks(criteria,ok,ok,[{...pending[0],verification:'manual_review'}])
     assert.equal(ownerFinalCheckIssue(complete),undefined)
+    assert.throws(()=>sendOwnerManagementMessage(request(old,'accepted','重新采纳旧稿')),/已退回/)
     const current=delivery('十一月 51/79，截止日已核对为 11 月 30 日',2)
     const accept=request(current,'accepted','仅采纳这份修订稿。')
     assert.throws(()=>sendOwnerManagementMessage({...accept,deliveryReference:{...current,artifactHash:old.artifactHash}}),/成果版本/)
@@ -50,5 +51,8 @@ export function checkVersionChoice(dir,log,restart) {
     assert.equal(message.deliveryReviewDecision,choice)
     assert.deepEqual(message.deliveryReference,reference)
   }
-  log({scenario:'Q10',restart,simulatedReviews:true,returned:1,accepted:2,mixedHashRejected:true,criteria:4})
+  const original=getOwnerManagementMessage(projectId,rejected)
+  assert.throws(()=>sendOwnerManagementMessage({projectId,conversationId:original.conversationId,requestId:randomUUID(),
+    expectedGoalRevision:original.goalRevision,content:'按原引用采纳旧稿',deliveryReference:old,deliveryReviewDecision:'accepted'}),/已退回/)
+  log({scenario:'Q10',restart,oldBlocked:true,simulatedReviews:true,returned:1,accepted:2,mixedHashRejected:true,criteria:4})
 }

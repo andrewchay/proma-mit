@@ -147,6 +147,21 @@ export function sendOwnerManagementMessage(raw: unknown, fileInput?: { fileReque
         }
       }
       if (input.deliveryReviewDecision === 'accepted') {
+        // 在同一写事务内按实际交付项查询全部历史，避免被会话分页或省略 stepKey 绕过。
+        const returned = store.getProjectDb().prepare(`
+          SELECT id FROM project_owner_management_messages
+          WHERE project_id = ? AND json_extract(payload, '$.deliveryReviewDecision') = 'changes_requested'
+            AND json_extract(payload, '$.deliveryReference.messageId') = ?
+            AND json_extract(payload, '$.deliveryReference.artifactHash') = ?
+            AND (json_extract(payload, '$.deliveryReference.stepKey') IS NULL
+              OR ? IS NULL OR json_extract(payload, '$.deliveryReference.stepKey') = ?)
+          LIMIT 1
+        `).get(input.projectId, feedback.messageId, feedback.artifactHash, feedback.stepKey ?? null, feedback.stepKey ?? null) as { id: string } | undefined
+        if (returned) {
+          const decision = getOwnerManagementMessage(input.projectId, returned.id)
+          if (decision?.deliveryReviewDecision !== 'changes_requested') throw new Error('无法核实原审阅决定，请重新检查')
+          throw new Error('该交付版本已退回，请核对修订稿后再采纳')
+        }
         const source = getOwnerManagementMessage(input.projectId, input.deliveryReference.messageId)!
         const records = (require('./project-owner-management-delivery') as typeof import('./project-owner-management-delivery')).listOwnerDeliveryValidations(input.projectId, [source])
         const blocker = ownerDeliveryValidationBlocker(records.find(record => record.messageId === source.id && record.artifactHash === feedback.artifactHash && (!feedback.stepKey || record.stepKey === feedback.stepKey)))

@@ -1,5 +1,6 @@
 // 仅由 build.sh --ar 在隔离包中注入，不提供生产入口。
 import assert from 'node:assert/strict'
+import { checkVersionChoice } from './version-choice.mjs'
 import { checkReconnect } from './mcp-reconnect.mjs'
 import { checkAttachmentRace } from './attachment-race.mjs'
 import { app } from 'electron'
@@ -60,6 +61,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'event-replay':'revoke-late-rebind-once')
   await checkReconnect(dir,()=>{},restart)
   checks.push('mcp-alias-blocked-text-read')
+  checkVersionChoice(dir,()=>{},restart)
+  checks.push('returned-delivery-replay-blocked')
   checkLocalFailure()
   checks.push('owner-local-failure-evidence')
   checkJournal(dir,restart)

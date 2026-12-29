@@ -1465,3 +1465,37 @@ test('Q16 选中 100 后尚未冻结时到达 101 和 102，重建首轮不能�
   const next=withOwnerConversationContext(base,c.id).conversation!
   expect(next.messages.filter(m=>[b.id,c.id].includes(m.id)).map(m=>m.id)).toEqual([b.id,c.id])
 })
+
+test('退回交付版本后，完整旧引用也不能再次采纳，新版可采纳', () => {
+  const f = fixture()
+  function deliver(content: string) {
+    const artifactHash = createHash('sha256').update(content).digest('hex')
+    const message = appendOwnerManagementMessage({ projectId: f.project.id, eventId: randomUUID(), role: 'assistant', kind: 'delivery', content: '已交付',
+      delivery: { schemaVersion: 1, planVersion: 1, items: [{ stepKey: 'result', title: '月报', acceptanceCriteria: ['完整'], artifactHash, content, ownerDecision: '通过', reviewerSummary: '通过' }] } })
+    return { messageId: message.id, stepKey: 'result', artifactHash }
+  }
+  const old = deliver('月报旧版')
+  const accept = (deliveryReference: typeof old) => sendOwnerManagementMessage({ ...f.message('采纳'), deliveryReference, deliveryReviewDecision: 'accepted' })
+  const returned = sendOwnerManagementMessage({ ...f.message('请补分母'), deliveryReference: old, deliveryReviewDecision: 'changes_requested' })
+  expect(returned.deliveryReviewDecision).toBe('changes_requested')
+  expect(() => accept(old)).toThrow('已退回')
+  expect(() => sendOwnerManagementMessage({ ...f.message('省略步骤'), deliveryReference: { messageId: old.messageId, artifactHash: old.artifactHash }, deliveryReviewDecision: 'accepted' })).toThrow('已退回')
+  const next = deliver('月报新版含分母')
+  expect(accept(next).deliveryReviewDecision).toBe('accepted')
+  expect(() => accept(old)).toThrow('已退回')
+})
+
+test('省略步骤退回旧稿后补上步骤仍被拒，另一交付项可正常采纳', () => {
+  const f = fixture()
+  const items = ['旧稿', '独立附录'].map((content, index) => ({
+    stepKey: 'part-' + index, title: content, acceptanceCriteria: ['完整'], content,
+    artifactHash: createHash('sha256').update(content).digest('hex'), ownerDecision: '通过', reviewerSummary: '已检查',
+  }))
+  const delivery = appendOwnerManagementMessage({ projectId: f.project.id, eventId: randomUUID(), role: 'assistant', kind: 'delivery', content: '交付',
+    delivery: { schemaVersion: 1, planVersion: 1, items } })
+  const ref = (i: number) => ({ messageId: delivery.id, stepKey: items[i]!.stepKey, artifactHash: items[i]!.artifactHash })
+  sendOwnerManagementMessage({ ...f.message('补分母'), deliveryReference: { messageId: delivery.id, artifactHash: items[0]!.artifactHash }, deliveryReviewDecision: 'changes_requested' })
+  const accept = (i: number) => sendOwnerManagementMessage({ ...f.message('采纳'), deliveryReference: ref(i), deliveryReviewDecision: 'accepted' })
+  expect(() => accept(0)).toThrow('已退回')
+  expect(accept(1).deliveryReviewDecision).toBe('accepted')
+})
