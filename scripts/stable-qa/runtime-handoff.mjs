@@ -1,4 +1,4 @@
-import {prepareRollbackRequest} from './rollback-request.mjs'
+import {checkEmployeeRequest} from './rollback-request.mjs'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createServer} from 'node:http'
@@ -64,27 +64,25 @@ export async function checkHandoff(dir,log,restart,textOnly=false) {
     const channel=createChannel({name:(textOnly?'Q06 本机文本 ':'AR19 本机委派 ')+restart,provider:'openai',apiKey:'qa-only',enabled:true,
       baseUrl:'http://127.0.0.1:'+server.address().port+'/v1',models:[{id:model,name:model,enabled:true}]})
     for(const choice of textOnly?['text']:['skill allowed','skill denied','delegate','rollback']) {
-      const probe=choice==='rollback'?prepareRollbackRequest(dir,ws.id,channel.id,restart):undefined
-      const workspaceId=probe?.workspaceId??ws.id
+      if(choice==='rollback') {
+        await checkEmployeeRequest(dir,ws.id,channel.id,model,restart,bodies,log)
+        continue
+      }
+      const workspaceId=ws.id
       const session=createAgentSession('验收 '+choice,channel.id,workspaceId,model,'ai-sdk')
       const start=requests.length
       const errors=[]
       let completed=false,answered=false
       await runAgentHeadless({
-        sessionId:session.id,userMessage:probe?.prompt??(textOnly?'qa-text-only':'qa-parent-request '+choice),channelId:channel.id,modelId:model,
+        sessionId:session.id,userMessage:textOnly?'qa-text-only':'qa-parent-request '+choice,channelId:channel.id,modelId:model,
         agentRuntime:'ai-sdk',workspaceId,permissionMode:'auto',startedAt:Date.now(),
         workflowCapabilityPolicy:{skills:[{slug:'allowed'}],allowedTools:['Agent','ReadSkill'],mcpServers:[]},
       },{onComplete(messages){completed=true;answered=JSON.stringify(messages??[]).includes('qa-parent-answer')},onError(error){errors.push(String(error).slice(0,120))},onTitleUpdated(){}})
       const rows=requests.slice(start)
-      if(probe || textOnly) assert(answered,'模型回执中缺少预期正文')
-      if(probe) {
-        assert.equal(rows.length,1)
-        probe.accept(bodies[start])
-      }
-      log({scenario:probe?'E11':textOnly?'Q06':'AR19',choice,restart,rows,errors,completed,answered})
+      if(textOnly) assert(answered,'模型回执中缺少预期正文')
+      log({scenario:textOnly?'Q06':'AR19',choice,restart,rows,errors,completed,answered})
       assert.deepEqual(errors,[])
       assert(completed)
-      if(probe) continue
       if(textOnly) {
         assert.equal(rows.length,1)
         assert.equal(rows[0].child,false)

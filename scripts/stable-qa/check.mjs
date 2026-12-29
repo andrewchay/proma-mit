@@ -64,7 +64,6 @@ export async function checkDesktop(win,dir) {
   const checkpoint=dir+'/projects.json'
   const restart=existsSync(checkpoint)
   await checkReconnect(dir,log,restart)
-  await checkHandoff(dir,log,restart)
   await checkTools(dir,log,existsSync(checkpoint))
   await checkOutcomes(dir,log,existsSync(checkpoint))
   await checkAdoption(dir,log)
@@ -90,6 +89,7 @@ export async function checkDesktop(win,dir) {
     checkSpaces(dir,log,true)
     await checkAttachmentRace(win,true)
     log({scenario:'E10',restart:true,drafts:2,attachments:[0,1]})
+    await checkHandoff(dir,log,restart)
     if(existsSync(dir+'/interrupt-after-handoff')) log({scenario:'E05',phase:'recovered',pid:process.pid})
     appendFileSync(dir+'/status','PASS restart\n')
     return
@@ -137,6 +137,7 @@ export async function checkDesktop(win,dir) {
   await checkAttachmentRace(win,false)
   log({scenario:'E10',restart:false,drafts:2,attachments:[0,1]})
   checkReuse(dir,log,ids[0],fingerprint,prototype,false)
+  await checkHandoff(dir,log,restart)
   appendFileSync(dir+'/status','PASS first\n')
   // 只在指定本次隔离实物的故障实验中停止当前测试进程。
   const crash=dir+'/interrupt-after-handoff'
