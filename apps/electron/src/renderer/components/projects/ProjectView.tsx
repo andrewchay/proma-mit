@@ -70,7 +70,7 @@ function KanbanBoardContainer({ projectId, onDataChanged, revision }: {
     let cancelled = false
     void (async () => {
       try {
-        const board = await callProjectAPI<KanbanBoard>('getKanbanBoard', projectId)
+        const board = await callProjectAPI<KanbanSnapshot>('getKanbanBoard', projectId)
         if (cancelled) return
         setProjectTasks({ projectId, tasks: board.columns.flatMap((col) => col.tasks) })
         setProjectTaskStatuses({ projectId, statuses: board.columns.map((col) => col.status) })
@@ -400,7 +400,7 @@ interface KanbanColumn {
   tasks: Task[]
 }
 
-interface KanbanBoard {
+interface KanbanSnapshot {
   columns: KanbanColumn[]
 }
 
@@ -427,17 +427,6 @@ interface TaskBlocker {
   dependsOnTitle: string
   type: TaskDependency['type']
   reason: string
-}
-
-interface MyWorkItem {
-  entityType: 'task' | 'subTask'
-  id: string
-  title: string
-  status: 'draft' | 'pending' | 'in_progress' | 'paused' | 'completed'
-  dueDate?: number
-  projectTitle: string
-  parentTaskTitle?: string
-  isOverdue: boolean
 }
 
 interface ProjectAlert {
@@ -596,102 +585,6 @@ export function ProjectView(): React.ReactElement {
       </SheetContent>}
     </Sheet>
   </div>
-}
-
-// ===== 头部 =====
-
-function _MyWorkPanel({ memberId, fallbackUserId }: { memberId?: string; fallbackUserId: string }): React.ReactElement {
-  const [items, setItems] = useState<MyWorkItem[]>([])
-  const [mode, setMode] = useState<'received' | 'created'>('received')
-  const [isLoading, setIsLoading] = useState(true)
-  const [status, setStatus] = useState<'all' | MyWorkItem['status']>('all')
-
-  const load = useCallback(async () => {
-    setIsLoading(true)
-    try {
-      // received=分派给我的；created=我发起的。身份优先用绑定的成员目录 ID，未绑定时回退旧 paa-<名字>
-      const identity = memberId ?? fallbackUserId
-      setItems(mode === 'received'
-        ? await callProjectAPI<MyWorkItem[]>('listMyWork', identity)
-        : await callProjectAPI<MyWorkItem[]>('listTasksCreatedBy', identity))
-    } catch (error) {
-      console.error('加载我的工作失败:', error)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [memberId, fallbackUserId, mode])
-
-  useEffect(() => { void load() }, [load])
-  const visible = status === 'all' ? items : items.filter((item) => item.status === status)
-
-  // 按截止日期分组：逾期 → 今天 → 明天 → 未来 7 天 → 更晚 → 无日期；已完成单独立组置底
-  const groups = React.useMemo(() => {
-    const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0)
-    const dayMs = 86_400_000
-    const buckets: Record<string, MyWorkItem[] | undefined> = {
-      overdue: [], today: [], tomorrow: [], week: [], later: [], none: [], done: [],
-    }
-    for (const item of visible) {
-      if (item.status === 'completed') { buckets.done!.push(item); continue }
-      if (item.dueDate === undefined) { buckets.none!.push(item); continue }
-      const days = Math.floor((item.dueDate - startOfToday.getTime()) / dayMs)
-      if (days < 0) buckets.overdue!.push(item)
-      else if (days === 0) buckets.today!.push(item)
-      else if (days === 1) buckets.tomorrow!.push(item)
-      else if (days <= 7) buckets.week!.push(item)
-      else buckets.later!.push(item)
-    }
-    const labels: Array<[string, string, string]> = [
-      ['overdue', '已逾期', 'text-red-600'],
-      ['today', '今天', 'text-blue-600'],
-      ['tomorrow', '明天', 'text-muted-foreground'],
-      ['week', '未来 7 天', 'text-muted-foreground'],
-      ['later', '更晚', 'text-muted-foreground'],
-      ['none', '无截止日期', 'text-muted-foreground'],
-      ['done', '已完成', 'text-muted-foreground'],
-    ]
-    return labels
-      .map(([key, label, colorClass]) => ({ key, label, colorClass, items: buckets[key]! }))
-      .filter((group) => group.items.length > 0)
-  }, [visible])
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <h2 className="text-lg font-medium">我的工作</h2>
-          <div className="flex rounded-lg bg-muted p-0.5">
-            <button onClick={() => setMode('received')} className={`rounded-md px-2.5 py-1 text-xs ${mode === 'received' ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground'}`}>指派给我</button>
-            <button onClick={() => setMode('created')} className={`rounded-md px-2.5 py-1 text-xs ${mode === 'created' ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground'}`}>我指派的</button>
-          </div>
-        </div>
-        <select value={status} onChange={(event) => setStatus(event.target.value as typeof status)} className="rounded border bg-background px-2 py-1 text-sm">
-          <option value="all">全部状态</option><option value="pending">待处理</option><option value="in_progress">进行中</option><option value="paused">已暂停</option><option value="completed">已完成</option><option value="cancelled">已取消</option>
-        </select>
-      </div>
-      {mode === 'received' && !memberId && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          尚未绑定成员身份，部分历史指派可能无法匹配。请在「设置 &gt; 基础设置」中选择“我的成员身份”。
-        </div>
-      )}
-      {isLoading ? <p className="text-sm text-muted-foreground">加载中...</p> : visible.length === 0 ? <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{mode === 'received' ? '当前没有分配给你的工作项' : '你还没有发起/指派任何任务'}</p> : (
-        <div className="space-y-4">{groups.map((group) => (
-          <div key={group.key} className="space-y-2">
-            <div className={`text-xs font-medium ${group.colorClass}`}>
-              {group.label}（{group.items.length}）
-            </div>
-            {group.items.map((item) => (
-              <div key={`${item.entityType}-${item.id}`} className={`flex items-center gap-3 rounded-lg border p-3 ${item.isOverdue ? 'border-red-200 bg-red-50/40' : 'bg-card'}`}>
-                <span className={`rounded px-1.5 py-0.5 text-xs ${item.entityType === 'task' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>{item.entityType === 'task' ? 'Task' : 'subTask'}</span>
-                <div className="min-w-0 flex-1"><div className={`truncate text-sm font-medium ${item.status === 'completed' ? 'line-through text-muted-foreground' : ''}`}>{item.title}</div><div className="text-xs text-muted-foreground">{item.projectTitle}{item.parentTaskTitle ? ` · ${item.parentTaskTitle}` : ''}{item.dueDate ? ` · 截止 ${new Date(item.dueDate).toLocaleDateString()}` : ''}</div></div>
-                {item.isOverdue && <span className="text-xs text-red-600">已逾期</span>}
-                <span className="text-xs text-muted-foreground">{item.status}</span>
-              </div>
-            ))}
-          </div>
-        ))}</div>
-      )}
-    </div>
-  )
 }
 
 // ===== 项目列表 =====
@@ -918,61 +811,6 @@ function SortableWorkbenchRow(props: React.ComponentProps<typeof WorkbenchProjec
   return <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.4 : 1 }}>
     <WorkbenchProjectRow {...props} drag={{ ...attributes, ...listeners }} />
   </div>
-}
-
-// ===== 高层项目风险徽标（项目/看板 tab 共用） =====
-
-interface ProjectAlertLite {
-  type: string
-  severity: 'warning' | 'critical'
-}
-
-/** 从告警聚合出 high-level 风险概览：等级 + 关键计数 */
-function summarizeProjectRisk(alerts: ProjectAlertLite[]): {
-  level: 'none' | 'warning' | 'critical'
-  criticalCount: number
-  warningCount: number
-  overdueCount: number
-} {
-  const criticalCount = alerts.filter((a) => a.severity === 'critical').length
-  const warningCount = alerts.filter((a) => a.severity === 'warning').length
-  const overdueCount = alerts.filter((a) => a.type === 'overdue').length
-  const level = criticalCount > 0 ? 'critical' : warningCount > 0 ? 'warning' : 'none'
-  return { level, criticalCount, warningCount, overdueCount }
-}
-
-/** 项目卡片上的单行风险徽标：无风险显示绿色「风险正常」，有风险显示红/橙计数 */
-function ProjectRiskBadge({ projectId, className = '' }: { projectId: string; className?: string }): React.ReactElement {
-  const [alerts, setAlerts] = useState<ProjectAlertLite[]>([])
-
-  useEffect(() => {
-    callProjectAPI<ProjectAlertLite[]>('listProjectAlerts', projectId)
-      .then(setAlerts)
-      .catch(() => setAlerts([]))
-  }, [projectId])
-
-  const { level, criticalCount, warningCount, overdueCount } = summarizeProjectRisk(alerts)
-
-  if (level === 'none') {
-    return (
-      <div className={`flex items-center gap-1.5 text-xs text-green-700 bg-green-50 rounded px-2 py-1 w-fit ${className}`}>
-        <span className="inline-block h-1.5 w-1.5 rounded-full bg-green-500" />
-        风险正常
-      </div>
-    )
-  }
-  const isCritical = level === 'critical'
-  return (
-    <div className={`flex items-center gap-3 text-xs rounded px-2 py-1 w-fit ${isCritical ? 'text-red-700 bg-red-50' : 'text-amber-700 bg-amber-50'} ${className}`}>
-      <span className="flex items-center gap-1.5 font-medium">
-        <span className={`inline-block h-1.5 w-1.5 rounded-full ${isCritical ? 'bg-red-500' : 'bg-amber-500'}`} />
-        {isCritical ? '关键风险' : '风险关注'}
-      </span>
-      {criticalCount > 0 && <span>关键告警 {criticalCount}</span>}
-      {warningCount - criticalCount > 0 && <span>警告 {warningCount - criticalCount}</span>}
-      {overdueCount > 0 && <span>逾期 {overdueCount}</span>}
-    </div>
-  )
 }
 
 // ===== 项目详情 =====
@@ -3817,64 +3655,6 @@ function MeetingNotesPanel({
   )
 }
 
-
-// ===== 看板总览 =====
-
-function _BoardOverview({ projects }: { projects: Project[] }): React.ReactElement {
-  return (
-    <div className="space-y-6">
-      <h2 className="text-lg font-medium">项目看板总览</h2>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {projects.map((project) => (
-          <ProjectCardOverview key={project.id} project={project} />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function ProjectCardOverview({ project }: { project: Project }): React.ReactElement {
-  const [board, setBoard] = useState<KanbanBoard | null>(null)
-
-  useEffect(() => {
-    callProjectAPI<KanbanBoard>('getKanbanBoard', project.id)
-      .then(setBoard)
-      .catch(() => setBoard(null))
-  }, [project.id])
-
-  if (!board) return <div className="p-4 border rounded-lg animate-pulse">加载中...</div>
-
-  /** 跨项目卡片按语义组汇总（自定义状态不影响统计口径） */
-  const countByGroup = (group: ProjectTaskStateGroup): number =>
-    board.columns
-      .filter((col) => col.status.stateGroup === group)
-      .reduce((sum, col) => sum + col.tasks.length, 0)
-
-  return (
-    <div className="p-4 bg-card rounded-lg border">
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="font-medium text-sm">{project.title}</h3>
-        <ProjectRiskBadge projectId={project.id} />
-      </div>
-      <div className="grid grid-cols-3 gap-2 text-center">
-        <div className="p-2 bg-gray-50 rounded">
-          <div className="text-lg font-semibold">{countByGroup('unstarted')}</div>
-          <div className="text-xs text-muted-foreground">待处理</div>
-        </div>
-        <div className="p-2 bg-blue-50 rounded">
-          <div className="text-lg font-semibold">{countByGroup('started')}</div>
-          <div className="text-xs text-muted-foreground">进行中</div>
-        </div>
-        <div className="p-2 bg-green-50 rounded">
-          <div className="text-lg font-semibold">{countByGroup('completed')}</div>
-          <div className="text-xs text-muted-foreground">已完成</div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ===== 设置 =====
 
 // ===== Brief 回执面板 =====
 

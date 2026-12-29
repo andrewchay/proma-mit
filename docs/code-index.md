@@ -317,7 +317,7 @@ proma-mit/
 |---|---|
 | `AppShell.tsx` | 三面板布局 |
 | `LeftSidebar.tsx` | 左侧边栏 |
-| `NavigatorPanel.tsx` | 导航面板 |
+| `../tabs/MainArea.tsx` | 会话与工作区主视图 |
 | `RightSidePanel.tsx` | 右侧面板 |
 | `ModeSwitcher.tsx` | Chat / Agent 模式切换 |
 | `Panel.tsx` / `PanelHeader.tsx` | 面板容器 |

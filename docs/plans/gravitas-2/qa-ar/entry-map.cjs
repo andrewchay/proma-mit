@@ -26,6 +26,7 @@ for (const [entry, platform] of [
     metafile: true,
     logLevel: 'silent',
     loader: {
+      '.md': 'text',
       '.css': 'empty',
       '.png': 'dataurl',
       '.woff': 'dataurl',
@@ -100,8 +101,6 @@ const groups = {
     'WorkspaceRoomPanel',
     'AgentView',
     'ProjectView',
-    'NavigatorPanel',
-    'AgentPlaceholder',
   ],
 }
 const rows = files.map((f) => {

@@ -286,22 +286,6 @@ function showAndFocusMainWindow(): void {
   mainWindow.focus()
 }
 
-/**
- * Get the appropriate app icon path for the current platform
- */
-function _getIconPath(): string {
-  // resources 在 build:resources 阶段被复制到 dist/ 下，与 main.cjs 同级
-  const resourcesDir = join(__dirname, 'resources')
-
-  if (process.platform === 'darwin') {
-    return join(resourcesDir, 'icon.icns')
-  } else if (process.platform === 'win32') {
-    return join(resourcesDir, 'icon.ico')
-  } else {
-    return join(resourcesDir, 'icon.png')
-  }
-}
-
 function saveMainWindowState(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return
   const isMaximized = mainWindow.isMaximized()

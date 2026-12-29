@@ -88,6 +88,8 @@ export async function checkDesktop(win, dir) {
   checks.push('project-refresh-isolation')
   await checkQuickDelivery(dir,restart,win)
   checks.push('quick-drafts-ack-once')
+  await checkRetainedTasks(win, restart)
+  checks.push('legacy-assignment-ipc')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
@@ -881,4 +883,20 @@ function checkOfficialDomains(dir) {
   assert.equal(policy('review').thinkingLevel,undefined)
   assert.equal(policy('review').permissionMode,'bypassPermissions')
   assert.equal(directoryAllowed('unregistered'),false)
+}
+
+// 旧面板退出后，已有指派仍通过正式的项目接口读取。
+async function checkRetainedTasks(win, restart) {
+  const member = project.ensureMemberByName('AR29 Reviewer')
+  if (!restart) {
+    const scope = project.createProject({title:'AR29',description:''})
+    for (const name of ['Reviewer','Other']) {
+      project.createTask(scope.id,{title:'AR29 '+name,description:'',
+        assignee:{userId:'paa-AR29 '+name,displayName:'AR29 '+name}})
+    }
+  }
+  const items = await win.webContents.executeJavaScript(
+    'window.electronAPI.paa.project.listMyWork('+JSON.stringify(member.memberId)+')')
+  assert.deepEqual(items.map(item => item.title),['AR29 Reviewer'])
+  assert.deepEqual(items,project.listMyWork(member.memberId))
 }
