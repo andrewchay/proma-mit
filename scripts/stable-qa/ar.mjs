@@ -42,6 +42,48 @@ export async function checkDesktop(win, dir) {
     assert.equal(readFileSync(target+'/version','utf8'),'two')
   }
   checks.push('profile','resource')
+  checkRestore(dir,restart)
+  checks.push(restart?'restore-full-config-skill':'backup-refusal-retention')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
+}
+
+import * as ws from '../../apps/electron/src/main/lib/agent-workspace-manager'
+import * as paths from '../../apps/electron/src/main/lib/config-paths'
+import * as versions from '../../apps/electron/src/main/lib/workspace-config-version-service'
+
+function checkRestore(dir,restart) {
+  const record=dir+'/restore.json'
+  if (!restart) {
+    const slug=ws.createAgentWorkspace('AR06 restore').slug
+    const folder=paths.getWorkspaceSkillsDir(slug)+'/example'
+    mkdirSync(folder)
+    writeFileSync(folder+'/SKILL.md','AR06 original')
+    ws.setWorkspaceTypedContextCompilerEnabled(slug,true)
+    ws.deleteWorkspaceSkill(slug,'example')
+    assert(!existsSync(folder))
+    const id=versions.listWorkspaceSnapshots(slug).find(x=>x.description.includes('example')).id
+    for (let i=0;i<49;i++) versions.autoSnapshotBeforeUpdate(slug,'fill')
+    assert.equal(versions.listWorkspaceSnapshots(slug).length,50)
+    writeFileSync(record,JSON.stringify({slug,id}))
+    const blocked=ws.createAgentWorkspace('AR06 blocked').slug
+    const snapshots=paths.getWorkspaceSnapshotsDir(blocked)
+    const skill=paths.getWorkspaceSkillsDir(blocked)+'/kept'
+    mkdirSync(skill)
+    writeFileSync(skill+'/SKILL.md','kept')
+    renameSync(snapshots,snapshots+'.saved')
+    writeFileSync(snapshots,'blocked')
+    assert.throws(()=>ws.deleteWorkspaceSkill(blocked,'kept'))
+    assert.equal(readFileSync(skill+'/SKILL.md','utf8'),'kept')
+    renameSync(snapshots,snapshots+'.blocked')
+    renameSync(snapshots+'.saved',snapshots)
+  } else {
+    const {slug,id}=JSON.parse(readFileSync(record,'utf8'))
+    assert(versions.getWorkspaceSnapshot(slug,id))
+    assert.equal(versions.restoreWorkspaceSnapshot(slug,id).success,true)
+    assert.equal(ws.getWorkspaceTypedContextCompilerEnabled(slug),true)
+    assert.equal(readFileSync(paths.getWorkspaceSkillsDir(slug)+'/example/SKILL.md','utf8'),'AR06 original')
+    assert(versions.getWorkspaceSnapshot(slug,id))
+    assert.equal(versions.listWorkspaceSnapshots(slug).length,50)
+  }
 }

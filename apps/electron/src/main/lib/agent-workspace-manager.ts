@@ -27,7 +27,7 @@ import { getMcpClientSecret, setMcpClientSecret, removeMcpClientSecret } from '.
 import type { AgentWorkspace, WorkspaceMcpConfig, SkillMeta, SkillImportSource, OtherWorkspaceSkillsGroup, WorkspaceCapabilities, SkillFileNode, SkillFileContent } from '@gravitas/shared'
 
 import { appendConfigAudit, redactSensitive } from './config-audit-service'
-import { autoSnapshotBeforeUpdate } from './workspace-config-version-service'
+import { autoSnapshotBeforeUpdate, createWorkspaceSnapshot } from './workspace-config-version-service'
 
 interface AgentWorkspacesIndex {
   version: number
@@ -266,7 +266,7 @@ export function updateAgentWorkspace(
   const existing = index.workspaces[idx]!
 
   // 自动快照：更新工作区前备份配置
-  try { autoSnapshotBeforeUpdate(existing.slug, '更新工作区前') } catch {}
+  autoSnapshotBeforeUpdate(existing.slug, '更新工作区前')
 
   const name = updates.name
   if (typeof name === 'string' && name.length > 0) {
@@ -335,7 +335,7 @@ export function deleteAgentWorkspace(id: string): void {
   const removed = index.workspaces.splice(idx, 1)[0]!
 
   // 自动快照：删除工作区前备份配置
-  try { autoSnapshotBeforeUpdate(removed.slug, `删除工作区 ${removed.name} 前`) } catch {}
+  autoSnapshotBeforeUpdate(removed.slug, `删除工作区 ${removed.name} 前`)
 
   writeIndex(index)
 
@@ -616,7 +616,7 @@ export function getWorkspaceMcpConfig(workspaceSlug: string, strict = false): Wo
 
 export function saveWorkspaceMcpConfig(workspaceSlug: string, config: WorkspaceMcpConfig): void {
   // 自动快照：保存 MCP 配置前备份当前配置
-  try { autoSnapshotBeforeUpdate(workspaceSlug, '保存 MCP 配置前') } catch {}
+  autoSnapshotBeforeUpdate(workspaceSlug, '保存 MCP 配置前')
 
   const mcpPath = getWorkspaceMcpPath(workspaceSlug)
 
@@ -730,7 +730,9 @@ export function getWorkspaceCapabilities(workspaceSlug: string): WorkspaceCapabi
 
 export function deleteWorkspaceSkill(workspaceSlug: string, skillSlug: string): void {
   // 自动快照：删除 Skill 前备份
-  try { autoSnapshotBeforeUpdate(workspaceSlug, `删除 Skill ${skillSlug} 前`) } catch {}
+  createWorkspaceSnapshot(workspaceSlug, {
+    triggeredBy: 'pre-update', description: `自动快照: 删除 Skill ${skillSlug} 前`,
+  }, { deleting: skillSlug })
 
   const skillsDir = getWorkspaceSkillsDir(workspaceSlug)
   const skillPath = join(skillsDir, skillSlug)
@@ -772,7 +774,7 @@ export function createApprovedWorkspaceSkill(workspaceId: string, name: string, 
     throw new Error(`目标工作区已存在同名 Skill: ${skillSlug}`)
   }
 
-  try { autoSnapshotBeforeUpdate(workspace.slug, `创建 Skill ${skillSlug} 前`) } catch {}
+  autoSnapshotBeforeUpdate(workspace.slug, `创建 Skill ${skillSlug} 前`)
   const stagingPath = join(activeDir, `.${skillSlug}.approval-creating`)
   rmSync(stagingPath, { recursive: true, force: true })
   try {
@@ -872,7 +874,7 @@ export function toggleSkillSet(workspaceSlug: string, skillSlugs: string[], enab
   const requestedSlugs = new Set(skillSlugs)
   if (requestedSlugs.size === 0) return []
 
-  try { autoSnapshotBeforeUpdate(workspaceSlug, `${enabled ? "启用" : "禁用"} Skill Set 前`) } catch {}
+  autoSnapshotBeforeUpdate(workspaceSlug, `${enabled ? "启用" : "禁用"} Skill Set 前`)
 
   const activeDir = getWorkspaceSkillsDir(workspaceSlug)
   const inactiveDir = getInactiveSkillsDir(workspaceSlug)
@@ -914,7 +916,7 @@ export function toggleSkillSet(workspaceSlug: string, skillSlugs: string[], enab
 /** 在 skills/ 和 skills-inactive/ 之间移动来切换启用/禁用 */
 export function toggleWorkspaceSkill(workspaceSlug: string, skillSlug: string, enabled: boolean): void {
   // 自动快照：切换 Skill 状态前备份
-  try { autoSnapshotBeforeUpdate(workspaceSlug, `${enabled ? '启用' : '禁用'} Skill ${skillSlug} 前`) } catch {}
+  autoSnapshotBeforeUpdate(workspaceSlug, `${enabled ? '启用' : '禁用'} Skill ${skillSlug} 前`)
 
   const activeDir = getWorkspaceSkillsDir(workspaceSlug)
   const inactiveDir = getInactiveSkillsDir(workspaceSlug)
@@ -979,7 +981,7 @@ export function importSkillFromWorkspace(
   skillSlug: string,
 ): SkillMeta {
   // 自动快照：导入 Skill 前备份
-  try { autoSnapshotBeforeUpdate(targetSlug, `导入 Skill ${skillSlug} 前`) } catch {}
+  autoSnapshotBeforeUpdate(targetSlug, `导入 Skill ${skillSlug} 前`)
 
   const sourcePath = resolveSkillDir(sourceSlug, skillSlug)
 
@@ -1041,7 +1043,7 @@ export function updateSkillFromSource(
   skillSlug: string,
 ): SkillMeta {
   // 自动快照：更新 Skill 前备份
-  try { autoSnapshotBeforeUpdate(targetSlug, `更新 Skill ${skillSlug} 前`) } catch {}
+  autoSnapshotBeforeUpdate(targetSlug, `更新 Skill ${skillSlug} 前`)
 
   const activeDir = getWorkspaceSkillsDir(targetSlug)
   const inactiveDir = getInactiveSkillsDir(targetSlug)
@@ -1392,6 +1394,7 @@ function readWorkspaceConfig(workspaceSlug: string): WorkspaceConfig {
   const raw = readFileSync(configPath, 'utf-8')
   const data = safeParseJSON<Partial<WorkspaceConfig>>(raw, {})
   return {
+    ...data,
     attachedDirectories: Array.isArray(data.attachedDirectories)
       ? data.attachedDirectories.filter((dir): dir is string => typeof dir === 'string')
       : undefined,
@@ -1406,7 +1409,7 @@ function readWorkspaceConfig(workspaceSlug: string): WorkspaceConfig {
 
 function writeWorkspaceConfig(workspaceSlug: string, config: WorkspaceConfig): void {
   // 自动快照：工作区配置变更前备份
-  try { autoSnapshotBeforeUpdate(workspaceSlug, '工作区配置变更前') } catch {}
+  autoSnapshotBeforeUpdate(workspaceSlug, '工作区配置变更前')
 
   const configPath = getWorkspaceConfigPath(workspaceSlug)
   writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8')

@@ -1,0 +1,2 @@
+{"version":"0.14.232","electron":"39.8.10","hash":"af12e14de9716caa926c764cec2bd94cfe6b6a2e88670287245b0b4908351672","restart":false,"checks":["profile","resource","backup-refusal-retention"]}
+{"version":"0.14.232","electron":"39.8.10","hash":"af12e14de9716caa926c764cec2bd94cfe6b6a2e88670287245b0b4908351672","restart":true,"checks":["profile","resource","restore-full-config-skill"]}
