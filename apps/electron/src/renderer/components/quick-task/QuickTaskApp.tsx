@@ -209,6 +209,7 @@ export function QuickTaskApp(): React.ReactElement {
     const newAttachments: QuickAttachment[] = []
     const pathBackedFiles: string[] = []
     const rejectedLargeFiles: string[] = []
+    const failedFiles: string[] = []
 
     for (const file of files) {
       try {
@@ -247,8 +248,14 @@ export function QuickTaskApp(): React.ReactElement {
           previewUrl,
         })
       } catch (err) {
+        failedFiles.push(file.name)
         console.error('[快速任务] 读取文件失败:', err)
       }
+    }
+    if (failedFiles.length > 0) {
+      toast.error(`${mode === 'agent' ? 'Agent' : 'Chat'} 草稿未能添加：${formatFileNames(failedFiles)}`, {
+        description: '读取文件失败，请重新选择后再发送。',
+      })
     }
     if (pathBackedFiles.length > 0) {
       toast.success(`已将大文件作为附加文件引用：${formatFileNames(pathBackedFiles)}`)

@@ -1,5 +1,6 @@
 // 仅由 build.sh --ar 在隔离包中注入，不提供生产入口。
 import assert from 'node:assert/strict'
+import { checkAttachmentRace } from './attachment-race.mjs'
 import { app } from 'electron'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -973,6 +974,7 @@ async function checkQuickDelivery(dir,restart,win) {
       } finally { FileReader.prototype.readAsDataURL=original }
     })()`)
     assert.deepEqual(result,[true,true,true])
+    await checkAttachmentRace(win,false,['pending-ar27.txt'])
   }
   await assert.rejects(win.webContents.executeJavaScript('window.electronAPI.restoreQuickTasks()'),/来源窗口无效/)
 }
