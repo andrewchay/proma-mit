@@ -1,3 +1,4 @@
+import {prepareRollbackRequest} from './rollback-request.mjs'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createServer} from 'node:http'
@@ -11,7 +12,7 @@ import {getWorkspaceSkillsDir} from '../../apps/electron/src/main/lib/config-pat
 
 // 仅替代模型端的回答。父、子会话分别走 AI SDK 和 Proma，使用实际注册表和本地技能。
 export async function checkHandoff(dir,log,restart,textOnly=false) {
-  const ws=createAgentWorkspace('E09 权限 '+restart)
+  const ws=createAgentWorkspace((textOnly?'Q06 文本 ':'AR19 委派 ')+restart)
   const canaries={allowed:randomUUID(),denied:randomUUID()}
   for(const [slug,marker] of Object.entries(canaries)) {
     const path=getWorkspaceSkillsDir(ws.slug)+'/'+slug
@@ -20,11 +21,13 @@ export async function checkHandoff(dir,log,restart,textOnly=false) {
   }
   const model='gpt-4o-mini'
   const requests=[]
+  const bodies=[]
   const server=createServer(async(req,res)=>{
     let raw=''
     for await(const part of req) raw+=part
     const body=JSON.parse(raw)
     const text=JSON.stringify(body.messages)
+    bodies.push(text)
     const tools=(body.tools??[]).map(tool=>tool.function.name)
     const last=body.messages?.at(-1)
     const child=text.includes('qa-child-request') && !text.includes('qa-parent-request')
@@ -58,22 +61,30 @@ export async function checkHandoff(dir,log,restart,textOnly=false) {
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   try {
-    const channel=createChannel({name:'仅限本地的委派验收',provider:'openai',apiKey:'qa-only',enabled:true,
+    const channel=createChannel({name:(textOnly?'Q06 本机文本 ':'AR19 本机委派 ')+restart,provider:'openai',apiKey:'qa-only',enabled:true,
       baseUrl:'http://127.0.0.1:'+server.address().port+'/v1',models:[{id:model,name:model,enabled:true}]})
-    for(const choice of textOnly?['text']:['skill allowed','skill denied','delegate']) {
-      const session=createAgentSession('验收 '+choice,channel.id,ws.id,model,'ai-sdk')
+    for(const choice of textOnly?['text']:['skill allowed','skill denied','delegate','rollback']) {
+      const probe=choice==='rollback'?prepareRollbackRequest(dir,ws.id,channel.id,restart):undefined
+      const workspaceId=probe?.workspaceId??ws.id
+      const session=createAgentSession('验收 '+choice,channel.id,workspaceId,model,'ai-sdk')
       const start=requests.length
       const errors=[]
-      let completed=false
+      let completed=false,answered=false
       await runAgentHeadless({
-        sessionId:session.id,userMessage:textOnly?'qa-text-only':'qa-parent-request '+choice,channelId:channel.id,modelId:model,
-        agentRuntime:'ai-sdk',workspaceId:ws.id,permissionMode:'auto',startedAt:Date.now(),
+        sessionId:session.id,userMessage:probe?.prompt??(textOnly?'qa-text-only':'qa-parent-request '+choice),channelId:channel.id,modelId:model,
+        agentRuntime:'ai-sdk',workspaceId,permissionMode:'auto',startedAt:Date.now(),
         workflowCapabilityPolicy:{skills:[{slug:'allowed'}],allowedTools:['Agent','ReadSkill'],mcpServers:[]},
-      },{onComplete(){completed=true},onError(error){errors.push(String(error).slice(0,120))},onTitleUpdated(){}})
+      },{onComplete(messages){completed=true;answered=JSON.stringify(messages??[]).includes('qa-parent-answer')},onError(error){errors.push(String(error).slice(0,120))},onTitleUpdated(){}})
       const rows=requests.slice(start)
-      log({scenario:textOnly?'Q06':'AR19',choice,restart,rows,errors,completed})
+      if(probe || textOnly) assert(answered,'模型回执中缺少预期正文')
+      if(probe) {
+        assert.equal(rows.length,1)
+        probe.accept(bodies[start])
+      }
+      log({scenario:probe?'E11':textOnly?'Q06':'AR19',choice,restart,rows,errors,completed,answered})
       assert.deepEqual(errors,[])
       assert(completed)
+      if(probe) continue
       if(textOnly) {
         assert.equal(rows.length,1)
         assert.equal(rows[0].child,false)
