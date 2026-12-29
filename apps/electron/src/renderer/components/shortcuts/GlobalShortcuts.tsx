@@ -207,6 +207,7 @@ export function GlobalShortcuts(): null {
         if (data.mode === 'agent') {
           // Agent 模式：创建会话 + 保存附件到 session 目录
           const channelId = store.get(agentChannelIdAtom) || undefined
+          if (!channelId) return false
           const workspaceId = store.get(currentAgentWorkspaceIdAtom) || undefined
           if (data.files?.length && !store.get(agentWorkspacesAtom).some(w => w.id === workspaceId)) return false
           const meta = await window.electronAPI.createAgentSession(
@@ -278,12 +279,14 @@ export function GlobalShortcuts(): null {
             message: fileReferences + data.text,
             ...(additionalDirectories.size > 0 && { additionalDirectories: Array.from(additionalDirectories) }),
           })
+          return meta.id
         } else {
           // Chat 模式：创建对话 + 保存附件到磁盘
           const chatModel = store.get(selectedModelAtom)
+          if (!chatModel?.channelId) return false
           const meta = await window.electronAPI.createConversation(
             undefined,
-            chatModel?.modelId,
+            chatModel.modelId,
             chatModel?.channelId,
           )
           // 更新 atom 状态
@@ -319,8 +322,8 @@ export function GlobalShortcuts(): null {
             message: data.text,
             attachments: savedAttachments.length > 0 ? savedAttachments : undefined,
           })
+          return meta.id
         }
-      return true
       } catch (error) {
         console.error('[快速任务] 创建会话失败:', error)
         return false

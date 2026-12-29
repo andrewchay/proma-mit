@@ -4540,7 +4540,22 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
 
   // ===== 快速任务窗口 =====
 
-  const quick = new QuickTaskDelivery(quickProfile() + '/quick-tasks')
+  const quick = new QuickTaskDelivery(quickProfile() + '/quick-tasks', (data, target) => {
+    if (data.mode === 'chat') {
+      return getConversationMessages(target).some(message => message.role === 'user'
+        && message.content.trim() === data.text.trim()
+        && (data.files ?? []).every((file, i) => message.attachments?.[i]?.filename === file.filename))
+    }
+    return getAgentSessionSDKMessages(target).some(row => {
+      if (row.type !== 'user') return false
+      const content = (row.message as { content?: unknown } | undefined)?.content
+      if (!Array.isArray(content) && typeof content !== 'string') return false
+      const text = typeof content === 'string' ? content
+        : content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n')
+      return (data.files?.length ? text.trim().endsWith(data.text.trim()) : text.trim() === data.text.trim())
+        && (data.files ?? []).every(file => text.includes('- ' + file.filename + ': '))
+    })
+  })
   let receiver: Electron.WebContents | undefined
   ipcMain.on(QUICK_TASK_IPC_CHANNELS.READY, (event, ready) => {
     const { getMainWindow } = require('./main-window') as typeof import('./main-window')

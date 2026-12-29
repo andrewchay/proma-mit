@@ -1621,7 +1621,7 @@ export interface ElectronAPI {
   /** 订阅快速任务窗口聚焦事件 */
   onQuickTaskFocus: (callback: () => void) => () => void
   /** 订阅快速任务打开会话事件（主窗口接收，由渲染进程负责创建会话） */
-  onQuickTaskOpenSession: (callback: (data: QuickTaskOpenSessionData) => Promise<boolean>) => () => void
+  onQuickTaskOpenSession: (callback: (data: QuickTaskOpenSessionData) => Promise<string | false>) => () => void
 
   // ===== 语音输入 =====
 
@@ -4778,9 +4778,9 @@ const electronAPI: ElectronAPI = {
     return subscribeWindowEvent(ipcRenderer, QUICK_TASK_IPC_CHANNELS.FOCUS, (v): v is undefined => v === undefined, callback)
   },
 
-  onQuickTaskOpenSession: (callback: (data: QuickTaskOpenSessionData) => Promise<boolean>) => {
+  onQuickTaskOpenSession: (callback: (data: QuickTaskOpenSessionData) => Promise<string | false>) => {
     const stop = subscribeWindowEvent(ipcRenderer, QUICK_TASK_IPC_CHANNELS.OPEN_SESSION, isQuickCommand, async data => {
-      let accepted = false
+      let accepted: string | false = false
       try { accepted = await callback(data) }
       finally { ipcRenderer.send(QUICK_TASK_IPC_CHANNELS.ACK, data.commandId, accepted) }
     })

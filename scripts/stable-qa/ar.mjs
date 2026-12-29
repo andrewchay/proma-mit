@@ -879,12 +879,19 @@ import { QuickTaskDelivery } from '../../apps/electron/src/main/lib/quick-task-d
 import { createQuickTaskWindow, getQuickTaskWindow } from '../../apps/electron/src/main/lib/quick-task-window'
 
 async function checkQuickDelivery(dir,restart,win) {
-  const service=new QuickTaskDelivery(dir+'/ar27')
-  const data={commandId:'00000000-0000-4000-8000-000000000027',mode:'agent',text:'QA27'}
+  const service=new QuickTaskDelivery(dir+'/ar27',(data,id)=>chat.getConversationMessages(id).some(m=>m.role==='user'&&m.content===data.text))
+  const interrupted=new QuickTaskDelivery(dir+'/ar27-interrupted',()=>false,35)
+  const missed={commandId:'00000000-0000-4000-8000-000000000127',mode:'agent',text:'keep-me'}
+  if (!restart) await assert.rejects(interrupted.send(missed,7,()=>interrupted.acknowledge(7,missed.commandId,missed.commandId)),/未确认/)
+  assert.deepEqual(interrupted.restore(),[missed])
+  await assert.rejects(interrupted.send(missed,7,()=>{}),/待核对/)
+  const data={commandId:'00000000-0000-4000-8000-000000000027',mode:'chat',text:'QA27'}
   let sent=0
   const send=()=>service.send(data,win.webContents.id,()=>{
     sent++
-    service.acknowledge(win.webContents.id,data.commandId,true)
+    const target=chat.createConversation('AR27')
+    service.acknowledge(win.webContents.id,data.commandId,target.id)
+    chat.appendMessage(target.id,{id:'ar27',role:'user',content:data.text,createdAt:Date.now()})
   })
   if (!restart) {
     await assert.rejects(service.send(data,undefined,()=>{sent++}),/未就绪/)
@@ -896,7 +903,7 @@ async function checkQuickDelivery(dir,restart,win) {
   const panel=getQuickTaskWindow().webContents
   if (panel.isLoadingMainFrame()) await new Promise(resolve=>panel.once('did-finish-load',resolve))
   const js=code=>panel.executeJavaScript(code)
-  if (!restart) await js('window.electronAPI.saveQuickTask('+JSON.stringify(data)+')')
+  if (!restart) await js('window.electronAPI.saveQuickTask('+JSON.stringify({...data,mode:'agent'})+')')
   const drafts=await js('window.electronAPI.restoreQuickTasks()')
   assert.equal(drafts.find(item=>item.mode==='agent').text,'QA27')
   if (restart) {

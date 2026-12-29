@@ -48,7 +48,9 @@ export function QuickTaskApp(): React.ReactElement {
   const setText = (value: string) => setDrafts(prev => ({
     ...prev, [mode]: { ...prev[mode], text: value, commandId: crypto.randomUUID() },
   }))
+  const sending = useRef(false)
   const setAttachments = useCallback((change: (prev: QuickAttachment[]) => QuickAttachment[]) => {
+    if (sending.current) return
     setDrafts(prev => ({ ...prev, [mode]: { ...prev[mode], commandId: crypto.randomUUID(),
       attachments: change(prev[mode].attachments) } }))
   }, [mode])
@@ -201,6 +203,7 @@ export function QuickTaskApp(): React.ReactElement {
 
   // 添加文件为附件
   const addFiles = useCallback(async (files: File[]) => {
+    if (sending.current) return
     const newAttachments: QuickAttachment[] = []
     const pathBackedFiles: string[] = []
     const rejectedLargeFiles: string[] = []
@@ -311,6 +314,8 @@ export function QuickTaskApp(): React.ReactElement {
       return
     }
 
+    if (sending.current) return
+    sending.current = true
     setIsSubmitting(true)
     try {
       await window.electronAPI.submitQuickTask(payload(mode, draft))
@@ -318,6 +323,7 @@ export function QuickTaskApp(): React.ReactElement {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '提交失败，草稿已保留')
     } finally {
+      sending.current = false
       setIsSubmitting(false)
     }
   }, [text, mode, attachments, isSubmitting, draft, ready])
@@ -423,6 +429,7 @@ export function QuickTaskApp(): React.ReactElement {
             {/* 附件按钮 */}
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={() => fileInputRef.current?.click()}
               className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors"
               title="添加附件"

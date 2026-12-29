@@ -6,12 +6,12 @@ import type { QuickTaskOpenSessionData } from '../../types/settings'
 import { isQuickCommand } from '../../types/window-events'
 
 type Receipt = { hash: string; state: 'pending' | 'accepted' | 'failed' }
-type Active = { id: string; receiver: number; finish: (accepted?: boolean) => void }
+type Active = { data: QuickTaskOpenSessionData; target?: string; id: string; receiver: number; finish: (accepted?: boolean) => void }
 
 /** 一次只交接一个快速任务。接收确认只代表已进入指定会话，不代表模型成功。 */
 export class QuickTaskDelivery {
   private active?: Active
-  constructor(private root: string, private timeout = 30000) {
+  constructor(private root: string, private persisted: (data: QuickTaskOpenSessionData, target: string) => boolean, private timeout = 30000) {
     mkdirSync(root, { recursive: true })
   }
 
@@ -39,9 +39,24 @@ export class QuickTaskDelivery {
     return drafts
   }
 
-  acknowledge(receiver: number, id: string, accepted: boolean) {
-    if (this.active?.receiver !== receiver || this.active.id !== id || typeof accepted !== 'boolean') return
-    this.active.finish(accepted)
+  // 窗口只能报告目标，接收成功由主进程从会话文件独立核实。
+  acknowledge(receiver: number, id: string, target: unknown) {
+    const active = this.active
+    if (!active || active.receiver !== receiver || active.id !== id || active.target) return
+    if (target === false) return active.finish(false)
+    if (typeof target !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(target)) return
+    active.target = target
+    const verify = () => {
+      if (this.active !== active) return
+      try {
+        if (this.persisted(active.data, target)) return active.finish(true)
+      } catch (error) {
+        console.warn('[快速任务] 会话回读失败，保留待核对状态', error)
+        return active.finish()
+      }
+      setTimeout(verify, 250)
+    }
+    verify()
   }
 
   async send(data: QuickTaskOpenSessionData, receiver: number | undefined, deliver: () => void) {
@@ -67,7 +82,7 @@ export class QuickTaskDelivery {
           else reject(Error(accepted === false ? '主窗口未接收，草稿已保留' : '交接未确认，请核对原会话，勿重复发送'))
         } catch (error) { reject(error) }
       }
-      this.active = { id, receiver, finish }
+      this.active = { data, id, receiver, finish }
       try { deliver() } catch { finish(false) }
     })
   }
