@@ -56,6 +56,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'retry-history-unknown-blocked':'action-attempt-session')
   await checkEvents(dir,restart)
   checks.push(restart?'event-replay':'revoke-late-rebind-once')
+  checkJournal(dir,restart)
+  checks.push(restart?'reconciled-once-blocked':'interrupted-event-write')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -356,5 +358,31 @@ async function checkEvents(dir,restart) {
     const records=store.query().filter(r=>r.sessionId===id && r.runId===run)
     assert.deepEqual(records.map(r=>r.status).sort(),['completed','failed'])
     assert.equal(new Set(records.map(r=>r.id)).size,2)
+  }
+}
+
+function checkJournal(dir,restart) {
+  const id='qa-identity'
+  if (!restart) {
+    const run=flow.createWorkflowRun(id,{})
+    const path=paths.getWorkflowRunEventsPath(id,run.id)
+    flow.acquireWorkflowSideEffectLease(id,run.id,'check')
+    renameSync(path,path+'.kept')
+    mkdirSync(path)
+    assert.throws(()=>flow.requireWorkflowSideEffectIntervention(id,run.id,'check','待核账'))
+    assert(existsSync(paths.getWorkflowRunPath(id,run.id)+'.pending'))
+    renameSync(path,path+'.fault')
+    renameSync(path+'.kept',path)
+    appendFileSync(path,'{"broken":')
+    writeFileSync(dir+'/journal-id',run.id)
+  } else {
+    const rid=readFileSync(dir+'/journal-id','utf8')
+    assert(!existsSync(paths.getWorkflowRunPath(id,rid)+'.pending'))
+    assert.equal(flow.getWorkflowRun(id,rid).nodeRuns.check.status,'blocked')
+    const events=flow.listWorkflowRunEvents(id,rid)
+    assert.equal(events.filter(e=>e.type==='side_effect_intervention_required').length,1)
+    assert.equal(new Set(events.map(e=>e.id)).size,events.length)
+    assert.throws(()=>flow.retryWorkflowNode(id,rid,'check'))
+    assert.throws(()=>flow.acquireWorkflowSideEffectLease(id,rid,'check'))
   }
 }

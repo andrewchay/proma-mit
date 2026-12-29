@@ -401,6 +401,8 @@ export interface WorkflowApprovalRecord {
 
 /** 一次独立、可恢复的工作流执行。 */
 export interface WorkflowRun {
+  /** 与本地转换回执对账。旧版快照可无此字段。 */
+  journalSequence?: number
   id: string
   workspaceId: string
   teamId?: string

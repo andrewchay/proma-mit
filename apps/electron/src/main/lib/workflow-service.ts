@@ -5,7 +5,9 @@
  * Run 使用原子 JSON 快照恢复状态，并用 JSONL 记录审计事件。
  */
 
-import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { commitTransition, listWorkflowRunCheckpoints, recoverTransition, transitionEvents } from './workflow-journal'
+export { listWorkflowRunCheckpoints, listWorkflowRunEvents } from './workflow-journal'
 import { randomUUID } from 'node:crypto'
 import {
   type WorkflowApprovalRecord,
@@ -16,7 +18,6 @@ import {
   type WorkflowNodeRunStatus,
   type WorkflowPublishInput,
   type WorkflowRun,
-  type WorkflowRunCheckpoint,
   type WorkflowRunEvent,
   type WorkflowRunEventType,
   type WorkflowTriggerKind,
@@ -27,8 +28,6 @@ import { parseWorkflowDefinition, exportWorkflowDefinition as buildWorkflowExpor
 import {
   getWorkflowDefinitionPath,
   getWorkflowDir,
-  getWorkflowRunEventsPath,
-  getWorkflowRunCheckpointsPath,
   getWorkflowRunPath,
   getWorkflowRunsDir,
   getWorkflowsDir,
@@ -89,37 +88,9 @@ function findWorkflowIdForRun(runId: string): string | null {
   return null
 }
 
-function appendRunEvent(workflowId: string, event: WorkflowRunEvent): void {
-  appendFileSync(getWorkflowRunEventsPath(workflowId, event.runId), `${JSON.stringify(event)}\n`, 'utf-8')
-}
-
-/** 读取 checkpoint 日志；单条损坏不会阻断本地恢复。 */
-export function listWorkflowRunCheckpoints(workflowId: string, runId: string): WorkflowRunCheckpoint[] {
-  const path = getWorkflowRunCheckpointsPath(workflowId, runId)
-  if (!existsSync(path)) return []
-  return readFileSync(path, 'utf-8').split('\n').filter((line) => line.trim()).flatMap((line) => {
-    try { return [JSON.parse(line) as WorkflowRunCheckpoint] } catch { return [] }
-  }).sort((left, right) => left.sequence - right.sequence)
-}
-
-function writeRunCheckpoint(workflowId: string, run: WorkflowRun, event: Pick<WorkflowRunEvent, 'type' | 'nodeId' | 'occurredAt'>): void {
-  const checkpoints = listWorkflowRunCheckpoints(workflowId, run.id)
-  const checkpoint: WorkflowRunCheckpoint = {
-    id: randomUUID(),
-    runId: run.id,
-    sequence: (checkpoints.at(-1)?.sequence ?? 0) + 1,
-    occurredAt: event.occurredAt,
-    eventType: event.type,
-    ...(event.nodeId ? { nodeId: event.nodeId } : {}),
-    run: deepClone(run),
-  }
-  appendFileSync(getWorkflowRunCheckpointsPath(workflowId, run.id), `${JSON.stringify(checkpoint)}\n`, 'utf-8')
-}
-
-function persistRun(workflowId: string, run: WorkflowRun, event: Omit<WorkflowRunEvent, 'id' | 'runId' | 'occurredAt'>): WorkflowRun {
+function persistRun(workflowId: string, run: WorkflowRun, event: Omit<WorkflowRunEvent, 'id' | 'runId' | 'occurredAt'>, ready: string[] = [], skipped: string[] = []): WorkflowRun {
   const now = Date.now()
   run.updatedAt = now
-  writeJsonFileAtomic(getWorkflowRunPath(workflowId, run.id), run)
   const node = event.nodeId ? run.nodeRuns[event.nodeId] : undefined
   const persistedEvent: WorkflowRunEvent = {
     ...(node?.actionId && { actionId: node.actionId }),
@@ -129,8 +100,7 @@ function persistRun(workflowId: string, run: WorkflowRun, event: Omit<WorkflowRu
     occurredAt: now,
     ...event,
   }
-  appendRunEvent(workflowId, persistedEvent)
-  writeRunCheckpoint(workflowId, run, persistedEvent)
+  commitTransition(workflowId, run, persistedEvent, transitionEvents(run, persistedEvent, ready, skipped))
   return run
 }
 
@@ -377,19 +347,17 @@ export function createWorkflowRun(
     updatedAt: now,
   }
   const readyNodes = markReadyChildren(run, startNode.id)
-  writeJsonFileAtomic(getWorkflowRunPath(workflowId, run.id), run)
-  appendRunEvent(workflowId, { id: randomUUID(), runId: run.id, type: 'run_created', occurredAt: now, payload: { trigger } })
-  for (const nodeId of readyNodes) {
-    appendRunEvent(workflowId, { id: randomUUID(), runId: run.id, type: 'node_ready', occurredAt: now, nodeId })
-  }
-  writeRunCheckpoint(workflowId, run, { type: 'run_created', occurredAt: now })
-  return run
+  return persistRun(workflowId, run, { type: 'run_created', payload: { trigger } }, readyNodes)
 }
 
 /** 读取 Run；找不到或文件损坏时返回 null。 */
 export function getWorkflowRun(workflowId: string, runId: string): WorkflowRun | null {
-  const run = readJsonFileSafe<WorkflowRun>(getWorkflowRunPath(workflowId, runId))
   const checkpoint = listWorkflowRunCheckpoints(workflowId, runId).at(-1)
+  const run = readJsonFileSafe<WorkflowRun>(getWorkflowRunPath(workflowId, runId))
+  if (run && (run.id !== runId || run.snapshot?.definitionId !== workflowId ||
+      (run.journalSequence ?? 0) > (checkpoint?.sequence ?? 0))) {
+    throw new Error('Workflow 快照与回执不符，禁止继续执行')
+  }
   if (checkpoint) {
     const recovered = deepClone(checkpoint.run)
     // .bak 可能是上一次原子写入的旧状态；checkpoint 是每次状态转换后的不可变记录，优先恢复它。
@@ -421,18 +389,6 @@ export function listWorkflowRuns(workflowId: string): WorkflowRun[] {
     }
   }
   return runs.sort((a, b) => b.updatedAt - a.updatedAt)
-}
-
-/** 读取 Run 的审计事件。 */
-export function listWorkflowRunEvents(workflowId: string, runId: string): WorkflowRunEvent[] {
-  const path = getWorkflowRunEventsPath(workflowId, runId)
-  if (!existsSync(path)) return []
-  return readFileSync(path, 'utf-8')
-    .split('\n')
-    .filter((line) => line.trim())
-    .flatMap((line) => {
-      try { return [JSON.parse(line) as WorkflowRunEvent] } catch { return [] }
-    })
 }
 
 /** 将 ready 节点置为 running，并增加一次执行尝试。 */
@@ -521,8 +477,7 @@ export function resolveWorkflowSideEffect(workflowId: string, runId: string, nod
   } else if (action === 'confirm') {
     nodeRun.status = 'completed'; nodeRun.finishedAt = Date.now(); nodeRun.sideEffect.status = 'confirmed'
     const readyNodes = markReadyChildren(run, nodeId); updateRunStatusFromNodes(run)
-    persistRun(workflowId, run, { type: 'side_effect_resolved', nodeId, payload: { action, readyNodes } })
-    for (const childNodeId of readyNodes) appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'node_ready', occurredAt: Date.now(), nodeId: childNodeId })
+    persistRun(workflowId, run, { type: 'side_effect_resolved', nodeId, payload: { action, readyNodes } }, readyNodes)
     return run
   } else if (action === 'compensate') {
     nodeRun.status = 'failed'; nodeRun.finishedAt = Date.now(); nodeRun.sideEffect.status = 'compensated'
@@ -537,6 +492,13 @@ export function resolveWorkflowSideEffect(workflowId: string, runId: string, nod
 /** 启动恢复时调用：任何遗留 executing 副作用节点都升级为人工处置，绝不自动重放。 */
 export function recoverWorkflowSideEffects(): WorkflowRun[] {
   const recovered: WorkflowRun[] = []
+  for (const definition of listWorkflowDefinitions()) {
+    for (const name of readdirSync(getWorkflowRunsDir(definition.id))) {
+      if (!name.endsWith('.json.pending')) continue
+      try { recoverTransition(definition.id, name.slice(0, -'.json.pending'.length)) }
+      catch (error) { console.error('[Workflow] 保留未决记录', error) }
+    }
+  }
   for (const run of listRecoverableWorkflowRuns()) {
     const workflowId = run.snapshot.definitionId
     for (const nodeRun of Object.values(run.nodeRuns)) {
@@ -593,16 +555,7 @@ export function completeWorkflowNode(
   const skippedNodes = selected ? skipUnselectedBranch(run, outgoing.filter((childId) => !selected.has(childId))) : []
   const readyNodes = markReadyChildren(run, nodeId).filter((childId) => !selected || selected.has(childId))
   updateRunStatusFromNodes(run)
-  persistRun(workflowId, run, { type: 'node_completed', nodeId, payload: { readyNodes } })
-  for (const childNodeId of readyNodes) {
-    appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'node_ready', occurredAt: Date.now(), nodeId: childNodeId })
-  }
-  for (const childNodeId of skippedNodes) {
-    appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'node_skipped', occurredAt: Date.now(), nodeId: childNodeId })
-  }
-  if (run.status === 'completed') {
-    appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'run_completed', occurredAt: Date.now() })
-  }
+  persistRun(workflowId, run, { type: 'node_completed', nodeId, payload: { readyNodes } }, readyNodes, skippedNodes)
   return run
 }
 
@@ -631,18 +584,14 @@ export function failWorkflowNode(
     const skippedNodes = selected ? skipUnselectedBranch(run, outgoing.filter((childId) => !selected.has(childId))) : []
     const readyNodes = markReadyChildren(run, nodeId).filter((childId) => !selected || selected.has(childId))
     updateRunStatusFromNodes(run)
-    persistRun(workflowId, run, { type: 'node_failed', nodeId, payload: { error, recoveredBy: strategy, readyNodes } })
-    for (const childNodeId of readyNodes) appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'node_ready', occurredAt: Date.now(), nodeId: childNodeId })
-    for (const childNodeId of skippedNodes) appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'node_skipped', occurredAt: Date.now(), nodeId: childNodeId })
-    if (run.status === 'completed') appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'run_completed', occurredAt: Date.now() })
+    persistRun(workflowId, run, { type: 'node_failed', nodeId, payload: { error, recoveredBy: strategy, readyNodes } }, readyNodes, skippedNodes)
     return run
   }
 
   nodeRun.status = 'failed'
   const readyNodes = markReadyChildren(run, nodeId)
   updateRunStatusFromNodes(run)
-  persistRun(workflowId, run, { type: 'node_failed', nodeId, payload: { error, readyNodes } })
-  for (const childNodeId of readyNodes) appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'node_ready', occurredAt: Date.now(), nodeId: childNodeId })
+  persistRun(workflowId, run, { type: 'node_failed', nodeId, payload: { error, readyNodes } }, readyNodes)
   return run
 }
 
@@ -728,11 +677,7 @@ export function resolveWorkflowApproval(
   nodeRun.output = decision.editedOutput ? deepClone(decision.editedOutput) : {}
   const readyNodes = markReadyChildren(run, approval.nodeId)
   updateRunStatusFromNodes(run)
-  persistRun(workflowId, run, { type: 'approval_resolved', nodeId: approval.nodeId, payload: { approvalId, approved: true, readyNodes } })
-  for (const childNodeId of readyNodes) {
-    appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'node_ready', occurredAt: Date.now(), nodeId: childNodeId })
-  }
-  if (run.status === 'completed') appendRunEvent(workflowId, { id: randomUUID(), runId, type: 'run_completed', occurredAt: Date.now() })
+  persistRun(workflowId, run, { type: 'approval_resolved', nodeId: approval.nodeId, payload: { approvalId, approved: true, readyNodes } }, readyNodes)
   return run
 }
 
@@ -760,7 +705,9 @@ export function listRecoverableWorkflowRuns(): WorkflowRun[] {
     for (const entry of readdirSync(getWorkflowRunsDir(definition.id), { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
       const runId = entry.name.slice(0, -'.json'.length)
-      const run = getWorkflowRun(definition.id, runId)
+      let run: WorkflowRun | null
+      try { run = getWorkflowRun(definition.id, runId) }
+      catch (error) { console.error('[Workflow] 未决记录暂停执行', error); continue }
       if (run && (run.status === 'running' || run.status === 'waiting_approval' || run.status === 'blocked')) runs.push(run)
     }
   }
