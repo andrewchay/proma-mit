@@ -88,6 +88,8 @@ export async function checkDesktop(win, dir) {
   checks.push('project-refresh-isolation')
   await checkQuickDelivery(dir,restart,win)
   checks.push('quick-drafts-ack-once')
+  checkLegacyTabs(dir,restart)
+  checks.push('typed-tab-restore')
   await checkRetainedTasks(win, restart)
   checks.push('legacy-assignment-ipc')
   checkOfficialDomains(dir)
@@ -899,4 +901,16 @@ async function checkRetainedTasks(win, restart) {
     'window.electronAPI.paa.project.listMyWork('+JSON.stringify(member.memberId)+')')
   assert.deepEqual(items.map(item => item.title),['AR29 Reviewer'])
   assert.deepEqual(items,project.listMyWork(member.memberId))
+}
+
+import { migrateLegacyTabState } from '../../apps/electron/src/renderer/lib/session-state'
+
+function checkLegacyTabs(dir,restart) {
+  const path = dir+'/tabs.json'
+  const {command:{conversationId:id}} = JSON.parse(readFileSync(dir+'/work.json','utf8'))
+  if (!restart) writeFileSync(path,JSON.stringify({tabs:[{type:'agent',sessionId:id},{type:'chat',sessionId:id}],activeTabId:id}))
+  const tabs = JSON.parse(readFileSync(path,'utf8'))
+  const valid = new Set(chat.getConversationMessages(id).length ? [id] : [])
+  assert.deepEqual(migrateLegacyTabState(tabs,valid,new Set()),{mode:'chat',conversationId:id,agentSessionId:null})
+  assert.equal(migrateLegacyTabState(tabs,new Set(),new Set()),null)
 }

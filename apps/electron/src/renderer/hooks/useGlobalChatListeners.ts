@@ -15,6 +15,7 @@ import {
   removeChatStreamError,
   conversationsAtom,
   chatMessageRefreshAtom,
+  createConversationStream,
   pendingAgentRecommendationAtom,
   queuedChatMessagesAtom,
 } from '@/atoms/chat-atoms'
@@ -39,14 +40,7 @@ export function useGlobalChatListeners(): void {
       updater: (prev: ConversationStreamState) => ConversationStreamState
     ): void => {
       store.set(streamingStatesAtom, (prev) => {
-        const current = prev.get(convId) ?? {
-          streaming: false,
-          content: '',
-          reasoning: '',
-          model: undefined,
-          toolActivities: [],
-          startedAt: Date.now(),
-        }
+        const current = prev.get(convId) ?? createConversationStream(false)
         const next = updater(current)
         const map = new Map(prev)
         map.set(convId, next)

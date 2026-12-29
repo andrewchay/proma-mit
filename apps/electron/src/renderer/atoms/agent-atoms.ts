@@ -336,9 +336,6 @@ export const agentSidePanelOpenAtom = atomWithStorage<boolean>('proma-agent-side
 /** 侧面板宽度（全局共享，用户拖拽后持久化） */
 export const agentSidePanelWidthAtom = atomWithStorage<number>('proma-agent-sidepanel-width', 280)
 
-/** @deprecated 保留以兼容旧代码，但实际所有 session 都读全局 atom */
-export const agentSidePanelOpenMapAtom = atom<Map<string, boolean>>(new Map())
-
 /** 侧面板当前工作区 Tab（per-session Map） */
 export const agentDiffPanelTabAtom = atom<Map<string, 'files' | 'changes' | 'preview' | 'terminal'>>(new Map())
 

@@ -46,6 +46,7 @@ function extractLegacyActiveTabId(tabState: unknown): string | null {
 export function migrateLegacyTabState(
   tabState: unknown,
   validSessionIds: ReadonlySet<string>,
+  validAgentIds: ReadonlySet<string> = validSessionIds,
 ): PersistedSessionState | null {
   if (!tabState || typeof tabState !== 'object') return null
   const state = tabState as { tabs?: unknown; activeTabId?: unknown }
@@ -54,7 +55,7 @@ export function migrateLegacyTabState(
     (t): t is LegacyTabItemLike & { type: 'chat' | 'agent'; sessionId: string } =>
       typeof t?.sessionId === 'string' &&
       (t.type === 'chat' || t.type === 'agent') &&
-      validSessionIds.has(t.sessionId),
+      (t.type === 'agent' ? validAgentIds : validSessionIds).has(t.sessionId),
   )
   if (usable.length === 0) return null
 

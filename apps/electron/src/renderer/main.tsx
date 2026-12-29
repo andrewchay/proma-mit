@@ -725,11 +725,6 @@ function SessionStatePersistenceInitializer(): null {
       window.electronAPI.listAgentSessions(),
     ]).then(([settings, conversations, agentSessions]) => {
       if (store.get(appModeAtom) !== initial.mode || store.get(currentConversationIdAtom) !== initial.chat || store.get(currentAgentSessionIdAtom) !== initial.agent || store.get(activeViewAtom) !== initial.view || store.get(scratchPadOpenAtom) !== initial.scratch) { canPersistRef.current = true; return }
-      const validSessionIds = new Set<string>([
-        ...conversations.map((c) => c.id),
-        ...agentSessions.map((s) => s.id),
-      ])
-
       const saved = settings.lastSession
       const restored: PersistedSessionState | null = saved
         ? {
@@ -737,7 +732,8 @@ function SessionStatePersistenceInitializer(): null {
             conversationId: saved.conversationId ?? null,
             agentSessionId: saved.agentSessionId ?? null,
           }
-        : migrateLegacyTabState(settings.tabState, validSessionIds)
+        : migrateLegacyTabState(settings.tabState,
+            new Set(conversations.map(c => c.id)), new Set(agentSessions.map(s => s.id)))
 
       // 仅当没有有效的启动目标时进入首页，不抢占深链或旧会话。
       const destination = restored?.mode === 'agent'

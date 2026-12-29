@@ -29,9 +29,6 @@ export interface PreviewFile {
 /** 每会话预览面板开关 */
 export const previewPanelOpenMapAtom = atom<Map<string, boolean>>(new Map())
 
-/** 预览已迁入统一右侧工作区；关闭旧 MainArea 分栏，避免同一文档重复渲染。 */
-export const previewUsesRightWorkspaceAtom = atom(true)
-
 /** 每会话当前预览的文件（null 时显示 DiffChangesList） */
 export const previewFileMapAtom = atom<Map<string, PreviewFile | null>>(new Map())
 const messagePreviewRequestsAtom = atom(new Map<string, symbol>())
@@ -63,9 +60,6 @@ export const openMessageFilePreviewAtom = atom(null, async (
   set(revealRightWorkspacePreviewAtom, sessionId)
   return true
 })
-
-/** 分栏比例（对话占比），持久化 */
-export const previewSplitRatioAtom = atomWithStorage<number>('proma-preview-split-ratio', 0.5)
 
 /** 自动预览开关，持久化（默认关闭以减轻设备性能负担，老用户保留已设置的偏好） */
 export const autoPreviewEnabledAtom = atomWithStorage<boolean>('proma-auto-preview-enabled', false)

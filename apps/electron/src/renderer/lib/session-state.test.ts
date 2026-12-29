@@ -87,3 +87,12 @@ test('Given 恢复未完成或读取失败 When 退出 Then 不覆盖上次会�
   persistSessionOnUnload(true, true, state, () => false, save)
   expect(fallback).toBe(1)
 })
+
+test('按类型核对旧标签，错误类型不得遮挡有效会话', () => {
+  const tabs = [{ type: 'agent', sessionId: 'chat' }, { type: 'chat', sessionId: 'chat' }]
+  const chat = new Set(['chat'])
+  expect(migrateLegacyTabState({tabs, activeTabId: 'chat'},chat,new Set())).toEqual({
+    mode:'chat', conversationId:'chat', agentSessionId:null,
+  })
+  expect(migrateLegacyTabState({tabs:tabs.slice(0,1)},chat,new Set())).toBeNull()
+})

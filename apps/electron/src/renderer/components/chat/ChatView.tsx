@@ -25,6 +25,7 @@ import type { InlineEditSubmitPayload } from './ChatMessageItem'
 import {
   conversationsAtom,
   streamingStatesAtom,
+  createConversationStream,
   chatStreamErrorsAtom,
   removeChatStreamError,
   chatMessageRefreshAtom,
@@ -281,7 +282,6 @@ function ChatViewInner({ conversationId }: ChatViewProps): React.ReactElement {
 
     // 若该会话已在流式生成中 → 本条进入发送队列（不覆盖当前流式状态）
     if (isStreaming) {
-      setStreamingStates((prev) => prev) // 保持当前流式状态
       setQueuedChatMessages((prev) => {
         const cur = prev.get(conversationId) ?? []
         const next = new Map(prev)
@@ -295,14 +295,7 @@ function ChatViewInner({ conversationId }: ChatViewProps): React.ReactElement {
       // 正常发送：初始化当前对话的流式状态
       setStreamingStates((prev) => {
         const map = new Map(prev)
-        map.set(conversationId, {
-          streaming: true,
-          content: '',
-          reasoning: '',
-          model: selectedModel.modelId,
-          toolActivities: [],
-          startedAt: Date.now(),
-        })
+        map.set(conversationId, createConversationStream(true, selectedModel.modelId))
         return map
       })
     }

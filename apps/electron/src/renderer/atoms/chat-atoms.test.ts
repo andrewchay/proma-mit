@@ -17,3 +17,23 @@ test('Given对话没有失败提示 When清除时 Then原样返回保持引用�
 
   expect(result).toBe(prev)
 })
+import { createStore } from 'jotai'
+import { createConversationStream, currentConversationIdAtom, streamingAtom, streamingModelAtom, streamingStatesAtom } from './chat-atoms'
+
+test('旧流读取跟随当前会话，切换和结束不沿用其他会话的模型与工具', () => {
+  const store = createStore()
+  const a = createConversationStream(true,'A')
+  const b = createConversationStream(false)
+  expect(a.toolActivities).not.toBe(b.toolActivities)
+  store.set(streamingStatesAtom,new Map([['a',a],['b',b]]))
+  store.set(currentConversationIdAtom,'a')
+  expect(store.get(streamingModelAtom)).toBe('A')
+  expect(store.get(streamingAtom)).toBe(true)
+  store.set(currentConversationIdAtom,'b')
+  expect(store.get(streamingModelAtom)).toBeNull()
+  expect(store.get(streamingAtom)).toBe(false)
+  store.set(currentConversationIdAtom,'a')
+  store.set(streamingStatesAtom,new Map())
+  expect(store.get(streamingAtom)).toBe(false)
+  expect(store.get(streamingModelAtom)).toBeNull()
+})

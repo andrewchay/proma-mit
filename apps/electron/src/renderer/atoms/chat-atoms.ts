@@ -81,60 +81,18 @@ export const streamingConversationIdsAtom = atom<Set<string>>((get) => {
   return ids
 })
 
-/**
- * 是否正在流式生成（派生读写原子，向后兼容）
- * 读：当前对话是否在流式中
- * 写：更新当前对话的 streaming 标志
- */
-export const streamingAtom = atom<boolean>(
-  (get) => {
-    const currentId = get(currentConversationIdAtom)
-    if (!currentId) return false
-    return get(streamingStatesAtom).get(currentId)?.streaming ?? false
-  },
-)
+/** 活跃对话只读投影，写入一律以事件所属会话为准。 */
+const currentStreamAtom = atom((get) => {
+  const id = get(currentConversationIdAtom)
+  return id ? get(streamingStatesAtom).get(id) : undefined
+})
 
-/**
- * 流式生成中的临时累积内容（派生读写原子，向后兼容）
- * 读：当前对话的累积内容
- */
-export const streamingContentAtom = atom<string>(
-  (get) => {
-    const currentId = get(currentConversationIdAtom)
-    if (!currentId) return ''
-    return get(streamingStatesAtom).get(currentId)?.content ?? ''
-  },
-)
+export const streamingAtom = atom(get => get(currentStreamAtom)?.streaming ?? false)
+export const streamingModelAtom = atom(get => get(currentStreamAtom)?.model ?? null)
 
-/**
- * 流式生成中的推理内容（派生读写原子，向后兼容）
- * 读：当前对话的推理内容
- */
-export const streamingReasoningAtom = atom<string>(
-  (get) => {
-    const currentId = get(currentConversationIdAtom)
-    if (!currentId) return ''
-    return get(streamingStatesAtom).get(currentId)?.reasoning ?? ''
-  },
-)
-
-/** 当前对话流式消息绑定的模型（发送时快照） */
-export const streamingModelAtom = atom<string | null>(
-  (get) => {
-    const currentId = get(currentConversationIdAtom)
-    if (!currentId) return null
-    return get(streamingStatesAtom).get(currentId)?.model ?? null
-  },
-)
-
-/** 当前对话的工具活动列表（派生只读） */
-export const streamingToolActivitiesAtom = atom<ChatToolActivity[]>(
-  (get) => {
-    const currentId = get(currentConversationIdAtom)
-    if (!currentId) return []
-    return get(streamingStatesAtom).get(currentId)?.toolActivities ?? []
-  },
-)
+export function createConversationStream(streaming: boolean, model?: string): ConversationStreamState {
+  return { streaming, content: '', reasoning: '', model, toolActivities: [], startedAt: Date.now() }
+}
 
 /** 选中的模型（持久化到 localStorage） */
 export const selectedModelAtom = atomWithStorage<SelectedModel | null>(
