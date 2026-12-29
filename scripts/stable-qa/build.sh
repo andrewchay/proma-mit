@@ -8,6 +8,9 @@ check=check
 if [ "$prototype" = '--ar' ]; then
   check=ar
   prototype=../../scripts/stable-qa/ar.mjs
+elif [ "$prototype" = '--roundtrip' ]; then
+  check=roundtrip
+  prototype=../../scripts/stable-qa/roundtrip.mjs
 fi
 test -f "$prototype"
 qa=$(mktemp -d /tmp/gravitas-accept.XXXXXXXX)

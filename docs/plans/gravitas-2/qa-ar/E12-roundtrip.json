@@ -1,0 +1,56 @@
+{
+  "sources": [
+    "e914ecd99d2a6c5bf0a0b5dcf41cccd47c016872",
+    "59bf2a7abba4b01ab51b016c3f24361916691001"
+  ],
+  "events": [
+    {
+      "phase": 0,
+      "version": "0.14.258",
+      "hash": "d500f40fba8da37f51a2d2eb80688ec2201f80b8ef683411c7577f6f6874288b",
+      "electron": "39.8.10",
+      "messages": 1,
+      "tasks": 1,
+      "work": 1,
+      "dispatches": 1,
+      "reconciliation": false,
+      "identity": "96dc25811b55d87ce2daeaff90b75127c6daf47e8033f6f278169e3056ddf671"
+    },
+    {
+      "phase": 1,
+      "version": "0.14.271",
+      "hash": "2df0ce8eb29975f279ed292f5f8b824e95ecc8fff2ace14fa6b25124398a663e",
+      "electron": "39.8.10",
+      "messages": 2,
+      "tasks": 2,
+      "work": 1,
+      "dispatches": 1,
+      "reconciliation": true,
+      "identity": "96dc25811b55d87ce2daeaff90b75127c6daf47e8033f6f278169e3056ddf671"
+    },
+    {
+      "phase": 2,
+      "version": "0.14.258",
+      "hash": "d500f40fba8da37f51a2d2eb80688ec2201f80b8ef683411c7577f6f6874288b",
+      "electron": "39.8.10",
+      "messages": 2,
+      "tasks": 2,
+      "work": 1,
+      "dispatches": 1,
+      "reconciliation": true,
+      "identity": "96dc25811b55d87ce2daeaff90b75127c6daf47e8033f6f278169e3056ddf671"
+    },
+    {
+      "phase": 3,
+      "version": "0.14.271",
+      "hash": "2df0ce8eb29975f279ed292f5f8b824e95ecc8fff2ace14fa6b25124398a663e",
+      "electron": "39.8.10",
+      "messages": 2,
+      "tasks": 2,
+      "work": 1,
+      "dispatches": 1,
+      "reconciliation": true,
+      "identity": "96dc25811b55d87ce2daeaff90b75127c6daf47e8033f6f278169e3056ddf671"
+    }
+  ]
+}
