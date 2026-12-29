@@ -3,7 +3,7 @@ import { ownerAwaitedFilePath, parseOwnerFileSources } from './project-owner-mes
 import { readOwnerGoalFileSources, recordOwnerManagementPlanConfirmed } from './project-owner-management-store'
 /** Owner计划附属版本：只保存/确认内容，不产生任务、执行、授权或模型调用。 */
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { assertLocalActorEnabled } from './project-owner-local-actor'
 import { readCatalog } from './knowledge-catalog-service'
 import { parseOwnerPlanningKnowledgeSources } from './project-owner-planning-knowledge'
 import { getAgentWorkspace } from './agent-workspace-manager'
@@ -11,7 +11,7 @@ import type {
   OwnerPlanningLink, ProjectOwnerDeliveryContext, ProjectOwnerGoalDraft, ProjectOwnerPlanDraft, ProjectOwnerPlanningContext,
   ProjectOwnerPlanSources, ProjectOwnerRoleAdvice,
 } from '@gravitas/shared'
-import { getWorkflowIdentityDirectoryPath } from './config-paths'
+export { assertLocalActorEnabled } from './project-owner-local-actor'
 import { getProjectOwnerGoalDraft, listProjectOwnerGoalHistory } from './project-owner-goal-service'
 import { assertOwnerRevisionCriterion, parseProjectOwnerPlanProposal } from './project-owner-planning'
 import { locateOwnerCode } from './project-owner-code-locator'
@@ -21,7 +21,7 @@ import { OwnerPlanningSourceChangedError, readOwnerPlanningSnapshot, resolveOwne
 import { ownerPlanResponseRequestsUserConfirmation, parseProjectOwnerPlanningResponse, ownerPlanningResponseRules } from './project-owner-planning-protocol'
 import { getProject, getProjectDb, getTask } from './project-sqlite-store'
 import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
-import { listOwnerExecutionCommands } from './project-owner-execution-command'
+import { listOwnerExecutionCommands } from './project-owner-command-view'
 
 export class ProjectOwnerPlanConflictError extends Error {
   constructor() { super('目标或计划来源已更新，请加载最新版本并比较后重试'); this.name = 'ProjectOwnerPlanConflictError' }
@@ -318,24 +318,6 @@ export function listProjectOwnerPlanHistory(projectId: string, taskId?: string):
 }
 
 /** 缺目录沿现有本机默认身份；存在但损坏/重复/停用不得回退成启用。 */
-export function assertLocalActorEnabled(): void {
-  let input: unknown
-  try { input = JSON.parse(readFileSync(getWorkflowIdentityDirectoryPath(), 'utf8')) }
-  catch (cause) {
-    if (cause instanceof Error && 'code' in cause && cause.code === 'ENOENT') return
-    throw new Error('本机身份目录不可读，请核查后重试')
-  }
-  if (!input || typeof input !== 'object' || !('users' in input) || !Array.isArray(input.users)) throw new Error('本机身份目录格式无效')
-  const ids = new Set<string>()
-  let enabled = false
-  for (const user of input.users) {
-    if (!user || typeof user !== 'object' || typeof user.id !== 'string' || !user.id.trim()
-      || typeof user.enabled !== 'boolean' || ids.has(user.id)) throw new Error('本机身份目录格式无效')
-    ids.add(user.id)
-    if (user.id === 'local-user') enabled = user.enabled
-  }
-  if (!enabled) throw new Error('本机操作人未启用')
-}
 function checkVersions(context: ProjectOwnerPlanningContext, current: ProjectOwnerPlanDraft | null, goalRevision: number, revision: number): void {
   if (!Number.isSafeInteger(goalRevision) || goalRevision < 1 || !Number.isSafeInteger(revision) || revision < 0) throw new Error('Owner 计划修订参数无效')
   if (context.goal.revision !== goalRevision || (current?.revision ?? 0) !== revision) throw new ProjectOwnerPlanConflictError()

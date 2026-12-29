@@ -20,13 +20,14 @@ import { ownerTaskDeliveryKind, ownerTaskHasTextDelivery, readOwnerCommandFrozen
 import { getOwnerQualityRecovery, readOwnerQualityAction, type OwnerQualityArtifact } from './project-owner-quality-actions'
 import { ownerExecutionHash } from './project-owner-execution-hash'
 import { getOwnerExecutionRevalidation, listOwnerExecutionRevalidationHistory } from './project-owner-execution-revalidation'
-import { getOwnerTaskMaterializationRecord } from './project-owner-task-materialization'
+import { getOwnerTaskMaterializationRecord } from './project-owner-materialization-history'
 import { isCompletedStatus } from './task-status-logic'
 import * as store from './project-sqlite-store'
 import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManager } from './project-owner-management-store'
 import { evaluateDevelopmentValidationEvidence, DEVELOPMENT_VALIDATION_EVIDENCE_VALIDITY_MS, isOwnerValidationEvidenceExpired } from './development-validation-acceptance'
 import { ownerQualityBrowserCheckFailed, ownerQualityBrowserRefreshIds, readOwnerBrowserRefreshAttempt, refreshOwnerQualityBrowserEvidence, readDevelopmentValidationEvidence } from './development-validation-service'
-import { assertLocalActorEnabled, getProjectOwnerPlanDraft, ownerSourceChanges, readOwnerTextRevisionSiblingHashes } from './project-owner-plan-service'
+import { assertLocalActorEnabled } from './project-owner-local-actor'
+import { getProjectOwnerPlanDraft, ownerSourceChanges, readOwnerTextRevisionSiblingHashes } from './project-owner-plan-service'
 
 // 授权内的复验可以替换已过期的原回执，只沿用同一评审及成果的冻结记录。
 function acceptedValidationEvidence(review: ReturnType<typeof listOwnerTechnicalReviewEvidence>[number],

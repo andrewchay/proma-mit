@@ -1,6 +1,6 @@
 import { remainingOwnerDispatchMicros } from './project-owner-dispatch-window'
 import { getOwnerManager } from './project-owner-management-store'
-import { assertLocalActorEnabled } from './project-owner-plan-service'
+import { assertLocalActorEnabled } from './project-owner-local-actor'
 import { requestOwnerAutonomousScheduleWake } from './project-owner-autonomous-scheduler-events'
 import * as store from './project-sqlite-store'
 import type { OwnerDispatchControl, OwnerDispatchControlEvent, ProjectOwnerGoalSubject } from '@gravitas/shared'

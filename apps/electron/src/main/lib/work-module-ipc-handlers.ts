@@ -114,8 +114,6 @@ import {
   listProjectTemplates,
   createProjectTemplateFromProject,
   applyProjectTemplate,
-  sendProjectSummaryToDingTalk,
-  sendProjectSummaryToFeishu,
   updateTask,
   deleteTask,
   createTaskDraft,
@@ -150,6 +148,7 @@ import {
   generateProjectRiskReport,
 } from './project-risk-report-service'
 import { listProjectAlerts } from './project-alert-service'
+import { sendProjectSummaryToDingTalk, sendProjectSummaryToFeishu } from './project-summary-delivery'
 import { generateProjectSummary } from './project-summary-service'
 import {
   createPollingTimer,

@@ -11,7 +11,7 @@ process.env.PROMA_TEST_CONFIG_DIR = directory
 mock.module('electron', () => buildElectronMock())
 let commandFixture: Array<Omit<ProjectOwnerDeliveryContext, 'priorAuthorization' | 'technicalReview'>
   & Pick<OwnerExecutionCommandView, 'grantAuthorization' | 'technicalReview' | 'reviewedExecution'>> = []
-mock.module('./project-owner-execution-command', () => ({ listOwnerExecutionCommands: () => commandFixture }))
+mock.module('./project-owner-command-view', () => ({ listOwnerExecutionCommands: () => commandFixture }))
 const store = await import('./project-sqlite-store')
 const goals = await import('./project-owner-goal-service')
 beforeAll(async () => { await store.initProjectDb() })

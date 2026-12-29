@@ -66,6 +66,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'manual-receipt-no-replay':'independent-actions-one-dispatch')
   checkClaim(dir,restart)
   checks.push(restart?'one-start-after-reopen':'rival-claim-blocked')
+  await checkReadModels(dir,restart)
+  checks.push(restart?'reopen-summary-no-dispatch':'approval-parser-command-query')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -528,4 +530,23 @@ function checkClaim(dir,restart) {
   }
   assert.throws(claim)
   assert.equal(count(),1)
+}
+
+import { generateProjectSummary } from '../../apps/electron/src/main/lib/project-summary-service'
+import { parsePilotHumanRequest } from '../../apps/electron/src/main/lib/project-pilot-human-request'
+import { listOwnerExecutionCommands } from '../../apps/electron/src/main/lib/project-owner-command-view'
+import { listOwnerTaskMaterializationHistory } from '../../apps/electron/src/main/lib/project-owner-materialization-history'
+
+async function checkReadModels(dir,restart) {
+  const file=dir+'/summary-id'
+  const projectId=restart?readFileSync(file,'utf8'):project.createProject({title:'只读摘要',description:''}).id
+  if (!restart) writeFileSync(file,projectId)
+  const summary=await generateProjectSummary(projectId)
+  assert.equal(summary.projectId,projectId)
+  assert.equal(summary.title,'只读摘要')
+  assert.equal(parsePilotHumanRequest('【需要人工：权限】等待批准').category,'权限')
+  assert.equal(parsePilotHumanRequest('【需要人工：权限】等待批准【人工拒绝】'),null)
+  assert.deepEqual(listOwnerExecutionCommands({projectId}),[])
+  assert.deepEqual(listOwnerTaskMaterializationHistory({projectId}),[])
+  assert.equal(project.listAgentExecutionsByProject(projectId).length,0)
 }

@@ -7,7 +7,7 @@ import { getProjectsDir } from './config-paths'
 import { ownerExecutionHash } from './project-owner-execution-hash'
 import { ownerTaskHasTextDelivery, readOwnerCommandFrozenSource } from './project-owner-employee-runtime'
 import { applyOwnerTextInsertionProposal, ownerTextDeliveryCharacterLimit, OWNER_NOTICE_BODY_ONLY_INSTRUCTION, OWNER_SINGLE_TEXT_LINE_BREAK_INSTRUCTION, OWNER_SINGLE_TEXT_RESPONSE_INSTRUCTION, OWNER_TEXT_HANDOFF_HEADER, OWNER_TEXT_APPEND_RESPONSE_INSTRUCTION, OWNER_TEXT_INSERTION_RESPONSE_INSTRUCTION, readOwnerSingleTextBody } from './project-owner-delivery-content'
-import { getOwnerTaskMaterializationRecord } from './project-owner-task-materialization'
+import { getOwnerTaskMaterializationRecord } from './project-owner-materialization-history'
 import * as store from './project-sqlite-store'
 
 export const OWNER_TEXT_DELIVERY_MAX_BYTES = 64 * 1024

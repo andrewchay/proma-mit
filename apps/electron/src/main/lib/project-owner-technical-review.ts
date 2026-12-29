@@ -17,7 +17,7 @@ import { ownerTaskDeliveryKind, readOwnerCommandFrozenSource } from './project-o
 import { ownerExecutionHash } from './project-owner-execution-hash'
 import { createHash } from 'node:crypto'
 import { getOwnerExecutionRevalidation } from './project-owner-execution-revalidation'
-import { getOwnerTaskMaterializationRecord } from './project-owner-task-materialization'
+import { getOwnerTaskMaterializationRecord } from './project-owner-materialization-history'
 import * as store from './project-sqlite-store'
 import { ownerSnapshotHasFilePathQuote, readOwnerMetadataQuote, resolveOwnerIndentationQuote, resolveOwnerTypographyQuote } from './project-owner-quote'
 import { OWNER_REVIEW_CRITERION_MAX_LENGTH } from './project-owner-criteria-trace'

@@ -10,7 +10,7 @@ import type {
   ProjectOwnerGoalSubject,
 } from '@gravitas/shared'
 import * as store from './project-sqlite-store'
-import { assertLocalActorEnabled } from './project-owner-plan-service'
+import { assertLocalActorEnabled } from './project-owner-local-actor'
 import { isCompletedStatus } from './task-status-logic'
 import { getOwnerExecutionPreparation } from './project-owner-execution-preparation'
 import { assertOwnerExecutionBoundaryIdle } from './project-owner-execution-preparation-evidence'

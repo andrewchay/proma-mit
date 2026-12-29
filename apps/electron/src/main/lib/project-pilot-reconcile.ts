@@ -5,7 +5,7 @@ import { getProjectChain } from './project-chain-service'
 import { getProjectDb, hasOwnerPlanningTaskEvidence, listAgentExecutionsByProject } from './project-sqlite-store'
 import { listTaskStatuses } from './task-status-store-bridge'
 import { resolveStateGroup } from './task-status-logic'
-import { parsePilotHumanRequest } from './project-pilot-approval'
+import { parsePilotHumanRequest } from './project-pilot-human-request'
 
 /** Pilot 的只读事实投影。没有授权/预算/命令契约前，不从此服务派发或调用模型。 */
 
