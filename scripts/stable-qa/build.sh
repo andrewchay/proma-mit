@@ -30,7 +30,12 @@ restore_main() {
 }
 trap restore_main EXIT
 git rev-parse HEAD > "$qa/base"
-git diff --binary HEAD -- ../../apps ../../packages ../../scripts | shasum -a 256 > "$qa/changes"
+inputs=(apps packages scripts bun.lock package.json docs/plans/gravitas-2/Gravitas-2.0-Migration.md)
+if [ "$check" = ar ] && [ -n "$(git -C ../.. ls-files --others --exclude-standard -- "${inputs[@]}")" ]; then
+  echo '请先暂存本次新增的构建输入，并隔离其他未跟踪文件' >&2
+  exit 1
+fi
+git -C ../.. diff --binary HEAD -- "${inputs[@]}" | shasum -a 256 > "$qa/changes"
 cp "$prototype" "$qa/reference.html"
 if [ "$check" = ar ]; then
   cp ../../docs/plans/gravitas-2/Gravitas-2.0-Migration.md "$qa/migration.md"

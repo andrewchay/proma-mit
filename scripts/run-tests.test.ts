@@ -187,6 +187,7 @@ test('Q02 退出码为零仍核对逐项覆盖，全跳过、部分、失败、�
   try {
     expect(run("test.skip('打开',()=>{})").state).toBe('skipped')
     const first="test('打开',()=>expect(1).toBe(1))\n"
+    expect(run(first+"test('恢复',()=>expect(1).toBe(1));test.skip('另项',()=>{})").state).toBe('incomplete')
     expect(run(first).checks[0]).toMatchObject({state:'incomplete',missing:['恢复'],code:0,executed:1})
     expect(run(first+"test('恢复',()=>expect(1).toBe(0))").state).toBe('failed')
     expect(run(first+"test('恢复',()=>expect(1).toBe(1))").state).toBe('passed')

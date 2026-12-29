@@ -38,7 +38,7 @@ export function receipt(xml: string, file: string, names: string[], code: number
     || root.getAttribute('tests') !== String(cases.length) || root.getAttribute('skipped') !== String(skipped)
     || root.getAttribute('failures') !== String(failed)
   const state = code !== 0 || failed ? 'failed' : invalid ? 'invalid' : !executed ? (skipped ? 'skipped' : 'empty')
-    : missing.length ? 'incomplete' : 'passed'
+    : missing.length || skipped ? 'incomplete' : 'passed'
   return {file, state, executed, skipped, failed, passed, missing, code}
 }
 
