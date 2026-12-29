@@ -56,6 +56,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'retry-history-unknown-blocked':'action-attempt-session')
   await checkEvents(dir,restart)
   checks.push(restart?'event-replay':'revoke-late-rebind-once')
+  checkLocalFailure()
+  checks.push('owner-local-failure-evidence')
   checkJournal(dir,restart)
   checks.push(restart?'reconciled-once-blocked':'interrupted-event-write')
   await checkGrant(dir,restart)
@@ -1024,4 +1026,19 @@ function checkLegacyTabs(dir,restart) {
   const valid = new Set(chat.getConversationMessages(id).length ? [id] : [])
   assert.deepEqual(migrateLegacyTabState(tabs,valid,new Set()),{mode:'chat',conversationId:id,agentSessionId:null})
   assert.equal(migrateLegacyTabState(tabs,new Set(),new Set()),null)
+}
+
+
+import { ownerPlanningLocalFailure } from '../../apps/electron/src/main/lib/project-owner-planning-run-service'
+
+function checkLocalFailure() {
+  const reason='真实冒烟请求次数边界无效'
+  const result={type:'result',session_id:'owner-local',subtype:'error_during_execution',finish_reason:'error',
+    result:'',errors:[reason],usage:{input_tokens:0,output_tokens:0},
+    owner_planning_usage:{inputTokens:null,outputTokens:null,cacheReadTokens:null,cacheWriteTokens:null}}
+  assert.equal(ownerPlanningLocalFailure(result,'owner-local'),reason)
+  for(const changed of [{session_id:'other'},{usage:{input_tokens:1,output_tokens:0}},{total_cost_usd:0.1},
+    {errors:[reason,'network']},{result:'partial'}]) {
+    assert.equal(ownerPlanningLocalFailure({...result,...changed},'owner-local'),undefined)
+  }
 }

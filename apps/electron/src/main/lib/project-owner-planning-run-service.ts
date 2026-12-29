@@ -165,9 +165,14 @@ function isUnsentRuntimeEnvelope(result: SDKResultMessage | null, sessionId: str
   if (result.type !== 'result' || result.session_id !== sessionId || result.subtype !== 'error_during_execution' || result.finish_reason !== 'error' || result.result !== '' || result.total_cost_usd !== undefined) return false
   const usage = result.usage as { input_tokens?: unknown; output_tokens?:unknown } | undefined
   const planningUsage = result.owner_planning_usage
-  return result.errors?.length === 1 && isOwnerPlanningConfigurationError(result.errors[0])
-    && usage !== undefined && Object.keys(usage).length === 2 && usage.input_tokens === 0 && usage.output_tokens === 0
-    && planningUsage !== undefined && hasOnlyNullUsage(planningUsage)
+  return Array.isArray(result.errors) && result.errors.length === 1 && typeof result.errors[0] === 'string' && isOwnerPlanningConfigurationError(result.errors[0])
+    && usage != null && Object.keys(usage).length === 2 && usage.input_tokens === 0 && usage.output_tokens === 0
+    && planningUsage != null && hasOnlyNullUsage(planningUsage)
+}
+/** 仅保留本地失败原因。是否真的未发送仍须核对持久准入与所有回执。 */
+export function ownerPlanningLocalFailure(result: SDKResultMessage | undefined, sessionId: string | undefined): string | undefined {
+  if (!sessionId || !result || !isUnsentRuntimeEnvelope(result, sessionId)) return
+  return result.errors?.[0]
 }
 /** 发送前配置失败的只读核查；缺少准入本身不足以解除未知请求门禁。 */
 export function isUnsentOwnerPlanningConfigurationFailure(executionId: string, receiptId: string): boolean {

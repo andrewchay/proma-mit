@@ -70,3 +70,21 @@ test('Given规划与员工共用8笔限制 When事务中申请第9笔 Then拒绝
     else process.env.GRAVITAS_OWNER_CHAIN_SMOKE_PRIOR_REQUESTS = prior
   }
 })
+
+test('Owner 本地上限回调只保留同会话、无费用和零用量的单一原因', async () => {
+  const { ownerPlanningLocalFailure } = await import('./project-owner-planning-run-service')
+  const message = '真实冒烟请求次数边界无效'
+  const result = {
+    type: 'result', subtype: 'error_during_execution', session_id: 'first', finish_reason: 'error',
+    result: '', errors: [message], usage: { input_tokens: 0, output_tokens: 0 },
+    owner_planning_usage: { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null },
+  }
+  const read = (overrides: Record<string, unknown>) => ownerPlanningLocalFailure(
+    { ...result, ...overrides } as import('@gravitas/shared').SDKResultMessage, 'first')
+  expect(read({})).toBe(message)
+  for (const change of [
+    { session_id: 'other' }, { subtype: 'success' }, { result: 'partial' }, { total_cost_usd: 0 },
+    { errors: ['network'] }, { errors: [message, message] }, { usage: null }, { owner_planning_usage: null },
+    { usage: { input_tokens: 0, output_tokens: 1 } }, { owner_planning_usage: { ...result.owner_planning_usage, cacheReadTokens: 1 } },
+  ]) expect(read(change)).toBeUndefined()
+})

@@ -15,7 +15,7 @@ import {
   hasOwnerBusinessExecutionEvidence,
   hasOwnerBusinessSessionEvidence,
 } from './project-owner-task-evidence'
-import { recordOwnerPlanningRun, requestOwnerPlanningStop, ownerPlanningPurposeExists } from './project-owner-planning-run-service'
+import { recordOwnerPlanningRun, requestOwnerPlanningStop, ownerPlanningPurposeExists, ownerPlanningLocalFailure } from './project-owner-planning-run-service'
 import { resolveOwnerPlanningTask, type OwnerPlanningTaskSource } from './project-owner-planning-source'
 /**
  * AI 员工（Agent Employee）服务
@@ -1656,7 +1656,13 @@ function handleExecutionComplete(
   if (execution.ownerCommandId && handleOwnerCommandRunCallback(execution, messages, stoppedByUser,
     failure ? `Owner模型未完整结束（${failure}），过程说明不能作为成果` : undefined,
     runtimeResult)) return
-  if (failure) return handleExecutionError(executionId, `模型未完整结束（${failure}），过程说明不能作为成果`, startedAt, runtimeSource, runtimeResult)
+  if (failure) {
+    const local = failure === 'error_during_execution' && runtimeSource === 'ai-sdk' && execution.entityType === 'task'
+      ? ownerPlanningLocalFailure(runtimeResult, execution.sessionId) : undefined
+    const error = local && ownerPlanningPurposeExists(execution.entityId, executionId)
+      ? local : `模型未完整结束（${failure}），过程说明不能作为成果`
+    return handleExecutionError(executionId, error, startedAt, runtimeSource, runtimeResult)
+  }
   if (quarantineOwnerBusinessExecution(execution)) return
   if (handleOwnerRunCallback(execution, runtimeSource, runtimeResult, stoppedByUser)) return
   if (execution.status !== 'running') return
