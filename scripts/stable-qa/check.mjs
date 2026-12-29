@@ -1,3 +1,4 @@
+import {checkDelegation} from './delegation.mjs'
 import {checkOutcomes} from './outcomes.mjs'
 import {checkTools} from './tools.mjs'
 import {checkIndex,checkNotice} from './history.mjs'
@@ -69,6 +70,7 @@ export async function checkDesktop(win,dir) {
     await shot('reopened',wc)
     await checkIndex(dir,ids[0],log)
     await checkNotice(dir,wc,log,shot,true)
+    await checkDelegation(wc,dir,log,true)
     appendFileSync(dir+'/status','PASS restart\n')
     return
   }
@@ -109,5 +111,6 @@ export async function checkDesktop(win,dir) {
   checkDispatch(dir,log)
   checkDispatchWindow(dir,log)
   writeFileSync(checkpoint,JSON.stringify(ids))
+  await checkDelegation(wc,dir,log,false)
   appendFileSync(dir+'/status','PASS first\n')
 }
