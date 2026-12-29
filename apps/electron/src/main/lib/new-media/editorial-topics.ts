@@ -113,7 +113,7 @@ async function editorialCopyView(topic: EditorialTopic, platform: NewMediaPlatfo
     storyboardShotCount: liveStoryboard?.storyboard.shots.length,
     videoVersions,
     videoOwnerAcceptance: videoAssetId && video
-      ? await getEditorialVideoOwnerAcceptance(topic.id, videoAssetId, video.sha256)
+      ? await getEditorialVideoOwnerAcceptance(topic.id, videoAssetId, video.sha256, { fingerprint, video })
       : undefined,
     videoRecovery: platform === 'douyin' && liveStoryboard
       ? await getEditorialSeedanceRecovery(draft.id, fingerprint).catch(() => 'unavailable' as const)

@@ -14,7 +14,7 @@ import { getProject } from '../project-sqlite-store'
 import { withDirectorDraftLock } from './director-draft-lock'
 import { assertStoryboardEvidence, editorialHash, getEditorialTopicView } from './editorial-topics'
 import {
-  fileDigest, getEditorialVideoOwnerAcceptance, getEditorialVideoVersion, VIDEO_OWNER_ACCEPTANCE_KIND, videoVersionId,
+  videoReviewDigest, fileDigest, getEditorialVideoOwnerAcceptance, getEditorialVideoVersion, VIDEO_OWNER_ACCEPTANCE_KIND, videoVersionId,
 } from './editorial-video-versions'
 import { getNewMediaRecord, putNewMediaRecord } from './new-media-sqlite-store'
 
@@ -27,6 +27,7 @@ interface VideoReviewHandoff {
   assetId: string
   sha256: string
   evidenceSha256: string
+  reviewDigest?: string
 }
 
 function reviewFilename(assetId: string): string {
@@ -70,11 +71,14 @@ export async function prepareEditorialVideoOwnerReview(
       const difference = previous ? (previous === sha256 ? '与上一版相同' : '与上一版不同') : '缺少可比记录'
       return '| ' + (index + 1) + ' | `' + sha256 + '` | ' + difference + ' |'
     }) ?? []
+    const reviewDigest = videoReviewDigest(input.fingerprint, video, version)
     const lines = [
+
       '# 抖音成片技术审阅清单', '',
       '- 选题 ID：`' + input.topicId + '`',
       '- 成片版本：`' + assetId + '`',
       '- 成片 SHA-256：`' + video.sha256 + '`',
+      '- 交付与镜头证据摘要 ' + reviewDigest,
       '- 时长：' + info.duration + ' 秒',
       '- 画幅：' + info.resolution,
       '- 音轨：' + (info.hasAudio ? '有' : '无'),
@@ -93,7 +97,7 @@ export async function prepareEditorialVideoOwnerReview(
     const evidenceSha256 = createHash('sha256').update(bytes).digest('hex')
     await putNewMediaRecord<VideoReviewHandoff>(HANDOFF_KIND, {
       id: editorialHash([projectId, evidenceSha256]), topicId: input.topicId, projectId,
-      assetId, sha256: video.sha256, evidenceSha256,
+      assetId, sha256: video.sha256, evidenceSha256, reviewDigest,
     }, () => requireReviewProject(projectId))
     return { filename: reviewFilename(assetId), data: bytes.toString('base64') }
   } finally {
@@ -131,8 +135,14 @@ export async function getEditorialVideoOwnerReviews(input: EditorialVideoOwnerRe
     const { topicId, assetId, sha256 } = handoff
     const { copy, reference } = await getDouyinReviewVersion(topicId)
     const acceptance = await getEditorialVideoOwnerAcceptance(topicId, assetId, sha256)
+    let current = false
+    if (reference && copy?.videoAssetId === assetId && handoff.reviewDigest) {
+      const verified = await requireVerifiedEditorialVideo(reference, assetId).catch(() => undefined)
+      current = !!verified && verified.video.sha256 === sha256 && handoff.reviewDigest ===
+        videoReviewDigest(reference.fingerprint, verified.video, await getEditorialVideoVersion(topicId, assetId))
+    }
     views.set(assetId, {
-      assetId, sha256, reference, current: copy?.videoAssetId === assetId, decided: Boolean(acceptance),
+      assetId, sha256, reference, current, decided: Boolean(acceptance),
       acceptance: acceptance?.projectId === input.projectId ? acceptance : undefined,
     })
   }
@@ -158,6 +168,8 @@ export async function decideEditorialVideoOwnerReview(input: EditorialVideoOwner
     const { video } = await requireVerifiedEditorialVideo(reference, assetId)
     if (video.sha256 !== sha256) throw new Error('当前成片与已发送的审阅证据不一致')
 
+    const reviewDigest = videoReviewDigest(reference.fingerprint, video, await getEditorialVideoVersion(topicId, assetId))
+    if (match.handoff.reviewDigest !== reviewDigest) throw new Error('成稿或镜头证据已变化，请重新发送审阅附件')
     const note = input.note?.trim() || undefined
     if (input.verdict === 'changes-requested' && !note) throw new Error('请填写需要返工的内容')
     const existing = await getEditorialVideoOwnerAcceptance(topicId, assetId, sha256)
@@ -170,7 +182,7 @@ export async function decideEditorialVideoOwnerReview(input: EditorialVideoOwner
       topicId, assetId, sha256, evidenceSha256, projectId: input.projectId, messageId: input.messageId,
       verdict: input.verdict, ...(note ? { note } : {}), reviewedAt: Date.now(),
     }
-    await putNewMediaRecord(VIDEO_OWNER_ACCEPTANCE_KIND, { id: videoVersionId(topicId, assetId), acceptance },
+    await putNewMediaRecord(VIDEO_OWNER_ACCEPTANCE_KIND, { id: videoVersionId(topicId, assetId), acceptance, reviewDigest },
       () => requireReviewProject(input.projectId))
     return acceptance
   })

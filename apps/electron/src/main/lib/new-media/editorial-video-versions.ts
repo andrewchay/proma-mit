@@ -53,9 +53,25 @@ export function getEditorialVideoVersion(topicId: string, assetId: string): Prom
 
 export const VIDEO_OWNER_ACCEPTANCE_KIND = 'editorial-video-owner-acceptance'
 
-export async function getEditorialVideoOwnerAcceptance(topicId: string, assetId: string, sha256: string): Promise<EditorialVideoOwnerAcceptance | undefined> {
-  const record = await getNewMediaRecord<{ acceptance: EditorialVideoOwnerAcceptance }>(VIDEO_OWNER_ACCEPTANCE_KIND, videoVersionId(topicId, assetId))
+// 文件内容相同也可能换过脚本、单镜来源或配音。历史回执保留，当前交付必须逐项匹配。
+export function videoReviewDigest(fingerprint: string, video: EditorialVideoRecord, version?: EditorialVideoVersionRecord) {
+  return createHash('sha256').update(JSON.stringify([
+    fingerprint, video.assetId, video.sha256, video.sourceHash, video.shotHashes, video.rawShotAssetId,
+    version?.draftId, version?.assetId, version?.sha256, version?.sourceHash, version?.parentAssetId,
+    version?.revisedShotIndex, version?.scriptHash, version?.storyboard, version?.shotHashes,
+    version?.shotEvidence, version?.shotSources, version?.narration,
+  ])).digest('hex')
+}
+
+export async function getEditorialVideoOwnerAcceptance(topicId: string, assetId: string, sha256: string,
+  current?: { fingerprint: string; video: EditorialVideoRecord }): Promise<EditorialVideoOwnerAcceptance | undefined> {
+  const record = await getNewMediaRecord<{ acceptance: EditorialVideoOwnerAcceptance; reviewDigest?: string }>(VIDEO_OWNER_ACCEPTANCE_KIND, videoVersionId(topicId, assetId))
   const result = record?.acceptance
+  if (result && current) {
+    const version = await getEditorialVideoVersion(topicId, assetId)
+    if (record?.reviewDigest !== videoReviewDigest(current.fingerprint, current.video, version)) return undefined
+    if (await fileDigest(editorialVideoPath(assetId)).catch(() => undefined) !== sha256) return undefined
+  }
   return result?.topicId === topicId && result.assetId === assetId && result.sha256 === sha256 ? result : undefined
 }
 

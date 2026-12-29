@@ -78,6 +78,8 @@ export async function checkDesktop(win, dir) {
   checks.push('plugin-disable-mcp-revoke')
   await checkMemoryAccess(dir,restart)
   checks.push('memory-archive-unbind')
+  await checkReviewBinding(restart)
+  checks.push('video-evidence-stale')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -709,4 +711,32 @@ async function checkMemoryAccess(dir,restart) {
   }
   assert.deepEqual(searchScopedMemoryItems({sessionId:data.sessionId,query:'QA22'}),[])
   assert.match((await read(data.current)).content,/不在当前会话授权范围/)
+}
+
+import * as videoVersions from '../../apps/electron/src/main/lib/new-media/editorial-video-versions'
+import { putNewMediaRecord as writeMediaRecord } from '../../apps/electron/src/main/lib/new-media/new-media-sqlite-store'
+import { dirname as assetDirectory } from 'node:path'
+
+async function checkReviewBinding(restart) {
+  const topicId='ar23', assetId='00000000-0000-4000-8000-000000000023'
+  const path=videoVersions.editorialVideoPath(assetId)
+  const id=videoVersions.videoVersionId(topicId,assetId)
+  if (!restart) {
+    mkdirSync(assetDirectory(path),{recursive:true})
+    writeFileSync(path,'QA synthetic bytes')
+  }
+  const sha256=await videoVersions.fileDigest(path)
+  const video={assetId,sha256,sourceHash:'story',shotHashes:['first','second']}
+  const version={...video,id,draftId:'draft',revisedShotIndex:0}
+  const current={video,fingerprint:'frozen'}
+  const check=()=>videoVersions.getEditorialVideoOwnerAcceptance(topicId,assetId,sha256,current)
+  if (!restart) {
+    const reviewDigest=videoVersions.videoReviewDigest(current.fingerprint,video,version)
+    await writeMediaRecord(videoVersions.VIDEO_VERSION_KIND,version)
+    await writeMediaRecord(videoVersions.VIDEO_OWNER_ACCEPTANCE_KIND,{id,reviewDigest,acceptance:{topicId,assetId,sha256,verdict:'approved'}})
+    assert.equal((await check()).verdict,'approved')
+    await writeMediaRecord(videoVersions.VIDEO_VERSION_KIND,{...version,revisedShotIndex:1})
+  }
+  assert.equal(await check(),undefined)
+  assert.equal((await videoVersions.getEditorialVideoOwnerAcceptance(topicId,assetId,sha256)).verdict,'approved')
 }

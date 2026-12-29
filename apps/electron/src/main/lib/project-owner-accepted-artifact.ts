@@ -100,7 +100,7 @@ export function resolveAcceptedArtifact(action: OwnerQualityAction): AcceptedArt
   // 独立评审必须与 Owner 决定绑定同一份可核验成果。
   if (!review || review.verdict !== 'approved' || review.artifactVerified !== true || review.artifactHash !== action.artifactHash) return null
   const artifact: OwnerQualityArtifact | null = readOwnerQualityArtifact(action.reviewerCommandId)
-  if (!artifact || artifact.contentHash !== action.artifactHash
+  if (!artifact || task.ownerStepLinkId !== artifact.stepLinkId || artifact.contentHash !== action.artifactHash
     || artifact.projectId !== action.projectId || artifact.taskId !== action.taskId
     || artifact.reworkOrdinal !== action.reworkOrdinal) return null
   if (ownerTextDeliveryLengthViolation(readOwnerCommandFrozenSource(action.reviewerCommandId).source, action.taskId, artifact.content)) return null

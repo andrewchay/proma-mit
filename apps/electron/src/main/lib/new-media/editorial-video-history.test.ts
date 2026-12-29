@@ -48,7 +48,7 @@ mock.module('../marketing/creative-video-service', () => ({
 const { createEditorialTopic, getEditorialTopicView } = await import('./editorial-topics')
 const { generateEditorialVideo, saveEditorialStoryboard, requireEditorialVideoPath, replaceEditorialVideoNarration } = await import('./editorial-media')
 const { saveDouyinDraft } = await import('./douyin-operations')
-const { closeNewMediaDb, deleteNewMediaRecord } = await import('./new-media-sqlite-store')
+const { closeNewMediaDb, putNewMediaRecord, deleteNewMediaRecord } = await import('./new-media-sqlite-store')
 const { editorialNarrationPath } = await import('./editorial-narration')
 const { decideEditorialVideoOwnerReview, getEditorialVideoOwnerReviews, prepareEditorialVideoOwnerReview } = await import('./editorial-video-owner-review')
 const projectStore = await import('../project-sqlite-store')
@@ -179,6 +179,10 @@ testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重
   await expect(decideEditorialVideoOwnerReview({ ...firstMessage, ...request, assetId: secondId })).rejects.toThrow('原始审阅附件')
   const secondMessage = await sendOwnerReview(project, review)
   const secondDecision = { ...secondMessage, assetId: secondId, verdict: 'approved' as const }
+  const changed = { ...manifest, revisedShotIndex: 1 }
+  await putNewMediaRecord(VIDEO_VERSION_KIND, changed)
+  await expect(decideEditorialVideoOwnerReview(secondDecision)).rejects.toThrow('镜头证据已变化')
+  await putNewMediaRecord(VIDEO_VERSION_KIND, manifest)
   await expect(decideEditorialVideoOwnerReview({ ...secondDecision, verdict: 'changes-requested' })).rejects.toThrow('填写需要返工')
   const approvedPath = await requireEditorialVideoPath(second.reference)
   const unchangedBytes = await readFile(approvedPath)
@@ -188,6 +192,9 @@ testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重
   await writeFile(approvedPath, unchangedBytes)
   expect(await decideEditorialVideoOwnerReview(secondDecision)).toMatchObject({ ...secondDecision, sha256: manifest.sha256 })
   expect((await current(topic.id)).copy.videoOwnerAcceptance?.messageId).toBe(secondMessage.messageId)
+  await putNewMediaRecord(VIDEO_VERSION_KIND, changed)
+  expect((await current(topic.id)).copy.videoOwnerAcceptance).toBeUndefined()
+  await putNewMediaRecord(VIDEO_VERSION_KIND, manifest)
 
   const [ownerFile] = await prepareOwnerMessageFiles('owner-review-fixture', undefined, [review], [])
   if (!ownerFile) throw new Error('Owner 未读到审阅附件')
