@@ -84,6 +84,8 @@ export async function checkDesktop(win, dir) {
   checks.push('restore-scoped-capability-request')
   await checkWindowBridge(win)
   checks.push('ipc-invalid-dispose')
+  await checkProjectRefresh(dir,restart)
+  checks.push('project-refresh-isolation')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -793,4 +795,31 @@ async function checkWindowBridge(win) {
   win.webContents.send(quickChannels.FOCUS)
   assert.equal(await js('window.__qaFocus'),1)
   await js('delete window.__qaStop; delete window.__qaFocus')
+}
+
+import { ProjectRefresh, tasksForProject } from '../../apps/electron/src/renderer/components/projects/project-task-view-sync'
+
+async function checkProjectRefresh(dir,restart) {
+  const path=dir+'/ar26.json'
+  if (!restart) {
+    const a=project.createProject({title:'A26',description:''})
+    const b=project.createProject({title:'B26',description:''})
+    const task=project.createTask(b.id,{title:'新版',description:''})
+    writeFileSync(path,JSON.stringify([a.id,b.id,task.id]))
+  }
+  const [a,b,id]=JSON.parse(readFileSync(path,'utf8'))
+  const refresh=new ProjectRefresh()
+  const errors=[],rows=[]
+  let finish
+  const slow=new Promise(resolve=>{finish=resolve})
+  const status=(name,failed)=>{if(failed) errors.push(name)}
+  const old=refresh.read('任务',()=>slow,()=>rows.push('旧值'),status)
+  const data=project.listTasks(b,{includeSubTasks:true,includeDrafts:true})
+  await refresh.read('任务',async()=>data,all=>rows.push(...tasksForProject(b,all).map(t=>t.id)),status)
+  await refresh.read('纪要',async()=>{throw Error('offline')},()=>rows.push('错误'),status)
+  finish([])
+  await old
+  assert.throws(()=>tasksForProject(a,data))
+  assert.deepEqual(rows,[id])
+  assert.deepEqual(errors,['纪要'])
 }

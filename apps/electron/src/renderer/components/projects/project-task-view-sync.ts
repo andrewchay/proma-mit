@@ -41,3 +41,33 @@ export function mergeTaskSnapshot<T extends TaskLike>(
   }
   return merged
 }
+
+/** 每个项目详情实例独立持有。各数据源只接受本源最近一次请求，离开页面后旧结果作废。 */
+export class ProjectRefresh {
+  private pending = new Map<string, symbol>()
+
+  clear() { this.pending.clear() }
+
+  async read<T>(source: string, load: () => Promise<T>, apply: (value: T) => void,
+    status: (source: string, failed: boolean) => void) {
+    const token = Symbol(source)
+    this.pending.set(source, token)
+    try {
+      const result = await load()
+      if (this.pending.get(source) !== token) return
+      apply(result)
+      status(source, false)
+    } catch {
+      if (this.pending.get(source) === token) status(source, true)
+    } finally {
+      if (this.pending.get(source) === token) this.pending.delete(source)
+    }
+  }
+}
+
+export function tasksForProject<T extends { projectId: string; parentId?: string; status: string }>(
+  projectId: string, all: T[],
+) {
+  if (all.some(task => task.projectId !== projectId)) throw new Error('任务所属项目已变化')
+  return all.filter(task => !task.parentId && task.status !== 'draft')
+}

@@ -60,3 +60,38 @@ test('Given 派生快照独有的草稿 When 合并 Then 草稿仍保留（不�
   // 顺序以授权列表为准，派生独有条目追加在末尾。
   expect(merged.map((task) => task.id)).toEqual(['a', 'b', 'draft-1'])
 })
+
+import { ProjectRefresh, tasksForProject } from './project-task-view-sync'
+import { createStore } from 'jotai'
+import { projectTasksAtom, optimisticMoveTaskAtom, rollbackTasksAtom, applyReorderResultAtom } from '../../atoms/project-atoms'
+
+test('刷新和销毁按来源隔离，乱序返回不会覆盖新任务', async () => {
+  const refresh = new ProjectRefresh()
+  const results: string[] = []
+  const status = (source: string, failed: boolean) => { if (failed) results.push(source) }
+  const apply = (value: string) => { results.push(value) }
+  const old = refresh.read('tasks', async () => 'old', apply, status)
+  const current = refresh.read('tasks', async () => 'fresh', apply, status)
+  const notes = refresh.read('notes', async () => { throw Error('offline') }, apply, status)
+  await Promise.all([old, current, notes])
+  const late = refresh.read('tasks', async () => 'late', apply, status)
+  refresh.clear()
+  await late
+  expect(results).toEqual(['fresh', 'notes'])
+  const task = { projectId: 'a', status: 'pending' }
+  expect(tasksForProject('a', [task, { ...task, status: 'draft' }, { ...task, parentId: 'p' }])).toEqual([task])
+  expect(() => tasksForProject('b', [task])).toThrow()
+})
+
+test('拖动的旧回执和旧回滚都不能覆盖新任务快照', () => {
+  const store = createStore()
+  const projectId = 'p'
+  const task = { id: 't', projectId, title: '初始', description: '', status: 'pending', priority: 'low' as const,
+    createdAt: 0, updatedAt: 0, sortOrder: 1 }
+  store.set(projectTasksAtom, new Map([[projectId, [task]]]))
+  const snapshot = store.set(optimisticMoveTaskAtom, { projectId, taskId: 't', newStatusId: 'paused', newSortOrder: 2 })
+  store.set(projectTasksAtom, new Map([[projectId, [{ ...task, title: '新值' }]]]))
+  store.set(rollbackTasksAtom, { projectId, snapshot })
+  store.set(applyReorderResultAtom, { projectId, expected: snapshot.applied, result: { task } })
+  expect(store.get(projectTasksAtom).get(projectId)?.[0]?.title).toBe('新值')
+})

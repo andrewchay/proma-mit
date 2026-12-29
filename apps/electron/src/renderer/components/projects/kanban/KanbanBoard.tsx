@@ -130,13 +130,13 @@ export function KanbanBoard({ projectId, onChanged }: KanbanBoardProps): React.R
       })
       .then((result) => {
         // IPC 返回落盘后的权威值（含重编号波及任务）直接更新 atom，免整列重拉
-        applyReorderResult({ projectId, result: result as { task?: ProjectTaskAtom; rewrittenTasks?: ProjectTaskAtom[] } })
+        applyReorderResult({ projectId, expected: snapshot.applied, result: result as { task?: ProjectTaskAtom; rewrittenTasks?: ProjectTaskAtom[] } })
       })
       .catch((error: unknown) => {
         if (snapshot) rollback({ projectId, snapshot })
         setNotice(`移动失败：${error instanceof Error ? error.message : String(error)}`)
       })
-    onChanged?.()
+      .finally(() => onChanged?.())
   }
 
   const activeStateGroup = activeTask

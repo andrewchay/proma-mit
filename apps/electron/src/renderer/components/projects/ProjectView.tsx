@@ -12,7 +12,7 @@ import { AGENT_REACH_PARAM_LABELS, AGENT_REACH_WATCH_TEMPLATES, type WebWatchSou
  */
 
 import * as React from 'react'
-import { mergeTaskSnapshot } from './project-task-view-sync'
+import { mergeTaskSnapshot, ProjectRefresh, tasksForProject } from './project-task-view-sync'
 import { useState, useEffect, useCallback, useMemo } from "react"
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
@@ -57,7 +57,8 @@ import { openSessionInStore } from '@/lib/open-session'
  * 看板容器：拉取看板数据写入 Jotai（任务表 + 状态定义），
  * 供 KanbanBoard 拖拽乐观更新使用。
  */
-function KanbanBoardContainer({ projectId, onDataChanged }: {
+function KanbanBoardContainer({ projectId, onDataChanged, revision }: {
+  revision: readonly Task[]
   projectId: string
   onDataChanged?: () => void
 }): React.ReactElement {
@@ -80,7 +81,7 @@ function KanbanBoardContainer({ projectId, onDataChanged }: {
     return () => {
       cancelled = true
     }
-  }, [projectId, setProjectTasks, setProjectTaskStatuses])
+  }, [projectId, revision, setProjectTasks, setProjectTaskStatuses])
 
   return <KanbanBoard projectId={projectId} onChanged={onDataChanged} />
 }
@@ -1036,7 +1037,6 @@ function ProjectDetail({
   const [tasks, setTasks] = useState<Task[]>([])
   const [taskStatuses, setTaskStatuses] = useState<ProjectTaskStatus[]>([])
   const [notes, setNotes] = useState<MeetingNote[]>([])
-  const [, setBoard] = useState<KanbanBoard | null>(null)
   const [pollingStatus, setPollingStatus] = useState<Record<string, boolean>>({})
   const [isPollingLoading, setIsPollingLoading] = useState<Record<string, boolean>>({})
   const [riskReport, setRiskReport] = useState<{
@@ -1059,45 +1059,40 @@ function ProjectDetail({
   const [isSendingSummary, setIsSendingSummary] = useState(false)
   const [isSendingFeishuSummary, setIsSendingFeishuSummary] = useState(false)
 
-  const loadData = useCallback(async () => {
-    try {
-      const [taskList, noteList, boardData, retryEvents, dependencyTaskList, dependencyList, blockerList, alerts, activityItems, statusList] = await Promise.all([
-        callProjectAPI<Task[]>('listTasks', project.id),
-        callProjectAPI<MeetingNote[]>('listMeetingNotes', project.id),
-        callProjectAPI<KanbanBoard>('getKanbanBoard', project.id),
-        callProjectAPI<TodoRetryEvent[]>('listDingTalkTodoRetries', project.id),
-        callProjectAPI<Task[]>('listTasks', project.id, { includeSubTasks: true, includeDrafts: true }),
-        callProjectAPI<TaskDependency[]>('listTaskDependencies', project.id),
-        callProjectAPI<TaskBlocker[]>('listTaskBlockers', project.id),
-        callProjectAPI<ProjectAlert[]>('listProjectAlerts', project.id),
-        callProjectAPI<ProjectActivity[]>('listProjectActivities', project.id),
-        callProjectAPI<ProjectTaskStatus[]>('listTaskStatuses', project.id),
-      ])
-      setTasks(taskList)
-      setNotes(noteList)
-      setBoard(boardData)
-      setTaskStatuses(statusList)
-      setTodoRetries(retryEvents)
-      setDependencyTasks(dependencyTaskList)
-      setDependencies(dependencyList)
-      setBlockers(blockerList)
-      setProjectAlerts(alerts)
-      setActivities(activityItems)
-    } catch (err) {
-      console.error('加载项目详情失败:', err)
-    }
-  }, [project.id])
+  const refresh = useMemo(() => new ProjectRefresh(), [project.id])
+  const [unavailable, setUnavailable] = useState<string[]>([])
+  useEffect(() => () => refresh.clear(), [refresh])
+  const report = useCallback((source: string, failed: boolean) => {
+    setUnavailable(prev => failed === prev.includes(source) ? prev :
+      failed ? [...prev, source] : prev.filter(item => item !== source))
+  }, [])
+  const readTasks = useCallback(() => refresh.read('任务',
+    () => callProjectAPI<Task[]>('listTasks', project.id, { includeSubTasks: true, includeDrafts: true }),
+    all => {
+      setTasks(tasksForProject(project.id, all))
+      setDependencyTasks(all)
+    }, report), [refresh, project.id, report])
 
-  const taskRefreshSequence = React.useRef(0)
-  React.useEffect(() => () => { taskRefreshSequence.current++ }, [project.id])
+  const loadData = useCallback(async () => {
+    const read = <T,>(source: string, method: string, apply: (rows: T[]) => void) =>
+      refresh.read(source, () => callProjectAPI<T[]>(method, project.id), apply, report)
+    await Promise.all([
+      readTasks(),
+      read<MeetingNote>('会议纪要', 'listMeetingNotes', setNotes),
+      read<TodoRetryEvent>('待办重试', 'listDingTalkTodoRetries', setTodoRetries),
+      read<TaskDependency>('依赖', 'listTaskDependencies', setDependencies),
+      read<TaskBlocker>('阻塞', 'listTaskBlockers', setBlockers),
+      read<ProjectAlert>('提醒', 'listProjectAlerts', setProjectAlerts),
+      read<ProjectActivity>('动态', 'listProjectActivities', setActivities),
+      read<ProjectTaskStatus>('任务状态', 'listTaskStatuses', setTaskStatuses),
+    ])
+  }, [project.id, refresh, report, readTasks])
+
   const applyTasksChange = useCallback((next: Task[]) => {
     setTasks(next)
-    setDependencyTasks((current) => mergeTaskSnapshot(current, next, (task) => Boolean(task.parentId) || task.status === 'draft'))
-    const sequence = ++taskRefreshSequence.current
-    void callProjectAPI<Task[]>('listTasks', project.id, { includeSubTasks: true, includeDrafts: true })
-      .then((all) => { if (sequence === taskRefreshSequence.current) setDependencyTasks(all) })
-      .catch((error) => console.error('刷新项目派生任务失败:', error))
-  }, [project.id])
+    setDependencyTasks(current => mergeTaskSnapshot(current, next, task => Boolean(task.parentId) || task.status === 'draft'))
+    void readTasks()
+  }, [readTasks])
 
   const ownerTasksRefreshed = useAtomValue(ownerTaskListRefreshSignalAtom)
   React.useEffect(() => {
@@ -1353,6 +1348,10 @@ function ProjectDetail({
           {!preview && primaryTab !== 'pilot' && ownerTaskId && <button type="button" className="px-4 py-2 text-sm text-primary underline" onClick={() => { navigateToOwner(null); showOwner() }}>返回项目 Owner</button>}
           {!preview && <ProjectOwnerHome projectId={project.id} taskId={ownerTaskId} showProjectDetails={primaryTab !== 'owner'} projectDetailsKind={primaryTab === 'chain' || primaryTab === 'pilot' ? primaryTab : undefined} onProjectDetailsHost={setDetailsHost} onShowOwner={showOwner} onShowDeliveries={showDeliveries} />}
           <ProjectDetailsPlacement key={project.id} target={detailsHost} visible={detailsActive}>{detailsWasOpened && <div hidden={!detailsActive} className="mt-6 rounded-xl bg-card p-4 shadow-sm">
+      {unavailable.length > 0 && <div role="status" className="px-3 py-2 text-sm text-muted-foreground">
+        {unavailable.join('、')}暂时无法刷新，已保留可用记录。
+        <button className="ml-2 underline" onClick={() => void loadData()}>重试</button>
+      </div>}
       {/* 项目操作栏 */}
       <div className="flex flex-wrap items-start justify-between gap-3 px-3 py-3">
         <div className="flex-1">
@@ -1591,7 +1590,7 @@ function ProjectDetail({
           />
         )}
         {detailTab === 'board' && (
-          <KanbanBoardContainer projectId={project.id} onDataChanged={loadData} />
+          <KanbanBoardContainer revision={dependencyTasks} projectId={project.id} onDataChanged={loadData} />
         )}
         {detailTab === 'gantt' && (
           <GanttView tasks={dependencyTasks} statuses={taskStatuses} dependencies={dependencies} blockers={blockers} />

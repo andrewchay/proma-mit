@@ -146,7 +146,7 @@ export const optimisticMoveTaskAtom = atom(
     taskId: string
     newStatusId: string
     newSortOrder: number
-  }): ProjectTaskAtom[] => {
+  }) => {
     const tasks = get(projectTasksAtom).get(payload.projectId) ?? []
     const snapshot = [...tasks]
     const next = tasks.map((task) =>
@@ -155,15 +155,16 @@ export const optimisticMoveTaskAtom = atom(
         : task,
     )
     set(projectTasksAtom, new Map(get(projectTasksAtom)).set(payload.projectId, next))
-    return snapshot
+    return { previous: snapshot, applied: next }
   },
 )
 
 /** 回滚：恢复快照 */
 export const rollbackTasksAtom = atom(
   null,
-  (get, set, payload: { projectId: string; snapshot: ProjectTaskAtom[] }) => {
-    set(projectTasksAtom, new Map(get(projectTasksAtom)).set(payload.projectId, [...payload.snapshot]))
+  (get, set, payload: { projectId: string; snapshot: { previous: ProjectTaskAtom[]; applied: ProjectTaskAtom[] } }) => {
+    if (get(projectTasksAtom).get(payload.projectId) !== payload.snapshot.applied) return
+    set(projectTasksAtom, new Map(get(projectTasksAtom)).set(payload.projectId, payload.snapshot.previous))
   },
 )
 
@@ -173,8 +174,10 @@ export const rollbackTasksAtom = atom(
  */
 export const applyReorderResultAtom = atom(
   null,
-  (get, set, payload: { projectId: string; result: { task?: ProjectTaskAtom; rewrittenTasks?: ProjectTaskAtom[] } }) => {
-    if (!payload.result?.task) return
+  (get, set, payload: { projectId: string; expected?: ProjectTaskAtom[]; result: { task?: ProjectTaskAtom; rewrittenTasks?: ProjectTaskAtom[] } }) => {
+    if (payload.expected && get(projectTasksAtom).get(payload.projectId) !== payload.expected) return
+    if (!payload.result?.task || payload.result.task.projectId !== payload.projectId) return
+    if (payload.result.rewrittenTasks?.some(task => task.projectId !== payload.projectId)) return
     const tasks = get(projectTasksAtom).get(payload.projectId) ?? []
     const patchMap = new Map<string, ProjectTaskAtom>([
       [payload.result.task.id, payload.result.task],
