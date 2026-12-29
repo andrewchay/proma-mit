@@ -1,3 +1,4 @@
+import {checkHandoff} from './runtime-handoff.mjs'
 import {checkAttachmentRace} from './attachment-race.mjs'
 import {checkSpaces} from './dual-space.mjs'
 import {checkDelegation} from './delegation.mjs'
@@ -53,6 +54,8 @@ export async function checkDesktop(win,dir) {
   log({version:app.getVersion(),fingerprint,prototype,info})
   assert(info.width===1440&&info.height===750&&info.bridge&&info.text&&info.ready==='complete')
   const checkpoint=dir+'/projects.json'
+  const restart=existsSync(checkpoint)
+  await checkHandoff(dir,log,restart)
   await checkTools(dir,log,existsSync(checkpoint))
   await checkOutcomes(dir,log,existsSync(checkpoint))
   await checkAdoption(dir,log)
