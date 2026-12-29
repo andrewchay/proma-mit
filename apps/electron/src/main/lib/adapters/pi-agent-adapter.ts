@@ -524,7 +524,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       // 原生视觉模型需要收到 Web Bridge 和 Computer Use 的截图。
       images: { blockImages: textOnlyDeepSeek },
     })
-    customTools = workflowTools(customTools, input.workflowCapabilityPolicy)
+    customTools = workflowTools(customTools, input.workflowCapabilityPolicy, 1)
     const toolPrompt = customTools
       .map((tool) => `- ${tool.name}: ${tool.description}`)
       .join('\n')

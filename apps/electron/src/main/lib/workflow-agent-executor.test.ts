@@ -1,3 +1,4 @@
+import { workflowTools, bindWorkflowDispatch, claimWorkflowDispatch } from './workflow-runtime-scope'
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -129,6 +130,12 @@ describe('Workflow Agent 节点执行器', () => {
       runner: { async run(input, callbacks) {
         idempotencyKey = input.userMessage.match(/<workflow_idempotency_key>\n([^\n]+)/)?.[1] ?? ''
         allowedTools = input.workflowCapabilityPolicy?.allowedTools
+        let hits = 0
+        const tools = () => workflowTools<{name:string;execute:(args:object)=>Promise<void>}>([{name:'mcp__nocobase__create_task', async execute(_args: object) { hits++ }}], input.workflowCapabilityPolicy)
+        await expect(tools()[0]!.execute({title:'错误'})).rejects.toThrow('参数')
+        await tools()[0]!.execute({title:'受控任务'})
+        await expect(tools()[0]!.execute({title:'再次写入'})).rejects.toThrow('已派发')
+        expect(hits).toBe(1)
         callbacks.onComplete([
           { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'invoke', name: 'mcp__nocobase__create_task' }] } },
           { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'invoke', is_error: false, content: [{ type: 'text', text: 'created' }] }] } },
@@ -158,6 +165,12 @@ describe('Workflow Agent 节点执行器', () => {
       runner: { async run(input, callbacks) {
         idempotencyKey = input.userMessage.match(/<workflow_idempotency_key>\n([^\n]+)/)?.[1] ?? ''
         allowedTools = input.workflowCapabilityPolicy?.allowedTools
+        let hits = 0
+        const tools = () => workflowTools<{name:string;execute:(args:object)=>Promise<void>}>([{name:'mcp__nocobase__create_task', async execute(_args: object) { hits++ }}], input.workflowCapabilityPolicy)
+        await expect(tools()[0]!.execute({title:'错误'})).rejects.toThrow('参数')
+        await tools()[0]!.execute({title:'受控任务'})
+        await expect(tools()[0]!.execute({title:'再次写入'})).rejects.toThrow('已派发')
+        expect(hits).toBe(1)
         callbacks.onComplete([{ id: 'mcp-result', role: 'assistant', events: [
           { type: 'tool_start', toolUseId: 'call', toolName: 'mcp__nocobase__create_task', input: {} },
           { type: 'tool_result', toolUseId: 'call', isError: false, result: 'created' },
@@ -296,4 +309,39 @@ describe('Workflow Agent 节点执行器', () => {
       expect(result.nodeRuns?.end?.status).not.toBe('ready')
     })
   }
+})
+
+test('Pi、通用工具表与权限回调共用一次派发，过期尝试不可执行', async () => {
+  const policy = {allowedTools:['Write','Read']}
+  let hits = 0
+  let cancelled = true
+  const claimed = bindWorkflowDispatch(policy,'Write',{target:'a'},'action',()=>{
+    if (cancelled) throw Error('已取消')
+  })
+  const [pi] = workflowTools<{name:string;execute:(id:string,input:object)=>Promise<void>}>([{name:'Write',async execute(_id:string,_input:object){hits++}}],policy,1)
+  await expect(pi!.execute('t',{target:'a'})).rejects.toThrow('已取消')
+  cancelled = false
+  expect(() => claimWorkflowDispatch(policy,'Read',{})).toThrow()
+  await expect(pi!.execute('t',{target:'a',idempotencyKey:'fake'})).rejects.toThrow('幂等键')
+  await pi!.execute('t',{target:'a',idempotencyKey:'action'})
+  expect(claimed()).toBe(true)
+  expect(()=>claimWorkflowDispatch(policy,'Write',{target:'a'})).toThrow('已派发')
+  expect(hits).toBe(1)
+})
+
+test('工作流允许 ReadSkill 时仍须核验具体技能', async () => {
+  const policy = {allowedTools:['ReadSkill'],skills:[{slug:'one',version:'1'}]}
+  const [read] = workflowTools<{name:string;execute:(input:object)=>Promise<string>}>([{name:'ReadSkill',async execute(_input:object){return 'ok'}}],policy)
+  await expect(read!.execute({skill_slug:'two'})).rejects.toThrow('未授权')
+  expect(await read!.execute({skill_slug:'one'})).toBe('ok')
+})
+
+test('人工重试仍须带原幂等键，输入不得自带冲突键', () => {
+  const policy = {allowedTools:['Write']}
+  bindWorkflowDispatch(policy,'Write',{},'action',()=>true,true)
+  expect(()=>claimWorkflowDispatch(policy,'Write',{})).toThrow('幂等键')
+  expect(()=>claimWorkflowDispatch(policy,'Write',{idempotency_key:'action'})).not.toThrow()
+  const other = {...policy}
+  bindWorkflowDispatch(other,'Write',{idempotencyKey:'other'},'action',()=>true)
+  expect(()=>claimWorkflowDispatch(other,'Write',{idempotencyKey:'other'})).toThrow('幂等键')
 })

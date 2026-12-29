@@ -359,7 +359,14 @@ async function checkAttempts(dir,restart) {
     assert.equal(outcome.status,'blocked')
     const ok=flow.createWorkflowRun(id,{})
     const confirmed=await executeWorkflowAgentNode(id,ok.id,node,'local',undefined,{
-      sessionFactory:{create:()=>({id:'native'})},runner:{async run(_,cb){cb.onComplete([
+      sessionFactory:{create:()=>({id:'native'})},runner:{async run(input,cb){
+        let hits=0
+        const tools=()=>workflowTools([{name:'Read',async execute(){hits++}}],input.workflowCapabilityPolicy)
+        await assert.rejects(tools()[0].execute({wrong:true}),/参数/)
+        await tools()[0].execute({})
+        await assert.rejects(tools()[0].execute({other:true}),/派发/)
+        assert.equal(hits,1)
+        cb.onComplete([
         {type:'assistant',message:{content:[{type:'tool_use',id:'use',name:'Read'}]}},
         {type:'user',message:{content:[{type:'tool_result',tool_use_id:'use',is_error:false,content:'ok'}]}}
       ])}}
@@ -638,7 +645,7 @@ async function checkEngines() {
 }
 
 import { admitAgentRun } from '../../apps/electron/src/main/lib/agent-run-admission'
-import { scopeWorkflowInput, workflowTools, workflowSkillPaths } from '../../apps/electron/src/main/lib/workflow-runtime-scope'
+import { bindWorkflowDispatch, claimWorkflowDispatch, scopeWorkflowInput, workflowTools, workflowSkillPaths } from '../../apps/electron/src/main/lib/workflow-runtime-scope'
 import { runtimeReceipt, runFailureSubtype } from '../../apps/electron/src/main/lib/agent-run-verdict'
 
 function checkEntryVerdicts(dir,restart) {
@@ -658,6 +665,10 @@ function checkEntryVerdicts(dir,restart) {
     assert.throws(()=>admitAgentRun({...input,source},binding),/dispatcher/)
   }
   const tail={type:'result',subtype:'success',total_cost_usd:0.01}
+  const replay={allowedTools:['Write']}
+  bindWorkflowDispatch(replay,'Write',{},'original',()=>true,true)
+  assert.throws(()=>claimWorkflowDispatch(replay,'Write',{}),/幂等键/)
+  claimWorkflowDispatch(replay,'Write',{idempotency_key:'original'})
   const scope=scopeWorkflowInput({workflowCapabilityPolicy:{allowedTools:[]},mcpServers:{a:{enabled:true}}})
   assert.equal(scope.disableTools,true)
   assert.deepEqual(workflowSkillPaths('/skills',{allowedTools:['Agent']}),[])

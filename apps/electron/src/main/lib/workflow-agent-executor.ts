@@ -1,3 +1,4 @@
+import { bindWorkflowDispatch } from './workflow-runtime-scope'
 import { runFailureSubtype } from './agent-run-verdict'
 /** Workflow Agent/Skill 节点执行适配器。 */
 
@@ -187,12 +188,14 @@ export async function executeWorkflowAgentNode(
   }
   const leased = node?.kind === 'tool' ? acquireWorkflowSideEffectLease(workflowId, runId, nodeId) : undefined
   const prompt = getNodePrompt(initial, nodeId, nodeInput, leased?.nodeRuns[nodeId]?.sideEffect?.idempotencyKey)
-  const policy = getNodeCapabilityPolicy(initial, nodeId)
+  const policy = { ...getNodeCapabilityPolicy(initial, nodeId) }
   const runner = dependencies.runner ?? defaultRunner
   const sessionFactory = dependencies.sessionFactory ?? defaultSessionFactory
   const started = leased ?? startWorkflowNode(workflowId, runId, nodeId)
   const attemptId = started.nodeRuns[nodeId]!.attemptId!
   const check = (): WorkflowRun => currentWorkflowAttempt(workflowId, runId, nodeId, attemptId)
+  const dispatched = leased && bindWorkflowDispatch(policy, (node?.config as { toolName: string }).toolName,
+    nodeInput, leased.nodeRuns[nodeId]!.sideEffect!.idempotencyKey, check, Boolean(leased.nodeRuns[nodeId]!.previousAttempts?.length))
   let session: { id: string }
   try {
     session = await sessionFactory.create(`Workflow: ${initial.snapshot.definition.name}`, channelId, initial.workspaceId)
@@ -244,7 +247,7 @@ export async function executeWorkflowAgentNode(
     const events = messages.flatMap(m => m.role === 'assistant' || m.role === 'tool' ? m.events ?? [] : [])
     const calls = events.filter(e => e.type === 'tool_start' || e.type === 'tool_result')
     const [start, end] = calls
-    if (calls.length !== 2 || start?.type !== 'tool_start' || start.toolName !== expected || !start.toolUseId
+    if (!dispatched?.() || calls.length !== 2 || start?.type !== 'tool_start' || start.toolName !== expected || !start.toolUseId
       || end?.type !== 'tool_result' || end.toolUseId !== start.toolUseId || end.isError !== false
       || (end.toolName !== undefined && end.toolName !== expected) || !end.result?.trim()) {
       return requireWorkflowSideEffectIntervention(workflowId, runId, nodeId, '缺少唯一匹配的成功工具回执，请核对远端结果')

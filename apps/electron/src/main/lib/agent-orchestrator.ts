@@ -1,3 +1,4 @@
+import { claimWorkflowDispatch } from './workflow-runtime-scope'
 import { buildConversationTitlePrompt, cleanConversationTitle, fallbackConversationTitle } from './conversation-title'
 import { assertNoOwnerBusinessSession } from './project-owner-task-evidence'
 import { assertToolAllowedForSessionPurpose, isOwnerWorkspaceFileActionCandidate } from './project-owner-execution-gates'
@@ -3067,6 +3068,7 @@ export class AgentOrchestrator {
         if (result.behavior !== 'allow') return result
         try {
           requireBoundSessionId(sessionIdentityOwner, sessionIdentity)
+          claimWorkflowDispatch(workflowCapabilityPolicy, toolName, result.updatedInput ?? input)
         } catch (error) {
           return { behavior: 'deny' as const, message: `工具执行失败: ${describeIdentityFailure(error)}` }
         }
@@ -3101,7 +3103,7 @@ export class AgentOrchestrator {
         // Worker 子代理在 bypassPermissions 模式下也会被自动放行。
         allowDangerouslySkipPermissions: !canUseTool,
         canUseTool,
-        ...(initialPermissionMode === 'auto' && { allowedTools: [...SAFE_TOOLS] }),
+        ...(!workflowCapabilityPolicy && initialPermissionMode === 'auto' && { allowedTools: [...SAFE_TOOLS] }),
         // claude_code preset 提供基础环境信息（platform/shell/OS/git/model/知识截止日期等）
         // buildSystemPrompt 追加 Proma 特有指令（角色定义、SubAgent 策略、工作区信息等）
         systemPrompt: {
