@@ -25,10 +25,9 @@ import { activeViewAtom, enterStudioAtom } from '../../atoms/active-view'
 import { agentSessionsAtom } from '../../atoms/agent-atoms'
 import { conversationsAtom } from '../../atoms/chat-atoms'
 import { draftSessionIdsAtom } from '../../atoms/draft-session-atoms'
-import { newMediaApprovalNavigationAtom } from '../../atoms/new-media-navigation'
 import { openMessageFilePreviewAtom, previewFileMapAtom } from '../../atoms/preview-atoms'
 import { ownerConversationNavigationAtom } from '../../atoms/project-owner-management-atoms'
-import { visibleExtendedWorkModulesAtom } from '../../atoms/work-module-registry'
+import { approvalModuleAtom, openDomainApprovalAtom } from '../../atoms/work-module-registry'
 import { useOpenSession } from '../../hooks/useOpenSession'
 import { cn } from '../../lib/utils'
 import { buildProjectViewModel, projectStatusLabels } from '../projects/project-owner-workbench-model'
@@ -138,7 +137,8 @@ export function WorkbenchView(): React.ReactElement {
       && current.followUp.revision === reschedule.followUp.revision && current.suggestedAt === reschedule.suggestedAt
   })
   const validReschedule = selectedReschedule && selectedReschedule.reschedule
-  const mediaVisible = useAtomValue(visibleExtendedWorkModulesAtom).some(module => module.id === 'new-media')
+  const approvalModule = useAtomValue(approvalModuleAtom)
+  const approvalsVisible = !!approvalModule
   const agents = useAtomValue(agentSessionsAtom)
   const chats = useAtomValue(conversationsAtom)
   const drafts = useAtomValue(draftSessionIdsAtom)
@@ -155,7 +155,7 @@ export function WorkbenchView(): React.ReactElement {
   const modules = useAtomValue(enabledDevModulesAtom)
   const setView = useSetAtom(activeViewAtom)
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
-  const navigateApproval = useSetAtom(newMediaApprovalNavigationAtom)
+  const navigateApproval = useSetAtom(openDomainApprovalAtom)
   const openPreview = useSetAtom(openMessageFilePreviewAtom)
   const { openSession } = useOpenSession()
   const store = useStore()
@@ -183,8 +183,8 @@ export function WorkbenchView(): React.ReactElement {
   }, [loadProjects, loadFiles])
 
   useEffect(() => {
-    if (mediaVisible) void loadApprovals()
-  }, [loadApprovals, mediaVisible])
+    if (approvalsVisible) void loadApprovals()
+  }, [loadApprovals, approvalsVisible])
 
   useEffect(() => {
     if (capabilityApprovalsAvailable) void loadCapabilityApprovals()
@@ -193,7 +193,7 @@ export function WorkbenchView(): React.ReactElement {
   function refresh() {
     void loadProjects()
     void loadFiles()
-    if (mediaVisible) void loadApprovals()
+    if (approvalsVisible) void loadApprovals()
     if (capabilityApprovalsAvailable) void loadCapabilityApprovals()
     setProjectRefresh(value => value + 1)
   }
@@ -205,8 +205,7 @@ export function WorkbenchView(): React.ReactElement {
       return
     }
     if (target.kind === 'approval') {
-      navigateApproval({ actionId: target.actionId })
-      setView('new-media')
+      navigateApproval(target.actionId)
       return
     }
     if (target.kind === 'capability-approval') {
@@ -229,7 +228,7 @@ export function WorkbenchView(): React.ReactElement {
     }
   }
 
-  const pending = pendingWorkbenchItems(projects, mediaVisible ? approvalSource.data : [], capabilityApprovalSource.data)
+  const pending = pendingWorkbenchItems(projects, approvalsVisible ? approvalSource.data : [], capabilityApprovalSource.data)
   const pendingShown = pending.filter(item => pendingFilter === 'all' || item.category === pendingFilter)
   const recent = recentWorkbenchItems(agents, chats, drafts, fileSource.data, previews)
   const recentShown = recentFilter === 'conversation' ? recent.conversations : recentFilter === 'file' ? recent.files
@@ -238,12 +237,12 @@ export function WorkbenchView(): React.ReactElement {
   const next = nextWorkbenchFollowUp(projects)
   const focus = homeFocus(projects, pending, next?.project.id)
   const projectLoading = projectSource.status === 'idle' || projectSource.status === 'loading' || projects.some(row => row.status === 'loading')
-  const pendingLoading = projectLoading || (mediaVisible && ['idle', 'loading'].includes(approvalSource.status))
+  const pendingLoading = projectLoading || (approvalsVisible && ['idle', 'loading'].includes(approvalSource.status))
   const capabilityLoading = capabilityApprovalsAvailable && ['idle', 'loading'].includes(capabilityApprovalSource.status)
   const errors = [
     projectSource.status === 'error' || projects.some(row => row.errors.length > 0) ? '项目状态' : null,
     fileSource.status === 'error' ? '文件记录' : null,
-    mediaVisible && approvalSource.status === 'error' ? '新媒体审批' : null,
+    approvalsVisible && approvalSource.status === 'error' ? approvalModule?.approval?.label : null,
     capabilityApprovalSource.status === 'error' ? '员工能力审批' : null,
   ].filter(Boolean)
 
@@ -354,7 +353,7 @@ export function WorkbenchView(): React.ReactElement {
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(15rem,18rem)]">
         <div className="min-w-0 space-y-5">
           <Section title="需要你处理" count={pending.length}>
-            <FilterButtons label="待办筛选" options={mediaVisible || capabilityApprovalsAvailable ? pendingOptions : pendingOptions.slice(0, 3)} value={pendingFilter} onChange={setPendingFilter} />
+            <FilterButtons label="待办筛选" options={approvalsVisible || capabilityApprovalsAvailable ? pendingOptions : pendingOptions.slice(0, 3)} value={pendingFilter} onChange={setPendingFilter} />
             {pendingShown.length > 0 ? <ItemRows items={pendingShown} onOpen={openTarget} />
               : <Empty>{pendingLoading || capabilityLoading ? '正在读取待办…' : errors.length > 0 ? '暂未读取到匹配的待办。' : '当前筛选下没有待办。'}</Empty>}
           </Section>

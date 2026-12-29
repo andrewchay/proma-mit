@@ -29,6 +29,9 @@ trap restore_main EXIT
 git rev-parse HEAD > "$qa/base"
 git diff --binary HEAD -- ../../apps ../../packages ../../scripts | shasum -a 256 > "$qa/changes"
 cp "$prototype" "$qa/reference.html"
+if [ "$check" = ar ]; then
+  cp ../../docs/plans/gravitas-2/Gravitas-2.0-Migration.md "$qa/migration.md"
+fi
 bun run build:renderer > "$qa/render" 2>&1
 bun run build:preload >> "$qa/render" 2>&1
 python3 - "$qa" "$entry" "$check" <<'PY'

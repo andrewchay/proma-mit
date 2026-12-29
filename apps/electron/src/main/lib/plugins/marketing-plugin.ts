@@ -387,7 +387,7 @@ function readPreferredCapabilities(): string[] {
  * 此前仅读 settings.json，意味着任何人编辑该文件即可解锁付费工具注入。
  * 现在权益快照必须通过签名校验，未验签或篡改的快照一律不授予能力。
  */
-function readSubscribedCapabilities(): string[] {
+export function readSubscribedCapabilities(): string[] {
   // 本地调试放开（仅非打包环境 + 显式环境变量）：直接授予全部业务包能力，
   // 不要求服务端签发权益快照。否则调试前还得先在 UI 逐个开启本地开关。
   if (isDevUnlockEnabled()) return [...BUSINESS_PACKAGE_CAPABILITIES]

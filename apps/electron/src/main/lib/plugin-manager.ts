@@ -13,7 +13,7 @@ import { guardTool, revokeCapability } from './capability-lease'
  * - 插件状态不写入宿主 settings，由各插件自己的 config 管理（配置隔离）。
  */
 
-import { getSettings } from './settings-service'
+import { BUILTIN_RUNTIMES, directoryAllowed, directoryRuntime, directoryPromptAllowed } from './plugins/official-registry'
 import { BUILTIN_PLUGINS } from '@gravitas/shared'
 import type { PluginLifecycleState, PluginManifest, PluginPermissions, PluginSkillContribution, PluginSurfaceType, PluginSubscription } from '@gravitas/shared'
 import type { RuntimeToolDefinition } from './agent-runtime/types'
@@ -69,67 +69,6 @@ export interface BuiltinPluginRuntime {
    */
   contributeSkills?: () => PluginSkillContribution[]
 }
-
-// ===== 内置插件注册表 =====
-
-/** 灵动岛插件运行时（联动 dynamic-island-service） */
-function dynamicIslandRuntime(): BuiltinPluginRuntime {
-  const manifest: PluginManifest = {
-    schemaVersion: 1,
-    id: 'com.gravitas.dynamic-island',
-    version: '1.0.0',
-    name: '灵动岛通知',
-    description: '在 macOS 刘海下方显示 Agent 任务状态、审批提醒与完成通知',
-    publisher: 'Proma',
-    platforms: ['darwin'],
-    activationEvents: ['onAppReady'],
-    subscriptions: ['app.started', 'app.progress', 'app.waiting_action', 'app.completed', 'app.failed'],
-    surfaces: ['overlay', 'settings'],
-    permissions: {
-      events: true,
-      overlay: true,
-      openSession: true,
-    },
-    entrypoints: {},
-  }
-  return {
-    manifest,
-    isEnabled: () => {
-      try {
-        // 延迟 require 避免循环依赖
-        const { isDynamicIslandPrimary } = require('./dynamic-island/dynamic-island-service') as { isDynamicIslandPrimary: () => boolean }
-        return isDynamicIslandPrimary()
-      } catch {
-        return false
-      }
-    },
-    setEnabled: async (enabled) => {
-      try {
-        const { getDynamicIslandService } = require('./dynamic-island/dynamic-island-service') as { getDynamicIslandService: () => { setEnabled: (enabled: boolean) => Promise<unknown> } }
-        await getDynamicIslandService().setEnabled(enabled)
-        return true
-      } catch {
-        return false
-      }
-    },
-    isSupported: () => process.platform === 'darwin',
-  }
-}
-
-/** 内置插件注册表（按 id） */
-const BUILTIN_RUNTIMES = new Map<string, () => BuiltinPluginRuntime>([
-  ['com.gravitas.dynamic-island', dynamicIslandRuntime],
-  // Computer Use 插件：把系统级桌面控制工具以「插件贡献 agent-tools」方式提供
-  ['com.gravitas.computer-use', () => require('./plugins/computer-use-plugin').computerUsePluginRuntime()],
-  // Marketing 插件：把营销领域工具以「插件贡献 agent-tools」方式提供（试点）
-  ['com.gravitas.marketing', () => require('./plugins/marketing-plugin').marketingPluginRuntime()],
-  ['com.gravitas.new-media', () => require('./plugins/new-media-plugin').newMediaPluginRuntime()],
-  ['com.gravitas.outbound-sourcing', () => require('./plugins/outbound-sourcing-plugin').outboundSourcingPluginRuntime()],
-  // Academic 插件：学术助手（Pro 订阅能力，工具注入前先验签权益快照）
-  ['com.gravitas.academic', () => require('./plugins/academic-plugin').academicPluginRuntime()],
-  // STE 简化写作插件：向每个 Agent 会话注入输出风格底线规则（contribute-prompts）
-  ['com.gravitas.ste-writing', () => require('./plugins/ste-writing-plugin').steWritingPluginRuntime()],
-])
 
 /** 安全的字符串字段取值（仅接受 mini 长度以下的用户可控字符串） */
 const MANIFEST_TEXT_LIMIT = 200
@@ -284,30 +223,6 @@ export async function setPluginEnabled(pluginId: string, enabled: boolean): Prom
 }
 
 import { collectDirectoryTools, collectDirectoryToolPrompts } from './tool-definition-store'
-/** 目录名与内置插件 runtime ID 的稳定映射；未知目录不得绕过插件启用状态。 */
-const DIRECTORY_TOOLSET_RUNTIME_IDS: Record<string, string> = {
-  marketing: 'com.gravitas.marketing',
-  'outbound-sourcing': 'com.gravitas.outbound-sourcing',
-  'computer-use': 'com.gravitas.computer-use',
-}
-
-function directoryAllowed(id: string, domain?: string) {
-  return isDirectoryToolsetEnabled(id) && (id !== 'marketing' || domain === 'shared' ||
-    (getSettings().marketingCapabilities ?? []).includes(domain ?? ''))
-}
-
-function isDirectoryToolsetEnabled(directoryId: string): boolean {
-  const runtimeId = DIRECTORY_TOOLSET_RUNTIME_IDS[directoryId]
-  if (!runtimeId) return false
-  const factory = BUILTIN_RUNTIMES.get(runtimeId) ?? IMPORTED_RUNTIMES.get(runtimeId)
-  if (!factory) return false
-  const runtime = factory()
-  return runtime.isEnabled() && runtime.isSupported()
-}
-
-
-// ... existing code ...
-
 /**
  * 收集所有「已启用 + 平台支持 且 贡献了 agent-tools」的插件工具。
  *
@@ -322,7 +237,7 @@ export function collectContributingTools(): RuntimeToolDefinition[] {
   // ★ Phase 1: 优先收集目录化工具
   try {
     const directoryTools = collectDirectoryTools(directoryAllowed, (tool, id, domain) =>
-      guardTool(tool, DIRECTORY_TOOLSET_RUNTIME_IDS[id]!, () => directoryAllowed(id, domain)))
+      guardTool(tool, directoryRuntime(id)!, () => directoryAllowed(id, domain)))
     tools.push(...directoryTools)
   } catch (error) {
     console.warn('[PluginManager] 收集目录化工具失败:', error)
@@ -369,7 +284,7 @@ export function collectContributingPrompts(): string[] {
 
   // ★ Phase 1: 优先收集目录化工具提示
   try {
-    const directoryPrompts = collectDirectoryToolPrompts((directoryId) => directoryId !== 'marketing' && isDirectoryToolsetEnabled(directoryId))
+    const directoryPrompts = collectDirectoryToolPrompts(directoryPromptAllowed)
     prompts.push(...directoryPrompts)
   } catch (error) {
     console.warn('[PluginManager] 收集目录化工具提示失败:', error)

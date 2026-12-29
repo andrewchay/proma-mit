@@ -12,7 +12,8 @@
 import { lazy, type ComponentType } from 'react'
 import { atom } from 'jotai'
 import { FolderKanban, Users, Megaphone, Globe2, BookOpen, BarChart3, Radio, FlaskConical, type LucideIcon } from 'lucide-react'
-import type { ActiveView } from '@/atoms/active-view'
+import { activeViewAtom, type ActiveView } from '@/atoms/active-view'
+import { newMediaApprovalNavigationAtom } from './new-media-navigation'
 import { enabledCapabilitiesAtom, isCapabilityEnabled, type CapabilityId } from '@/atoms/marketing-atoms'
 const WorkbenchView = lazy(() => import('@/components/workbench/WorkbenchView').then((module) => ({ default: module.WorkbenchView })))
 const CalendarModuleView = lazy(() => import('@/components/calendar/CalendarModuleView').then((module) => ({ default: module.CalendarModuleView })))
@@ -36,6 +37,7 @@ export interface WorkModuleMeta {
   /** 扩展分组 ID（非核心模块使用） */
   group?: string
   description?: string
+  approval?: { label: string; target: import('jotai').PrimitiveAtom<{ actionId: string } | null> }
 }
 
 /** 工作模块注册表（核心模块：知识库 / 分析引擎 / 项目管理；
@@ -64,6 +66,7 @@ export const WORK_MODULE_REGISTRY: WorkModuleMeta[] = [
   },
   {
     id: 'new-media',
+    approval: { label: '新媒体审批', target: newMediaApprovalNavigationAtom },
     label: '新媒体运营',
     icon: Radio,
     core: false,
@@ -156,3 +159,13 @@ export const WORK_MODULE_VIEWS: Record<string, ComponentType> = {
   // 仅登记视图映射，不进入 WORK_MODULE_REGISTRY——它由侧边栏的独立入口按钮渲染（带能力计数徽标）。
   'workspace-config': WorkspaceConfigView,
 }
+
+
+// 只允许当前仍可见的模块接收导航。审批数据与权限仍由业务模块核对。
+export const approvalModuleAtom = atom(get => get(visibleExtendedWorkModulesAtom).find(module => module.approval))
+export const openDomainApprovalAtom = atom(null, (get, set, actionId: string) => {
+  const module = get(approvalModuleAtom)
+  if (!module?.approval) return
+  set(module.approval.target, { actionId })
+  set(activeViewAtom, module.id)
+})

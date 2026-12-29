@@ -10,12 +10,18 @@ export function leaseCurrent(key: string) {
   return () => epochs.get(key) === epoch
 }
 
+type Execute = RuntimeToolDefinition['execute']
+const wrapped = new WeakMap<Execute, Execute>()
+export const registeredHandler = (execute: Execute) => wrapped.get(execute) ?? execute
+
 export function guardTool(tool: RuntimeToolDefinition, key: string, allowed: () => boolean): RuntimeToolDefinition {
   const current = leaseCurrent(key)
-  return { ...tool, execute(input, ctx) {
+  const guarded: RuntimeToolDefinition = { ...tool, execute(input, ctx) {
     if (!current() || !allowed()) return Promise.resolve({ content: '工具已停用或授权已变化，请重新加载', isError: true, toolCallId: '' })
     return tool.execute(input, ctx)
   } }
+  wrapped.set(guarded.execute, tool.execute)
+  return guarded
 }
 
 export const mcpKey = (slug: string, server: string) => JSON.stringify(['mcp', slug, server])

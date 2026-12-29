@@ -88,6 +88,8 @@ export async function checkDesktop(win, dir) {
   checks.push('project-refresh-isolation')
   await checkQuickDelivery(dir,restart,win)
   checks.push('quick-drafts-ack-once')
+  checkOfficialDomains(dir)
+  checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -856,4 +858,27 @@ async function checkQuickDelivery(dir,restart,win) {
     assert.equal(await js("document.querySelector('textarea')?.value"),'QA27')
   }
   await assert.rejects(win.webContents.executeJavaScript('window.electronAPI.restoreQuickTasks()'),/来源窗口无效/)
+}
+
+import { delegationPolicy } from '../../apps/electron/src/main/lib/plugins/official-delegation'
+import { coverage, migrationRows, filterMigration, routes } from '../../apps/electron/src/renderer/components/workbench/studio-migration'
+import { directoryAllowed } from '../../apps/electron/src/main/lib/plugins/official-registry'
+
+function checkOfficialDomains(dir) {
+  const rows=migrationRows(readFileSync(dir+'/migration.md','utf8'))
+  assert.deepEqual(rows.map(row=>row.id),Array.from({length:68},(_,i)=>i+1))
+  assert.deepEqual(Object.keys(routes).map(Number),rows.map(row=>row.id))
+  assert.equal(new Set(rows.map(row=>row.name)).size,68)
+  assert.deepEqual(coverage.map(level=>filterMigration(rows,'',level).length),[68,13,41,14])
+  for (const row of rows) {
+    assert(row.route && row.check && row.path)
+    if ('hidden' in row.route) assert.equal(row.decision,'保持隐藏')
+  }
+  const policy=name=>delegationPolicy(name,'bypassPermissions','zhipu','glm-5.3-flash',()=>undefined)
+  assert.equal(policy('new-media-designer').permissionMode,'safe')
+  assert.equal(policy('new-media-designer').disableTools,true)
+  assert.equal(policy('new-media-designer').thinkingLevel,'low')
+  assert.equal(policy('review').thinkingLevel,undefined)
+  assert.equal(policy('review').permissionMode,'bypassPermissions')
+  assert.equal(directoryAllowed('unregistered'),false)
 }

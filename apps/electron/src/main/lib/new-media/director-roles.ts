@@ -1,4 +1,4 @@
-import type { AgentDefinition, PromaPermissionMode } from '@gravitas/shared'
+import type { AgentDefinition } from '@gravitas/shared'
 import type { ToolContext } from '../agent-runtime/types'
 import { loadCraftSections, resolveActiveDesignSystem, resolveDesignCraftDir } from '../design-context'
 import { getDefaultSkillsDir, getWorkspaceSkillsDir } from '../config-paths'
@@ -16,13 +16,7 @@ const COPYWRITER_PROMPT = [
   '面向学习者时写清可执行的练习，拿生活观察建立共鸣。区分虚构场景与事实，不编造品牌、课程、价格、资质或效果。公众号正文使用纯文本和换行，不输出 Markdown 标记。返回可直接交付的文案，另列待核实事项。',
 ].join('\n')
 
-export function isDirectorRoleAgent(name: string): boolean {
-  return name === 'new-media-copywriter' || name === 'new-media-designer'
-}
-
-export function directorRolePermissionMode(name: string, parentMode: PromaPermissionMode): PromaPermissionMode {
-  return isDirectorRoleAgent(name) ? 'safe' : parentMode
-}
+export { isDirectorRoleAgent, directorRolePermissionMode } from '../plugins/official-delegation'
 
 /** 角色属于新媒体插件；用户只与总监对话。 */
 export function getDirectorRoleAgents(): Record<string, AgentDefinition> {
