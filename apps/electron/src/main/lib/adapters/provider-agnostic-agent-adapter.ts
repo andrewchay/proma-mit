@@ -1,3 +1,4 @@
+import { scopeWorkflowInput, workflowTools } from '../workflow-runtime-scope'
 import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
 /**
  * Provider-Agnostic Agent 适配器
@@ -178,6 +179,7 @@ export interface ProviderAgnosticAgentQueryOptions extends AgentQueryInput {
    * 用于只读且无副作用的纯文本任务（如上下文投影评测），
    * 避免模型看见工具后发起 tool_use 而在一轮内无法产出结果。
    */
+  workflowCapabilityPolicy?: import('@gravitas/shared').WorkflowCapabilityPolicy
   disableTools?: boolean
   /** 纯文本角色使用其专用提示，不注入不可用工具的通用指南。 */
   systemPromptMode?: 'standard' | 'direct'
@@ -209,6 +211,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
 
   /** 发起查询，返回 SDKMessage 异步迭代流 */
   async *query(input: ProviderAgnosticAgentQueryOptions): AsyncIterable<SDKMessage> {
+    input = scopeWorkflowInput(input)
     if (this.pendingStarts.has(input.sessionId) || this.activeSessions.has(input.sessionId)) throw new Error('Proma 会话已有活动运行')
     const startController = new AbortController()
     this.pendingStarts.set(input.sessionId, startController)
@@ -326,7 +329,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
           console.error('[Agent Runtime] 加载 MCP 工具失败，将继续使用核心工具:', err)
         }
       }
-      const tools: RuntimeToolDefinition[] = disableTools ? [] : [
+      const tools: RuntimeToolDefinition[] = disableTools ? [] : workflowTools([
         ...createCoreTools({ workspaceSlug }).filter((tool) => tool.name !== GOAL_CHECKPOINT_TOOL_NAME || Boolean(onGoalCheckpoint)),
         ...mcpTools,
         ...(runtimeTools ?? []),
@@ -339,7 +342,7 @@ export class ProviderAgnosticAgentAdapter implements AgentProviderAdapter {
             return { toolCallId: '', content, isError: false }
           },
         })),
-      ]
+      ], input.workflowCapabilityPolicy)
       const toolMap = new Map(tools.map((t) => [t.name, t]))
       const effectiveSystemPrompt = systemPromptMode === 'direct'
         ? (systemPrompt?.trim() || '请根据提供的任务直接回答。')

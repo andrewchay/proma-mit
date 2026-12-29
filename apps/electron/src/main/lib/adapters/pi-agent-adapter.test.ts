@@ -416,6 +416,20 @@ describe('PiAgentAdapter', () => {
     adapter.dispose()
   })
 
+  test('工作流在 Pi 实际注册表只保留允许的工具', async () => {
+    const adapter = new PiAgentAdapter()
+    for (const allowedTools of [[], ['Read']]) {
+      capturedSessionOptions = undefined
+      for await (const _message of adapter.query({
+        sessionId: 's-workflow-' + allowedTools.length, prompt: '测试', agentRuntime: 'pi',
+        provider: 'deepseek', apiKey: 'test-key', baseUrl: 'https://example.test', model: 'test-model', cwd: '/tmp',
+        workflowCapabilityPolicy: { allowedTools },
+      })) { /* 本地模拟 */ }
+      expect(getCapturedSessionOptions()?.customTools?.map(tool => tool.name)).toEqual(allowedTools)
+    }
+    adapter.dispose()
+  })
+
   test('Owner Pi执行只暴露用途白名单并注入边界说明', async () => {
     ownerToolNamesForTest = new Set(['SearchKnowledge', 'ReadKnowledgeSource'])
     capturedSessionOptions = undefined

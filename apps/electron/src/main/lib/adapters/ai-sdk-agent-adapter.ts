@@ -1,3 +1,4 @@
+import { scopeWorkflowInput, workflowTools } from '../workflow-runtime-scope'
 import { RuntimeStarts } from './runtime-starts'
 import { bindAISDKSessionIdentity, revokeAISDKSessionIdentity } from '../agent-runtime/ai-sdk-session-identity'
 import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
@@ -46,6 +47,7 @@ import { traceModelFetch } from '../agent-trace-fetch'
 
 export interface AISDKAgentQueryOptions extends AgentQueryInput {
   /** 网页快照等纯文本任务不加载工具和工作区技能。 */
+  workflowCapabilityPolicy?: import('@gravitas/shared').WorkflowCapabilityPolicy
   disableTools?: boolean
   /** 最大工具调用 step 数 */
   maxTurns?: number
@@ -115,6 +117,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
   constructor(private readonly mcpService: RuntimeMcpService = new ElectronRuntimeMcpService()) {}
 
   async *query(input: AISDKAgentQueryOptions): AsyncIterable<SDKMessage> {
+    input = scopeWorkflowInput(input)
     const token = this.pendingStarts.begin(input.sessionId, input.abortSignal, false, 'AI SDK 会话已有活动运行')
     const signal = input.abortSignal ? AbortSignal.any([input.abortSignal, token.signal]) : token.signal
     try {
@@ -241,7 +244,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
       }
 
       const ownerToolNames = getOwnerExecutionToolNames(sessionId)
-      const tools: import('../agent-runtime/types').RuntimeToolDefinition[] = input.disableTools ? [] : [
+      let tools: import('../agent-runtime/types').RuntimeToolDefinition[] = input.disableTools ? [] : [
         ...createCoreTools({ workspaceSlug }).filter((tool) => tool.name !== GOAL_CHECKPOINT_TOOL_NAME || Boolean(input.onGoalCheckpoint)),
         ...(extraTools ?? []).map((tool) => ({
           name: tool.name,
@@ -272,6 +275,8 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
         }
       }
 
+      // 包装器捕获会话身份，不得改写其他会话复用的工具定义。
+      tools = workflowTools(tools, input.workflowCapabilityPolicy).map(tool => ({ ...tool }))
       for (const tool of tools) {
         const execute = tool.execute.bind(tool)
         tool.execute = async (...args) => {
@@ -339,7 +344,7 @@ export class AISDKAgentAdapter implements AgentProviderAdapter {
             activeSession: activeSession.state,
             maxTurns,
             maxRetries: input.maxRetries ?? 2,
-            ...(!input.disableTools && input.toolLoading ? { toolLoading: input.toolLoading } : {}),
+            ...(!input.workflowCapabilityPolicy && !input.disableTools && input.toolLoading ? { toolLoading: input.toolLoading } : {}),
             ...(pilotRuntime ? { pilotBudget } : {}),
             ...(controlledFetch ? { fetchFn: controlledFetch } : {}),
             historyMessages,

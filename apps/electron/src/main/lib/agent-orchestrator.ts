@@ -683,6 +683,7 @@ export class AgentOrchestrator {
     onGoalCheckpoint?: (checkpoint: AgentGoalCheckpoint) => Promise<void>
     prepareGoalRun?: (request: AgentGoalPreparedRequest) => Promise<void>
     assertRunOwner?: () => void
+    workflowCapabilityPolicy?: import('@gravitas/shared').WorkflowCapabilityPolicy
     disableTools?: boolean
     snapshotOnly?: boolean
   }): Promise<void> {
@@ -780,6 +781,7 @@ export class AgentOrchestrator {
         : undefined
 
       const queryOptions: ProviderAgnosticAgentQueryOptions = {
+        workflowCapabilityPolicy: options.workflowCapabilityPolicy,
         sessionId,
         agentRuntime,
         prompt,
@@ -998,6 +1000,7 @@ export class AgentOrchestrator {
     prepareGoalRun?: (request: AgentGoalPreparedRequest) => Promise<void>
     assertRunOwner?: () => void
     runtimeBudgetLimitUsd?: number
+    workflowCapabilityPolicy?: import('@gravitas/shared').WorkflowCapabilityPolicy
     disableTools?: boolean
     snapshotOnly?: boolean
   }): Promise<void> {
@@ -1083,6 +1086,7 @@ export class AgentOrchestrator {
       )
 
       const queryOptions: PiAgentQueryOptions = {
+        workflowCapabilityPolicy: options.workflowCapabilityPolicy,
         sessionId,
         agentRuntime: 'pi',
         getPermissionMode: () => currentPiPermissionMode,
@@ -2472,6 +2476,7 @@ export class AgentOrchestrator {
 
       if (effectiveAgentRuntime === 'pi') {
         await this.runPiAgent({
+          workflowCapabilityPolicy,
           sessionId,
           channelId,
           workspaceId,
@@ -2502,6 +2507,7 @@ export class AgentOrchestrator {
       const protocol = getAgentProviderProtocol(channel.provider, effectiveAgentRuntime)
       const adapterProvider: ProviderType | undefined = protocol === 'openai-chat' ? 'openai' : undefined
       await this.runProviderAgnosticAgent({
+        workflowCapabilityPolicy,
         sessionId,
         agentRuntime: effectiveAgentRuntime,
         channelId,

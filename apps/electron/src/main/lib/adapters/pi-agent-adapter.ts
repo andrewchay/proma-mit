@@ -1,3 +1,4 @@
+import { scopeWorkflowInput, workflowTools } from '../workflow-runtime-scope'
 import { RuntimeStarts } from './runtime-starts'
 import { assertNoOwnerBusinessSession } from '../project-owner-task-evidence'
 import { currentOwnerPiTools, assertToolAllowedForSessionPurpose, getOwnerExecutionToolNames, isOwnerWorkspaceFileActionCandidate } from '../project-owner-execution-gates'
@@ -59,6 +60,7 @@ export interface PiAgentQueryOptions extends AgentQueryInput {
   /** 当前会话权限模式 */
   permissionMode?: PromaPermissionMode
   /** 纯文本只读任务不注册任何工具，也不进行额外上下文召回。 */
+  workflowCapabilityPolicy?: import('@gravitas/shared').WorkflowCapabilityPolicy
   disableTools?: boolean
   /** 编排层实际工具权限；不能沿用初始化前快照。 */
   getPermissionMode?: () => PromaPermissionMode
@@ -271,6 +273,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
   constructor(private readonly mcpService: RuntimeMcpService = new ElectronRuntimeMcpService()) {}
 
   async *query(input: PiAgentQueryOptions): AsyncIterable<SDKMessage> {
+    input = scopeWorkflowInput(input)
     const startController = this.pendingStarts.begin(input.sessionId, input.abortSignal,
       this.activeSessions.has(input.sessionId) || this.activeCompactions.has(input.sessionId), 'Pi 会话已有活动运行')
     const abortSignal = input.abortSignal
@@ -365,7 +368,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     const mcpInput = !disableTools && ownerToolNames === null && mcpServers && workspaceSlug && Object.values(mcpServers).some(server => server.enabled)
       ? { workspaceSlug, mcpServers, cwd, onMcpAuthRequired } : undefined
     // 受控和限额会话必须在执行前核验完整工具集合。外部连接池不假定支持分服务租用。
-    const deferredMcp = !controlled && !requestGated && this.mcpService instanceof ElectronRuntimeMcpService ? mcpInput : undefined
+    const deferredMcp = !input.workflowCapabilityPolicy && !controlled && !requestGated && this.mcpService instanceof ElectronRuntimeMcpService ? mcpInput : undefined
     if (mcpInput && !deferredMcp) {
       const acquired = await this.mcpService.acquireClientManager(mcpInput)
       resources.release = acquired.release
@@ -521,6 +524,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       // 原生视觉模型需要收到 Web Bridge 和 Computer Use 的截图。
       images: { blockImages: textOnlyDeepSeek },
     })
+    customTools = workflowTools(customTools, input.workflowCapabilityPolicy)
     const toolPrompt = customTools
       .map((tool) => `- ${tool.name}: ${tool.description}`)
       .join('\n')
