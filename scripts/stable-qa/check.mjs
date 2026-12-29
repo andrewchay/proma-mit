@@ -1,3 +1,4 @@
+import {checkRestrictedSession} from './entry-replay.mjs'
 import {checkVersionChoice} from './version-choice.mjs'
 import {checkReuse} from './reuse.mjs'
 import {checkHandoff} from './runtime-handoff.mjs'
@@ -75,6 +76,7 @@ export async function checkDesktop(win,dir) {
   if (existsSync(checkpoint)) {
     checkConversation(dir,log)
     checkDispatch(dir,log)
+    await checkRestrictedSession(wc,dir,log,restart)
     checkDispatchWindow(dir,log)
     const ids=JSON.parse(readFileSync(checkpoint,'utf8'))
     assert.equal(ids.length,2)
@@ -131,6 +133,7 @@ export async function checkDesktop(win,dir) {
   } finally {ref.destroy()}
   checkConversation(dir,log)
   checkDispatch(dir,log)
+  await checkRestrictedSession(wc,dir,log,restart)
   checkDispatchWindow(dir,log)
   writeFileSync(checkpoint,JSON.stringify(ids))
   await checkDelegation(wc,dir,log,false)
