@@ -221,3 +221,14 @@ describe('memory-plugin-service 治理集成', () => {
     }
   })
 })
+
+it('相同文本跨项目不可合并，同范围相反指令也不自动归档', () => {
+  const scope = {kind: 'project' as const, projectIds: ['a']}
+  const content = '所有正式发布都需要先由负责人批准'
+  const plan = planConsolidation([
+    mkItem({ id: 'a', content, scope }),
+    mkItem({ id: 'b', content, scope: {kind: 'project', projectIds: ['b']} }),
+    mkItem({ id: 'c', content: '所有正式发布都不需要先由负责人批准', scope }),
+  ], NOW)
+  expect(plan.merges).toEqual([])
+})

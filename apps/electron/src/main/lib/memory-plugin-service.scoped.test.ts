@@ -237,3 +237,16 @@ describe('来源元数据保留', () => {
     expect(readBack?.source).toEqual(source)
   })
 })
+
+it('会话失效或解绑不能退回个人记忆，归档后按 ID 也不能读取', () => {
+  writeSessionIndex([{id: 'p', workspaceId: 'w', projectId: 'x'}, {id: 'own', workspaceId: 'w'}])
+  const personal = createMemoryItem(createInput('私人笔记'))
+  createMemoryItem(createInput('已归档', {archivedAt: 1}))
+  const archived = createMemoryItem(createInput('归档项', {archivedAt: Date.now()}))
+  expect(getScopedMemoryItem(archived.id, 'own')).toBeUndefined()
+  expect(getScopedMemoryItem(personal.id, 'own')?.title).toBe('私人笔记')
+  for (const sessionId of ['p', 'missing', '']) {
+    expect(getScopedMemoryItem(personal.id, sessionId)).toBeUndefined()
+    expect(searchScopedMemoryItems({query:'', sessionId})).toEqual([])
+  }
+})

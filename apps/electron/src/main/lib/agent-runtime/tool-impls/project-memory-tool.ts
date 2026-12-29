@@ -13,7 +13,6 @@
  * - 旧无 scope 条目在工作空间/个人检索中兼容可见，但不进入已绑定项目的检索结果。
  */
 
-import { createRequire } from 'node:module'
 import type { ToolResult } from '@gravitas/core'
 import { guardOwnerTool } from './tool-utils'
 import type { ToolContext } from '../types.ts'
@@ -24,7 +23,6 @@ import type { MemoryItem } from '../../memory-plugin-service'
  * memory-plugin-service 在模块尾部注册 IPC 并依赖 electron；Agent Runtime 工具只调用
  * 纯数据 API，动态 require 可避免 Pi Bridge 单测与打包初始化过早拉入 electron。
  */
-const scopedRequire = createRequire(typeof __filename === 'string' ? __filename : import.meta.url)
 
 interface MemoryPluginDataService {
   searchScopedMemoryItems(input: { query: string; sessionId: string; limit?: number }): MemoryItem[]
@@ -33,7 +31,7 @@ interface MemoryPluginDataService {
 }
 
 function loadMemoryPluginService(): MemoryPluginDataService {
-  return scopedRequire('../../memory-plugin-service') as MemoryPluginDataService
+  return require('../../memory-plugin-service') as MemoryPluginDataService
 }
 
 export const SEARCH_PROJECT_MEMORY_TOOL_NAME = 'SearchProjectMemory'

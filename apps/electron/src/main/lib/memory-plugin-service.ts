@@ -19,7 +19,6 @@
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { createRequire } from 'node:module'
 import { getConfigDir } from './config-paths'
 import { computeRetrievalScore, planConsolidation, type ConsolidationOptions } from './memory-governance'
 import {
@@ -225,7 +224,7 @@ function byRetrievalScoreDesc(now: number) {
 export function listMemoryItems(kind?: MemoryItemKind, opts: { includeArchived?: boolean } = {}): MemoryItem[] {
   let items = loadItems()
   if (!opts.includeArchived) {
-    items = items.filter((item) => !item.archivedAt)
+    items = items.filter((item) => item.archivedAt == null)
   }
   if (kind) {
     items = items.filter((item) => item.kind === kind)
@@ -242,7 +241,7 @@ export function searchMemoryItems(query: string, opts: { includeArchived?: boole
   const lowerQuery = query.toLowerCase()
   const now = Date.now()
   return loadItems()
-    .filter((item) => (opts.includeArchived ? true : !item.archivedAt))
+    .filter((item) => (opts.includeArchived ? true : item.archivedAt == null))
     .filter(
       (item) =>
         item.title.toLowerCase().includes(lowerQuery) ||
@@ -254,9 +253,6 @@ export function searchMemoryItems(query: string, opts: { includeArchived?: boole
 
 // ===== 范围检索（项目记忆归属过滤） =====
 
-/** 动态 require 会话/绑定服务用（Bun ESM 下裸 require 不存在；cjs 打包下 __filename 可用） */
-const scopedRequire = createRequire(typeof __filename === 'string' ? __filename : import.meta.url)
-
 export interface ScopedMemorySearchInput {
   /** 内容匹配关键词（大小写不敏感，匹配 title/content/tags） */
   query: string
@@ -266,33 +262,18 @@ export interface ScopedMemorySearchInput {
   limit?: number
 }
 
-interface ScopedSessionResolution {
-  context: MemoryScopeContext
-}
-
-/**
- * 从 Agent 会话元数据解析范围上下文。
- * 动态 require agent-session-manager，避免模块环依赖；会话不存在时降级为纯个人上下文。
- */
-function resolveScopedSession(sessionId: string): ScopedSessionResolution {
-  let workspaceId: string | undefined
-  let projectId: string | undefined
+// 保留字面量路径，使打包后的主进程也能解析真实会话。身份或绑定失效时禁止降级为个人记忆。
+function resolveScopedSession(sessionId: string): MemoryScopeContext | undefined {
+  if (!sessionId?.trim()) return
   try {
-    const sessionManager = scopedRequire('./agent-session-manager') as {
-      getAgentSessionMeta?: (id: string) => { workspaceId?: string; projectId?: string } | undefined
-    }
-    const meta = sessionManager.getAgentSessionMeta?.(sessionId)
-    workspaceId = meta?.workspaceId
-    projectId = meta?.projectId
-  } catch {
-    // 会话索引不可用：按无工作空间/项目的个人上下文处理
-  }
-  const context: MemoryScopeContext = {
-    workspaceId,
-    projectId,
-    workspaceProjectBound: resolveWorkspaceProjectBinding(projectId ?? '', workspaceId ?? ''),
-  }
-  return { context }
+    const sessions = require('./agent-session-manager') as typeof import('./agent-session-manager')
+    const meta = sessions.getAgentSessionMeta(sessionId)
+    if (!meta || meta.archived) return
+    const { workspaceId, projectId } = meta
+    const workspaceProjectBound = resolveWorkspaceProjectBinding(projectId ?? '', workspaceId ?? '')
+    if (projectId && !workspaceProjectBound) return
+    return { workspaceId, projectId, workspaceProjectBound }
+  } catch { return undefined }
 }
 
 /**
@@ -302,11 +283,12 @@ function resolveScopedSession(sessionId: string): ScopedSessionResolution {
  */
 export function searchScopedMemoryItems(input: ScopedMemorySearchInput): MemoryItem[] {
   const limit = input.limit ?? 20
-  const { context } = resolveScopedSession(input.sessionId)
+  const context = resolveScopedSession(input.sessionId)
+  if (!context) return []
   const lowerQuery = input.query.toLowerCase()
   const now = Date.now()
   return filterItemsForScope(loadItems(), context)
-    .filter((item) => !item.archivedAt)
+    .filter((item) => item.archivedAt == null)
     .filter(
       (item) =>
         item.title.toLowerCase().includes(lowerQuery) ||
@@ -323,8 +305,9 @@ export function searchScopedMemoryItems(input: ScopedMemorySearchInput): MemoryI
  */
 export function getScopedMemoryItem(id: string, sessionId: string): MemoryItem | undefined {
   const item = loadItems().find((entry) => entry.id === id)
-  if (!item) return undefined
-  const { context } = resolveScopedSession(sessionId)
+  if (!item || item.archivedAt != null) return undefined
+  const context = resolveScopedSession(sessionId)
+  if (!context) return undefined
   return filterItemsForScope([item], context).length > 0 ? item : undefined
 }
 
@@ -395,7 +378,7 @@ export function restoreMemoryItem(id: string): MemoryItem | null {
   const idx = items.findIndex((item) => item.id === id)
   if (idx === -1) return null
   const item = items[idx]!
-  if (!item.archivedAt) return item
+  if (item.archivedAt == null) return item
   const updated: MemoryItem = { ...item, archivedAt: null, mergedInto: null, updatedAt: Date.now() }
   items[idx] = updated
   saveItems(items)

@@ -4,7 +4,7 @@
  * - Select（检索排序）：效用 × 新近度。效用先验来自写入审批时的 confidence；
  *   新近度按半衰期 30 天指数衰减。防"上下文膨胀"：低分条目自然沉底。
  * - Maintain（巩固与遗忘）：
- *   - 巩固：同 kind 且内容相似度 ≥ 阈值的条目合并（保留效用最高者，其余归档）。
+ *   - 巩固：同类同范围同来源的重复原文才可合并（保留效用最高者，其余归档）。
  *   - 遗忘：低效用 + 超期条目**归档而非删除**（archivedAt 标记，可回滚）。
  *     防综述 Table 3 的"陈旧启发式"失效模式。
  *
@@ -121,16 +121,20 @@ export function planConsolidation(
   const utilityThreshold = opts.utilityThreshold ?? 0.3
   const maxAgeDays = opts.maxAgeDays ?? 90
 
-  const active = items.filter((item) => !item.archivedAt)
+  const active = items.filter((item) => item.archivedAt == null)
   const mergedInto = new Set<string>() // 已被某组合并吃掉的 id
   const merges: MergePlan[] = []
 
-  // 按 kind 分组，组内贪心聚类
+  // 只合并同一范围、来源和原文的重复项。相似句可能包含相反指令。
   const byKind = new Map<string, MemoryItem[]>()
   for (const item of active) {
-    const list = byKind.get(item.kind) ?? []
+    const scope = item.scope
+    const key = JSON.stringify([item.kind, scope?.kind ?? 'personal', scope?.workspaceId,
+      [...new Set(scope?.projectIds ?? [])].sort(), item.source, item.sourceSessionId, item.sourceRunId,
+      item.title.trim(), item.content.trim()])
+    const list = byKind.get(key) ?? []
     list.push(item)
-    byKind.set(item.kind, list)
+    byKind.set(key, list)
   }
 
   for (const group of byKind.values()) {

@@ -76,6 +76,8 @@ export async function checkDesktop(win, dir) {
   checks.push('room-private-blind-handoff')
   await checkCapabilityLease(dir,restart)
   checks.push('plugin-disable-mcp-revoke')
+  await checkMemoryAccess(dir,restart)
+  checks.push('memory-archive-unbind')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -672,4 +674,39 @@ async function checkCapabilityLease(dir,restart) {
   ws.saveWorkspaceMcpConfig(slug,{servers:{qa:{...entry,enabled:false}}})
   assert.equal((await read.execute({},ctx)).isError,true)
   assert.equal(calls,1)
+}
+
+import { bindRuntimeSessionIdentity } from '../../apps/electron/src/main/lib/agent-runtime/runtime-session-identity'
+import { updateAgentSessionMeta } from '../../apps/electron/src/main/lib/agent-session-manager'
+import { bindWorkspaceToProject, unbindWorkspaceFromProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
+import { createMemoryItem, updateMemoryItem, searchScopedMemoryItems } from '../../apps/electron/src/main/lib/memory-plugin-service'
+import { executeReadProjectMemoryTool } from '../../apps/electron/src/main/lib/agent-runtime/tool-impls/project-memory-tool'
+
+async function checkMemoryAccess(dir,restart) {
+  const file=dir+'/ar22.json'
+  let data
+  if (!restart) {
+    const workspace=ws.createAgentWorkspace('AR22')
+    const p=project.createProject({title:'AR22',description:''})
+    bindWorkspaceToProject(p.id,workspace.id)
+    const session=createAgentSession('AR22',undefined,workspace.id)
+    updateAgentSessionMeta(session.id,{projectId:p.id})
+    const input={title:'QA22',content:'仅授权工作可读',kind:'fact',tags:[],confidence:1,sourceRunId:null,sourceSessionId:session.id}
+    createMemoryItem({...input,content:'个人私有'})
+    const write=()=>createMemoryItem({...input,scope:{kind:'project',projectIds:[p.id]}}).id
+    data={sessionId:session.id,archived:write(),current:write(),projectId:p.id,workspaceId:workspace.id}
+    writeFileSync(file,JSON.stringify(data))
+  } else data=JSON.parse(readFileSync(file,'utf8'))
+  const ctx={sessionId:data.sessionId,cwd:dir,runtime:'pi',boundSession:{}}
+  bindRuntimeSessionIdentity(ctx.boundSession,ctx)
+  const read=memoryId=>executeReadProjectMemoryTool({memoryId},ctx)
+  if (!restart) {
+    assert.match((await read(data.archived)).content,/仅授权工作可读/)
+    updateMemoryItem(data.archived,{archivedAt:Date.now()})
+    assert.match((await read(data.archived)).content,/已归档/)
+    assert.match((await read(data.current)).content,/仅授权工作可读/)
+    unbindWorkspaceFromProject(data.projectId,data.workspaceId)
+  }
+  assert.deepEqual(searchScopedMemoryItems({sessionId:data.sessionId,query:'QA22'}),[])
+  assert.match((await read(data.current)).content,/不在当前会话授权范围/)
 }
