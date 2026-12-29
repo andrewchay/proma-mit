@@ -1,3 +1,4 @@
+import {checkSpaces} from './dual-space.mjs'
 import {checkDelegation} from './delegation.mjs'
 import {checkOutcomes} from './outcomes.mjs'
 import {checkTools} from './tools.mjs'
@@ -72,6 +73,7 @@ export async function checkDesktop(win,dir) {
     await checkNotice(dir,wc,log,shot,true)
     await checkDelegation(wc,dir,log,true)
     await checkLateFile(dir,log,true)
+    checkSpaces(dir,log,true)
     appendFileSync(dir+'/status','PASS restart\n')
     return
   }
@@ -114,5 +116,6 @@ export async function checkDesktop(win,dir) {
   writeFileSync(checkpoint,JSON.stringify(ids))
   await checkDelegation(wc,dir,log,false)
   await checkLateFile(dir,log,false)
+  checkSpaces(dir,log,false)
   appendFileSync(dir+'/status','PASS first\n')
 }
