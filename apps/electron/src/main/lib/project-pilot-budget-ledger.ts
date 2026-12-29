@@ -1,3 +1,4 @@
+import { claimProjectCommand } from './project-command-claim'
 import { assertNoOwnerExecutionPreparation } from './project-owner-execution-preparation-evidence'
 import { createHash } from 'node:crypto'
 import type { PilotGrantBudgetUsage } from '@gravitas/shared'
@@ -443,24 +444,12 @@ export function claimPilotCommandStart(
     let result: { command: PilotCommandReservation; execution: AgentExecution } | undefined
     database.transaction(() => {
       assertPilotCommandStartRecordLocked(executionId, commandId, expectedPolicyRevision, now, policy)
-      const claimedExecution = database.prepare(`UPDATE agent_executions
-        SET status = 'running', session_id = ?, last_heartbeat_at = ?
-        WHERE id = ? AND pilot_command_id = ? AND status = 'queued' AND session_id = ''`)
-        .run(sessionId, now, executionId, commandId)
-      const claimedCommand = database.prepare(`UPDATE pilot_commands SET state = 'running', updated_at = ?
-        WHERE id = ? AND execution_id = ? AND state = 'queued'`)
-        .run(now, commandId, executionId)
-      if (claimedExecution.changes !== 1 || claimedCommand.changes !== 1) {
-        throw new Error('Pilot 启动认领状态已变化')
-      }
-      database.prepare(`INSERT INTO pilot_runtime_start_attempts
-        (execution_id, command_id, project_id, session_id, claimed_at)
-        VALUES (?, ?, ?, ?, ?)`).run(executionId, commandId, execution.projectId, sessionId, now)
+      claimProjectCommand('pilot', executionId, commandId, sessionId, now)
       const currentExecution = getAgentExecution(executionId)
       const currentCommand = database.prepare('SELECT * FROM pilot_commands WHERE id = ?').get(commandId) as CommandRow | undefined
       if (!currentExecution || !currentCommand) throw new Error('Pilot 启动认领无法核验')
       result = { execution: currentExecution, command: fromRow(currentCommand) }
-    })()
+    }, 'immediate')()
     if (!result) throw new Error('Pilot 启动认领未完成')
     return result
   })

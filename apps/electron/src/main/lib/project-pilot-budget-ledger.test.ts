@@ -630,3 +630,25 @@ test('控制面用量视图：与预算核验同口径聚合并附逐命令/逐�
     actualCostMicros: 100, requestsTotal: 1, requestsSettled: 1, requestsNeedsReconcile: 0, settledCostMicros: 500,
   })
 })
+
+test('Given 同一任务已有 Owner 在途或项目已归档 When Pilot 领取 Then 两张表都不推进也不多写凭证', () => {
+  const { project, task, input } = fixture()
+  const executionId = 'race-' + project.id
+  reserveAndQueuePilotCommand(input, { executionId, prompt: '执行' })
+  const db = getProjectDb()
+  const claim = () => claimPilotCommandStart(executionId, input.commandId, 1, 'pilot-' + project.id)
+  const rival = createAgentExecution({ id: 'rival-' + project.id, projectId: project.id, entityType: 'task',
+    entityId: task.id, sessionId: 'other-' + project.id, agentId: 'executor', status: 'running', prompt: '已在途' })
+  db.prepare("UPDATE agent_executions SET owner_command_id='other-command' WHERE id=?").run(rival.id)
+  expect(claim).toThrow('其他领取记录')
+  db.prepare("UPDATE agent_executions SET status='completed' WHERE id=?").run(rival.id)
+  db.prepare('UPDATE projects SET archived_at=1 WHERE id=?').run(project.id)
+  expect(claim).toThrow('归档')
+  expect(getAgentExecution(executionId)?.status).toBe('queued')
+  expect(db.prepare('SELECT state FROM pilot_commands WHERE id=?').get(input.commandId)).toEqual({ state: 'queued' })
+  expect(db.prepare('SELECT count(*) AS n FROM pilot_runtime_start_attempts WHERE execution_id=?').get(executionId)).toEqual({ n: 0 })
+  db.prepare('UPDATE projects SET archived_at=NULL WHERE id=?').run(project.id)
+  claim()
+  expect(claim).toThrow()
+  expect(db.prepare('SELECT count(*) AS n FROM pilot_runtime_start_attempts WHERE execution_id=?').get(executionId)).toEqual({ n: 1 })
+})

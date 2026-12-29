@@ -1,3 +1,4 @@
+import { claimProjectCommand } from './project-command-claim'
 import { ownerEmployeeConfigurationHash } from './project-owner-execution-source'
 /** Owner命令启动链：claim单事务+handoff intent+启动回执；独立链不经tryStartExecution。 */
 import type { AgentExecution } from './project-types'
@@ -98,10 +99,7 @@ export function claimOwnerCommandStart(executionId: string, commandId: string, e
         commandId, reservedMicros: dispatch.reserved_cost_micros, now,
       })
     }
-    const claimedExecution = database.prepare("UPDATE agent_executions SET status='running', session_id=?, last_heartbeat_at=? WHERE id=? AND owner_command_id=? AND status='queued' AND session_id=''").run(sessionId, now, executionId, commandId)
-    const claimedCommand = database.prepare("UPDATE project_owner_execution_commands SET state='running', updated_at=? WHERE id=? AND execution_id=? AND state='queued'").run(now, commandId, executionId)
-    if (claimedExecution.changes !== 1 || claimedCommand.changes !== 1) throw new Error('Owner启动认领状态已变化')
-    database.prepare('INSERT INTO project_owner_execution_start_attempts(execution_id,command_id,project_id,session_id,claimed_at) VALUES(?,?,?,?,?)').run(executionId, commandId, execution.projectId, sessionId, now)
+    claimProjectCommand('owner', executionId, commandId, sessionId, now)
     const current = store.getAgentExecution(executionId)
     if (!current || current.status !== 'running' || current.sessionId !== sessionId) throw new Error('Owner启动认领回读失败')
     result = { execution: current }

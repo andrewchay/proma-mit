@@ -64,6 +64,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'overage-held-reopen':'concurrent-limit-overage')
   await checkOutbound(dir,restart)
   checks.push(restart?'manual-receipt-no-replay':'independent-actions-one-dispatch')
+  checkClaim(dir,restart)
+  checks.push(restart?'one-start-after-reopen':'rival-claim-blocked')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -397,7 +399,7 @@ import { insertPilotGrantFixture } from '../../apps/electron/src/main/lib/projec
 import * as budget from '../../apps/electron/src/main/lib/project-pilot-budget-ledger'
 import { createPilotRequestFetch } from '../../apps/electron/src/main/lib/project-pilot-request-exit'
 
-function qaPilot(maxCostMicros=1000) {
+function qaPilot(maxCostMicros=1000,queueOnly=false) {
   const p=project.createProject({title:'隔离授权',description:''})
   const task=project.createTask(p.id,{title:'测试',description:'',workspaceId:'workspace-a',assignee:{userId:'agent-executor',displayName:'执行员工'}})
   const grantId='grant-'+p.id
@@ -409,7 +411,7 @@ function qaPilot(maxCostMicros=1000) {
   budget.reserveAndQueuePilotCommand({commandId,projectId:p.id,grantId,idempotencyKey:'run',
     taskId:task.id,sourceVersion:task.updatedAt,sourceHash:budget.hashPilotTaskSource(task),
     employeeId:'executor',role:'executor',reworkOrdinal:0},{executionId,prompt:'执行'})
-  budget.claimPilotCommandStart(executionId,commandId,1,sessionId)
+  if (!queueOnly) budget.claimPilotCommandStart(executionId,commandId,1,sessionId)
   return {grantId,commandId,executionId,sessionId}
 }
 
@@ -503,4 +505,27 @@ async function checkOutbound(dir,restart) {
     await assert.rejects(outbound.executeControlledAction(b),/已经外发/)
     assert.equal(hits,0)
   }
+}
+
+function checkClaim(dir,restart) {
+  const file=dir+'/claim.json'
+  const ctx=restart?JSON.parse(readFileSync(file,'utf8')):qaPilot(1000,true)
+  const {executionId,commandId,sessionId}=ctx
+  const db=project.getProjectDb()
+  const count=()=>db.prepare('SELECT count(*) AS n FROM pilot_runtime_start_attempts WHERE execution_id=?').get(executionId).n
+  const claim=()=>budget.claimPilotCommandStart(executionId,commandId,1,sessionId)
+  if (!restart) {
+    const e=project.getAgentExecution(executionId)
+    const other=project.createAgentExecution({id:'rival-'+e.id,projectId:e.projectId,entityType:'task',entityId:e.entityId,
+      sessionId:'rival-'+sessionId,agentId:e.agentId,status:'running',prompt:'已有领取'})
+    db.prepare("UPDATE agent_executions SET owner_command_id='other' WHERE id=?").run(other.id)
+    assert.throws(claim,/其他领取记录/)
+    assert.equal(count(),0)
+    assert.equal(project.getAgentExecution(executionId).status,'queued')
+    db.prepare("UPDATE agent_executions SET status='completed' WHERE id=?").run(other.id)
+    claim()
+    writeFileSync(file,JSON.stringify(ctx))
+  }
+  assert.throws(claim)
+  assert.equal(count(),1)
 }
