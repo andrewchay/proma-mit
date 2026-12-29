@@ -80,6 +80,8 @@ export async function checkDesktop(win, dir) {
   checks.push('memory-archive-unbind')
   await checkReviewBinding(restart)
   checks.push('video-evidence-stale')
+  checkCapabilityRollback(dir,restart)
+  checks.push('restore-scoped-capability-request')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -739,4 +741,33 @@ async function checkReviewBinding(restart) {
   }
   assert.equal(await check(),undefined)
   assert.equal((await videoVersions.getEditorialVideoOwnerAcceptance(topicId,assetId,sha256)).verdict,'approved')
+}
+
+import { capabilityDigest, capabilityRequest } from '../../apps/electron/src/main/lib/employee-capability-request'
+
+function checkCapabilityRollback(dir,restart) {
+  const file=dir+'/capability-history.json'
+  let data
+  const request=(agentId,w='a')=>capabilityRequest(agentId,w,project.getActiveAgentEmployeeCapabilityVersions(agentId,w))
+  if (!restart) {
+    const {id:agentId}=project.createAgentEmployee({name:'QA24',role:'测试',description:'',channelId:'qa'})
+    const adopt=(versionNumber,content,parentVersionId)=>project.adoptAgentEmployeeCapabilityVersion({
+      agentId,workspaceId:'a',scope:'workspace',source:'manual',versionNumber,content,contentHash:capabilityDigest(content),parentVersionId,
+    })
+    const base=adopt(1,'原始能力')
+    const candidate=adopt(2,'复盘候选',base.id)
+    const frozen=request(agentId)
+    assert.match(frozen.prompt,/复盘候选/)
+    assert.equal(request(agentId,'b').prompt,'')
+    assert.equal(project.previewAgentEmployeeCapabilityRollback(agentId,candidate.id).targetVersionId,base.id)
+    project.rollbackAgentEmployeeCapabilityVersion(agentId,candidate.id,'隔离验收')
+    data={agentId,base:base.id,frozen}
+    writeFileSync(file,JSON.stringify(data))
+  } else data=JSON.parse(readFileSync(file,'utf8'))
+  const current=request(data.agentId)
+  assert.deepEqual(current.versionIds,[data.base])
+  assert.match(current.prompt,/原始能力/)
+  assert.doesNotMatch(current.prompt,/复盘候选/)
+  assert.notEqual(current.hash,data.frozen.hash)
+  assert.equal(project.listAgentEmployeeCapabilityRollbackAudits(data.agentId).length,1)
 }

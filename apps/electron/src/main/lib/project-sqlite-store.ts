@@ -1,3 +1,4 @@
+import { capabilityDigest, capabilityRequest } from './employee-capability-request'
 /**
  * 项目管理 SQLite 数据层 — Project SQLite Store
  *
@@ -4176,7 +4177,7 @@ export function createAgentEmployeeCapabilityVersion(input: Omit<import('./proje
   const database = getProjectDb()
   const id = randomUUID()
   const timestamp = Date.now()
-  database.prepare('INSERT INTO agent_employee_capability_versions (id, agent_id, parent_version_id, version_number, scope, workspace_id, content, content_hash, status, source, created_at, activated_at, retired_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, input.agentId, input.parentVersionId ?? null, input.versionNumber, input.scope, input.workspaceId ?? null, input.content, input.contentHash, input.status, input.source, timestamp, input.activatedAt ?? null, input.retiredAt ?? null)
+  database.prepare('INSERT INTO agent_employee_capability_versions (id, agent_id, parent_version_id, version_number, scope, workspace_id, content, content_hash, status, source, created_at, activated_at, retired_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, input.agentId, input.parentVersionId ?? null, input.versionNumber, input.scope, input.workspaceId ?? null, input.content, capabilityDigest(input.content), input.status, input.source, timestamp, input.activatedAt ?? null, input.retiredAt ?? null)
   const row = getProjectDb().prepare('SELECT * FROM agent_employee_capability_versions WHERE id = ?').get(id) as CapabilityVersionRow
   return rowToCapabilityVersion(row)
 }
@@ -4247,7 +4248,7 @@ export function adoptAgentEmployeeCapabilityVersion(
       input.scope,
       input.workspaceId ?? null,
       input.content,
-      input.contentHash,
+      capabilityDigest(input.content),
       'active',
       input.source,
       timestamp,
@@ -4394,6 +4395,18 @@ export function deleteAgentEmployeeLearningSamples(ids: string[]): number {
  * 回滚影响预览：只描述“会与不会”发生什么，不修改任何数据。
  * 历史执行绑定冻结版本，永远不受回滚影响。
  */
+function validateRestoredCapability(current: ReturnType<typeof rowToCapabilityVersion>, parent?: CapabilityVersionRow) {
+  if (current.parentVersionId && (!parent || parent.status !== 'superseded' || parent.scope !== current.scope ||
+    (parent.workspace_id ?? undefined) !== current.workspaceId)) throw new Error('父版本缺失或范围已变，无法回滚')
+  const restored = listAgentEmployeeCapabilityVersions(current.agentId).filter(v => v.status === 'active' && v.id !== current.id)
+  if (parent) restored.push({ ...rowToCapabilityVersion(parent), status: 'active' })
+  const workspaces = current.scope === 'role'
+    ? new Set([undefined, ...restored.map(v => v.workspaceId)]) : new Set([current.workspaceId])
+  for (const workspace of workspaces) {
+    capabilityRequest(current.agentId, workspace, restored.filter(v => v.scope === 'role' || v.workspaceId === workspace))
+  }
+}
+
 export function previewAgentEmployeeCapabilityRollback(agentId: string, versionId: string): import('./project-types').AgentEmployeeCapabilityRollbackPreview {
   const database = getProjectDb()
   const row = database.prepare('SELECT * FROM agent_employee_capability_versions WHERE id = ? AND agent_id = ?').get(versionId, agentId) as CapabilityVersionRow | undefined
@@ -4403,6 +4416,7 @@ export function previewAgentEmployeeCapabilityRollback(agentId: string, versionI
   const parent = version.parentVersionId
     ? database.prepare('SELECT * FROM agent_employee_capability_versions WHERE id = ? AND agent_id = ?').get(version.parentVersionId, agentId) as CapabilityVersionRow | undefined
     : undefined
+  validateRestoredCapability(version, parent)
   const activeExecutions = (database.prepare("SELECT COUNT(*) AS count FROM agent_executions WHERE agent_id = ? AND status IN ('queued','running')").get(agentId) as { count: number }).count
   // 回滚按 scope 生效，同 scope 的工作区版本不会自动改变。
   const dependencies = version.scope === 'role'
@@ -4436,7 +4450,7 @@ export function rollbackAgentEmployeeCapabilityVersion(agentId: string, versionI
     const parentRow = current.parentVersionId
       ? database.prepare('SELECT * FROM agent_employee_capability_versions WHERE id = ? AND agent_id = ?').get(current.parentVersionId, agentId) as CapabilityVersionRow | undefined
       : undefined
-    if (parentRow && (parentRow.scope !== current.scope || (parentRow.workspace_id ?? undefined) !== current.workspaceId)) throw new Error('父版本范围与当前版本不一致')
+    validateRestoredCapability(current, parentRow)
     const timestamp = Date.now()
     database.prepare("UPDATE agent_employee_capability_versions SET status = 'rolled_back', retired_at = ? WHERE id = ?").run(timestamp, current.id)
     if (parentRow) database.prepare("UPDATE agent_employee_capability_versions SET status = 'active', activated_at = ?, retired_at = NULL WHERE id = ?").run(timestamp, parentRow.id)

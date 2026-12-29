@@ -98,3 +98,28 @@ test('Given 审批证据检查失败 When 激活候选 Then 同一事务不留�
   expect(listAgentEmployeeCapabilityVersions(employee.id)).toHaveLength(0)
   expect(listAgentEmployeeLearningSamples(employee.id)[0]?.privacyStatus).toBe('sanitized')
 })
+
+import { getProjectDb, getActiveAgentEmployeeCapabilityVersions, previewAgentEmployeeCapabilityRollback } from './project-sqlite-store'
+import { capabilityRequest, capabilityDigest } from './employee-capability-request'
+
+test('父版本正文漂移阻止回滚，恢复后新请求只取原工作区原资产', () => {
+  const { id: agentId } = createAgentEmployee({ name: '恢复能力', role: '测试', description: '', channelId: 'test' })
+  const input = { agentId, scope: 'workspace' as const, workspaceId: 'a', source: 'manual' as const }
+  const base = adoptAgentEmployeeCapabilityVersion({ ...input, versionNumber: 1, content: '原版', contentHash: capabilityDigest('原版') })
+  const next = adoptAgentEmployeeCapabilityVersion({ ...input, versionNumber: 2, parentVersionId: base.id, content: '新版', contentHash: capabilityDigest('新版') })
+  const request = (scope: string) => capabilityRequest(agentId, scope, getActiveAgentEmployeeCapabilityVersions(agentId, scope))
+  const frozen = request('a')
+  expect(frozen.prompt).toContain('新版')
+  expect(request('b').prompt).toBe('')
+  expect(previewAgentEmployeeCapabilityRollback(agentId, next.id).targetVersionId).toBe(base.id)
+  const edit = (text: string) => getProjectDb().prepare('UPDATE agent_employee_capability_versions SET content=? WHERE id=?').run(text, base.id)
+  edit('已变化')
+  expect(() => rollbackAgentEmployeeCapabilityVersion(agentId, next.id, '撤回')).toThrow('正文已变化')
+  expect(request('a')).toEqual(frozen)
+  edit('原版')
+  rollbackAgentEmployeeCapabilityVersion(agentId, next.id, '撤回')
+  expect(request('a').versionIds).toEqual([base.id])
+  expect(request('a').prompt).toContain('原版')
+  expect(request('a').prompt).not.toContain('新版')
+  expect(frozen.prompt).toContain('新版')
+})

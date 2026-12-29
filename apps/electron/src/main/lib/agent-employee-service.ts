@@ -29,7 +29,8 @@ import { resolveOwnerPlanningTask, type OwnerPlanningTaskSource } from './projec
  */
 
 import { execFileSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { capabilityRequest } from './employee-capability-request'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRetiredAgentRuntime, type OwnerExecutionCommandRole, type OwnerTerminalEvidence } from '@gravitas/shared'
@@ -705,10 +706,9 @@ function enqueueAgentTask(task: Task, employee: AgentEmployee): string {
   const agentId = employee.id
   const executionId = randomUUID()
   const capabilityVersions = store.getActiveAgentEmployeeCapabilityVersions(employee.id, task.workspaceId)
-  const capabilityContent = capabilityVersions.map((version) => version.content).filter(Boolean).join('\n\n')
-  const capabilityHash = createHash('sha256').update(capabilityContent).digest('hex')
+  const snapshot = capabilityRequest(agentId, task.workspaceId, capabilityVersions)
   const developmentStandard = employee.executionProfile === 'development' ? getDevelopmentEmployeeStandard() : undefined
-  const prompt = `${buildAgentTaskPrompt(task, employee, developmentStandard)}${capabilityContent ? `\n\n## 已冻结员工能力版本\n${capabilityContent}` : ''}`
+  const prompt = buildAgentTaskPrompt(task, employee, developmentStandard) + snapshot.prompt
   const usesWorkflow = Boolean(employee.workflowId)
 
   // 1. 记录执行（queued，等并发调度；executor 标记 headless / workflow）
@@ -723,8 +723,8 @@ function enqueueAgentTask(task: Task, employee: AgentEmployee): string {
     prompt,
     status: 'queued',
     requestedPermissions: task.permissionRequests ?? [],
-    capabilityVersionIds: capabilityVersions.map((version) => version.id),
-    capabilityContentHash: capabilityHash,
+    capabilityVersionIds: snapshot.versionIds,
+    capabilityContentHash: snapshot.hash,
     ...(developmentStandard ? {
       developmentStandardId: developmentStandard.id,
       developmentStandardVersion: developmentStandard.version,
