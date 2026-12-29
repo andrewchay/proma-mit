@@ -303,15 +303,24 @@ testWithVideoTools('Given 三份资料 When 合成 30 秒成片并重做第二�
   const { findVideoImpacts } = await import('./editorial-evidence')
   const newFile = {
     label: '资料2', kind: 'file' as const, snapshot: { ...rows[1]!.snapshot, version: 'v3' },
-    rows: [{ location: '第 2 行', text: '收入已变' }],
+    rows: [{ location: '第 2 行', text: '第2季收入 2万元，图示已更正' }],
   }
+  // Q25 同一份资料换版，报告两段需重核，视频只返工命中的画面，事实字幕保持原引用。
+  const { knowledgeVersionChanges } = await import('../project-owner-knowledge-impact')
+  const { assertVideoBase } = await import('./editorial-video-versions')
+  const previous = rows[1]!.snapshot
+  const references = ['month', 'summary'].map(stepKey => ({
+    stepKey, sourceId: previous.sourceId, documentId: previous.snapshotId, contentHash: previous.version,
+  }))
+  const affected = knowledgeVersionChanges(references, [], receipt =>
+    receipt.sourceId === newFile.snapshot.sourceId ? newFile.snapshot.version : receipt.contentHash)
+  expect([...affected.keys()].sort()).toEqual(['month', 'summary'])
   const impacts = await findVideoImpacts(newFile, { workspaceId: 'workspace-a' })
   expect(impacts).toEqual([{ title: topic.title, assetId: firstId, shots: [{ index: 1, state: 'changed' }] }])
   expect(await findVideoImpacts(newFile, { workspaceId: 'workspace-b' })).toEqual([])
-  newFile.rows[0]!.text = rows[1]!.text
-  expect(await findVideoImpacts(newFile, { workspaceId: 'workspace-a' })).toEqual([])
-  newFile.rows = []
-  expect((await findVideoImpacts(newFile, { workspaceId: 'workspace-a' }))[0]?.shots[0]?.state).toBe('unresolved')
+  const unchanged = { ...newFile, rows: [{ location: rows[1]!.location, text: rows[1]!.text }] }
+  expect(await findVideoImpacts(unchanged, { workspaceId: 'workspace-a' })).toEqual([])
+  expect((await findVideoImpacts({ ...newFile, rows: [] }, { workspaceId: 'workspace-a' }))[0]?.shots[0]?.state).toBe('unresolved')
   const original = await getEditorialVideoVersion(topic.id, firstId)
   expect(original?.shotHashes).toHaveLength(3)
   const project = projectWithOwner()
@@ -321,7 +330,11 @@ testWithVideoTools('Given 三份资料 When 合成 30 秒成片并重做第二�
   const handoff = await sendOwnerReview(project, packet)
   await decideEditorialVideoOwnerReview({ ...handoff, assetId: firstId, verdict: 'approved', note: '通过' })
   await expect(generateEditorialVideo(first.reference, 'seedance', { index: 1, subtitle: '虚构收入' })).rejects.toThrow('事实字幕')
-  const secondId = await generateEditorialVideo(first.reference, 'seedance', { index: 1, visual: '重做' })
+  const index = impacts[0]!.shots[0]!.index
+  await assertVideoBase(original!.draftId, original)
+  const secondId = await generateEditorialVideo(first.reference, 'seedance', { index, visual: '重做' })
+  // 模拟旧任务迟到，执行与生产保存事务相同的版本检查。
+  await expect(assertVideoBase(original!.draftId, original)).rejects.toThrow('迟到结果')
   const next = await current(topic.id)
   expect(next.copy.videoOwnerAcceptance).toBeUndefined()
   const revisedPacket = await prepareEditorialVideoOwnerReview(next.reference, secondId, projectId)
