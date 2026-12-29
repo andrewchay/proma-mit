@@ -133,8 +133,14 @@ function sameCommand(row: CommandRow, input: PilotCommandReservationInput): bool
 
 function readBudgetUsage(grantId: string): { runReservations: number; committedCostMicros: number } {
   const row = getProjectDb().prepare(`SELECT COALESCE(SUM(CASE WHEN state = 'released' THEN 0 ELSE 1 END), 0) AS runs,
-    COALESCE(SUM(CASE WHEN state = 'released' THEN 0 WHEN state = 'settled' AND actual_cost_micros IS NOT NULL THEN actual_cost_micros WHEN actual_cost_micros > reserved_cost_micros THEN actual_cost_micros ELSE reserved_cost_micros END), 0) AS committed
-    FROM pilot_commands WHERE grant_id = ?`).get(grantId) as { runs: number; committed: number }
+    COALESCE(SUM(CASE WHEN state = 'released' THEN 0
+      WHEN state = 'settled' AND actual_cost_micros IS NOT NULL THEN actual_cost_micros
+      ELSE MAX(reserved_cost_micros, COALESCE(actual_cost_micros, 0), COALESCE((
+        SELECT SUM(CASE WHEN r.state = 'settled' THEN r.settled_cost_micros
+          ELSE MAX(r.reserved_cost_micros, CAST(COALESCE(r.observed_cost_micros,'0') AS INTEGER)) END)
+        FROM pilot_request_reservations r WHERE r.command_id = c.id
+      ), 0)) END), 0) AS committed
+    FROM pilot_commands c WHERE grant_id = ?`).get(grantId) as { runs: number; committed: number }
   if (!Number.isSafeInteger(row.runs) || !Number.isSafeInteger(row.committed) || row.committed < 0) {
     throw new Error('Pilot 预算账本无法核验')
   }

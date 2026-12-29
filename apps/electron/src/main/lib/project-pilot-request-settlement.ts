@@ -72,7 +72,11 @@ export function settlePilotRequestUsage(requestId: string, usage: PilotRequestUs
       + BigInt(usage.completionTokens) * BigInt(evidence.outputMicrosPerMillion)
       + MILLION - 1n) / MILLION + BigInt(evidence.extraCostCeilingMicros)
     if (cost > BigInt(row.reserved_cost_micros)) {
-      db.prepare("UPDATE pilot_request_reservations SET state = 'needs_reconcile' WHERE request_id = ?").run(requestId)
+      db.prepare("UPDATE pilot_request_reservations SET state = 'needs_reconcile', observed_cost_micros = ? WHERE request_id = ?")
+        .run(cost.toString(), requestId)
+      db.prepare(`UPDATE pilot_runtime_grants SET state = 'paused' WHERE id = (
+        SELECT c.grant_id FROM pilot_commands c JOIN pilot_request_reservations r ON c.id = r.command_id WHERE r.request_id = ?
+      )`).run(requestId)
       result = { outcome: 'needs_reconcile', reason: '实际用量费用超过预留上界' }
       return
     }

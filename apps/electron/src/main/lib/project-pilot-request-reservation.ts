@@ -59,6 +59,8 @@ export function reservePilotRequest(input: PilotRequestReservationInput, now = D
       .get(input.executionId, input.envelope.requestEvidenceId)) {
       throw new Error('Pilot 请求体指纹已预留，不得重复发送')
     }
+    if (db.prepare("SELECT 1 FROM pilot_request_reservations WHERE command_id = ? AND state = 'needs_reconcile' LIMIT 1")
+      .get(input.commandId)) throw new Error('Pilot 已有请求待对账，拒绝继续预留')
     // 可用额度 = 命令预留 − 未结算占额 − 已结算行的实际成本；settled 释放预留与实际的差额。
     const usage = db.prepare(`SELECT COALESCE(SUM(CASE WHEN state = 'settled' THEN settled_cost_micros
       ELSE reserved_cost_micros END), 0) AS total

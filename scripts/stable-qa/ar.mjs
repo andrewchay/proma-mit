@@ -60,6 +60,8 @@ export async function checkDesktop(win, dir) {
   checks.push(restart?'reconciled-once-blocked':'interrupted-event-write')
   await checkGrant(dir,restart)
   checks.push(restart?'stale-grants-still-blocked':'live-grant-before-http')
+  await checkBudget(dir,restart)
+  checks.push(restart?'overage-held-reopen':'concurrent-limit-overage')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
@@ -428,4 +430,32 @@ async function checkGrant(dir,restart) {
   }
   assert.equal(hits,0)
   if (!restart) writeFileSync(path,JSON.stringify(list))
+}
+
+async function checkBudget(dir,restart) {
+  const file=dir+'/budget.json'
+  const ctx=restart?JSON.parse(readFileSync(file,'utf8')):qaPilot(200)
+  const db=project.getProjectDb()
+  const rows=()=>db.prepare('SELECT * FROM pilot_request_reservations WHERE command_id=?').all(ctx.commandId)
+  let hits=0
+  const send=createPilotRequestFetch({...ctx,baseFetch:async()=>{
+    hits++
+    return new Response(JSON.stringify({usage:{prompt_tokens:1000,completion_tokens:1000}}),{headers:{'content-type':'application/json'}})
+  }})
+  const request=content=>send('https://example.invalid',{method:'POST',body:qaBody(content)})
+  if (!restart) {
+    const results=await Promise.allSettled([request('A'),request('B')])
+    assert.equal(results[0].status,'fulfilled')
+    assert.equal(results[1].status,'rejected')
+    assert.match(results[1].reason.message,/超过可用额度/)
+    for (let i=0;i<80&&rows()[0]?.state==='reserved';i++) await new Promise(resolve=>setTimeout(resolve,20))
+    writeFileSync(file,JSON.stringify(ctx))
+  }
+  await assert.rejects(request('C'),/Pilot/)
+  assert.equal(hits,restart?0:1)
+  assert.equal(rows().length,1)
+  assert.equal(rows()[0].state,'needs_reconcile')
+  assert.equal(rows()[0].observed_cost_micros,'650')
+  assert.equal(rows()[0].settled_cost_micros,null)
+  assert.equal(budget.getPilotGrantBudgetUsage(ctx.grantId).committedCostMicros,650)
 }

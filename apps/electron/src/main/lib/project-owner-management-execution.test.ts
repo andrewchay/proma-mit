@@ -95,6 +95,8 @@ async function fixture(running = false, failed = false, unknownUsage = false, te
   const context = plans.getProjectOwnerPlanningContext(project.id), roleKey = context.sources.roles[0]!.key
   plans.saveProjectOwnerPlanDraft(project.id, 1, 0, { expectedContextFingerprint: context.fingerprint, summary: '调研计划', assumptions: [], risks: [], steps: [{ key: 'brief', title: '整理资料', outcome: '定位材料', acceptanceCriteria: ['注明受众依据'], dependencies: [], roleKey }], changeReason: '建立' })
   const confirmedPlan = plans.confirmProjectOwnerPlanDraft(project.id, 1, 1)
+  // 先处理确认事件。任务落地后同版安排已被去重，不应再依赖迟到的确认触发派工。
+  reconcileOwnerManagement(project.id)
   const subject = { projectId: project.id }, input = { requestId: randomUUID(), expectedPreparationRevision: 0, expectedPolicyRevision: null, expectedGoalRevision: 1, expectedPlanRevision: 2, selectedStepKeys: ['brief'], executionKind: 'controlled', ...(textDelivery ? { textDeliveryVersion: 1 } : {}), employeeRuntimeVersion: 2, executorEmployeeId: executor.id, reviewerEmployeeId: reviewer.id, roleAssignments: [{ roleKey, employeeId: executor.id }], workspaceId: workspace.id, knowledgeSourceIds: [], maxCostMicros: tightBudget ? budgetInput.maxCostMicros : 1_000_000, maxRuns: tightBudget ? 2 : 4, maxRework: tightBudget ? 0 : 1, expiresAt: Date.now() + 3600000, changeReason: '测试' }
   const pv = prep.previewOwnerExecutionPreparation(subject, input), prepared = prep.saveOwnerExecutionPreparation(subject, input, pv.previewFingerprint)
   const materialInput = { requestId: randomUUID(), expectedMaterializationRevision: 0, expectedPreparationId: prepared.id, expectedPreparationRevision: prepared.revision, expectedPreparationHash: prepared.integrityHash, expectedPolicyRevision: prepared.policyRevision }
@@ -317,7 +319,8 @@ test('Given项目费用跨过两个检查点 When用户在原对话逐一确认 
   expect(check()).toBe(50)
   expect(reserve).toThrow('预算检查点')
   expect(delegation.reportOwnerProjectBudgetCheckpoint(projectId)).toBe(true)
-  expect(decisionTitles()).toContain('确认继续使用预算（50%）')
+  expect(delegation.reportOwnerProjectBudgetCheckpoint(projectId)).toBe(true)
+  expect(decisionTitles().filter(title => title === '确认继续使用预算（50%）')).toHaveLength(1)
   const reply = { projectId, conversationId, expectedGoalRevision: 1, content: '可以在原预算内继续。', requestId: randomUUID() }
   const saved = sendOwnerManagementMessage(reply)
   expect(sendOwnerManagementMessage(reply)).toEqual(saved)
@@ -325,7 +328,8 @@ test('Given项目费用跨过两个检查点 When用户在原对话逐一确认 
   expect(reserve).toThrow('预算检查点')
   expect(delegation.reportOwnerProjectBudgetCheckpoint(projectId)).toBe(true)
   expect(getOwnerManagementConversation(projectId).budgetCheckpointMessageIds).toHaveLength(1)
-  expect(decisionTitles()).toContain('确认继续使用预算（75%）')
+  expect(delegation.reportOwnerProjectBudgetCheckpoint(projectId)).toBe(true)
+  expect(decisionTitles().filter(title => title === '确认继续使用预算（75%）')).toHaveLength(1)
   expect(decisionTitles()).not.toContain('确认继续使用预算（50%）')
   sendOwnerManagementMessage({ ...reply, content: '同意在 75% 检查点继续', requestId: randomUUID() })
   expect(check()).toBeUndefined()

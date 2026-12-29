@@ -1773,6 +1773,10 @@ function migrate(database: SqliteCompat): void {
     database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pilot_request_reservations_body
       ON pilot_request_reservations(execution_id, request_evidence_id)`)
   }
+  if (!readColumnNames(database, 'pilot_request_reservations').includes('observed_cost_micros')) {
+    // 超额不是已结算费用。以十进制文本保留超过 JS 安全整数的上游计量。
+    database.exec('ALTER TABLE pilot_request_reservations ADD COLUMN observed_cost_micros TEXT')
+  }
   // Runtime 终态原文单独追加保存；旧库补表后仍不能据历史 token 统计反推费用。
   database.exec(`CREATE TABLE IF NOT EXISTS pilot_runtime_usage_receipts (
     id TEXT PRIMARY KEY,

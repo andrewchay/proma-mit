@@ -80,11 +80,12 @@ test('Given 实际用量超出预留 When 结算 Then 转 needs_reconcile 且占
   const result = settlePilotRequestUsage('over-1', { promptTokens: 150, completionTokens: 100 })
   expect(result).toEqual({ outcome: 'needs_reconcile', reason: '实际用量费用超过预留上界' })
   expect(row('over-1')?.state).toBe('needs_reconcile')
-  // 占额保持 200：剩余 300，299 仍可预留、302 被拒。
-  expect(reservePilotRequest({ ...base, requestId: 'over-2', envelope: { ...envelope, requestEvidenceId: FINGERPRINT_B, inputTokenCeiling: 149, outputTokenCeiling: 150 } }))
-    .toBe(299)
-  expect(() => reservePilotRequest({ ...base, requestId: 'over-3', envelope: { ...envelope, requestEvidenceId: FINGERPRINT_C, inputTokenCeiling: 151, outputTokenCeiling: 151 } }))
-    .toThrow('超过可用额度')
+  // 原始预留、已观测费用和已结算费用保持独立，不按过低的原始预留继续消费。
+  expect(getProjectDb().prepare(`SELECT reserved_cost_micros, observed_cost_micros, settled_cost_micros
+    FROM pilot_request_reservations WHERE request_id='over-1'`).get())
+    .toEqual({ reserved_cost_micros: 200, observed_cost_micros: '250', settled_cost_micros: null })
+  expect(() => reservePilotRequest({ ...base, requestId: 'over-2', envelope: { ...envelope, requestEvidenceId: FINGERPRINT_B } }))
+    .toThrow('活动授权')
 })
 
 test('Given 幂等与非法输入 When 结算 Then 已结算返回原值、待对账不改判、异常输入拒绝', () => {
@@ -104,6 +105,8 @@ test('Given 幂等与非法输入 When 结算 Then 已结算返回原值、待�
   expect(reservePilotRequest({ ...base, requestId: 'idem-2', envelope: { ...envelope, requestEvidenceId: FINGERPRINT_B } })).toBe(200)
   markPilotRequestNeedsReconcile('idem-2')
   expect(row('idem-2')?.state).toBe('needs_reconcile')
+  expect(() => reservePilotRequest({ ...base, requestId: 'idem-3', envelope: { ...envelope, requestEvidenceId: FINGERPRINT_C } }))
+    .toThrow('待对账')
   expect(settlePilotRequestUsage('idem-2', { promptTokens: 1, completionTokens: 1 }))
     .toEqual({ outcome: 'needs_reconcile', reason: '预留此前已进入待对账，保持占额' })
 })
