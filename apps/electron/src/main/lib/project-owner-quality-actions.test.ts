@@ -448,7 +448,7 @@ async function fixture(scenario: Scenario = {}) {
   const objective = scenario.exactLineLayout ? '读书会通知为三行，保留给定名称、时间、地点、人数和报名方法。' : scenario.sourceFactsOnly ? `12月3日18:30举行读书活动。${sourceFactsCriterion}。` : scenario.boundedText ? '只给借用者写一段可复制的归还通知，控制在 120 字内。' : scenario.stagedBrowser ? '交付根目录下相互引用的三个页面文件并在浏览器检查。第一阶段 HTML 引用本地样式。HTML按相对路径加载两个文件，禁止远程依赖。' : scenario.rosterScenario === 'deadline_rework' ? '交付活动手册。候补丁13:58到场，确认耗时3分钟，14:00前完成才能正式补位。写清14:01后的处理。' : scenario.rosterScenario ? '交付社区活动手册，包含迟到与候补同到的示例并核对人数。'
     : scenario.budgetGoalOnly ? '形成定位建议，并写出逐项预算和合计。总预算不超过 240 元。'
     : scenario.singleTextGoal ? '形成定位建议，只交付一份正文。' : '形成定位建议'
-  goals.saveProjectOwnerGoalDraft(project.id, 0, { objective, ...(scenario.extraQualityCriteria ? { acceptanceCriteria: ['明确范围'] } : {}) })
+  goals.saveProjectOwnerGoalDraft(project.id, 0, { objective, ...(scenario.exactInsertion ? { constraints: ['只使用给定事实。'] } : {}), ...(scenario.extraQualityCriteria ? { acceptanceCriteria: ['明确范围'] } : {}) })
   binding.saveOwnerRuntimeBinding(project.id, 0, { ownerName: 'Owner', carrierId: owner.id, workspaceId: workspace.id, changeReason: '测试' })
   const context = plans.getProjectOwnerPlanningContext(project.id), roleKey = context.sources.roles[0]!.key
   const textRoleKey = scenario.separateRoles ? context.sources.roles[1]!.key : roleKey
@@ -1537,6 +1537,12 @@ test('Given三步文本已交付 When引用唯一原文行提出单行修改 The
     const runs = () => db.prepare('SELECT id FROM agent_executions WHERE project_id=? ORDER BY rowid').all(f.project.id)
     const originalRuns = runs()
 
+    const invented = sendOwnerManagementMessage({ ...request, requestId: randomUUID(),
+      content: '请只在「# 活动信息」之后新增一行「12月3日（星期四）签到」。' })
+    expect(view().messages.find(message => message.eventId === `owner-local-text-reply:${invented.id}`)?.content).toContain('星期四')
+    expect(deliveries()).toHaveLength(1)
+    expect(runs()).toEqual(originalRuns)
+
     const unclear = sendOwnerManagementMessage({ ...request, requestId: randomUUID(),
       content: '请只在「原文不存在的行」之后新增一行「签到桌 13:45 开放」。' })
     expect(unclear.localTextAction).toBe(true)
@@ -1618,6 +1624,13 @@ test('Given 三文件研发分成界面逻辑和集成 When 按依赖执行 Then
     const delivery = () => managementConversation.getOwnerManagementConversation(projectId).messages.find(message => message.kind === 'delivery')
     await until(() => Boolean(delivery()), projectId)
     expect(browserCalls).toBe(1)
+    const { resolveAcceptedArtifact } = await import('./project-owner-accepted-artifact')
+    const first = actionRows(projectId)[0]!
+    expect(resolveAcceptedArtifact(first)?.taskId).toBe(first.taskId)
+    // 即使状态仍为 accepted，缺少原冻结标准的答卷也不能交给下一步。
+    const partial = first.decision.criteria.filter(item => item.criterion !== '第一阶段 HTML 引用本地样式')
+    expect(partial.length).toBeLessThan(first.decision.criteria.length)
+    expect(resolveAcceptedArtifact({ ...first, decision: { ...first.decision, criteria: partial } })).toBeNull()
     const reviews = (await import('./project-owner-technical-review')).listOwnerTechnicalReviewEvidence(projectId)
     expect(reviews.map(review => review.validationEvidence?.[0]?.command)).toEqual(['snapshot:files', 'snapshot:files', 'browser:html.loads'])
     for (const criterion of ['交付 src/index.html、src/styles.css、src/counter.js', '样式渲染正常', '点击 increment 计数递增、reset 归零', '脚本通过相对路径正确加载无报错', '无任何远程依赖，样式生效', 'HTML按相对路径加载两个文件，禁止远程依赖']) {

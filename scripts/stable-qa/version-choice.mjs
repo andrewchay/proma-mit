@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash, randomUUID} from 'node:crypto'
 import {readFileSync, writeFileSync} from 'node:fs'
 import {createProject} from '../../apps/electron/src/main/lib/project-sqlite-store'
-import {ownerFinalChecks, ownerFinalCheckIssue} from '../../apps/electron/src/main/lib/project-owner-final-checks'
+import {ownerDocumentIssue, ownerFinalChecks, ownerFinalCheckIssue} from '../../apps/electron/src/main/lib/project-owner-final-checks'
 import {saveProjectOwnerGoalDraft} from '../../apps/electron/src/main/lib/project-owner-goal-service'
 import {sendOwnerManagementMessage} from '../../apps/electron/src/main/lib/project-owner-management-conversation'
 import {appendOwnerManagementMessage,getOwnerManagementMessage,getOwnerManager,recordOwnerManagementGoal} from '../../apps/electron/src/main/lib/project-owner-management-store'
@@ -11,6 +11,14 @@ import {appendOwnerManagementMessage,getOwnerManagementMessage,getOwnerManager,r
 // 两份答卷及交付正文是样例。核对、退回、精确版本选择和持久化走正式服务。
 export function checkVersionChoice(dir,log,restart) {
   checkRevisionReuse(dir,log,restart)
+  const goal={objective:'只使用给定事实。活动定于12月3日。',constraints:[],acceptanceCriteria:[]}
+  const pair=[{criterion:'有日期',status:'met'}]
+  for (const verification of ['automated','manual_review']) {
+    const trace=[{criticality:'critical',verification,sourceText:'引文可定位'}]
+    assert.match(ownerFinalCheckIssue(ownerFinalChecks(['有日期'],pair,pair,trace)),/未检查.*引文可定位/)
+  }
+  assert.match(ownerDocumentIssue(goal,[{content:'12月3日（星期四）签到'}]),/星期四/)
+  assert.equal(ownerDocumentIssue(goal,[{content:'12月3日签到'}]),null)
   const file=dir+'/version-choice.json'
   if (!restart) {
     const {id:projectId}=createProject({title:'单项返工验收',description:''})

@@ -1,9 +1,32 @@
-import type { ProjectOwnerCriterionTrace } from '@gravitas/shared'
+import type { ProjectOwnerCriterionTrace, ProjectOwnerGoalBrief } from '@gravitas/shared'
 import { projectOwnerStepCriterion } from './project-owner-criteria-trace'
+import { findOwnerClosedWorklistConflict } from './project-owner-delivery-content'
+import { findOwnerSourceFactIssue } from './project-owner-source-facts'
+import { findOwnerDeliveredBudgetIssue, type OwnerDocumentEvidenceItem } from './project-owner-budget-deliverable'
+import { findOwnerDeliveredRosterConflict } from './project-owner-roster-scenario'
+
+/** 正式交付与局部修订共用整组原件。文件快照由各自的专用读取器核对。 */
+export function ownerDocumentIssue(goal: ProjectOwnerGoalBrief, evidence: OwnerDocumentEvidenceItem[]): string | null {
+  const issue = findOwnerDeliveredBudgetIssue(goal, evidence) ?? findOwnerDeliveredRosterConflict(goal, evidence)
+  if (issue) return issue
+  for (const item of evidence) {
+    if (item.fileSnapshot) continue
+    const conflict = findOwnerClosedWorklistConflict(goal, item.content) ?? findOwnerSourceFactIssue(goal, item.content)
+    if (conflict) return conflict
+  }
+  return null
+}
 
 type Finding = { criterion: string; status: 'met' | 'not_met' | 'not_verified' }
 export type FinalCheckStatus = '通过' | '不符合' | '未检查' | '待人工裁定'
 export interface OwnerFinalCheck { criterion: string; status: FinalCheckStatus }
+
+/** 旧批次批准不能代替新方案中的人工裁定或缺失的验证。 */
+export function ownerRetainedCheckIssue(stepKey: string, trace: readonly ProjectOwnerCriterionTrace[]): string | undefined {
+  const pending = trace.find(item => item.stepKey === stepKey && item.criticality === 'critical'
+    && (item.verification === 'user_decision' || item.verification === 'unverified'))
+  if (pending) return `旧批准无法覆盖当前要求（${pending.verification === 'user_decision' ? '待人工裁定' : '未检查'}）：${projectOwnerStepCriterion(pending)}`
+}
 
 /** 冻结清单决定数量和顺序，不能以两份答卷的交集作为验收范围。 */
 export function ownerFinalChecks(criteria: readonly string[], reviewer: readonly Finding[], owner: readonly Finding[],
@@ -22,7 +45,7 @@ export function ownerFinalChecks(criteria: readonly string[], reviewer: readonly
   for (const item of trace) {
     if (item.criticality !== 'critical') continue
     const criterion = projectOwnerStepCriterion(item)
-    if (!criteria.includes(criterion) && (item.verification === 'user_decision' || item.verification === 'unverified')) {
+    if (!criteria.includes(criterion)) {
       rows.push({ criterion, status: item.verification === 'user_decision' ? '待人工裁定' : '未检查' })
     }
   }

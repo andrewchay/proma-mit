@@ -7,8 +7,7 @@ import { getOwnerManagementDelegation } from './project-owner-management-delegat
 import { appendOwnerManagementMessage, getOwnerManagementMessage, getOwnerManager } from './project-owner-management-store'
 import { getProjectOwnerPlanDraft } from './project-owner-plan-service'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { findOwnerDeliveredBudgetIssue } from './project-owner-budget-deliverable'
-import { findOwnerDeliveredRosterConflict } from './project-owner-roster-scenario'
+import { ownerDocumentIssue } from './project-owner-final-checks'
 import * as store from './project-sqlite-store'
 
 const textHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
@@ -71,7 +70,7 @@ export function tryApplyOwnerLocalTextEdit(input: SendOwnerManagementMessageRequ
     dependencies: plan.proposal.steps.find(step => step.key === entry.stepKey)?.dependencies,
     ...(textHash(entry.content) === entry.artifactHash ? {} : { fileSnapshot: true as const }),
   }))
-  const issue = findOwnerDeliveredBudgetIssue(goal.goal, evidence) ?? findOwnerDeliveredRosterConflict(goal.goal, evidence)
+  const issue = ownerDocumentIssue(goal.goal, evidence)
   if (issue) return saveReply(`这次修改可能影响原验收要求。请先核对后再提交。\n${issue}`)
 
   const saved = appendOwnerManagementMessage({ ...message, localTextAction: true })

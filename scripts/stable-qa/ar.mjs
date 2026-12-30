@@ -62,6 +62,7 @@ export async function checkDesktop(win, dir) {
   await checkReconnect(dir,()=>{},restart)
   checks.push('mcp-alias-blocked-text-read')
   checkVersionChoice(dir,()=>{},restart)
+  checks.push('owner-critical-coverage-revision-facts')
   checks.push('returned-delivery-replay-blocked','returned-local-revision-not-reused')
   checkLocalFailure()
   checks.push('owner-local-failure-evidence')

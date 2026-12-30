@@ -14,6 +14,9 @@ import { readOwnerQualityActionByExecution, readOwnerQualityArtifact } from './p
 import { listOwnerTechnicalReviewEvidence, type OwnerTechnicalReviewEvidence } from './project-owner-technical-review'
 import { readOwnerCommandFrozenSource } from './project-owner-employee-runtime'
 import { ownerTextDeliveryLengthViolation } from './project-owner-text-delivery'
+import { getOwnerTaskMaterializationRecord } from './project-owner-materialization-history'
+import { ownerFinalChecks, ownerFinalCheckIssue } from './project-owner-final-checks'
+import { frozenOwnerTrace } from './project-owner-step-criteria'
 import * as store from './project-sqlite-store'
 
 /** 一条可核验的已验收成果；内容与身份都已交叉核对。 */
@@ -33,6 +36,7 @@ export interface AcceptedArtifact {
   ownerDecision: string
   reviewerSummary: string
   localTextRevision?: OwnerManagementDeliveryItem['localTextRevision']
+  validationEvidenceVerified?: boolean
   validationEvidence?: OwnerTechnicalReviewEvidence['validationEvidence']
 }
 
@@ -103,11 +107,18 @@ export function resolveAcceptedArtifact(action: OwnerQualityAction): AcceptedArt
   if (!review || review.verdict !== 'approved' || review.artifactVerified !== true || review.artifactHash !== action.artifactHash) return null
   const artifact: OwnerQualityArtifact | null = readOwnerQualityArtifact(action.reviewerCommandId)
   if (!artifact || task.ownerStepLinkId !== artifact.stepLinkId || artifact.contentHash !== action.artifactHash
-    || artifact.projectId !== action.projectId || artifact.taskId !== action.taskId
+    || artifact.grantId !== action.grantId || artifact.projectId !== action.projectId || artifact.taskId !== action.taskId
     || artifact.reworkOrdinal !== action.reworkOrdinal) return null
-  if (ownerTextDeliveryLengthViolation(readOwnerCommandFrozenSource(action.reviewerCommandId).source, action.taskId, artifact.content)) return null
+  // 交接也必须核对原冻结清单，不能仅凭两份批准将未决成果传给下一步。
+  const frozen = readOwnerCommandFrozenSource(action.reviewerCommandId).source
+  const batch = getOwnerTaskMaterializationRecord(action.projectId, frozen.materialization.id)
+  const link = batch.links.find(item => item.id === artifact.stepLinkId && item.taskId === action.taskId)
+  if (!link || batch.integrityHash !== frozen.materialization.integrityHash) return null
+  const trace = frozenOwnerTrace(batch.preview.preparation.source).filter(item => item.stepKey === link.stepKey)
+  const rows = ownerFinalChecks(link.projection.acceptanceCriteria, review.criteria, action.decision.criteria, trace)
+  if (ownerFinalCheckIssue(rows) || ownerTextDeliveryLengthViolation(frozen, action.taskId, artifact.content)) return null
   const executor = findExecutorCommand(action.projectId, action.grantId, action.taskId, artifact.stepLinkId, artifact.reworkOrdinal)
-  if (!executor) return null
+  if (!executor || executor !== review.executorCommandId || review.grantId !== action.grantId || review.stepLinkId !== link.id) return null
   return {
     projectId: action.projectId,
     taskId: action.taskId,
@@ -121,7 +132,7 @@ export function resolveAcceptedArtifact(action: OwnerQualityAction): AcceptedArt
     acceptanceCriteria: review.criteria.map(item => item.criterion),
     ownerDecision: action.detail,
     reviewerSummary: review.summary,
-    ...(review.validationEvidence ? { validationEvidence: review.validationEvidence } : {}),
+    ...(review.validationEvidence ? { validationEvidence: review.validationEvidence, validationEvidenceVerified: review.validationEvidenceVerified } : {}),
   }
 }
 

@@ -3,11 +3,13 @@ import { ownerGoalRequiresSingleTextDelivery } from './project-owner-criteria-tr
 import { ownerRequiresSourceFactsOnly } from './project-owner-source-facts'
 import { OWNER_DEVELOPMENT_EVIDENCE_HINT_MARKER, OWNER_EVIDENCE_REFERENCE_INSTRUCTION, OWNER_STAGED_DEVELOPMENT_REVIEW_INSTRUCTION, ownerTextEvidenceHint } from './project-owner-evidence-reference'
 import { readOwnerSuppliedSource } from './project-owner-source-recovery'
-import { readOwnerQualityAction, readOwnerQualityActionByExecution, readOwnerQualityArtifact } from './project-owner-quality-actions'
+import { readOwnerQualityAction, readOwnerQualityActionByExecution } from './project-owner-quality-actions'
 import { MILES_CONVERSION_CHECK, STAGED_FILES_VERIFICATION_COMMAND } from './owner-runtime-verification-command'
 import { BROWSER_CASE_PREFIX, parseOwnerBrowserCase } from './owner-runtime-browser-case'
 import { OWNER_ENDPOINT_CHECK_PREFIX, parseOwnerEndpointCheck } from './owner-runtime-endpoint-check'
-import { readLatestAcceptedArtifact } from './project-owner-accepted-artifact'
+import { frozenOwnerTrace } from './project-owner-step-criteria'
+import { ownerRetainedCheckIssue } from './project-owner-final-checks'
+import { readLatestAcceptedArtifact, resolveAcceptedArtifact } from './project-owner-accepted-artifact'
 import { ownerEmployeeRuntimeFromSource, ownerTaskDeliveryKind, ownerTaskHasTextDelivery } from './project-owner-employee-runtime'
 import { readOwnerTextDelivery } from './project-owner-text-delivery'
 import { ownerDevelopmentArtifactReference } from './project-owner-development-artifact'
@@ -97,23 +99,17 @@ function resolveUpstreamArtifactHandoffs(projectId: string, grantId: string, tas
     const latestAction = store.getProjectDb().prepare('SELECT owner_execution_id FROM project_owner_quality_actions WHERE project_id=? AND grant_id=? AND task_id=? ORDER BY rowid DESC LIMIT 1').get(projectId, grantId, task.id) as { owner_execution_id: string } | undefined
     const latest = latestAction ? readOwnerQualityActionByExecution(latestAction.owner_execution_id) : null
     if (!latest || latest.state !== 'accepted') fail('上游任务缺少当前Owner质量验收记录，不能自动交接成果')
-    const review = listOwnerTechnicalReviewEvidence(projectId, task.id).find(item => item.reviewerCommandId === latest.reviewerCommandId)
-    if (!review || review.verdict !== 'approved' || review.artifactVerified !== true || review.artifactHash !== latest.artifactHash) fail('上游独立评审与Owner验收未绑定同一份可核验成果')
-    const executorCommands = store.getProjectDb().prepare(`SELECT id FROM project_owner_execution_commands
-      WHERE project_id=? AND grant_id=? AND source_task_id=? AND source_step_link_id=? AND role='executor' AND rework_ordinal=? AND state='settled'`)
-      .all(projectId, grantId, task.id, predecessor.linkId, latest.reworkOrdinal) as { id: string }[]
-    if (executorCommands.length !== 1) fail('上游准确执行轮次不唯一，不能交接成果')
-    const artifact = readOwnerQualityArtifact(latest.reviewerCommandId)
-    if (!artifact || artifact.contentHash !== latest.artifactHash || artifact.stepLinkId !== predecessor.linkId
-      || artifact.projectId !== projectId || artifact.grantId !== grantId || artifact.taskId !== task.id) fail('上游已验收完整成果缺失或版本不匹配')
+    const artifact = resolveAcceptedArtifact(latest)
+    if (!artifact || latest.grantId !== grantId || artifact.stepLinkId !== predecessor.linkId
+      || artifact.projectId !== projectId || artifact.taskId !== task.id) fail('上游已验收完整成果缺失或版本不匹配')
     let validationEvidence: OwnerUpstreamArtifactHandoff['validationEvidence']
     if (includeValidation && ownerTaskDeliveryKind(record.source, task.id) === 'development') {
-      if (!review.validationEvidenceVerified || !review.validationEvidence?.length) fail('上游研发成果缺少已核验的运行验证回执')
-      validationEvidence = review.validationEvidence.map(({
+      if (!artifact.validationEvidenceVerified || !artifact.validationEvidence?.length) fail('上游研发成果缺少已核验的运行验证回执')
+      validationEvidence = artifact.validationEvidence.map(({
         command, validationId, attemptState, freshness, status, exitCode, timedOut, outputTruncated, rawOutputSha256, finishedAt, expired,
       }) => ({ command, validationId, attemptState, freshness, status, exitCode, timedOut, outputTruncated, rawOutputSha256, finishedAt, expired }))
     }
-    return { taskId: task.id, taskTitle: task.title, commandId: executorCommands[0]!.id, ownerExecutionId: latest.ownerExecutionId, artifactHash: artifact.contentHash, reworkOrdinal: artifact.reworkOrdinal, content: artifact.content, ...(validationEvidence ? { validationEvidence } : {}) }
+    return { taskId: task.id, taskTitle: task.title, commandId: artifact.executorCommandId, ownerExecutionId: latest.ownerExecutionId, artifactHash: artifact.artifactHash, reworkOrdinal: artifact.reworkOrdinal, content: artifact.content, ...(validationEvidence ? { validationEvidence } : {}) }
   }
   const directIds = predecessors(taskId)
   /**
@@ -127,7 +123,12 @@ function resolveUpstreamArtifactHandoffs(projectId: string, grantId: string, tas
     const retained = record.source.retainedSteps ?? []
     const currentStepKey = tasksById.get(taskId)?.stepKey
     if (!retained.length || !currentStepKey) return []
+    const batch = getOwnerTaskMaterializationRecord(projectId, record.source.materialization.id)
+    if (batch.integrityHash !== record.source.materialization.integrityHash) fail('跨批次交接的冻结来源已变化')
+    const trace = frozenOwnerTrace(batch.preview.preparation.source)
     return retained.filter(step => step.dependedOnBy.includes(currentStepKey)).map((step) => {
+      const pending = ownerRetainedCheckIssue(step.stepKey, trace)
+      if (pending) fail(pending)
       const accepted = readLatestAcceptedArtifact(projectId, step.taskId)
       if (!accepted || accepted.artifactHash !== step.artifactHash) fail('跨批次上游成果已变化或不可核验，需重新核对后再派工')
       const task = store.getTask(step.taskId)

@@ -1,10 +1,8 @@
-import { ownerCheckAttention, ownerFinalChecks, ownerFinalCheckIssue } from './project-owner-final-checks'
-import { findOwnerClosedWorklistConflict } from './project-owner-delivery-content'
+import { frozenOwnerTrace } from './project-owner-step-criteria'
+import { ownerRetainedCheckIssue, ownerDocumentIssue, ownerCheckAttention, ownerFinalChecks, ownerFinalCheckIssue } from './project-owner-final-checks'
 import { ownerGoalRequiresSingleTextDelivery } from './project-owner-criteria-trace'
-import { findOwnerDeliveredBudgetIssue, type OwnerDocumentEvidenceItem } from './project-owner-budget-deliverable'
-import { findOwnerSourceFactIssue } from './project-owner-source-facts'
+import type { OwnerDocumentEvidenceItem } from './project-owner-budget-deliverable'
 import { findOwnerTextConstraintIssue } from './project-owner-delivery-content'
-import { findOwnerDeliveredRosterConflict } from './project-owner-roster-scenario'
 import { readLatestAcceptedArtifact } from './project-owner-accepted-artifact'
 import { readOwnerKnowledgeImpact } from './project-owner-knowledge-impact'
 import { listProjectOwnerGoalHistory } from './project-owner-goal-service'
@@ -261,7 +259,7 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
   const planSteps = new Map(source.plan.proposal.steps.map(step => [step.key, step]))
   const taskStatuses = store.listTaskStatuses(projectId)
   const items: OwnerManagementDeliveryItem[] = []
-  const trace = source.plan.proposal.criteriaTrace ?? []
+  const trace = frozenOwnerTrace(source)
   const stop = (stepKey: string, reason: string) => {
     const eventId = `owner-checks-blocked:${grant.id}:${ownerExecutionHash([stepKey, reason])}`
     appendOwnerManagementMessage({ ...subject, eventId, role: 'assistant', kind: 'attention', goalRevision: source.goalRevision,
@@ -326,6 +324,8 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
   const retainedReviewBindings: NonNullable<OwnerManagementDelivery['retainedReviewBindings']> = []
   const unchangedText = readOwnerTextRevisionSiblingHashes(source.plan)
   for (const retained of batch.preview.retainedSteps ?? []) {
+    const pending = ownerRetainedCheckIssue(retained.stepKey, trace)
+    if (pending) return stop(retained.stepKey, pending)
     const artifact = readLatestAcceptedArtifact(projectId, retained.taskId)
     const task = store.getTask(retained.taskId)
     if (!artifact || artifact.artifactHash !== retained.artifactHash || task?.ownerStepLinkId !== artifact.stepLinkId) return false
@@ -355,10 +355,6 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
   const textCount = items.filter(item => !fileSteps.has(item.stepKey)).length
   const singleTextIssue = ownerGoalRequiresSingleTextDelivery(goal.goal) && textCount !== 1
     ? `原目标只要求一份正文，当前准备交付 ${textCount} 份。请先核对唯一最终版本。` : null
-  const worklistIssue = documentEvidence.filter(item => !item.fileSnapshot)
-    .map(item => findOwnerClosedWorklistConflict(goal.goal, item.content)).find(Boolean)
-  const sourceIssue = documentEvidence.filter(item => !item.fileSnapshot)
-    .map(item => findOwnerSourceFactIssue(goal.goal, item.content)).find(Boolean)
   const formatIssue = items.filter(item => !fileSteps.has(item.stepKey))
     .map(item => findOwnerTextConstraintIssue(item.acceptanceCriteria, item.content)).find(Boolean)
   const invalidated = ownerSourceChanges(source.plan)
@@ -375,8 +371,7 @@ function publishGrantCompletion(projectId: string, grant: OwnerDeliveryGrant): b
       content: `来源已变更或无法核对，暂缓交付。请复核以下步骤及原始版本：${affected.map(item => item.title).join('、').slice(0, 500)}` })
     return false
   }
-  const originalGoalIssue = singleTextIssue ?? formatIssue ?? findOwnerDeliveredBudgetIssue(goal.goal, documentEvidence)
-    ?? findOwnerDeliveredRosterConflict(goal.goal, documentEvidence) ?? worklistIssue ?? sourceIssue
+  const originalGoalIssue = singleTextIssue ?? formatIssue ?? ownerDocumentIssue(goal.goal, documentEvidence)
   if (originalGoalIssue) {
     appendOwnerManagementMessage({ projectId, eventId: `owner-delivery-original-goal-blocked:${grant.id}`, ...(subject.taskId ? { taskId: subject.taskId } : {}),
       role: 'assistant', kind: 'attention', goalRevision: goal.revision,
