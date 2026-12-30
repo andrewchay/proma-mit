@@ -163,3 +163,25 @@ browserTest('地区、渠道和分类仅在可见可操作的原生选择框中�
     }
   }
 })
+
+browserTest('同址切换日期筛选时引用和跟进指纹失效，文本输入与密码不进入指纹', async () => {
+  for (const [type, first, second] of [
+    ['date', '2026-10-01', '2026-11-01'],
+    ['month', '2026-10', '2026-11'],
+    ['week', '2026-W40', '2026-W41'],
+  ] as const) {
+    await page.setContent('<input type="' + type + '" id="period"><input type="text"><input type="password" hidden><p>合计 100</p>')
+    const snapshot = async () => JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression()))
+    await page.fill('#period', first)
+    const before = await snapshot()
+    await page.fill('input[type=text]', '私密备注')
+    await page.evaluate(() => { document.querySelector<HTMLInputElement>('input[type=password]')!.value = '私密密码' })
+    expect(await snapshot()).toEqual(before)
+    await page.fill('#period', second)
+    const after = await snapshot()
+    expect(after.text).toBe(before.text)
+    expect(after.filters).not.toBe(before.filters)
+    expect(after.fullHash).not.toBe(before.fullHash)
+    expect(await page.evaluate<boolean | 'changed'>(buildLocateQuoteExpression('合计 100', before))).toBe('changed')
+  }
+})

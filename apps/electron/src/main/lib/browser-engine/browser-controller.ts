@@ -773,15 +773,23 @@ export class BrowserController {
 
 // ---- 辅助函数 ----
 
+const snapshotControls = 'select,input[type="checkbox"],input[type="radio"],input[type="date"],input[type="month"],input[type="week"]'
+
 /** 固定快照表达式：全文与选择控件共同形成变化指纹，不读取自由文本表单值。 */
 export function buildSnapshotDomExpression(includeSelection = false): string {
   return `(() => {
     const full = document.body?.innerText || '';
     const selection = ${includeSelection} ? (window.getSelection()?.toString() || '').trim().slice(0, 1001) : '';
-    const controls = [...document.querySelectorAll('select,input[type="checkbox"],input[type="radio"]')].map(element => {
+    const controls = [...document.querySelectorAll('${snapshotControls}')].map(element => {
       if (element.closest('[hidden],[aria-hidden="true"]')) return null;
       if (element instanceof HTMLSelectElement) return { kind: 'select', selected: [...element.selectedOptions].map(option => [option.index, option.value, option.label]) };
-      return { kind: 'choice', value: element.value, checked: element.checked };
+      if (['date', 'month', 'week'].includes(element.type)) {
+        // 日期类控件仅参与本机版本和筛选摘要，不加入正文或可操作控件清单。
+        if (!element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || !element.getClientRects().length) return null;
+        return { kind: element.type, value: element.value };
+      }
+      if (element.type === 'checkbox' || element.type === 'radio') return { kind: 'choice', value: element.value, checked: element.checked };
+      return null;
     }).filter(Boolean);
     const state = full + '\\n' + JSON.stringify(controls);
     let hash = 2166136261;
@@ -804,7 +812,7 @@ export function buildRoomFilterEpochExpression():string {
     if (!globalThis.__gravitasRoomControls) {
       const state = {id:${JSON.stringify(randomUUID())},revision:0};
       const changed = event => {
-        if (event.target?.matches?.('select,input[type="checkbox"],input[type="radio"]')) state.revision++;
+        if (event.target?.matches?.('${snapshotControls}')) state.revision++;
       };
       window.addEventListener('input',changed,true);
       window.addEventListener('change',changed,true);

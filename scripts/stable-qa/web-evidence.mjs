@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { browserController } from '../../apps/electron/src/main/lib/browser-engine/browser-controller'
+import { getSettings, updateSettings } from '../../apps/electron/src/main/lib/settings-service'
 import * as workbench from '../../apps/electron/src/main/lib/workbench-browser-service'
 
 // 隔离包只访问回环页。模拟登录框覆盖，但不改变 URL 或正文。
-export async function checkWebEvidence(win, workspaceId) {
+export async function checkWebEvidence(win, workspaceId, projectId) {
   const server = createServer((_, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    response.end('<title>工作台验收</title><p>合计 <b>100</b> 元</p><input type="password" hidden>')
+    response.end('<title>工作台验收</title><p>合计 <b>100</b> 元</p><input type="password" hidden><input type="date" value="2026-10-01">')
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -19,7 +20,7 @@ export async function checkWebEvidence(win, workspaceId) {
   try {
     const url = 'http://127.0.0.1:' + server.address().port + '/'
     const session = await workbench.openWorkbenchBrowser(event, {
-      workspaceId, url, bounds: { x: 0, y: 0, width: 640, height: 460 },
+      workspaceId, projectId, url, bounds: { x: 0, y: 0, width: 640, height: 460 },
     })
     sessionId = session.sessionId
     const tab = session.tabs[0].tabId
@@ -42,8 +43,38 @@ export async function checkWebEvidence(win, workspaceId) {
     await evaluate("document.querySelector('input').hidden = true")
     assert.equal(await locate(), 'located')
     assert.equal(await evaluate('getSelection().toString()'), '合计 100 元')
+    await checkPeriod(event, sessionId, evaluate, locate)
   } finally {
     server.close()
     if (sessionId) workbench.closeWorkbenchBrowser(event, sessionId)
+  }
+}
+
+async function checkPeriod(event, sessionId, evaluate, locate) {
+  const watch = action => workbench.workbenchWatch(event, sessionId, action)
+  const { snapshot } = await workbench.captureWorkbenchBrowserSnapshot(event, sessionId)
+  const { snapshotId } = snapshot
+  const page = await workbench.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId })
+  const row = page.rows.findIndex(r => r.text === '合计 100 元')
+  assert(row >= 0)
+  const first = await watch({ kind: 'start', snapshotId, row, minutes: 5, until: Date.now() + 3600000 })
+  const enabled = getSettings().notificationsEnabled
+  try {
+    updateSettings({ notificationsEnabled: false })
+    // 模拟网站脚本更新控件值，无 change 事件，正文和网址保持原样。
+    await evaluate("document.querySelector('input[type=date]').value = '2026-11-01'")
+    assert.equal(await locate(), 'changed')
+    const shifted = await watch({ kind: 'check', revision: first.revision })
+    assert.match(shifted.problem, /筛选/)
+    assert.equal(shifted.lastSuccess, first.lastSuccess)
+    assert.equal(shifted.changes, 0)
+    await evaluate("document.querySelector('input[type=date]').value = '2026-10-01'")
+    const restored = await watch({ kind: 'check', revision: shifted.revision })
+    assert.equal(restored.problem, undefined)
+    assert.equal(restored.changes, 0)
+    assert.equal(await locate(), 'located')
+    assert.equal(await watch({ kind: 'cancel', revision: restored.revision }), null)
+  } finally {
+    updateSettings({ notificationsEnabled: enabled })
   }
 }
