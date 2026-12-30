@@ -6,7 +6,7 @@ import { digest } from '../gravitas-m02/plan'
 import { publish } from '../gravitas-m03/tree'
 import { context, inside, run } from './pilot'
 
-const { trial, candidate, mappings, expected } = context()
+const { trial, candidate, mappings, expected, separate, now } = context()
 assert(
   process.env.PROMA_TEST_CONFIG_DIR === candidate &&
     process.env.HOME === join(trial, 'clean/home'),
@@ -29,6 +29,9 @@ const {
   getAgentSessionSDKMessages,
 } = await import(lib + 'agent-session-manager')
 const { readAttachmentAsBase64 } = await import(lib + 'attachment-service')
+const { getAgentWorkspace, getAgentWorkspaceCwd } = await import(
+  lib + 'agent-workspace-manager'
+)
 const index = listAgentSessions() as typeof expected.sessions
 assert.equal(index.length, expected.sessions.length)
 const rows = new Map(index.map((r) => [r.id, r]))
@@ -49,6 +52,15 @@ for (const m of mappings) {
       row.workspaceId === m.workspace &&
       row.knowledgeScopeMode === 'none',
   )
+  if (separate) {
+    const workspace = getAgentWorkspace(m.workspace)
+    assert(workspace && workspace.rootPath === now.get(m.workspace)?.rootPath)
+    assert.equal(
+      getAgentWorkspaceCwd(workspace, m.id, { create: false }),
+      workspace.rootPath,
+    )
+    assert(!row.activeWorktree && !row.forkSourceDir)
+  }
   if (row.piSessionFile) {
     for (const line of readFileSync(
       inside(candidate, row.piSessionFile),
@@ -129,7 +141,7 @@ if (phase === 'restart')
     result,
     JSON.parse(readFileSync(join(trial, 'first.json'), 'utf8')),
   )
-else {
+else if (!separate) {
   const ui = join(trial, 'ui-samples.json')
   assert(!existsSync(ui))
   publish(

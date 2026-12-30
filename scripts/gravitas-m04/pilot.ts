@@ -17,14 +17,17 @@ import type { Session, Spec } from '../gravitas-m02/plan'
 import { pilot } from '../gravitas-m03/profile'
 import { segment, publish } from '../gravitas-m03/tree'
 
+import {
+  redirect,
+  clearOldExecutionPaths,
+  type Workspace,
+} from '../gravitas-m06/redirect'
+
 interface Meta extends Session {
+  activeWorktree?: unknown
+  forkSourceDir?: unknown
   piSessionFile?: string
   explicitKnowledgeBaseIds?: string[]
-}
-interface Workspace {
-  id: string
-  slug: string
-  name: string
 }
 function read<T>(file: string): T {
   assert.equal(realpathSync(file), file)
@@ -43,7 +46,12 @@ export function context() {
   const [workspace, approval] = process.argv.slice(2)
   assert(workspace && approval)
   const root = realpathSync(workspace)
-  const trial = join(root, 'M04/trial')
+  assert(
+    process.argv[5] === undefined || process.argv[5] === '--separate-worktree',
+  )
+  const separate = process.argv[5] === '--separate-worktree'
+  const stage = separate ? 'M06' : 'M04'
+  const trial = join(root, stage, 'trial')
   const candidate = join(trial, 'candidate')
   const current = join(trial, 'base/stable')
   const old = join(trial, 'base/legacy')
@@ -59,7 +67,7 @@ export function context() {
     spec,
     approval,
   )
-  assert.deepEqual(read(join(root, 'M04/selection.json')), [
+  assert.deepEqual(read(join(root, stage, 'selection.json')), [
     ...p.changes.values(),
   ])
   const sessions = (dir: string) =>
@@ -76,6 +84,26 @@ export function context() {
     legacy = sessions(old)
   const now = spaces(current),
     previous = spaces(old)
+  if (separate) {
+    const { project, workspace: fresh } = read<{
+      project: string
+      workspace: Workspace
+    }>(join(trial, 'new.json'))
+    const path = join(root, 'work', segment(fresh.slug))
+    assert.equal(realpathSync(path), path)
+    assert(lstatSync(join(path, '.git')).isFile())
+    const targets = spec.targets.filter((t) => t.project === project)
+    assert.equal(targets.length, 1)
+    redirect(p, targets[0]!, [...now.values()], fresh, path)
+    now.set(fresh.id, fresh)
+    const before = read<{ workspaces: Workspace[] }>(
+      join(current, 'agent-workspaces.json'),
+    )
+    assert.deepEqual(read(join(candidate, 'agent-workspaces.json')), {
+      ...before,
+      workspaces: [...before.workspaces, fresh],
+    })
+  }
   for (const [index, inv] of [
     [live, p.inv.current],
     [legacy, p.inv.legacy],
@@ -126,6 +154,14 @@ export function context() {
       projectId: c.project,
       knowledgeScopeMode: 'none',
     }
+    if (separate) {
+      clearOldExecutionPaths(after)
+      const binding = join(target, 'development-worktree.json')
+      assert(
+        !lstatSync(binding, { throwIfNoEntry: false }),
+        '必须单独核验历史执行目录',
+      )
+    }
     if (before.piSessionFile) {
       const path = before.piSessionFile.split('/sdk-config/sessions/')
       assert(path.length === 2 && path[1] && !path[1].includes('/'))
@@ -149,7 +185,18 @@ export function context() {
   const dbFile = inside(candidate, join(candidate, 'projects/paa.db'))
   for (const ext of ['-wal', '-shm', '-journal'])
     if (existsSync(dbFile + ext)) inside(candidate, dbFile + ext)
-  return { p, trial, candidate, expected, live, mappings, dbFile, sessions }
+  return {
+    p,
+    trial,
+    candidate,
+    expected,
+    live,
+    mappings,
+    dbFile,
+    sessions,
+    separate,
+    now,
+  }
 }
 
 // 仅重定位结构化附件路径与用户上传标记。消息中的普通路径、代码和工具输出原样保留。
