@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { manualControl } from '../../apps/electron/src/main/lib/agent-runtime/tool-impls/controlled-interaction'
-import { checkSourceRatio } from './source-ratio.mjs'
+import { answerFixture, checkSourceRatio } from './source-ratio.mjs'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { browserController } from '../../apps/electron/src/main/lib/browser-engine/browser-controller'
@@ -35,6 +35,7 @@ export async function checkWebEvidence(win, workspaceId, projectId, dir) {
   let sessionId
   try {
     const url = 'http://127.0.0.1:' + server.address().port + '/'
+    const started = performance.now()
     const session = await workbench.openWorkbenchBrowser(event, {
       workspaceId, projectId, url, bounds: { x: 0, y: 0, width: 640, height: 460 },
     })
@@ -47,6 +48,7 @@ export async function checkWebEvidence(win, workspaceId, projectId, dir) {
     }
     const evaluate = expression => browserController.evaluateForTest(tab, expression)
     await evaluate("getSelection().selectAllChildren(document.querySelector('p'))")
+    const firstQuestion = await checkFirstQuestion(event, sessionId, evaluate, { workspaceId, projectId }, started)
     const { evidence } = await workbench.createWorkbenchBrowserEvidence(event, sessionId)
     const locate = async () => (await workbench.locateWorkbenchBrowserEvidence(event, sessionId, evidence.evidenceId)).status
     assert.equal(await locate(), 'located')
@@ -77,10 +79,31 @@ export async function checkWebEvidence(win, workspaceId, projectId, dir) {
     await checkPeriod(event, sessionId, evaluate, locate)
     await checkRenewal(event, sessionId, evaluate, () => { generation++ })
     await checkSourceRatio(event, sessionId, evaluate, { workspaceId, projectId }, dir)
+    return firstQuestion
   } finally {
     server.close()
     if (sessionId) workbench.closeWorkbenchBrowser(event, sessionId)
   }
+}
+
+// 计时始于打开工作台网页，截止有标注的答复落盘与同版定位。无人工输入和等待时间。
+async function checkFirstQuestion(event, sessionId, evaluate, scope, started) {
+  await evaluate("document.body.appendChild(document.createElement('aside')).textContent = '未选段落'")
+  const { snapshot, excerpt } = await workbench.captureWorkbenchBrowserSnapshot(event, sessionId, 'selection')
+  assert.equal(excerpt, '合计 100 元')
+  const key = snapshot.snapshotId
+  await answerFixture(event, sessionId, scope, key, true)
+  const answered = performance.now()
+  await workbench.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId: key })
+  const entry = workbench.workbenchFileQuestions(event, sessionId, key, key, 1)[0]
+  assert.match(entry.excerpts[0], /100/)
+  await evaluate("getSelection().removeAllRanges()")
+  assert.equal(await workbench.locateAnswerQuote(event, sessionId, key, key, 1), 'located')
+  assert.equal(await evaluate('getSelection().toString()'), excerpt)
+  const located = performance.now()
+  workbench.removeWorkbenchSource(event, sessionId, key)
+  await evaluate("document.querySelector('aside').remove(); getSelection().selectAllChildren(document.querySelector('p'))")
+  return { transport: 'loopback', answerMs: Math.round(answered - started), locateMs: Math.round(located - started) }
 }
 
 async function checkRenewal(event, sessionId, evaluate, expire) {

@@ -93,7 +93,11 @@ browserTest('项目协同实链路 · 同版双人盲审、人工批准、交叉
     await dashboard.goto(origin)
     testHost(dashboard,await context.newCDPSession(dashboard),workbook)
     mock.module('./agent-workspace-manager',()=>({listAgentWorkspaces:()=>[{id:"ws",name:"协作环境"}],getAgentWorkspace:()=>({id:'ws'}),getWorkspaceMcpConfig:()=>({servers:{}})}))
-    mock.module('./agent-session-manager',()=>({getAgentSessionMeta:()=>null}))
+    mock.module('./agent-session-manager',()=>({
+      getAgentSessionMeta:()=>null,
+      listAgentSessions:()=>[],
+      getAgentSessionSDKMessages:()=>[],
+    }))
     const binding=await import('./project-workspace-bindings')
     mock.module('./channel-manager',()=>({decryptApiKey:()=> 'local',getChannelById:()=>({
       id:'local',name:'本地模拟',provider:'openai',enabled:true,updatedAt:1,baseUrl:origin+'/v1',models:[{id:'mock',enabled:true}],

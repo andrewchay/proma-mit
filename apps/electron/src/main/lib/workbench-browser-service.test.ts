@@ -317,6 +317,16 @@ test('G46 只问选中文字时不能向模型提供整页、附件或额外运�
   })
   expect(result.runtimeInstruction).toContain('分子 43')
   expect(result.runtimeInstruction).not.toContain('分母 67')
+  expect(result.runtimeInstruction).toContain('[1]')
+  const key = captured.snapshot.snapshotId
+  answerTurn = key
+  try {
+    await service.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId: key })
+    expect(await service.locateAnswerQuote(event, sessionId, key, key, 1)).toBe('located')
+    const other = await service.captureWorkbenchBrowserSnapshot(event, sessionId)
+    await service.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId: other.snapshot.snapshotId })
+    expect(service.workbenchFileQuestions(event, sessionId, other.snapshot.snapshotId).some(q => q.turnId === key)).toBe(false)
+  } finally { answerTurn = '' }
   expect(result.runtimeInstruction).not.toContain('额外内容')
   expect(result.disableTools).toBe(true)
 })

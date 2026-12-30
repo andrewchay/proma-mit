@@ -4,7 +4,7 @@ import { compareAuthorizedSourceMetrics } from './source-comparison-service'
 import { digest } from './workbench-file-source'
 
 export type ResourceLink = Awaited<ReturnType<typeof import('./workbench-connector').connectResourceList>>
-export interface LocalReading { reading: WorkbenchReading; superseded?: boolean; link?: ResourceLink; expiry?: NodeJS.Timeout }
+export interface LocalReading { selectionDigest?: string; reading: WorkbenchReading; superseded?: boolean; link?: ResourceLink; expiry?: NodeJS.Timeout }
 
 export function readingKey(snapshot: WorkbenchReading['snapshot']) {
   return digest(JSON.stringify([snapshot.sourceId, snapshot.version, snapshot.contentDigest]))

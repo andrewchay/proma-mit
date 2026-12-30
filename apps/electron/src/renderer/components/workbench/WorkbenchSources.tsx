@@ -200,7 +200,7 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
       </div>}
       <details>
         <summary className="cursor-pointer">资料对照提问记录与隐私</summary>
-        <p>确认引用网页或文件对照提问时，本机保留本范围最近 100 轮的会话编号、版本、位置和摘录摘要，不另存路径或正文。清空记录会保留原会话。</p>
+        <p>确认单行网页选区提问或资料对照提问时，本机保留本范围最近 100 轮的会话编号、版本、位置和摘录摘要，不另存路径或正文。清空记录会保留原会话。</p>
         <button className="text-primary" onClick={() => void run(async () => {
           setHistory(null)
           await refresh({ kind: 'clear-file-questions' })

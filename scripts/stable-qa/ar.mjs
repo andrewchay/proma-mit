@@ -113,7 +113,8 @@ export async function checkDesktop(win, dir) {
     checkCorrectionRestart(dir)
     await checkQuestionRestart(win, dir)
   }
-  await checkWebEvidence(win, workspaceId, projectId, dir)
+  const firstQuestion = await checkWebEvidence(win, workspaceId, projectId, dir)
+  checks.push('workbench-first-selection-citation')
   checks.push('workbench-correction-recompute')
   checks.push('workbench-file-questions')
   checks.push('workbench-answer-citation-loopback')
@@ -129,7 +130,7 @@ export async function checkDesktop(win, dir) {
   checks.push('workbench-resource-lease')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
-  appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
+  appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,firstQuestion})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
   if (!restart) app.relaunch()

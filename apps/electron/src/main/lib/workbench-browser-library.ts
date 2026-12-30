@@ -23,7 +23,7 @@ function libraryPath(scope: WorkbenchScope): string {
 }
 
 export type FileCitation = Pick<WorkbenchFileQuestion, 'citation' | 'row' | 'numberIndex'> & {
-  sourceId: string; version: string; position: string; excerpt: string
+  sourceId: string; version: string; position: string; excerpt: string; selectionDigest?: string
 }
 type Confirmation = Pick<WorkbenchFileQuestion, 'at' | 'comparison' | 'sessionId' | 'turnId'> & { files: FileCitation[] }
 type StoredLibrary = WorkbenchLibrary & { fileQuestions?: Confirmation[] }
@@ -80,7 +80,7 @@ export function fileRowDigests(row: WorkbenchReading['rows'][number]) {
   }
 }
 
-export function lookupFileQuestions(scope: WorkbenchScope, reading: WorkbenchReading, allowed: Set<string>): WorkbenchFileQuestion[] {
+export function lookupFileQuestions(scope: WorkbenchScope, reading: WorkbenchReading, allowed: Set<string>, selectionDigest?: string): WorkbenchFileQuestion[] {
   const positions = new Map<string, { excerpt: string; index: number } | null>()
   for (const [index, row] of reading.rows.entries()) {
     const { position, excerpt } = fileRowDigests(row)
@@ -92,6 +92,7 @@ export function lookupFileQuestions(scope: WorkbenchScope, reading: WorkbenchRea
     if (!allowed.has(sessionId)) continue
     for (const file of files) {
       if (file.sourceId !== reading.snapshot.sourceId) continue
+      if (file.selectionDigest !== selectionDigest) continue
       const current = positions.get(file.position)
       const excerpt = current?.excerpt
       const state = !excerpt ? 'unresolved' : excerpt !== file.excerpt ? 'changed'

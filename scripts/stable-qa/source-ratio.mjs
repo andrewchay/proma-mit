@@ -114,9 +114,9 @@ export function checkCorrectionRestart(dir) {
   assert.equal(workbenchLibrary(scope).corrections.length, 0)
 }
 
-// 只验证确认与交接，停止在编排器之前。没有真实模型请求。
-// 只走回环服务，使用真实预览、编排和会话落盘。答复为固定测试文本。
-async function answerFixture(event, sessionId, scope, turn) {
+// 只走回环服务，使用真实预览、编排和会话落盘。选区用独立问题和固定回复。
+export async function answerFixture(event, sessionId, scope, turn, selection = false) {
+  const expected = selection ? /合计 100 元/ : /51\/75/
   const requests = []
   const server = createServer(async (req, res) => {
     let body = ''
@@ -125,7 +125,7 @@ async function answerFixture(event, sessionId, scope, turn) {
     const meta = { id: 'chatcmpl-qa', created: 1767225600, model: 'local-qa', object: 'chat.completion.chunk',
       usage: { prompt_tokens: 16, completion_tokens: 8, total_tokens: 24 } }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    const message = { role: 'assistant', content: '两期 [1]。\n完成率变化 [1][2]。\n不存在 [22]。' }
+    const message = { role: 'assistant', content: selection ? '合计 100 元 [1]。' : '两期 [1]。\n完成率变化 [1][2]。\n不存在 [22]。' }
     for (const [delta, finish_reason] of [[message, null], [{}, 'stop']]) {
       res.write('data: ' + JSON.stringify({ ...meta, choices: [{ index: 0, delta, finish_reason }] }) + '\n\n')
     }
@@ -134,26 +134,30 @@ async function answerFixture(event, sessionId, scope, turn) {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   try {
-    const input = confirmFixture(event, sessionId, scope, turn, /51\/75/, server.address().port)
+    const input = confirmFixture(event, sessionId, scope, turn, expected, server.address().port, selection)
     const errors = []
     await runAgentHeadless({ ...input, agentRuntime: 'ai-sdk', permissionMode: 'auto', startedAt: Date.now() },
       { onError: error => errors.push(error), onComplete() {}, onTitleUpdated() {} })
     assert.deepEqual(errors, [])
     assert.equal(requests.length, 1)
-    assert.match(requests[0], /51\/75/)
+    assert.match(requests[0], expected)
+    if (selection) {
+      assert.doesNotMatch(requests[0], /未选段落|qa_session/)
+      assert.match(requests[0], /选区编号为 \[1\]/)
+    }
     return input.sessionId
   } finally {
     server.close()
   }
 }
 
-function confirmFixture(event, sessionId, scope, snapshotId, expected, port = 1) {
+function confirmFixture(event, sessionId, scope, snapshotId, expected, port = 1, selection = false) {
   const modelId = 'local-qa'
   const { id: channelId } = createChannel({ name: '文件核对 ' + snapshotId, provider: 'openai',
     baseUrl: 'http://127.0.0.1:' + port + '/v1', apiKey: 'qa-only', enabled: true, models: [{ id: modelId, name: 'QA', enabled: true }] })
   const { id } = createAgentSession('合成文件核对', channelId, scope.workspaceId, modelId, 'ai-sdk')
   updateAgentSessionMeta(id, { projectId: scope.projectId })
-  const target = { channelId, modelId, userMessage: '核对两项比例' }
+  const target = { channelId, modelId, userMessage: selection ? '合计多少元？用数字回答，标注选区编号。' : '核对两项比例' }
   const { clientQueueId } = previewWorkbenchSnapshot(event, { ...target, sessionId, snapshotId })
   const input = resolveWorkbenchSnapshotForAgent(event, { ...target, sessionId: id, workspaceId: scope.workspaceId,
     clientQueueId, sourceSnapshot: { sessionId, snapshotId } })

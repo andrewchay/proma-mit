@@ -502,6 +502,9 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
           invite(n => n + 1)
         }}>邀请双人复核</button>
       </div>}
+      {excerpt && !/[\r\n]/.test(excerpt) && !comparing && <p className="px-3 py-1 text-xs text-muted-foreground">
+        确认提问后，本机记录选区摘要。重新选中相同文字后，可在资料对照里追溯答复 [1]。
+      </p>}
       {excerpt && !preview && <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap break-words px-3 py-1 text-sm">{excerpt}</blockquote>}
       {!chat && <>{preview && <div className="space-y-1 border-t border-border/40 bg-muted/30 px-3 py-2 text-xs">
         <p className="break-words">来源 · {preview.source}　接收方 · {preview.destination}</p>
