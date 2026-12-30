@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkSourceRatio } from './source-ratio.mjs'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { browserController } from '../../apps/electron/src/main/lib/browser-engine/browser-controller'
@@ -6,7 +7,7 @@ import { getSettings, updateSettings } from '../../apps/electron/src/main/lib/se
 import * as workbench from '../../apps/electron/src/main/lib/workbench-browser-service'
 
 // 隔离包只访问回环页。模拟登录框覆盖，但不改变 URL 或正文。
-export async function checkWebEvidence(win, workspaceId, projectId) {
+export async function checkWebEvidence(win, workspaceId, projectId, dir) {
   const server = createServer((_, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     response.end('<title>工作台验收</title><p>合计 <b>100</b> 元</p><input type="password" hidden><input type="date" value="2026-10-01">')
@@ -44,6 +45,7 @@ export async function checkWebEvidence(win, workspaceId, projectId) {
     assert.equal(await locate(), 'located')
     assert.equal(await evaluate('getSelection().toString()'), '合计 100 元')
     await checkPeriod(event, sessionId, evaluate, locate)
+    await checkSourceRatio(event, sessionId, evaluate, { workspaceId, projectId }, dir)
   } finally {
     server.close()
     if (sessionId) workbench.closeWorkbenchBrowser(event, sessionId)

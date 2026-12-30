@@ -107,7 +107,8 @@ export async function checkDesktop(win, dir) {
   const workspaceId = ws.createAgentWorkspace(label).id
   const projectId = project.createProject({ title: label, description: '' }).id
   bindWorkspaceToProject(projectId, workspaceId)
-  await checkWebEvidence(win, workspaceId, projectId)
+  await checkWebEvidence(win, workspaceId, projectId, dir)
+  checks.push('workbench-page-csv-ratio')
   checks.push('workbench-period-watch')
   checks.push('workbench-login-evidence')
   checkOfficialDomains(dir)

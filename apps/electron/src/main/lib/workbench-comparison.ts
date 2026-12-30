@@ -10,6 +10,20 @@ export function readingKey(snapshot: WorkbenchReading['snapshot']) {
   return digest(JSON.stringify([snapshot.sourceId, snapshot.version, snapshot.contentDigest]))
 }
 
+// 仅比较来源明确给出的整数计数，不能用百分比反推样本量。
+function countChanges(inputs: SourceMetricSet[]): string[] {
+  if (inputs.length !== 2) return []
+  const first = inputs[0]!.metrics[0]!
+  const second = inputs[1]!.metrics[0]!
+  if (first.unit !== '%' || second.unit !== '%') return []
+  const { numerator: a, denominator: b } = first
+  const { numerator: c, denominator: d } = second
+  if (a === undefined || b === undefined || c === undefined || d === undefined ||
+      ![a, b, c, d].every(Number.isSafeInteger)) return []
+  const change = (delta: number) => delta === 0 ? '不变' : (delta > 0 ? '增加 ' : '减少 ') + Math.abs(delta)
+  return ['[2] 相比 [1]，分子' + change(c - a) + '，分母' + change(d - b)]
+}
+
 /** 原文、坐标、数值与采集版本都从主进程缓存重新取得。 */
 export function buildWorkbenchComparison(
   scope: WorkbenchScope, readings: Map<string, LocalReading>, picks: WorkbenchPick[],
@@ -38,6 +52,11 @@ export function buildWorkbenchComparison(
     if (pick.numberIndex === undefined) continue
     const value = workbenchNumbers(row.text, row.locator?.kind === 'csv')[pick.numberIndex]
     if (!Number.isSafeInteger(pick.numberIndex) || !value) throw new Error('请选择原文中存在的数值')
+    if (value.metric.denominator !== undefined) {
+      quotes[quotes.length - 1] += '\n复算比例 ' + Number(value.metric.value.toFixed(6)) + '%'
+    } else if (value.metric.unit === '%') {
+      warnings.add(tag + ' 选定的百分比缺少分子和分母，无法复算')
+    }
     const sourceId = duplicate
     metrics.push({ snapshot: { ...snapshot, sourceId }, metrics: [value.metric], source: {
       sourceId, kind, workspaceId: scope.workspaceId, projectId: scope.projectId,
@@ -60,7 +79,7 @@ export function buildWorkbenchComparison(
       difference = '[2] − [1] = ' + Number(metric.difference.toFixed(6)) + (unit === '%' ? ' 个百分点' : ' ' + unit)
     }
   }
-  const text = [...quotes, ...(difference ? [difference] : []), ...warnings].join('\n\n')
+  const text = [...quotes, ...(difference ? [difference, ...countChanges(metrics)] : []), ...warnings].join('\n\n')
   if (text.length > 16_000) throw new Error('内容超过 16000 字符，请减少引用')
   const snapshot = {
     snapshotId: randomUUID(), sourceId: 'comparison-' + randomUUID(), version: digest(text),
