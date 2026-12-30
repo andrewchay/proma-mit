@@ -12,6 +12,7 @@ import { createDockIcon } from './lib/dock-icon'
 import { generatePairingCode } from './lib/companion-auth'
 import { getCompanionStatus } from './lib/companion-server'
 import { isWindowFrame, requireMainFrame } from './lib/main-frame'
+import { isProjectConversation, type ProjectArchiveScope } from '../types/project-archive'
 import { mainFrameHandler } from './lib/main-frame-ipc'
 import { ipcMain, nativeTheme, shell, dialog, BrowserWindow, app } from 'electron'
 import { join, resolve, sep, dirname } from 'node:path'
@@ -209,6 +210,7 @@ import { CONFIG_VERSION_IPC_CHANNELS } from '@gravitas/shared'
 import { PROJECT_CHAIN_IPC } from '@gravitas/shared'
 import { PROJECT_IPC_CHANNELS } from '@gravitas/shared'
 import {
+  hasProjectWorkspaceBinding,
   getBoundLocalWorkspaceRoot,
   bindWorkspaceToProject,
   listProjectWorkspaceBindings,
@@ -2005,10 +2007,19 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // 切换 Agent 会话归档状态
   ipcMain.handle(
     AGENT_IPC_CHANNELS.TOGGLE_ARCHIVE,
-    async (_, id: string): Promise<AgentSessionMeta> => {
+    async (event, id: string, restore?: ProjectArchiveScope): Promise<AgentSessionMeta> => {
       const sessions = listAgentSessions()
       const current = sessions.find((s) => s.id === id)
       if (!current) throw new Error(`Agent session not found: ${id}`)
+      if (restore !== undefined) {
+        requireMainFrame(event)
+        if (!restore || !isProjectConversation(current, restore)
+          || !hasProjectWorkspaceBinding(restore.projectId, restore.workspaceId)) {
+          throw new Error('项目归属或授权已变化，无法恢复对话')
+        }
+        // 多次点击或另一窗口已恢复时，不得反向归档。
+        return current.archived ? updateAgentSessionMeta(id, { archived: false }) : current
+      }
       const newArchived = !current.archived
       // 归档时自动取消置顶
       const updates: Partial<AgentSessionMeta> = { archived: newArchived }

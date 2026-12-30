@@ -911,7 +911,7 @@ export interface ElectronAPI {
   toggleManualWorkingAgentSession: (id: string) => Promise<AgentSessionMeta>
 
   /** 切换 Agent 会话归档状态 */
-  toggleArchiveAgentSession: (id: string) => Promise<AgentSessionMeta>
+  toggleArchiveAgentSession: (id: string, restore?: import('../types/project-archive').ProjectArchiveScope) => Promise<AgentSessionMeta>
 
   /** 搜索 Agent 会话消息内容 */
   searchAgentSessionMessages: (query: string) => Promise<AgentMessageSearchResult[]>
@@ -3747,8 +3747,8 @@ const electronAPI: ElectronAPI = {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.TOGGLE_MANUAL_WORKING, id)
   },
 
-  toggleArchiveAgentSession: (id: string) => {
-    return ipcRenderer.invoke(AGENT_IPC_CHANNELS.TOGGLE_ARCHIVE, id)
+  toggleArchiveAgentSession: (id: string, restore?: import('../types/project-archive').ProjectArchiveScope) => {
+    return ipcRenderer.invoke(AGENT_IPC_CHANNELS.TOGGLE_ARCHIVE, id, restore)
   },
 
   searchAgentSessionMessages: (query: string) => {

@@ -8,6 +8,9 @@ check=check
 if [ "$prototype" = '--ar' ] || [ "$prototype" = '--media' ]; then
   check=ar
   prototype=../../scripts/stable-qa/ar.mjs
+elif [ "$prototype" = '--m04' ]; then
+  check=native-m04
+  prototype=../../scripts/stable-qa/native-m04.mjs
 elif [ "$prototype" = '--roundtrip' ]; then
   check=roundtrip
   prototype=../../scripts/stable-qa/roundtrip.mjs

@@ -23,6 +23,7 @@ import { ownerConversationNavigationAtom } from '@/atoms/project-owner-managemen
 import { useOpenSession } from '@/hooks/useOpenSession'
 import { useCreateSession } from '@/hooks/useCreateSession'
 import type { ProjectCitation } from '../agent/ProjectCitation'
+import { ArchivedConversation } from './ArchivedConversation'
 import { AgentView } from '../agent'
 import { PreviewPanel } from '../diff/PreviewPanel'
 import { SessionErrorBoundary } from '../tabs/SessionErrorBoundary'
@@ -240,6 +241,10 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
   const lifetime = useRef(0)
   const opening = useRef(false)
   const available = entry ? projectSessions(sessions, projectId, entry.workspaceId) : []
+  const [history, showHistory] = useAtom(useMemo(() => atom(false), []))
+  const archived = entry ? projectSessions(sessions, projectId, entry.workspaceId, true) : []
+  const [archiveId, chooseArchive] = useAtom(useMemo(() => atom(''), []))
+  const archive = history && !team && archived.find(row => row.id === archiveId)
   const chat = workspace === entry?.workspaceId && pinned === current ? available.find(row => row.id === pinned) : undefined
   const preview = chat && previews.get(chat.id)
   useEffect(() => () => { lifetime.current++ }, [])
@@ -264,7 +269,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
     return false
   }
 
-  async function open(id?: string, source?: ProjectCitation) {
+  async function open(id?: string, source?: ProjectCitation, restore = false) {
     if (!entry || opening.current) return
     if (id && draft.trim()) {
       setError('请先将草稿带入新对话，或清空草稿后再切换。')
@@ -278,16 +283,22 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
     const live = () => token === lifetime.current && store.get(activeViewAtom) === 'project-studio'
       && store.get(studioProjectIdAtom) === projectId
     try {
-      const fresh = id ? await window.electronAPI.listAgentSessions() : []
+      let fresh = id ? await window.electronAPI.listAgentSessions() : []
       const check = await readScope(projectId)
       if (!live()) return
       if (!check.entries.some(row => keyOf(row) === keyOf(entry))) throw new Error('绑定已变化，请重新选择执行环境')
       if (id) {
+        if (restore) {
+          await window.electronAPI.toggleArchiveAgentSession(id, { projectId, workspaceId: entry.workspaceId })
+          fresh = await window.electronAPI.listAgentSessions()
+          if (!live()) return
+        }
         const found = projectSessions(fresh, projectId, entry.workspaceId).find(row => row.id === id)
         if (!found) throw new Error('会话已移除、归档或转移')
         store.set(agentSessionsAtom, fresh)
         openSession('agent', id, found.title, 'project-studio')
         cite(null)
+        chooseArchive('')
         showHistory(false)
         pin(id)
       } else {
@@ -322,7 +333,6 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
     consume(null)
   }, [entry, question, projectId, draft, edit, consume])
   const [roomHost, setRoomHost] = useAtom(useMemo(() => atom<HTMLDivElement|null>(null), []))
-  const [history, showHistory] = useAtom(useMemo(() => atom(false), []))
   const model = useAtomValue(agentModelIdAtom)
   const jumpTab=useSetAtom(insightTab)
   const context = page === 'document' && doc ? filename(doc) : page==='overview' ? '项目看板' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'
@@ -431,7 +441,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
           <span className="gv-face"><Bot size={16}/></span>
           {scope.board.members.slice(0,2).map((name,i)=><span className="gv-face" title={name} key={i}>{name[0]}</span>)}
         </button>
-        <button className="gv-button" aria-label="会话历史" aria-expanded={history} onClick={()=>showHistory(!history)}><History size={17}/></button>
+        <button className="gv-button" aria-label="会话历史" aria-expanded={history} onClick={()=>{chooseArchive(''); showHistory(!history)}}><History size={17}/></button>
         </>}
       </header>
       <div ref={setRoomHost} className="gv-team" hidden={!team}/>
@@ -443,10 +453,17 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
           <option disabled value="">选择已有对话</option>
           {available.map(row => <option key={row.id} value={row.id}>{row.title} · {running.has(row.id) ? '执行中' : new Date(row.updatedAt).toLocaleString()}</option>)}
         </select>}
+        {archived.length > 0 && <select className="min-w-0 flex-1 rounded-md bg-muted p-2 text-xs"
+          aria-label="已归档对话" disabled={busy} value={archiveId} onChange={e => chooseArchive(e.target.value)}>
+          <option value="">已归档（{archived.length}）</option>
+          {archived.map(row => <option key={row.id} value={row.id}>{row.title} · {new Date(row.updatedAt).toLocaleString()}</option>)}
+        </select>}
         {!entry && <span>{hint}</span>}
       </div>}
       {error && <div role="alert" className="p-3 text-sm text-destructive">{error}</div>}
-      {chat ? <div className="min-h-0 flex-1" data-studio-session={chat.id}>
+      {archive && entry ? <ArchivedConversation key={archive.id} id={archive.id} busy={busy}
+        projectId={projectId} workspaceId={entry.workspaceId} close={() => chooseArchive('')}
+        restore={() => void open(archive.id, undefined, true)}/> : chat ? <div className="min-h-0 flex-1" data-studio-session={chat.id}>
         <SessionErrorBoundary key={chat.id} sessionId={chat.id}><AgentView projectWelcome={welcome} verifyProject={verifyProject} sessionId={chat.id}
           reference={citation ? {
             citation, invalidate: () => invalidate(citation.snapshotId),
