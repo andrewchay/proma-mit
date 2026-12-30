@@ -1,3 +1,4 @@
+import { openSecret, sealSecret } from './strong-storage'
 /**
  * 钉钉配置管理（多 Bot 版本）
  *
@@ -23,26 +24,11 @@ import type {
 // ===== 加密/解密 =====
 
 function encryptSecret(plainSecret: string): string {
-  if (!safeStorage.isEncryptionAvailable()) {
-    console.warn('[钉钉配置] safeStorage 加密不可用，将以明文存储')
-    return plainSecret
-  }
-  const encrypted = safeStorage.encryptString(plainSecret)
-  return encrypted.toString('base64')
+  return sealSecret(safeStorage, plainSecret)
 }
 
 function decryptSecret(encryptedSecret: string): string {
-  if (!encryptedSecret) return ''
-  if (!safeStorage.isEncryptionAvailable()) {
-    return encryptedSecret
-  }
-  try {
-    const buffer = Buffer.from(encryptedSecret, 'base64')
-    return safeStorage.decryptString(buffer)
-  } catch (error) {
-    console.error('[钉钉配置] 解密 Client Secret 失败:', error)
-    throw new Error('解密 Client Secret 失败')
-  }
+  return openSecret(safeStorage, encryptedSecret)
 }
 
 // ===== 内部：读写多 Bot 配置 =====

@@ -156,11 +156,16 @@ export function buildElectronMock(): Record<string, unknown> {
       // mock 缺少该方法会让间接 import main/index.ts 的测试直接崩在模块加载期。
       registerSchemesAsPrivileged: () => {},
     },
+    // 测试专用可逆封装。模拟解密也必须拒绝旧明文和错误格式。
     safeStorage: {
-      isEncryptionAvailable: () => false,
-      encryptString: (s: string) => Buffer.from(s, 'utf-8'),
-      decryptString: (b: Buffer) => b.toString('utf-8'),
-      getSelectedStorageBackend: () => 'basic_text',
+      isEncryptionAvailable: () => true,
+      encryptString: (s: string) => Buffer.from('fixture:' + s, 'utf-8'),
+      decryptString: (b: Buffer) => {
+        const value = b.toString('utf-8')
+        if (!value.startsWith('fixture:')) throw new Error('测试凭据格式错误')
+        return value.slice(8)
+      },
+      getSelectedStorageBackend: () => 'gnome_libsecret',
     },
     screen: {
       getPrimaryDisplay: primaryDisplay,

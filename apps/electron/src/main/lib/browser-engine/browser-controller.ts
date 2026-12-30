@@ -12,8 +12,9 @@ import type { BrowserWindow, WebContentsView, NativeImage } from 'electron'
 import type { Snapshot, WorkbenchBrowserBounds } from '@gravitas/shared'
 import { createHash, randomUUID } from 'node:crypto'
 import { withBrowserCdpTimeout, throwIfBrowserOperationAborted, BrowserOperationAbortedError, BROWSER_OBSERVE_TIMEOUT_MS, type CdpCommandFn } from './browser-cdp'
+import { hasSensitiveControls } from './sensitive-controls'
 import { regionPicker } from './browser-region-picker'
-import { assertSafeBrowserUrl } from './browser-policy'
+import { assertSafeBrowserUrl, isBrowserDestination } from './browser-policy'
 import { parseBrowserPressAction } from './browser-key-policy'
 import { resolveBrowserObserveMaxElements, prioritizeBrowserObservationCandidates, browserObservationNameLimit, type BrowserAxCandidate } from './browser-observation-policy'
 
@@ -181,18 +182,14 @@ export class BrowserController {
       return { action: 'deny' }
     })
 
-    if (session.embedded) {
-      this.protectPartition(view.webContents.session)
-      const guard = (event: Electron.Event, url: string) => {
-        if (!isWorkbenchUrl(url)) event.preventDefault()
-      }
-      view.webContents.on('will-redirect', guard)
-      view.webContents.on('will-navigate', guard)
+    if (session.embedded) this.protectPartition(view.webContents.session)
+    const guard = (event: Electron.Event, url: string) => {
+      if (!isBrowserDestination(url)) event.preventDefault()
     }
-    // 导航前失效 document/ref，避免在新页面用旧坐标操作。
+    view.webContents.on('will-redirect', guard)
     view.webContents.on('will-navigate', (event, url) => {
       this.invalidateTabDocument(tab)
-      try { assertSafeBrowserUrl(url) } catch { event.preventDefault() }
+      guard(event, url)
     })
     view.webContents.on('did-start-loading', () => { this.invalidateTabDocument(tab); this.updateTabState(session) })
     view.webContents.on('page-title-updated', () => this.updateTabState(session))
@@ -530,9 +527,9 @@ export class BrowserController {
 
   /** 站外链接转为新 Agent 标签打开。 */
   private async openExternalLinkInTab(session: BrowserSession, sourceTab: BrowserTab, url: string): Promise<void> {
-    try { assertSafeBrowserUrl(url) } catch { return }
+    if (!isBrowserDestination(url)) return
     if (session.embedded) {
-      if (!isWorkbenchUrl(url) || session.activeTabId !== sourceTab.tabId || this.pendingPopups.has(session)) return
+      if (session.activeTabId !== sourceTab.tabId || this.pendingPopups.has(session)) return
       const generation = sourceTab.generation
       this.pendingPopups.add(session)
       try {
@@ -591,6 +588,10 @@ export class BrowserController {
 
   private async readSnapshotDom(tab: BrowserTab, signal?: AbortSignal, includeSelection = false): Promise<{ url: string; title: string; text: string; truncated: boolean; fullLength: number; fullHash: string; selection: string; filters: string; login: boolean; labels: string[] }> {
     // 固定表达式只读取页面展示信息；全文指纹用于发现前段之外的异步变化，不用于安全校验。
+    if (await hasSensitiveControls((method, params) => this.cdp(tab, method, params, undefined, signal))) {
+      return { url: getWebUrl(tab), title: '', text: '', selection: '', filters: '', labels: [],
+        login: true, truncated: false, fullLength: 0, fullHash: '' }
+    }
     const expression = buildSnapshotDomExpression(includeSelection)
     const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true }, undefined, signal)
     const result = response.result as Record<string, unknown> | undefined
@@ -686,7 +687,9 @@ export class BrowserController {
     return this.enqueueTab(tab, async () => {
       const valid = () => this.sessions.get(sessionId) === session && session.activeTabId === tab.tabId &&
         tab.generation === page.generation && (session.viewEpoch ?? 0) === page.viewEpoch && current()
-      if (!valid()) return 'cancelled' as const
+      if (!valid() || await hasSensitiveControls((method, params) => this.cdp(tab, method, params)) || !valid()) {
+        return 'cancelled' as const
+      }
       const result: unknown = await tab.view.webContents.executeJavaScriptInIsolatedWorld(447, [
         { code: buildRoomFilterExpression(page, filter, value) },
       ])
@@ -707,6 +710,10 @@ export class BrowserController {
     if (!tab || session.activeTabId !== tabId) throw new Error('请先切换到证据所属标签。')
     return this.enqueueTab(tab, async () => {
       if (session.activeTabId !== tabId || !session.tabs.has(tabId)) throw new Error('活动标签已变化，请重新定位')
+      if (await hasSensitiveControls((method, params) => this.cdp(tab, method, params))) return 'changed' as const
+      if (this.sessions.get(sessionId) !== session || session.activeTabId !== tabId || session.tabs.get(tabId) !== tab) {
+        return 'changed' as const
+      }
       const expression = buildLocateQuoteExpression(quote, expected)
       const response = await this.cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true })
       const result = response.result as Record<string, unknown> | undefined
@@ -786,9 +793,12 @@ export function buildSnapshotDomExpression(includeSelection = false): string {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           if (node.localName === 'input' && (node.type === 'password'
-            || node.matches('[autocomplete~="one-time-code" i],[autocomplete~="current-password" i]')) && visible(node)) return true;
+            || node.matches('[autocomplete~="one-time-code" i],[autocomplete~="current-password" i],[autocomplete~="new-password" i]')) && visible(node)) return true;
           if (node.shadowRoot) roots.push(node.shadowRoot);
-          if (node.localName === 'iframe' && node.contentDocument && visible(node)) roots.push(node.contentDocument);
+          if ((node.localName === 'iframe' || node.localName === 'frame') && visible(node)) {
+            if (!node.contentDocument) return true;
+            roots.push(node.contentDocument);
+          }
         }
       }
       return false;
@@ -959,9 +969,3 @@ function buildUploadScript(selector: string, payloadJson: string): string {
 }
 
 export const browserController = new BrowserController()
-
-function isWorkbenchUrl(raw: string): boolean {
-  if (!URL.canParse(raw)) return false
-  const url = new URL(raw)
-  return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
-}

@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module'
+import { getElectronSafeStorage, hasStrongSafeStorage, sealSecret } from '../strong-storage'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from '@gravitas/shared/utils/node'
@@ -9,13 +9,7 @@ import type { AuthorizationMaterial } from './platform-adapter'
 
 const SECRET_SCOPE = 'New Media Account Authorization'
 
-/** Linux 的 basic_text 使用公开的固定密码，不视为安全加密。 */
-export function hasStrongSafeStorage(storage: { isEncryptionAvailable(): boolean; getSelectedStorageBackend?: () => string } | undefined, platform = process.platform): boolean {
-  if (!storage?.isEncryptionAvailable()) return false
-  if (platform !== 'linux') return true
-  const backend = storage.getSelectedStorageBackend?.()
-  return Boolean(backend && backend !== 'basic_text' && backend !== 'unknown')
-}
+export { hasStrongSafeStorage } from '../strong-storage'
 
 function getStorePath(): string {
   return join(getNewMediaDir(), 'account-secrets.enc')
@@ -33,10 +27,7 @@ function writeAll(values: Record<string, AuthorizationMaterial>, requireEncrypti
   let encoded: string
   if (requireEncryption || Object.values(values).some(value => value.requireEncryption)) {
     try {
-      const electron = createRequire(import.meta.url)('electron') as { safeStorage?: typeof import('electron').safeStorage }
-      if (!hasStrongSafeStorage(electron.safeStorage)) throw new Error('unavailable')
-      if (!electron.safeStorage) throw new Error('unavailable')
-      encoded = electron.safeStorage.encryptString(JSON.stringify(values)).toString('base64')
+      encoded = sealSecret(getElectronSafeStorage(), JSON.stringify(values))
     } catch { throw new Error('系统安全存储不可用，无法加密公众号凭据') }
   } else encoded = getRuntimeSecretCodec().encode(JSON.stringify(values), SECRET_SCOPE)
   writeFileAtomic(getStorePath(), encoded)
@@ -66,11 +57,5 @@ export function removeNewMediaAccountSecret(credentialRef: string): boolean {
 }
 
 export function getNewMediaCredentialProtection(): NewMediaCredentialProtection {
-  try {
-    const require = createRequire(import.meta.url)
-    const electron = require('electron') as { safeStorage?: { isEncryptionAvailable(): boolean; getSelectedStorageBackend?: () => string } }
-    return hasStrongSafeStorage(electron.safeStorage) ? 'encrypted' : 'degraded'
-  } catch {
-    return 'degraded'
-  }
+  return hasStrongSafeStorage(getElectronSafeStorage()) ? 'encrypted' : 'degraded'
 }

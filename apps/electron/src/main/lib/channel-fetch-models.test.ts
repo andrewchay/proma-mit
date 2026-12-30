@@ -11,7 +11,7 @@ afterAll(() => { rmSync(configDir, { recursive: true, force: true }); delete pro
 // codex-oauth-service 顶层 import { shell }。替身替掉 electron 原生导出。
 await mock.module('electron', () => ({
   safeStorage: {
-    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret', isEncryptionAvailable: () => true,
     encryptString: (v: string) => Buffer.from(v),
     decryptString: (v: Buffer) => v.toString(),
   },

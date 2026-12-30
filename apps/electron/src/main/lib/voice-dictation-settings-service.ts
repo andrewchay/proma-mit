@@ -4,6 +4,7 @@
  * 独立处理豆包 ASR 凭证，避免通过通用 settings IPC 暴露加密细节。
  */
 
+import { openSecret, sealSecret } from './strong-storage'
 import { safeStorage } from 'electron'
 import type { VoiceDictationSettings, VoiceDictationSettingsUpdate } from '../../types'
 import { getSettings, updateSettings } from './settings-service'
@@ -20,56 +21,54 @@ const DEFAULT_VOICE_DICTATION_SETTINGS: VoiceDictationSettings = {
   customHotwords: '',
 }
 
-function encryptSecret(value: string): string {
-  if (!value) return ''
-  if (!safeStorage.isEncryptionAvailable()) {
-    console.warn('[语音输入] safeStorage 加密不可用，将以明文存储 Access Token')
-    return value
-  }
-  return safeStorage.encryptString(value).toString('base64')
+const TOKEN_MASK = '••••••••'
+
+/** 浮窗只需要启用状态，不能获取账号、热词或密钥。 */
+export function getVoiceOverlaySettings(): VoiceDictationSettings {
+  return { ...DEFAULT_VOICE_DICTATION_SETTINGS, enabled: getSettings().voiceDictation?.enabled === true }
 }
 
-function decryptSecret(value: string): string {
-  if (!value) return ''
-  if (!safeStorage.isEncryptionAvailable()) return value
-  try {
-    return safeStorage.decryptString(Buffer.from(value, 'base64'))
-  } catch (error) {
-    console.error('[语音输入] 解密 Access Token 失败:', error)
-    return ''
-  }
+/** 设置页只显示是否配置。系统密钥库不可用时仍允许替换旧凭据。 */
+export function getPublicVoiceSettings(): VoiceDictationSettings {
+  const raw = getSettings().voiceDictation
+  return readVoiceSettings((raw?.accessToken ?? raw?.accessKey) ? TOKEN_MASK : '')
 }
 
 /** 获取解密后的语音输入设置 */
-export function getVoiceDictationSettings(): VoiceDictationSettings {
+function readVoiceSettings(replacement?: string): VoiceDictationSettings {
   const raw = getSettings().voiceDictation ?? {}
   const encryptedAccessToken = raw.accessToken ?? raw.accessKey ?? ''
-  return {
+  const settings = {
     ...DEFAULT_VOICE_DICTATION_SETTINGS,
     ...raw,
+    accessKey: undefined,
     appId: raw.appId ?? raw.appKey ?? '',
-    accessToken: decryptSecret(encryptedAccessToken),
+    accessToken: replacement ?? openSecret(safeStorage, encryptedAccessToken),
     customHotwords: typeof raw.customHotwords === 'string' ? raw.customHotwords : '',
   }
+  return settings
+}
+
+export function getVoiceDictationSettings(updates: VoiceDictationSettingsUpdate = {}): VoiceDictationSettings {
+  const token = updates.accessToken === TOKEN_MASK ? undefined : updates.accessToken
+  const current = readVoiceSettings(token)
+  return { ...current, ...updates, accessToken: current.accessToken, provider: 'doubao' }
 }
 
 /** 保存语音输入设置，Access Token 加密后落盘 */
 export function updateVoiceDictationSettings(
   updates: VoiceDictationSettingsUpdate,
 ): VoiceDictationSettings {
-  const current = getVoiceDictationSettings()
-  const next: VoiceDictationSettings = {
-    ...current,
-    ...updates,
-    provider: 'doubao',
-  }
-
+  const next = getVoiceDictationSettings(updates)
+  // 旧版字段不得随展开操作再次落盘。
+  Reflect.deleteProperty(next, 'accessKey')
   updateSettings({
     voiceDictation: {
       ...next,
-      accessToken: encryptSecret(next.accessToken),
+      accessKey: undefined,
+      accessToken: sealSecret(safeStorage, next.accessToken),
     },
   })
 
-  return next
+  return getPublicVoiceSettings()
 }

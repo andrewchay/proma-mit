@@ -1,3 +1,4 @@
+import { setRuntimeSecretCodecForTesting } from '../agent-runtime/runtime-secret-codec'
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,9 +16,16 @@ let testDir = ''
 const secretPath = (): string => join(testDir, 'new-media', 'account-secrets.enc')
 const dbPath = (): string => join(testDir, 'new-media', 'new-media.db')
 
-beforeAll(() => { testDir = mkdtempSync(join(tmpdir(), 'gravitas-nm-secret-')); process.env.PROMA_TEST_CONFIG_DIR = testDir })
+beforeAll(() => {
+  testDir = mkdtempSync(join(tmpdir(), 'gravitas-nm-secret-'))
+  process.env.PROMA_TEST_CONFIG_DIR = testDir
+  setRuntimeSecretCodecForTesting({
+    encode: value => Buffer.from(value).toString('base64'),
+    decode: value => Buffer.from(value, 'base64').toString(),
+  })
+})
 afterEach(() => { removeNewMediaAccountSecret('ref-a'); removeNewMediaAccountSecret('ref-b') })
-afterAll(async () => { closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rmSync(testDir, { recursive: true, force: true }) })
+afterAll(async () => { setRuntimeSecretCodecForTesting(); closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rmSync(testDir, { recursive: true, force: true }) })
 
 describe('新媒体账号凭据隔离', () => {
   test('授权材料只写入独立 Secret Store，不落业务数据库', async () => {

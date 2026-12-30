@@ -103,9 +103,7 @@ export function workbenchBrowserPartition(workspaceId: string, accountRef?: stri
 }
 
 export function normalizeWorkbenchBrowserUrl(rawUrl: string): string {
-  const url = new URL(assertSafeBrowserUrl(rawUrl))
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('工作台浏览器只支持 HTTP 或 HTTPS 地址')
-  return url.toString()
+  return assertSafeBrowserUrl(rawUrl)
 }
 
 function normalizeBounds(bounds: WorkbenchBrowserBounds): WorkbenchBrowserBounds {

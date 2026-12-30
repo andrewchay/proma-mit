@@ -14,6 +14,7 @@ import { mock } from 'bun:test'
 import { buildElectronMock } from '../testing/electron-mock'
 
 mock.module('electron', () => buildElectronMock())
+const { setMainWindow } = await import('../../main-window')
 
 const { NEW_MEDIA_IPC_CHANNELS } = await import('@gravitas/shared')
 const { ipcMain } = await import('electron')
@@ -35,7 +36,7 @@ beforeAll(() => {
   }
   registerNewMediaIpcHandlers()
 })
-afterAll(() => { closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rmSync(testDir, { recursive: true, force: true }) })
+afterAll(() => { setMainWindow(null); closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rmSync(testDir, { recursive: true, force: true }) })
 
 /**
  * 交接要求账号真实存在且是小红书账号。每个用例开始前都要有，
@@ -55,18 +56,32 @@ async function seedXhsAccount(): Promise<void> {
     updatedAt: 1,
   })
 }
-beforeEach(async () => { await seedXhsAccount() })
+let primary: ReturnType<typeof mainEvent>
+beforeEach(async () => { primary = mainEvent(); await seedXhsAccount() })
 
-const event = { sender: null }
+function mainEvent(sender = Object.assign(new EventEmitter(), { id: 7, isDestroyed: () => false })) {
+  const frame = { detached: false }
+  const webContents = Object.assign(sender, { mainFrame: frame })
+  setMainWindow({ webContents, isDestroyed: () => false } as unknown as import('electron').BrowserWindow)
+  return { sender: webContents, senderFrame: frame }
+}
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   const handler = handlers.get(channel)
   if (!handler) throw new Error(`未注册的通道: ${channel}`)
-  return handler(event, ...args)
+  return handler(primary, ...args)
 }
 
 const ALL_NEW_MEDIA_CHANNELS = Object.values(NEW_MEDIA_IPC_CHANNELS) as string[]
 
 describe('新媒体 IPC 处理器', () => {
+  test('新媒体通道在参数处理之前统一拒绝非主窗口及子框架', async () => {
+    const event = mainEvent()
+    for (const channel of ALL_NEW_MEDIA_CHANNELS) {
+      const invoke = async (source: unknown) => handlers.get(channel)!(source)
+      await expect(invoke({ ...event, senderFrame: {} })).rejects.toThrow('主窗口')
+      await expect(invoke({ ...event, sender: { ...event.sender, id: 8 } })).rejects.toThrow('主窗口')
+    }
+  })
   test('所有新媒体通道均已注册', () => {
     const missing = ALL_NEW_MEDIA_CHANNELS.filter((channel) => !handlers.has(channel))
     expect(missing).toEqual([])
@@ -230,6 +245,7 @@ describe('新媒体 IPC 处理器', () => {
       const view = await invoke(ipc.GET_EDITORIAL_TOPIC, topic.id) as import('@gravitas/shared').EditorialTopicView
       const reference = { topicId: topic.id, platform: 'douyin', fingerprint: view.copies.find(copy => copy.platform === 'douyin')!.fingerprint }
       const sender = Object.assign(new EventEmitter(), { id: 101, isDestroyed: () => false })
+      const source = primary = mainEvent(sender)
       const owner = spyOn(BrowserWindow, 'fromWebContents').mockReturnValue({ isDestroyed: () => false } as import('electron').BrowserWindow)
       const confirm = spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 1, checkboxChecked: false })
       const requests: string[] = []
@@ -238,7 +254,7 @@ describe('新媒体 IPC 处理器', () => {
       globalThis.fetch = Object.assign(async (url: string | URL | Request, init?: RequestInit) => {
         const action = init?.method === 'POST' ? '创建' : String(url).endsWith('.mp4') ? '下载' : '轮询'
         requests.push(action)
-        if (action === stage) await handlers.get(ipc.REVOKE_EDITORIAL_SEEDANCE)!({ sender }, reference)
+        if (action === stage) await handlers.get(ipc.REVOKE_EDITORIAL_SEEDANCE)!(source, reference)
         if (action === '创建') return Response.json({ id: 'cgt-fixture' })
         if (action === '下载') {
           aborted = init?.signal?.aborted === true
@@ -247,7 +263,7 @@ describe('新媒体 IPC 处理器', () => {
         return Response.json({ id: 'cgt-fixture', model: selected.model, status: 'succeeded', video_url: 'https://receipt.invalid/clip.mp4' })
       }, { preconnect: () => {} }) as typeof fetch
       try {
-        await expect(handlers.get(ipc.GENERATE_EDITORIAL_VIDEO)!({ sender }, reference, selected)).rejects.toThrow('授权已撤销')
+        await expect(handlers.get(ipc.GENERATE_EDITORIAL_VIDEO)!(source, reference, selected)).rejects.toThrow('授权已撤销')
         expect(requests).toEqual(stages.slice(0, index + 1))
         if (stage === '下载') expect(aborted).toBe(true)
         expect(sender.listenerCount('destroyed')).toBe(0)
@@ -298,7 +314,8 @@ describe('新媒体 IPC 处理器', () => {
       return Response.json({ id: 'fixture-frame-task', model: selected.model, status: 'succeeded', content: { video_url: 'https://frames.invalid/sample.mp4' } })
     }, { preconnect: () => {} }) as typeof fetch
     const sender = Object.assign(new EventEmitter(), { id: 1, isDestroyed: () => false })
-    const generate = () => handlers.get(GENERATE_EDITORIAL_VIDEO)!({ sender }, input, selected, undefined, true)
+    const source = primary = mainEvent(sender)
+    const generate = () => handlers.get(GENERATE_EDITORIAL_VIDEO)!(source, input, selected, undefined, true)
     try {
       await generate()
       expect(confirm).not.toHaveBeenCalled()

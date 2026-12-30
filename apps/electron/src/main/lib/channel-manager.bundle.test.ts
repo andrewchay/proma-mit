@@ -13,7 +13,8 @@ test('给定 CommonJS 主进程包，读取已加密的渠道凭据时使用 Ele
     writeFileSync(join(electron, 'index.js'), `
       exports.app = { isPackaged: false, getPath: () => __dirname };
       exports.safeStorage = {
-        isEncryptionAvailable: () => true,
+        getSelectedStorageBackend: () => 'gnome_libsecret', isEncryptionAvailable: () => true,
+        encryptString: (value) => Buffer.from(value),
         decryptString: (value) => 'decrypted:' + value.toString('utf8'),
       };
     `)
@@ -34,8 +35,13 @@ test('给定 CommonJS 主进程包，读取已加密的渠道凭据时使用 Ele
         resolveDir: import.meta.dir,
         contents: `
           import { decryptApiKey } from './channel-manager';
+          import { getRuntimeSecretCodec } from './agent-runtime/runtime-secret-codec';
+          import { getNewMediaCredentialProtection } from './new-media/new-media-account-secret-store';
           import { strictEqual } from 'node:assert';
           strictEqual(decryptApiKey('fixture'), 'decrypted:fixture-ciphertext');
+          const codec = getRuntimeSecretCodec();
+          strictEqual(codec.decode(codec.encode('fixture', 'test'), 'test'), 'decrypted:fixture');
+          strictEqual(getNewMediaCredentialProtection(), 'encrypted');
           console.log('FIXTURE_DECRYPT_OK');
         `,
       },

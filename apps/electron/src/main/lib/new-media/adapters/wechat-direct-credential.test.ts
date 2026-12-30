@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test'
+import { safeStorage } from 'electron'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -36,7 +37,10 @@ const SECRET = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
 const APP_ID = 'wx1234567890abcdef'
 
 beforeAll(() => { testDir = mkdtempSync(join(tmpdir(), 'gravitas-nm-wechat-')); process.env.PROMA_TEST_CONFIG_DIR = testDir })
-afterEach(async () => { await clearNewMediaRecordsForTests() })
+afterEach(async () => {
+  await clearNewMediaRecordsForTests()
+  rmSync(join(testDir, 'new-media', 'account-secrets.enc'), { force: true })
+})
 afterAll(() => { closeNewMediaDb(); delete process.env.PROMA_TEST_CONFIG_DIR; rmSync(testDir, { recursive: true, force: true }) })
 
 function negotiate(overrides: Partial<WechatDirectNegotiationInput> = {}) {
@@ -99,7 +103,12 @@ describe('P2-01 微信 direct 凭据模型', () => {
   test('要求加密时即使安全存储不可用也不落盘明文', async () => {
     const account = await createNewMediaAccount({ platform: 'wechat-official-account', displayName: '加密测试' })
     const input = { appId: APP_ID, appSecret: SECRET, accountType: 'service', verificationStatus: 'verified', ipWhitelistConfigured: true } as const
-    await expect(configureWechatDirectAccount(account.id, input, { requireEncryption: true })).rejects.toThrow('无法加密公众号凭据')
+    const locked = spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(false)
+    try {
+      await expect(configureWechatDirectAccount(account.id, input, { requireEncryption: true })).rejects.toThrow('无法加密公众号凭据')
+    } finally {
+      locked.mockRestore()
+    }
     expect((await getNewMediaAccount(account.id))?.credentialRef).toBeUndefined()
   })
 

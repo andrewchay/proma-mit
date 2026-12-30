@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { buildElectronMock } from '../testing/electron-mock'
-mock.module('electron', () => buildElectronMock())
+mock.module('electron', () => ({ ...buildElectronMock(), safeStorage: { isEncryptionAvailable: () => false } }))
 const { saveNewMediaAccountSecret, hasStrongSafeStorage } = await import('./new-media-account-secret-store')
 const directory = mkdtempSync(join(tmpdir(), 'nm-secret-strict-'))
 const prior = process.env.PROMA_TEST_CONFIG_DIR
@@ -16,7 +16,7 @@ test('已标记必须加密的材料在后续写回时不允许降级', () => {
   const path = join(base, 'account-secrets.enc')
   const existing = Buffer.from(JSON.stringify({ first: { accessToken: 'fixture', requireEncryption: true } })).toString('base64')
   writeFileSync(path, existing)
-  expect(() => saveNewMediaAccountSecret('second', { accessToken: 'new' })).toThrow('无法加密公众号凭据')
+  expect(() => saveNewMediaAccountSecret('second', { accessToken: 'new' })).toThrow('系统安全存储不可用')
   expect(readFileSync(path, 'utf8')).toBe(existing)
 })
 

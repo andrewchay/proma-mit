@@ -1,4 +1,6 @@
 import { BrowserWindow } from 'electron'
+import { assertSafeBrowserUrl } from '../../apps/electron/src/main/lib/browser-engine/browser-policy'
+import { openSecret, sealSecret } from '../../apps/electron/src/main/lib/strong-storage'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { manualControl } from '../../apps/electron/src/main/lib/agent-runtime/tool-impls/controlled-interaction'
@@ -78,6 +80,27 @@ export async function checkWebEvidence(win, workspaceId, projectId, dir) {
     await assert.rejects(workbench.captureWorkbenchBrowserSnapshot(event, sessionId), /登录/)
     assert.equal(await evaluate('getSelection().toString()'), '')
     await evaluate("document.getElementById('qa-gate').remove()")
+    assert.equal(await locate(), 'located')
+    await evaluate(`(() => {
+      const host = document.body.appendChild(document.createElement('div'))
+      host.id = 'qa-closed'
+      host.attachShadow({mode:'closed'}).innerHTML = '<input autocomplete="one-time-code" value="私有值">'
+    })()`)
+    assert.equal(await locate(), 'changed')
+    await assert.rejects(workbench.captureWorkbenchBrowserSnapshot(event, sessionId), /登录/)
+    await evaluate("document.getElementById('qa-closed').remove()")
+    assert.equal(await locate(), 'located')
+    await evaluate(`new Promise(resolve => {
+      const frame = document.createElement('iframe')
+      frame.id = 'qa-opaque'
+      frame.setAttribute('sandbox', '')
+      frame.onload = () => resolve(true)
+      frame.srcdoc = '<input type="password">'
+      document.body.appendChild(frame)
+    })`)
+    assert.equal(await locate(), 'changed')
+    await assert.rejects(workbench.captureWorkbenchBrowserSnapshot(event, sessionId), /登录/)
+    await evaluate("document.getElementById('qa-opaque').remove()")
     assert.equal(await locate(), 'located')
     await checkPeriod(event, sessionId, evaluate, locate)
     await checkRenewal(event, sessionId, evaluate, () => { generation++ })
@@ -212,6 +235,31 @@ async function checkLibraryWindow(win, sessionId, evidenceId) {
   `)
   try {
     await other.loadURL('about:blank')
+    for (const url of ['file:///tmp/example', 'data:text/plain,example', 'javascript:void(0)']) {
+      assert.throws(() => assertSafeBrowserUrl(url))
+    }
+    assert.equal(assertSafeBrowserUrl('localhost:8080'), 'http://localhost:8080/')
+    const unavailable = { isEncryptionAvailable: () => false }
+    assert.throws(() => sealSecret(unavailable, 'qa-only'), /未保存/)
+    assert.throws(() => openSecret(unavailable, 'qa-only'), /无法解密/)
+    const denial = await other.webContents.executeJavaScript(`(async () => {
+      try { await window.electronAPI.paa.newMedia.controlledOutbound.list(); return '' }
+      catch (error) { return String(error) }
+    })()`)
+    assert.match(denial, /仅主窗口的主框架/)
+    for (const method of ['getVoiceDictationSettings', 'getFeishuMultiConfig', 'getDingTalkMultiConfig',
+      'getWeChatConfig', 'migrationGetShareExportPreview']) {
+      const denied = await other.webContents.executeJavaScript(`(async () => {
+        try { await window.electronAPI[${JSON.stringify(method)}](); return '' }
+        catch (error) { return String(error) }
+      })()`)
+      assert.match(denied, /仅主窗口的主框架/, method)
+    }
+    const overlayDenial = await win.webContents.executeJavaScript(`(async () => {
+      try { await window.electronAPI.cancelVoiceDictation({ sessionId: 'qa-only' }); return '' }
+      catch (error) { return String(error) }
+    })()`)
+    assert.match(overlayDenial, /仅语音浮窗的主框架/)
     const original = await invoke(win, sessionId)
     assert(original.excerpts?.some(item => item.evidence.evidenceId === evidenceId), '主窗口未读到本次摘录')
     assert.match(await invoke(win, { workspaceId: 'qa' }), /无权操作该浏览器会话/)

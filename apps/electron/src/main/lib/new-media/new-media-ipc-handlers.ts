@@ -11,6 +11,7 @@ import type { IpcMainInvokeEvent, OpenDialogOptions, WebContents } from 'electro
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { NEW_MEDIA_IPC_CHANNELS } from '@gravitas/shared'
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises'
+import { mainFrameHandler } from '../main-frame-ipc'
 import { withNewMediaIpcValidation } from './new-media-ipc-validation'
 
 export function registerNewMediaIpcHandlers(): void {
@@ -30,13 +31,15 @@ export function registerNewMediaIpcHandlers(): void {
   })()
 
   // 所有入参先经 new-media-ipc-validation 校验，再进入服务层。
+  const register = mainFrameHandler(ipcMain)
   const nmValidation = () => import('./new-media-ipc-validation')
   /**
    * 统一包装：校验错误以 `new_media:<code>:<field>` 形式抛出，
    * 渲染进程可按稳定错误码分支，无需解析自由文本。
    */
   const handle = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: never[]) => Promise<unknown>): void => {
-    ipcMain.handle(channel, (event, ...args) => withNewMediaIpcValidation(() => listener(event, ...(args as never[]))))
+    register(channel, (event, ...args) =>
+      withNewMediaIpcValidation(() => listener(event, ...(args as never[]))))
   }
 
   const editorialReference = async (input: Record<string, unknown>) => {

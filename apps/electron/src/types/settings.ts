@@ -37,7 +37,7 @@ export interface VoiceDictationWindowPosition {
   y: number
 }
 
-/** 语音输入设置（渲染进程读取到的是解密后的值） */
+/** 语音输入设置（设置页读取掩码，语音浮窗仅读取开关） */
 export interface VoiceDictationSettings {
   /** 是否启用语音输入 */
   enabled: boolean

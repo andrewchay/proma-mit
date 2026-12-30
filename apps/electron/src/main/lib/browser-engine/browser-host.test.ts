@@ -11,6 +11,8 @@ class FakeWebContents {
     attach: () => undefined,
     isAttached: () => true,
     sendCommand: (_method: string, params?: { expression?: string }) => {
+      if (_method === 'DOM.performSearch') return Promise.resolve({ searchId: 'fixture', resultCount: 0 })
+      if (_method.startsWith('DOM.')) return Promise.resolve({})
       if (params?.expression) this.lastExpression = params.expression
       // 快照登录检查也会遍历 DOM。仅对本例明确指定的定位脚本返回高亮结果。
       if (this.locateExpression && params?.expression === this.locateExpression) return Promise.resolve({ result: { value: true } })
@@ -29,6 +31,13 @@ class FakeWebContents {
   }
   setWindowOpenHandler(handler: (input: { url: string }) => unknown): void { this.openWindow = handler }
   on(event: string, handler: () => void): void { this.handlers.set(event, handler) }
+  prevented(event: string, url: string): boolean {
+    let denied = false
+    const handler = this.handlers.get(event)
+    if (!handler) throw new Error("未注册导航检查")
+    Reflect.apply(handler, this, [{ preventDefault: () => { denied = true } }, url])
+    return denied
+  }
   close(): void { this.closed = true; this.handlers.get('destroyed')?.() }
   getURL(): string { return '' }
   getTitle(): string { return '' }
@@ -197,4 +206,18 @@ test('Given 内嵌浏览 When 页面申请设备、下载或弹出外部页面 T
   expect(question).toHaveBeenCalledTimes(1)
   expect(controller.listTabs('g44')).toHaveLength(1)
   controller.close('g44')
+})
+
+test('独立和内嵌窗口共用协议限制，跳转和重定向均不能离开 HTTP(S)', () => {
+  const controller = new BrowserController()
+  controller.createNewTab('standalone')
+  controller.attachHost('embedded', new FakeBrowserWindow() as unknown as BrowserWindow, { partition: 'fixture' })
+  controller.createNewTab('embedded')
+  for (const view of FakeWebContentsView.instances) {
+    for (const event of ['will-redirect', 'will-navigate']) {
+      expect(view.webContents.prevented(event, 'file:///tmp/test')).toBe(true)
+      expect(view.webContents.prevented(event, 'https://example.com')).toBe(false)
+    }
+  }
+  expect(FakeWebContentsView.instances.length).toBeGreaterThanOrEqual(2)
 })

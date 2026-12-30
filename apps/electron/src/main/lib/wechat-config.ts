@@ -1,3 +1,4 @@
+import { openSecret, sealSecret } from './strong-storage'
 /**
  * 微信配置管理
  *
@@ -20,22 +21,11 @@ const DEFAULT_CONFIG: WeChatConfig = {
 // ===== 加密/解密 =====
 
 function encryptToken(plainToken: string): string {
-  if (!safeStorage.isEncryptionAvailable()) {
-    console.warn('[微信配置] safeStorage 加密不可用，将以明文存储')
-    return plainToken
-  }
-  return safeStorage.encryptString(plainToken).toString('base64')
+  return sealSecret(safeStorage, plainToken)
 }
 
 function decryptToken(encryptedToken: string): string {
-  if (!encryptedToken) return ''
-  if (!safeStorage.isEncryptionAvailable()) return encryptedToken
-  try {
-    return safeStorage.decryptString(Buffer.from(encryptedToken, 'base64'))
-  } catch (error) {
-    console.error('[微信配置] 解密 Bot Token 失败:', error)
-    throw new Error('解密 Bot Token 失败')
-  }
+  return openSecret(safeStorage, encryptedToken)
 }
 
 // ===== 配置 CRUD =====

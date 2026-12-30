@@ -7,8 +7,7 @@ import { buildElectronMock } from './testing/electron-mock'
 const directory = mkdtempSync(join(tmpdir(), 'owner-admission-'))
 const previous = process.env.PROMA_TEST_CONFIG_DIR
 process.env.PROMA_TEST_CONFIG_DIR = directory
-let encrypted = false
-const electron = { ...buildElectronMock(), safeStorage: { isEncryptionAvailable: () => encrypted, encryptString: (value: string) => Buffer.from(value, 'utf8'), decryptString: (value: Buffer) => value.toString('utf8') } }
+const electron = buildElectronMock()
 mock.module('electron', () => electron)
 mock.module('./agent-service', () => ({ isAgentSessionActive: () => false }))
 const store = await import('./project-sqlite-store')
@@ -105,8 +104,12 @@ test('Given 真实AI SDK序列化+mock费用准入 When 三协议经过真实fin
 })
 
 test('Given safeStorage加密渠道Key When 实际SDK/final凭据检查 Then 比较解密Key而非密文且不入占位', async () => {
-  mockAuthorized = true; encrypted = true
-  try { const f = outlet(); expect(f.channel.apiKey).not.toBe('fake'); await f.guarded('https://example.invalid/v1/chat/completions', f.init); expect(f.sent()).toBe(1); expect(JSON.stringify(admitted(f.executionId))).not.toContain('Bearer fake') } finally { encrypted = false }
+  mockAuthorized = true
+  const f = outlet()
+  expect(f.channel.apiKey).not.toBe('fake')
+  await f.guarded('https://example.invalid/v1/chat/completions', f.init)
+  expect(f.sent()).toBe(1)
+  expect(JSON.stringify(admitted(f.executionId))).not.toContain('Bearer fake')
 })
 test('Given v4 JSON Owner规划 When真实SDK序列化 Then实际body包含json_object且零工具、单请求、零重试', async () => {
   mockAuthorized = true

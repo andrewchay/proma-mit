@@ -54,3 +54,17 @@ describe('assertSafeBrowserDestination', () => {
     await expect(assertSafeBrowserDestination('://bad')).rejects.toThrow()
   })
 })
+
+test('地址栏、重定向和弹窗只接受无凭据的 HTTP(S) 目标', async () => {
+  const { isBrowserDestination } = await import('./browser-policy')
+  for (const url of ['file:///tmp/test', 'data:text/plain,example', 'JavaScript:void(0)', 'custom:action',
+    'about:blank', 'blob:https://example.com/id', 'https://user:pass@example.com', '//user@example.com']) {
+    expect(isBrowserDestination(url)).toBe(false)
+    expect(() => assertSafeBrowserUrl(url)).toThrow()
+    await expect(assertSafeBrowserDestination(url)).rejects.toThrow()
+  }
+  expect(isBrowserDestination('example.com')).toBe(false)
+  expect(assertSafeBrowserUrl('localhost:8080')).toBe('http://localhost:8080/')
+  expect(assertSafeBrowserUrl('//example.com')).toBe('https://example.com/')
+  expect(isBrowserDestination('https://example.com/')).toBe(true)
+})

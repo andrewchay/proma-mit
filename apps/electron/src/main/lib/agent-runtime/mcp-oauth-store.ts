@@ -5,10 +5,10 @@
  * 每个工作区一个加密文件，按服务器名和配置指纹索引。
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { getAgentWorkspacePath } from '../config-paths'
-import { safeParseJSON } from '../safe-json'
+import { writeFileAtomic } from '@gravitas/shared/utils/node'
 import { getRuntimeSecretCodec } from './runtime-secret-codec'
 import type { OAuthClientInformation } from '@modelcontextprotocol/sdk/shared/auth.js'
 
@@ -41,10 +41,14 @@ export async function loadMcpOAuthTokens(workspaceSlug: string): Promise<Record<
   try {
     const encoded = readFileSync(path, 'utf-8')
     const plain = await decrypt(encoded)
-    return safeParseJSON<Record<string, McpOAuthTokens>>(plain, {})
-  } catch (error) {
-    console.error(`[MCP OAuth] 读取 token 失败: ${workspaceSlug}`, error)
-    return {}
+    const tokens = JSON.parse(plain) as Record<string, McpOAuthTokens>
+    if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens) ||
+        Object.values(tokens).some(token => typeof token?.accessToken !== 'string')) {
+      throw new Error('格式无效')
+    }
+    return tokens
+  } catch {
+    throw new Error('MCP OAuth 凭据库无法读取，已保留原文件')
   }
 }
 
@@ -54,7 +58,7 @@ export async function saveMcpOAuthTokens(workspaceSlug: string, tokens: Record<s
   try {
     mkdirSync(dirname(path), { recursive: true })
     const encoded = await encrypt(JSON.stringify(tokens, null, 2))
-    writeFileSync(path, encoded, 'utf-8')
+    writeFileAtomic(path, encoded)
   } catch (error) {
     console.error(`[MCP OAuth] 保存 token 失败: ${workspaceSlug}`, error)
     throw new Error('MCP OAuth token 保存失败')

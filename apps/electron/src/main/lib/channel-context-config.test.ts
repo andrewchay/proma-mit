@@ -7,7 +7,7 @@ const configDir = mkdtempSync(join(tmpdir(), 'model-context-config-'))
 process.env.PROMA_TEST_CONFIG_DIR = configDir
 afterAll(() => { rmSync(configDir, { recursive: true, force: true }); delete process.env.PROMA_TEST_CONFIG_DIR })
 mock.module('electron', () => ({
-  safeStorage: { isEncryptionAvailable: () => true, encryptString: (value: string) => Buffer.from(value), decryptString: (value: Buffer) => value.toString() },
+  safeStorage: { getSelectedStorageBackend: () => 'gnome_libsecret', isEncryptionAvailable: () => true, encryptString: (value: string) => Buffer.from(value), decryptString: (value: Buffer) => value.toString() },
   app: { getPath: () => configDir, getName: () => 'gravitas', getVersion: () => '0.0.0' },
   shell: { openExternal: async () => undefined },
 }))

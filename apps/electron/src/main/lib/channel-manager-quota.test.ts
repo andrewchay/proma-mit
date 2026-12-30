@@ -21,7 +21,7 @@ function makeChannel(id: string, provider: Channel['provider'], baseUrl: string)
     name: id,
     provider,
     baseUrl,
-    apiKey: 'sk-test-key',
+    apiKey: Buffer.from('fixture:sk-test-key').toString('base64'),
     models: [],
     enabled: true,
     createdAt: 0,

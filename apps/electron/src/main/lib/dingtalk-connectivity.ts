@@ -127,11 +127,10 @@ export async function testFeishuConnection(): Promise<ConnectivityResult> {
         appId = bot.appId
         // bot.appSecret 是 safeStorage 加密后的密文，必须解密后才能换取 tenant_access_token
         appSecret = getDecryptedBotAppSecret(bot.id)
-        const { safeStorage } = await import('electron')
         steps.push({
           name: '飞书 Bot 凭证',
           ok: true,
-          detail: `Bot「${bot.name}」凭证完整（解密 Secret 长度 ${appSecret.length}，头部 ${appSecret.slice(0, 2)}${'•'.repeat(Math.max(appSecret.length - 4, 0))}${appSecret.slice(-2)}，safeStorage ${safeStorage.isEncryptionAvailable() ? '可用' : '不可用'}）`,
+          detail: `Bot「${bot.name}」凭证已解密`,
         })
       }
     } else {

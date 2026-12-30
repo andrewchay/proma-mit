@@ -3,7 +3,7 @@
  *
  * 目标：地址栏输入可能是裸域名、带端口、协议相对等，需要规范化：
  *  - 裸域名、带端口本地服务默认补 https，本机 loopback 补 http；
- *  - 只接受合法可解析 URL；
+ *  - 只接受不带凭据的 HTTP(S) URL；
  *  - 协议相对（//x）视为 https。
  */
 
@@ -42,14 +42,20 @@ export function normalizeBrowserUrl(input: string): string {
   return `https://${value}`
 }
 
-/** 拒绝空值或无法被 URL 标准解析的输入；不做网络/协议白名单限制。 */
+/** 地址栏和 Agent 均先规范化，再按解析结果校验。 */
 export function assertSafeBrowserUrl(input: string): string {
   const normalized = normalizeBrowserUrl(input)
-  try {
-    return new URL(normalized).toString()
-  } catch {
-    throw new Error('浏览器地址无效。')
-  }
+  if (!URL.canParse(normalized)) throw new Error('浏览器地址无效。')
+  const url = new URL(normalized)
+  if (!isBrowserDestination(url)) throw new Error('只支持 HTTP 或 HTTPS 地址，且不得包含账号密码。')
+  return url.href
+}
+
+/** 事件中的导航目标必须已经是绝对地址，不为重定向或弹窗补协议。 */
+export function isBrowserDestination(raw: string | URL): boolean {
+  if (typeof raw === 'string' && !URL.canParse(raw)) return false
+  const url = typeof raw === 'string' ? new URL(raw) : raw
+  return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password
 }
 
 /** 异步形式的导航校验入口，兼容之前 Promise 调用面。 */

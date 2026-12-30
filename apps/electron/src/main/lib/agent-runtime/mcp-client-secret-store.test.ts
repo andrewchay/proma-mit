@@ -5,7 +5,7 @@
 process.env.PROMA_DEV = '1'
 
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getMcpClientSecret, setMcpClientSecret, removeMcpClientSecret } from './mcp-client-secret-store'
@@ -21,7 +21,7 @@ beforeEach(() => {
   tempDir = mkdtempSync(join(tmpdir(), 'proma-mcp-secret-test-'))
   process.env.HOME = tempDir
   process.env.PROMA_TEST_CONFIG_DIR = tempDir
-  setRuntimeSecretCodecForTesting()
+  setRuntimeSecretCodecForTesting(new PrefixRuntimeSecretCodec())
 })
 
 afterEach(() => {
@@ -84,4 +84,14 @@ describe('MCP client_secret 存储', () => {
     expect(encodedStore).not.toContain('super-secret')
     expect(getMcpClientSecret('ws-codec', 'srv')).toBe('super-secret')
   })
+})
+
+test('旧凭据库无法解密时新增操作不得覆盖原文件', () => {
+  const path = join(tempDir, 'mcp-client-secrets.json')
+  const malformed = new PrefixRuntimeSecretCodec().encode('{"ws":{"srv":false}}', 'MCP client_secret')
+  for (const original of ['unreadable-fixture', malformed]) {
+    writeFileSync(path, original)
+    expect(() => setMcpClientSecret('ws', 'srv', 'new')).toThrow('已保留原文件')
+    expect(readFileSync(path, 'utf8')).toBe(original)
+  }
 })

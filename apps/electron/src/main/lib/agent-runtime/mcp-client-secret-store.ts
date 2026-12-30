@@ -29,10 +29,16 @@ function loadStore(): ClientSecretsStore {
   try {
     const encrypted = readFileSync(path, 'utf-8')
     const plain = decrypt(encrypted)
-    return safeParseJSON<ClientSecretsStore>(plain, {})
-  } catch (error) {
-    console.error('[MCP client_secret] 读取加密存储失败:', error)
-    return {}
+    const store = safeParseJSON<ClientSecretsStore | null>(plain, null)
+    if (!store || typeof store !== 'object' || Array.isArray(store)) throw new Error('格式无效')
+    for (const servers of Object.values(store)) {
+      if (!servers || typeof servers !== 'object' || Array.isArray(servers) ||
+          Object.values(servers).some(value => typeof value !== 'string')) throw new Error('凭据记录格式无效')
+    }
+    return store
+  } catch {
+    // 不能把无法解密的旧库视为空库，避免后续新增一条凭据时覆盖全部记录。
+    throw new Error('MCP 凭据库无法读取，已保留原文件')
   }
 }
 
@@ -50,13 +56,11 @@ function saveStore(store: ClientSecretsStore): void {
 
 /** 读取指定工作区/服务器的 client_secret（解密后） */
 export function getMcpClientSecret(workspaceSlug: string, serverName: string): string | undefined {
-  const store = loadStore()
-  const encrypted = store[workspaceSlug]?.[serverName]
-  if (!encrypted) return undefined
   try {
-    return decrypt(encrypted)
-  } catch (error) {
-    console.error(`[MCP client_secret] 解密失败: ${workspaceSlug}/${serverName}`, error)
+    const encrypted = loadStore()[workspaceSlug]?.[serverName]
+    return encrypted ? decrypt(encrypted) : undefined
+  } catch {
+    console.error('[MCP client_secret] 无法解密凭据，请检查系统密钥库')
     return undefined
   }
 }

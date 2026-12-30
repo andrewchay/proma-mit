@@ -225,3 +225,24 @@ browserTest('一次性验证码出现时冻结读取与回跳，隐藏后恢复�
   await page.evaluate(() => { document.querySelector('input')!.hidden = true })
   expect((await capture()).login).toBe(false)
 })
+
+browserTest('闭合组件中的验证码及不可读取的可见子页面均暂停取证，移除后恢复', async () => {
+  const { hasSensitiveControls } = await import('./sensitive-controls')
+  const cdp = await page.context().newCDPSession(page)
+  const inspect = () => hasSensitiveControls(cdp.send.bind(cdp) as Parameters<typeof hasSensitiveControls>[0])
+  try {
+    await page.setContent('<div></div><input type="password" hidden>')
+    expect(await inspect()).toBe(false)
+    await page.evaluate(() => {
+      const host = document.querySelector('div')!
+      host.attachShadow({ mode: 'closed' }).innerHTML = '<input autocomplete="one-time-code">'
+    })
+    expect(await inspect()).toBe(true)
+    await page.setContent('<iframe sandbox srcdoc="<p>私有</p>"></iframe>')
+    expect(await inspect()).toBe(true)
+    await page.setContent('<div>普通页</div>')
+    expect(await inspect()).toBe(false)
+  } finally {
+    await cdp.detach()
+  }
+})

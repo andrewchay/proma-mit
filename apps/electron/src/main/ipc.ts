@@ -11,6 +11,8 @@ import { assertAnyMarketingCapability } from './lib/plugins/marketing-plugin'
 import { createDockIcon } from './lib/dock-icon'
 import { generatePairingCode } from './lib/companion-auth'
 import { getCompanionStatus } from './lib/companion-server'
+import { isWindowFrame, requireMainFrame } from './lib/main-frame'
+import { mainFrameHandler } from './lib/main-frame-ipc'
 import { ipcMain, nativeTheme, shell, dialog, BrowserWindow, app } from 'electron'
 import { join, resolve, sep, dirname } from 'node:path'
 import { existsSync, realpathSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -861,32 +863,37 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
 
   // ===== 渠道管理相关 =====
 
-  // 获取所有渠道（apiKey 保持加密态）
+  const handleMainFrame = mainFrameHandler(ipcMain)
+
+  // 列表也用于独立选择器，不向任何窗口返回旧版可能残留的明文密钥。
+  const hiddenKey = '••••••••'
+  const channelSummary = (channel: Channel): Channel => ({ ...channel, apiKey: channel.apiKey ? hiddenKey : '' })
   ipcMain.handle(
     CHANNEL_IPC_CHANNELS.LIST,
     async (): Promise<Channel[]> => {
-      return listChannels()
+      return listChannels().map(channelSummary)
     }
   )
 
   // 创建渠道
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.CREATE,
     async (_, input: ChannelCreateInput): Promise<Channel> => {
-      return createChannel(input)
+      if (input.apiKey === hiddenKey) throw new Error('请重新填写渠道密钥')
+      return channelSummary(createChannel(input))
     }
   )
 
   // 更新渠道
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.UPDATE,
     async (_, id: string, input: ChannelUpdateInput): Promise<Channel> => {
-      return updateChannel(id, input)
+      return channelSummary(updateChannel(id, input.apiKey === hiddenKey ? { ...input, apiKey: undefined } : input))
     }
   )
 
   // 删除渠道
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.DELETE,
     async (_, id: string): Promise<void> => {
       return deleteChannel(id)
@@ -894,7 +901,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 解密 API Key（仅在用户查看时调用）
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.DECRYPT_KEY,
     async (_, channelId: string): Promise<string> => {
       return decryptApiKey(channelId)
@@ -902,7 +909,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 测试渠道连接
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.TEST,
     async (_, channelId: string): Promise<ChannelTestResult> => {
       return testChannel(channelId)
@@ -910,7 +917,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 直接测试连接（无需已保存渠道，传入明文凭证）
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.TEST_DIRECT,
     async (_, input: FetchModelsInput): Promise<ChannelTestResult> => {
       return testChannelDirect(input)
@@ -918,7 +925,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 从供应商拉取可用模型列表（直接传入凭证，无需已保存渠道）
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.FETCH_MODELS,
     async (_, input: FetchModelsInput): Promise<FetchModelsResult> => {
       return fetchModels(input)
@@ -928,7 +935,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // ===== 渠道订阅 Plan 额度 =====
 
   // 查询渠道订阅 Plan 额度（DeepSeek 余额 / Kimi For Coding / GitHub Copilot 窗口）
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.GET_PLAN_QUOTA,
     async (_, channelId: string): Promise<ChannelPlanQuotaResult> => {
       return getChannelPlanQuota(channelId)
@@ -936,7 +943,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // GitHub Copilot 设备流 OAuth 登录（凭据以 JSON 存入 Channel.apiKey，safeStorage 加密）
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.LOGIN_GITHUB_COPILOT,
     async (event): Promise<string> => {
       // 设备码通过 webContents 事件推送（contextBridge 不允许跨进程传函数）
@@ -951,12 +958,12 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 取消进行中的 GitHub Copilot OAuth 登录
-  ipcMain.handle(CHANNEL_IPC_CHANNELS.CANCEL_GITHUB_COPILOT_LOGIN, () => {
+  handleMainFrame(CHANNEL_IPC_CHANNELS.CANCEL_GITHUB_COPILOT_LOGIN, () => {
     cancelGithubCopilotOAuthLogin()
   })
 
   // ChatGPT (Codex) OAuth 登录（浏览器 :1455 回调或设备码；凭据 JSON 存入 Channel.apiKey）
-  ipcMain.handle(
+  handleMainFrame(
     CHANNEL_IPC_CHANNELS.LOGIN_OPENAI_CODEX,
     async (event): Promise<string> => {
       // 设备码/授权 URL 通过 webContents 事件推送（contextBridge 不允许跨进程传函数）
@@ -974,7 +981,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 取消进行中的 ChatGPT (Codex) OAuth 登录
-  ipcMain.handle(CHANNEL_IPC_CHANNELS.CANCEL_OPENAI_CODEX_LOGIN, () => {
+  handleMainFrame(CHANNEL_IPC_CHANNELS.CANCEL_OPENAI_CODEX_LOGIN, () => {
     cancelCodexOAuthLogin()
   })
 
@@ -1378,6 +1385,20 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   })
 
+  // 普通设置只传非凭据字段。凭据由主窗口的语音设置接口处理。
+  function withoutVoiceSecrets<T extends Partial<AppSettings>>(settings: T): T {
+    if (!Object.hasOwn(settings, 'voiceDictation')) return settings
+    const clean = { ...settings }
+    if (!clean.voiceDictation || typeof clean.voiceDictation !== 'object' || Array.isArray(clean.voiceDictation)) {
+      Reflect.deleteProperty(clean, 'voiceDictation')
+    } else {
+      clean.voiceDictation = { ...clean.voiceDictation }
+      Reflect.deleteProperty(clean.voiceDictation, 'accessToken')
+      Reflect.deleteProperty(clean.voiceDictation, 'accessKey')
+    }
+    return clean
+  }
+
   // 获取应用设置
   ipcMain.handle(
     SETTINGS_IPC_CHANNELS.GET,
@@ -1386,7 +1407,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
       // 门禁生效模块每次读取时计算，不落盘：它是派生结论，不是用户配置。
       // 渲染层据此决定入口是否展示，避免自己再维护一份发布状态导致漂移。
       return {
-        ...settings,
+        ...withoutVoiceSecrets(settings),
         effectiveDevModules: resolveEffectiveModules({
           devEnabled: settings.enabledDevModules,
           isPackaged: app.isPackaged,
@@ -1402,7 +1423,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   ipcMain.handle(
     SETTINGS_IPC_CHANNELS.UPDATE,
     async (event, updates: Partial<AppSettings>): Promise<AppSettings> => {
-      const result = await updateSettings(updates)
+      const result = await updateSettings(withoutVoiceSecrets(updates))
 
       // 营销订阅变化时，重新分发营销 skills 到所有工作区（下次会话生效）
       if (updates.marketingCapabilities !== undefined || updates.newMediaCapabilities !== undefined) {
@@ -1435,7 +1456,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
         })
       }
 
-      return result
+      return withoutVoiceSecrets(result)
     }
   )
 
@@ -1444,7 +1465,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     SETTINGS_IPC_CHANNELS.UPDATE_SYNC,
     (event, updates: Partial<AppSettings>) => {
       try {
-        updateSettings(updates)
+        updateSettings(withoutVoiceSecrets(updates))
         event.returnValue = true
       } catch {
         event.returnValue = false
@@ -4014,7 +4035,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // --- 旧 API（向后兼容，操作 bots[0]）---
 
   // 获取飞书配置
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.GET_CONFIG,
     async (): Promise<FeishuConfig> => {
       return getFeishuConfig()
@@ -4022,7 +4043,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 获取解密后的 App Secret
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.GET_DECRYPTED_SECRET,
     async (): Promise<string> => {
       return getDecryptedAppSecret()
@@ -4030,7 +4051,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 保存飞书配置（旧格式，操作 bots[0]）
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.SAVE_CONFIG,
     async (_, input: FeishuConfigInput): Promise<FeishuConfig> => {
       const config = saveFeishuConfig(input)
@@ -4049,7 +4070,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 启动飞书 Bridge（旧格式，启动所有 Bot）
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.START_BRIDGE,
     async (): Promise<void> => {
       await feishuBridgeManager.startAll()
@@ -4057,7 +4078,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 停止飞书 Bridge（旧格式，停止所有 Bot）
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.STOP_BRIDGE,
     async (): Promise<void> => {
       feishuBridgeManager.stopAll()
@@ -4077,7 +4098,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // --- 新 API（多 Bot v2）---
 
   // 获取多 Bot 配置
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.GET_MULTI_CONFIG,
     async () => {
       return getFeishuMultiBotConfig()
@@ -4085,7 +4106,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 保存单个 Bot 配置
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.SAVE_BOT_CONFIG,
     async (_, input: import('@gravitas/shared').FeishuBotConfigInput) => {
       const saved = saveFeishuBotConfig(input)
@@ -4108,7 +4129,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 删除 Bot
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.REMOVE_BOT,
     async (_, botId: string) => {
       feishuBridgeManager.stopBot(botId)
@@ -4123,7 +4144,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 获取单个 Bot 解密 Secret
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.GET_BOT_DECRYPTED_SECRET,
     async (_, botId: string) => {
       return getDecryptedBotAppSecret(botId)
@@ -4131,7 +4152,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 启动单个 Bot
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.START_BOT,
     async (_, botId: string) => {
       await feishuBridgeManager.startBot(botId)
@@ -4139,7 +4160,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 停止单个 Bot
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.STOP_BOT,
     async (_, botId: string) => {
       feishuBridgeManager.stopBot(botId)
@@ -4160,7 +4181,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   let activeRegisterAbort: AbortController | null = null
 
   // 启动扫码注册流程
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.REGISTER_APP_START,
     async (event): Promise<FeishuRegisterAppResult> => {
       // 同一时间只允许一个注册流程；重复启动时先中断前一个
@@ -4209,7 +4230,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 取消扫码注册流程
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.REGISTER_APP_CANCEL,
     async (): Promise<void> => {
       activeRegisterAbort?.abort()
@@ -4218,7 +4239,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 测试飞书连接
-  ipcMain.handle(
+  handleMainFrame(
     FEISHU_IPC_CHANNELS.TEST_CONNECTION,
     async (_, appId: string, appSecret: string): Promise<FeishuTestResult> => {
       return feishuBridgeManager.testConnection(appId, appSecret)
@@ -4273,7 +4294,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // ===== 钉钉集成 =====
 
   // 获取钉钉配置（旧 API，向后兼容）
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.GET_CONFIG,
     async (): Promise<DingTalkConfig> => {
       return getDingTalkConfig()
@@ -4281,7 +4302,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 获取解密后的 Client Secret（旧 API，向后兼容）
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.GET_DECRYPTED_SECRET,
     async (): Promise<string> => {
       return getDecryptedClientSecret()
@@ -4289,7 +4310,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 保存钉钉配置（旧 API，向后兼容）
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.SAVE_CONFIG,
     async (_, input: DingTalkConfigInput): Promise<DingTalkConfig> => {
       return saveDingTalkConfig(input)
@@ -4297,7 +4318,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 测试钉钉连接
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.TEST_CONNECTION,
     async (_, clientId: string, clientSecret: string): Promise<DingTalkTestResult> => {
       return dingtalkBridgeManager.testConnection(clientId, clientSecret)
@@ -4305,7 +4326,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 启动钉钉 Bridge（旧 API，启动第一个 Bot）
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.START_BRIDGE,
     async (): Promise<void> => {
       await dingtalkBridgeManager.startAll()
@@ -4313,7 +4334,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 停止钉钉 Bridge（旧 API，停止所有 Bot）
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.STOP_BRIDGE,
     async (): Promise<void> => {
       dingtalkBridgeManager.stopAll()
@@ -4333,7 +4354,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // --- 钉钉多 Bot v2 API ---
 
   // 获取多 Bot 配置
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.GET_MULTI_CONFIG,
     async () => {
       return getDingTalkMultiBotConfig()
@@ -4341,7 +4362,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 保存单个 Bot 配置
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.SAVE_BOT_CONFIG,
     async (_, input: import('@gravitas/shared').DingTalkBotConfigInput) => {
       const saved = saveDingTalkBotConfig(input)
@@ -4368,7 +4389,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 删除 Bot
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.REMOVE_BOT,
     async (_, botId: string) => {
       dingtalkBridgeManager.stopBot(botId)
@@ -4383,7 +4404,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 获取单个 Bot 解密 Secret
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.GET_BOT_DECRYPTED_SECRET,
     async (_, botId: string) => {
       return getDecryptedBotClientSecret(botId)
@@ -4391,7 +4412,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 启动单个 Bot
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.START_BOT,
     async (_, botId: string) => {
       await dingtalkBridgeManager.startBot(botId)
@@ -4399,7 +4420,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 停止单个 Bot
-  ipcMain.handle(
+  handleMainFrame(
     DINGTALK_IPC_CHANNELS.STOP_BOT,
     async (_, botId: string) => {
       dingtalkBridgeManager.stopBot(botId)
@@ -4417,15 +4438,16 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   // ===== 微信集成 =====
 
   // 获取微信配置
-  ipcMain.handle(
+  handleMainFrame(
     WECHAT_IPC_CHANNELS.GET_CONFIG,
     async (): Promise<WeChatConfig> => {
-      return getWeChatConfig()
+      const config = getWeChatConfig()
+      return { ...config, credentials: config.credentials ? { ...config.credentials, botToken: '' } : null }
     }
   )
 
   // 开始扫码登录
-  ipcMain.handle(
+  handleMainFrame(
     WECHAT_IPC_CHANNELS.START_LOGIN,
     async (): Promise<void> => {
       await wechatBridge.startLogin()
@@ -4433,7 +4455,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 登出
-  ipcMain.handle(
+  handleMainFrame(
     WECHAT_IPC_CHANNELS.LOGOUT,
     async (): Promise<void> => {
       wechatBridge.logout()
@@ -4441,7 +4463,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 启动 Bridge（用已有凭证）
-  ipcMain.handle(
+  handleMainFrame(
     WECHAT_IPC_CHANNELS.START_BRIDGE,
     async (): Promise<void> => {
       await wechatBridge.start()
@@ -4449,7 +4471,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 停止 Bridge
-  ipcMain.handle(
+  handleMainFrame(
     WECHAT_IPC_CHANNELS.STOP_BRIDGE,
     async (): Promise<void> => {
       wechatBridge.stop()
@@ -4504,7 +4526,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   })
 
   // 迁移取消时清理临时解压目录
-  ipcMain.handle('migration:cancelImport', async (_, tempDir: string) => {
+  handleMainFrame('migration:cancelImport', async (_, tempDir: string) => {
     if (tempDir && existsSync(tempDir) && tempDir.includes('proma-import-')) {
       rmSync(tempDir, { recursive: true, force: true })
       console.log(`[迁移] 已清理临时目录: ${tempDir}`)
@@ -4614,15 +4636,24 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
 
   // ===== 语音输入 =====
 
+  const voiceWindow = async () => (await import('./lib/voice-dictation-window')).getVoiceDictationWindow()
+  const handleVoiceOverlay: typeof ipcMain.handle = (channel, listener) =>
+    ipcMain.handle(channel, async (event, ...args) => {
+      if (!isWindowFrame(event, await voiceWindow())) throw new Error('仅语音浮窗的主框架可执行此操作')
+      return listener(event, ...args)
+    })
+
   ipcMain.handle(
     VOICE_DICTATION_IPC_CHANNELS.GET_SETTINGS,
-    async (): Promise<VoiceDictationSettings> => {
-      const { getVoiceDictationSettings } = await import('./lib/voice-dictation-settings-service')
-      return getVoiceDictationSettings()
+    async (event): Promise<VoiceDictationSettings> => {
+      const service = await import('./lib/voice-dictation-settings-service')
+      if (isWindowFrame(event, await voiceWindow())) return service.getVoiceOverlaySettings()
+      requireMainFrame(event)
+      return service.getPublicVoiceSettings()
     }
   )
 
-  ipcMain.handle(
+  handleMainFrame(
     VOICE_DICTATION_IPC_CHANNELS.UPDATE_SETTINGS,
     async (_, updates: VoiceDictationSettingsUpdate): Promise<VoiceDictationSettings> => {
       const { updateVoiceDictationSettings } = await import('./lib/voice-dictation-settings-service')
@@ -4630,12 +4661,12 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   )
 
-  ipcMain.handle(
+  handleMainFrame(
     VOICE_DICTATION_IPC_CHANNELS.TEST_CONNECTION,
     async (_, updates?: VoiceDictationSettingsUpdate): Promise<VoiceDictationTestResult> => {
       const { getVoiceDictationSettings } = await import('./lib/voice-dictation-settings-service')
       const { testDoubaoAsrConnection } = await import('./lib/doubao-asr-service')
-      const settings = { ...getVoiceDictationSettings(), ...(updates ?? {}) }
+      const settings = getVoiceDictationSettings(updates)
       return testDoubaoAsrConnection(settings)
     }
   )
@@ -4649,7 +4680,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   )
 
-  ipcMain.handle(
+  handleVoiceOverlay(
     VOICE_DICTATION_IPC_CHANNELS.START,
     async (event, input: VoiceDictationStartInput): Promise<void> => {
       const { getVoiceDictationSettings } = await import('./lib/voice-dictation-settings-service')
@@ -4660,7 +4691,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   )
 
-  ipcMain.handle(
+  handleVoiceOverlay(
     VOICE_DICTATION_IPC_CHANNELS.SEND_AUDIO,
     async (_, input: VoiceDictationAudioChunkInput): Promise<void> => {
       const { sendDoubaoAsrAudio } = await import('./lib/doubao-asr-service')
@@ -4668,7 +4699,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   )
 
-  ipcMain.handle(
+  handleVoiceOverlay(
     VOICE_DICTATION_IPC_CHANNELS.STOP,
     async (_, input: VoiceDictationStopInput): Promise<void> => {
       const { stopDoubaoAsrSession } = await import('./lib/doubao-asr-service')
@@ -4676,7 +4707,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   )
 
-  ipcMain.handle(
+  handleVoiceOverlay(
     VOICE_DICTATION_IPC_CHANNELS.CANCEL,
     async (_, input: VoiceDictationStopInput): Promise<void> => {
       const { cancelDoubaoAsrSession } = await import('./lib/doubao-asr-service')
@@ -4684,7 +4715,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   )
 
-  ipcMain.handle(
+  handleVoiceOverlay(
     VOICE_DICTATION_IPC_CHANNELS.COMMIT,
     async (_, input: VoiceDictationCommitInput): Promise<VoiceDictationCommitResult> => {
       const { getVoiceDictationSettings } = await import('./lib/voice-dictation-settings-service')
@@ -4693,7 +4724,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   )
 
-  ipcMain.handle(
+  handleVoiceOverlay(
     VOICE_DICTATION_IPC_CHANNELS.HIDE,
     async (): Promise<void> => {
       const { hideVoiceDictationWindow } = await import('./lib/voice-dictation-window')
@@ -4701,7 +4732,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     }
   )
 
-  ipcMain.handle(
+  handleVoiceOverlay(
     VOICE_DICTATION_IPC_CHANNELS.RESIZE,
     async (_, input: VoiceDictationResizeInput): Promise<void> => {
       const { resizeVoiceDictationWindow } = await import('./lib/voice-dictation-window')
@@ -4727,37 +4758,37 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
 
   // ===== 数据迁移 =====
 
-  ipcMain.handle('migration:getExportPreview', async (_, workspaceId: string) => {
+  handleMainFrame('migration:getExportPreview', async (_, workspaceId: string) => {
     const { getExportPreview } = await import('./lib/migration-service')
     return getExportPreview(workspaceId)
   })
 
-  ipcMain.handle('migration:getShareExportPreview', async () => {
+  handleMainFrame('migration:getShareExportPreview', async () => {
     const { getShareExportPreview } = await import('./lib/migration-service')
     return getShareExportPreview()
   })
 
-  ipcMain.handle('migration:export', async (_, options) => {
+  handleMainFrame('migration:export', async (_, options) => {
     const { exportData } = await import('./lib/migration-service')
     return exportData(options)
   })
 
-  ipcMain.handle('migration:exportV2', async (_, options) => {
+  handleMainFrame('migration:exportV2', async (_, options) => {
     const { exportDataV2 } = await import('./lib/migration-service')
     return exportDataV2(options)
   })
 
-  ipcMain.handle('migration:parseImportFile', async (_, filePath: string) => {
+  handleMainFrame('migration:parseImportFile', async (_, filePath: string) => {
     const { parseImportFile } = await import('./lib/migration-service')
     return parseImportFile(filePath)
   })
 
-  ipcMain.handle('migration:confirmImport', async (_, options) => {
+  handleMainFrame('migration:confirmImport', async (_, options) => {
     const { confirmImport } = await import('./lib/migration-service')
     return confirmImport(options)
   })
 
-  ipcMain.handle('migration:openFileDialog', async () => {
+  handleMainFrame('migration:openFileDialog', async () => {
     const { dialog } = await import('electron')
     const result = await dialog.showOpenDialog({
       title: '选择迁移文件',
@@ -4770,7 +4801,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     return result.canceled ? null : result.filePaths[0]
   })
 
-  ipcMain.handle('migration:saveFileDialog', async (_, mode: string) => {
+  handleMainFrame('migration:saveFileDialog', async (_, mode: string) => {
     const { dialog } = await import('electron')
     const ext = mode === 'personal' ? 'gravi-backup' : 'gravi-team'
     const defaultName = `gravitas-migration-${new Date().toISOString().slice(0, 10)}.${ext}`

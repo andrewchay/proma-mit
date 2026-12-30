@@ -125,6 +125,7 @@ export async function checkDesktop(win, dir) {
   checks.push('workbench-first-selection-citation')
   checks.push('workbench-correction-recompute')
   checks.push('workbench-file-questions')
+  checks.push('browser-protocol-secret-refusal-frame-guard')
   checks.push('workbench-answer-citation-loopback')
   checks.push('workbench-answer-web-locate')
   checks.push('workbench-page-csv-ratio')

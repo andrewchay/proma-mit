@@ -1,3 +1,4 @@
+import { hasStrongSafeStorage } from './strong-storage'
 /**
  * 凭据统一治理服务 — Credential Registry Service（PH2-D）
  *
@@ -16,22 +17,13 @@ import type { CredentialEntry, CredentialRegistry } from '@gravitas/shared'
 
 export type { CredentialEntry, CredentialRegistry }
 
-/**
- * Bot 凭据（feishu/dingtalk）经 Electron safeStorage 加密保存；
- * 但 safeStorage 不可用（如部分 Linux/CI 环境）时按代码注释会以明文落盘。
- * 这里动态读取真实加密可用性，避免无条件标 encrypted:true 造成"假加密"安全感。
- */
 function safeStorageAvailable(): boolean {
   try {
     const { safeStorage } = require('electron') as { safeStorage?: { isEncryptionAvailable: () => boolean } }
-    return safeStorage?.isEncryptionAvailable?.() === true
+    return hasStrongSafeStorage(safeStorage)
   } catch {
     return false
   }
-}
-
-function botEncryptedFlag(): boolean {
-  return safeStorageAvailable()
 }
 
 /**
@@ -46,7 +38,7 @@ function canDecryptSecret(encryptedKey: string): boolean {
         decryptString: (buffer: Buffer) => string
       }
     }
-    if (!safeStorage?.isEncryptionAvailable?.()) return false
+    if (!safeStorage || !hasStrongSafeStorage(safeStorage)) return false
     safeStorage.decryptString(Buffer.from(encryptedKey, 'base64'))
     return true
   } catch {
@@ -76,7 +68,6 @@ export async function listCredentials(): Promise<CredentialRegistry> {
   const entries: CredentialEntry[] = []
   const risks: string[] = []
   const sourceErrors: string[] = []
-  const botEncrypted = botEncryptedFlag()
 
   // 1) MCP client_secret（runtime-secret-codec 加密）
   try {
@@ -105,6 +96,7 @@ export async function listCredentials(): Promise<CredentialRegistry> {
       getFeishuMultiBotConfig: () => { bots: Array<{ id: string; name: string; appSecret?: string }> }
     }
     for (const bot of getFeishuMultiBotConfig().bots) {
+      const botEncrypted = Boolean(bot.appSecret && canDecryptSecret(bot.appSecret))
       entries.push({
         kind: 'feishu_bot',
         id: bot.id,
@@ -114,7 +106,7 @@ export async function listCredentials(): Promise<CredentialRegistry> {
         source: '飞书 Todo',
       })
       if (!bot.appSecret) risks.push(`飞书 Bot「${bot.name}」未配置 appSecret`)
-      else if (!botEncrypted) risks.push(`飞书 Bot「${bot.name}」secret 在 safeStorage 不可用环境下以明文保存`)
+      else if (!botEncrypted) risks.push(`飞书 Bot「${bot.name}」凭据无法验证，请解锁系统密钥库或重新配置`)
     }
   } catch (error) {
     sourceErrors.push(`飞书 Bot：${error instanceof Error ? error.message : '读取失败'}`)
@@ -126,6 +118,7 @@ export async function listCredentials(): Promise<CredentialRegistry> {
       getDingTalkMultiBotConfig: () => { bots: Array<{ id: string; name: string; clientSecret?: string }> }
     }
     for (const bot of getDingTalkMultiBotConfig().bots) {
+      const botEncrypted = Boolean(bot.clientSecret && canDecryptSecret(bot.clientSecret))
       entries.push({
         kind: 'dingtalk_bot',
         id: bot.id,
@@ -135,7 +128,7 @@ export async function listCredentials(): Promise<CredentialRegistry> {
         source: '钉钉 Todo',
       })
       if (!bot.clientSecret) risks.push(`钉钉 Bot「${bot.name}」未配置 clientSecret`)
-      else if (!botEncrypted) risks.push(`钉钉 Bot「${bot.name}」secret 在 safeStorage 不可用环境下以明文保存`)
+      else if (!botEncrypted) risks.push(`钉钉 Bot「${bot.name}」凭据无法验证，请解锁系统密钥库或重新配置`)
     }
   } catch (error) {
     sourceErrors.push(`钉钉 Bot：${error instanceof Error ? error.message : '读取失败'}`)

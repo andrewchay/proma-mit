@@ -1,3 +1,4 @@
+import { sealSecret } from './strong-storage'
 /**
  * 数据迁移服务
  *
@@ -511,7 +512,7 @@ function _addChannels(zip: AdmZip, mode: MigrationMode) {
     const channels = listChannels()
     const decrypted = channels.map((ch) => {
       try { return { ...ch, apiKey: decryptApiKey(ch.id) } }
-      catch { return { ...ch, apiKey: '' } }
+      catch { throw new Error('无法解密渠道凭据，已取消个人备份。请解锁系统密钥库或重新配置渠道。') }
     })
     const config = readJsonSafe<{ version: number }>(channelsPath) ?? { version: 1 }
     zip.addFile('config/channels.json', Buffer.from(JSON.stringify({ ...config, channels: decrypted }, null, 2), 'utf-8'))
@@ -843,8 +844,10 @@ export async function confirmImport(options: ConfirmImportOptions | ConfirmImpor
   const { tempDir, manifest, pathMappings } = options
 
   try {
+    // 在创建工作区、写入会话等操作前完成所有新增密钥的加密。
+    const channels = manifest.components.includes('channels') ? prepareChannels(tempDir, manifest.mode) : []
     if (manifest.version === '2.0' && 'workspaces' in manifest) {
-      return await _confirmImportV2(options as ConfirmImportOptionsV2)
+      return await _confirmImportV2(options as ConfirmImportOptionsV2, channels)
     }
 
     // v1.0 原有逻辑
@@ -873,7 +876,7 @@ export async function confirmImport(options: ConfirmImportOptions | ConfirmImpor
       _importMcp(tempDir, targetWorkspace, overwrite)
     }
     if (manifest.components.includes('channels')) {
-      _importChannels(tempDir, manifest.mode)
+      savePreparedChannels(channels)
     }
     if (manifest.components.includes('chattools')) {
       _importChatTools(tempDir)
@@ -896,7 +899,7 @@ export async function confirmImport(options: ConfirmImportOptions | ConfirmImpor
   }
 }
 
-async function _confirmImportV2(options: ConfirmImportOptionsV2): Promise<{ success: boolean }> {
+async function _confirmImportV2(options: ConfirmImportOptionsV2, channels: ImportedChannel[]): Promise<{ success: boolean }> {
   const { tempDir, manifest, pathMappings, workspaceMappings, conflictResolution } = options
   const v2Manifest = manifest as MigrationManifestV2
   const overwrite = conflictResolution === 'overwrite'
@@ -955,7 +958,7 @@ async function _confirmImportV2(options: ConfirmImportOptionsV2): Promise<{ succ
     await _importSessionsV2(tempDir, wsIdMap, resolvedMappings[0]!.target)
   }
   if (v2Manifest.components.includes('channels')) {
-    _importChannels(tempDir, v2Manifest.mode)
+    savePreparedChannels(channels)
   }
   if (v2Manifest.components.includes('chattools')) {
     _importChatTools(tempDir)
@@ -1077,39 +1080,44 @@ function _importMcp(tempDir: string, targetWorkspace: AgentWorkspace, overwrite 
   }
 }
 
-function _importChannels(tempDir: string, mode: MigrationMode) {
-  const srcChannels = join(tempDir, 'config/channels.json')
-  if (!existsSync(srcChannels)) return
+type ImportedChannel = Record<string, unknown>
 
-  const imported = readJsonSafe<{ version: number; channels: Array<Record<string, unknown>> }>(srcChannels)
-  if (!imported) return
+function readCurrentChannels() {
+  const path = getChannelsPath()
+  if (!existsSync(path)) return { version: 1, channels: [] as ImportedChannel[] }
+  const current = readJsonSafe<{ version: number; channels: ImportedChannel[] }>(path)
+  if (!current || !Array.isArray(current.channels)) throw new Error('本地渠道配置不可读，已停止导入')
+  return current
+}
 
-  const currentPath = getChannelsPath()
-  const current = readJsonSafe<{ version: number; channels: Array<Record<string, unknown>> }>(currentPath) ?? { version: 1, channels: [] }
-  const currentIds = new Set(current.channels.map((c) => c['id']))
-
-  for (const ch of imported.channels) {
-    if (currentIds.has(ch['id'])) continue
-    // 归一化旧版 provider 值（anthropic-compatible / proma → custom），避免渲染层崩溃
-    const normalized = { ...ch, provider: normalizeProviderType(ch['provider'] as string | undefined | null) }
-    if (mode === 'personal' && ch['apiKey']) {
-      let encryptedKey = ''
-      try {
-        if (safeStorage.isEncryptionAvailable()) {
-          encryptedKey = safeStorage.encryptString(ch['apiKey'] as string).toString('base64')
-        } else {
-          encryptedKey = ch['apiKey'] as string
-        }
-      } catch {
-        encryptedKey = ''
-      }
-      current.channels.push({ ...normalized, apiKey: encryptedKey })
-    } else {
-      current.channels.push({ ...normalized, apiKey: '' })
-    }
+function prepareChannels(tempDir: string, mode: MigrationMode): ImportedChannel[] {
+  const src = join(tempDir, 'config/channels.json')
+  if (!existsSync(src)) return []
+  const imported = readJsonSafe<{ channels: ImportedChannel[] }>(src)
+  if (!imported || !Array.isArray(imported.channels)) throw new Error('导入包渠道配置不可读')
+  const ids = new Set(readCurrentChannels().channels.map(channel => channel['id']))
+  const pending: ImportedChannel[] = []
+  for (const item of imported.channels) {
+    const id = item['id']
+    if (typeof id !== 'string' || !id.trim()) throw new Error('导入包渠道 ID 无效')
+    if (ids.has(id)) continue
+    ids.add(id)
+    const key = mode === 'personal' ? item['apiKey'] ?? '' : ''
+    if (typeof key !== 'string') throw new Error('导入包渠道密钥格式无效')
+    pending.push({ ...item, provider: normalizeProviderType(item['provider'] as string | undefined | null),
+      apiKey: sealSecret(safeStorage, key) })
   }
+  return pending
+}
 
-  writeFileSync(currentPath, JSON.stringify(current, null, 2), 'utf-8')
+function savePreparedChannels(pending: ImportedChannel[]) {
+  if (!pending.length) return
+  const current = readCurrentChannels()
+  const ids = new Set(current.channels.map(channel => channel['id']))
+  const additions = pending.filter(channel => !ids.has(channel['id']))
+  if (!additions.length) return
+  current.channels.push(...additions)
+  writeFileSync(getChannelsPath(), JSON.stringify(current, null, 2), 'utf-8')
 }
 
 function _importChatTools(tempDir: string) {

@@ -7,12 +7,12 @@
 process.env.PROMA_DEV = '1'
 
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { APP_DEEP_LINK_PROTOCOL, APP_DISPLAY_NAME } from '../app-identity'
-import { loadMcpOAuthTokens, saveMcpOAuthTokens, removeMcpOAuthTokens } from './mcp-oauth-store'
+import { loadMcpOAuthTokens, saveMcpOAuthTokens, updateMcpOAuthToken, removeMcpOAuthTokens } from './mcp-oauth-store'
 import { connectRemoteMcpServer } from './mcp-client'
 import { acquireMcpClientManager, clearMcpClientCache } from './mcp-client-cache'
 import { createMcpOAuthProvider, McpOAuthProvider } from './mcp-oauth-provider'
@@ -67,6 +67,23 @@ describe('MCP OAuth token 存储', () => {
       expiresAt: 1_000_000_000,
       scope: 'read',
     })
+  })
+
+  test('损坏的 OAuth 凭据库禁止追加或删除，恢复后可继续串行写入', async () => {
+    const codec = new PrefixRuntimeSecretCodec()
+    setRuntimeSecretCodecForTesting(codec)
+    await saveMcpOAuthTokens('guard', { a: { accessToken: 'a' } })
+    const file = join(tempDir, 'agent-workspaces', 'guard', 'mcp-oauth-tokens.enc')
+    const valid = readFileSync(file, 'utf8')
+    for (const broken of ['invalid', codec.encode('{"a":{}}', 'MCP OAuth')]) {
+      writeFileSync(file, broken)
+      await expect(updateMcpOAuthToken('guard', 'b', { accessToken: 'b' })).rejects.toThrow('已保留原文件')
+      await expect(removeMcpOAuthTokens('guard', 'a')).rejects.toThrow('已保留原文件')
+      expect(readFileSync(file, 'utf8')).toBe(broken)
+    }
+    writeFileSync(file, valid)
+    await updateMcpOAuthToken('guard', 'b', { accessToken: 'b' })
+    expect(Object.keys(await loadMcpOAuthTokens('guard')).sort()).toEqual(['a', 'b'])
   })
 
   test('读取不存在的工作区返回空对象', async () => {

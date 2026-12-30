@@ -501,18 +501,21 @@ function BotConfigCard({ bot, state, onSaved, onRemoved }: BotConfigCardProps): 
   const [testResult, setTestResult] = React.useState<FeishuTestResult | null>(null)
   const [expanded, setExpanded] = React.useState(!bot.appId) // 新建的 Bot 默认展开
 
-  // 加载已有 secret（使用 bot-specific API）
+  // 只有旧版配置明确标记的单 Bot 使用旧接口，多 Bot 不得回退到首个账号。
   React.useEffect(() => {
+    let active = true
+    setAppSecret('')
     if (bot.appSecret && bot.id) {
-      window.electronAPI.getDecryptedFeishuBotSecret?.(bot.id)
-        .then((s: string) => { if (s) setAppSecret(s) })
-        .catch(() => {
-          // 回退到旧 API（兼容迁移前的首个 Bot）
-          window.electronAPI.getDecryptedFeishuSecret?.()
-            .then((s: string) => { if (s) setAppSecret(s) })
-            .catch(() => {})
-        })
+      const load = bot.id === 'legacy'
+        ? window.electronAPI.getDecryptedFeishuSecret()
+        : window.electronAPI.getDecryptedFeishuBotSecret(bot.id)
+      void load.then(value => {
+        if (active) setAppSecret(current => current || value)
+      }).catch(() => {
+        if (active) toast.error('无法读取此飞书机器人的密钥，请解锁系统密钥库或重新填写')
+      })
     }
+    return () => { active = false }
   }, [bot.id, bot.appSecret])
 
   const statusConfig = state ? STATUS_CONFIG[state.status] : STATUS_CONFIG.disconnected

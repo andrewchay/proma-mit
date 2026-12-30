@@ -7,8 +7,7 @@ import { buildElectronMock } from './testing/electron-mock'
 const directory = mkdtempSync(join(tmpdir(), 'owner-admission-'))
 const previous = process.env.PROMA_TEST_CONFIG_DIR
 process.env.PROMA_TEST_CONFIG_DIR = directory
-let encrypted = false
-const electron = { ...buildElectronMock(), safeStorage: { isEncryptionAvailable: () => encrypted, encryptString: (value: string) => Buffer.from(value, 'utf8'), decryptString: (value: Buffer) => value.toString('utf8') } }
+const electron = buildElectronMock()
 mock.module('electron', () => electron)
 mock.module('./agent-service', () => ({ isAgentSessionActive: () => false }))
 const { ownerPlanningAdmissionHash } = await import('./project-owner-planning-provider')

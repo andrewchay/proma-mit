@@ -1,3 +1,4 @@
+import { setRuntimeSecretCodecForTesting } from './agent-runtime/runtime-secret-codec'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -18,9 +19,14 @@ const testDir = join(tmpdir(), `gravitas-credreg-test-${Date.now()}`)
 
 beforeAll(async () => {
   process.env.PROMA_TEST_CONFIG_DIR = testDir
+  setRuntimeSecretCodecForTesting({
+    encode: value => Buffer.from(value).toString('base64'),
+    decode: value => Buffer.from(value, 'base64').toString(),
+  })
 })
 
 afterAll(() => {
+  setRuntimeSecretCodecForTesting()
   try {
     rmSync(testDir, { recursive: true, force: true })
   } catch {

@@ -1,19 +1,11 @@
-import { getMainWindow } from '../main-window'
+import { mainFrameHandler } from './main-frame-ipc'
 import type { IpcMain } from 'electron'
 import { WORKBENCH_BROWSER_IPC_CHANNELS as channels } from '@gravitas/shared'
 import * as workbenchBrowser from './workbench-browser-service'
 
 export function registerWorkbenchBrowserIpc(ipcMain: Pick<IpcMain, 'handle'>) {
   // 工作台 preload 仅供当前主窗口的顶层文档调用。包括建立会话和返回完整记录的收藏操作。
-  const handle: IpcMain['handle'] = (channel, listener) => ipcMain.handle(channel, (event, ...args) => {
-    const host = getMainWindow()
-    const frame = event.senderFrame
-    if (!host || host.isDestroyed() || event.sender.isDestroyed() || event.sender !== host.webContents ||
-        !frame || frame.detached || frame !== event.sender.mainFrame) {
-      throw new Error('仅主窗口的主框架可访问工作台浏览器')
-    }
-    return listener(event, ...args)
-  })
+  const handle = mainFrameHandler(ipcMain)
 
   handle(channels.DATA, (event, id, input) => workbenchBrowser.workbenchData(event, id, input))
   handle(channels.WATCH, (event, id, input) => workbenchBrowser.workbenchWatch(event, id, input))
