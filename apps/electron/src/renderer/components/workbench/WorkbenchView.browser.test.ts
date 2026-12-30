@@ -127,7 +127,9 @@ beforeAll(async () => {
           return { label:file?'报告.csv':'网页',kind:request.kind,snapshot:{snapshotId:file?'doc':'web',version:'1234',capturedAt:100,missingReasons:[]},rows:[{location:'第 1 行',text:file?'收入 15 元':'收入 10 元'}] }
         },
         fileQuestions: async (_, key, turn) => key === 'doc' ? [{ sessionId:'linked', turnId:'asked', currentRow:0,
-          excerpts:turn === 'asked' ? ['原答复 [2]'] : undefined, at:1000, citation:2, row:0, comparison:'initial', state:'changed' }] : [],
+          excerpts:turn === 'asked' ? ['原答复 [2]'] : undefined, at:1000, citation:2, row:0, comparison:'initial', state:'changed' }] : [{ sessionId:'linked', turnId:'asked', currentRow:0, at:1000,
+          citation:1, row:0, comparison:'initial', state:'same', excerpts:turn === 'asked' ? ['上期 [1]'] : undefined }],
+        locateAnswer: async (_, key, turn, citation) => key === 'web' && turn === 'asked' && citation === 1 ? 'located' : 'changed',
         videoImpact: async () => [{ title: '两期比较', assetId: '12345678', shots: [{ index: 1, state: 'changed' }] }],
         storyboard: async (_, input) => { window.savedStoryboard = input; return { id: 'new-topic', title: input.title } },
         compare: async (_, picks, corrects) => ({ snapshot:{snapshotId:'combined',version:'v1',sourceId:'comparison-1',missingReasons:['仅选定摘录']},text:(corrects ? '修正 '+corrects : '核对结果')+' '+JSON.stringify(picks) }),
@@ -440,6 +442,11 @@ browserTest('G49 分栏勾选网页与文件，预览后移除一份立即撤掉
   await click('修正上次引用并重新核对')
   await panel.getByText(/修正 combined/).waitFor()
   expect(await panel.locator('pre').textContent()).not.toContain('"snapshotId":"doc","row":0,"numberIndex"')
+  await click('追溯网页提问')
+  await click('核对答复引用')
+  await panel.getByText('上期 [1]').waitFor()
+  await click('[1] 在当前网页定位')
+  await panel.getByText('已在当前页标出答复原文。').waitFor()
   await click('追溯关联提问')
   await panel.getByText(/原文变化，需复核/).waitFor()
   expect(await panel.getByRole('button', { name: '打开原会话' }).count()).toBe(1)

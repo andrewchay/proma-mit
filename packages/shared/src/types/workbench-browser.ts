@@ -121,6 +121,7 @@ export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   COMPARE: 'workbench-browser:compare',
   STORYBOARD: 'workbench-browser:storyboard',
   FILE_QUESTIONS: 'workbench-browser:file-questions',
+  LOCATE_ANSWER: 'workbench-browser:locate-answer',
   VIDEO_IMPACT: 'workbench-browser:video-impact',
   REMOVE: 'workbench-browser:remove',
   RESOURCES: 'workbench-browser:resources',

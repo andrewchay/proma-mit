@@ -31,6 +31,7 @@ const hostWindow = { isDestroyed: () => false, once: () => undefined }
 let currentText = '分子 43，分母 67'
 let selection = ''
 let captureSequence = 0
+let answerTurn = ''
 const locateCalls: string[] = []
 const controller = {
   close: () => undefined,
@@ -43,7 +44,7 @@ const controller = {
     tabId: 'tab-1', generation:1, viewEpoch:1, login, labels:['月份：十月'],
     text: currentText, selection, url: 'https://example.org/a?token=HIDDEN#private', title: '新闻',
     snapshot: {
-      snapshotId: `snapshot-${++captureSequence}`, sourceId: 'source-1', capturedAt: Date.now(), version: currentText === '分子 43，分母 67' ? 'v1' : 'v2', contentDigest: 'a'.repeat(64),
+      snapshotId: `snapshot-${++captureSequence}`, sourceId: 'source-1', filterDigest: 'b'.repeat(64), capturedAt: Date.now(), version: currentText === '分子 43，分母 67' ? 'v1' : 'v2', contentDigest: 'a'.repeat(64),
       coverage: 'complete' as const, missingReasons: [],
     },
   }),
@@ -54,7 +55,10 @@ mock.module('electron', () => ({ ...buildElectronMock(), BrowserWindow: { fromWe
 }))
 mock.module('./agent-workspace-manager', () => ({ getAgentWorkspace: () => ({ id: 'workspace-a', slug: 'workspace-a' }), getWorkspaceMcpConfig: () => ({ servers: {} }) }))
 mock.module('./agent-session-manager', () => ({
-  getAgentSessionSDKMessages: () => [],
+  getAgentSessionSDKMessages: () => [
+    { type: 'user', workbenchSnapshotId: answerTurn },
+    { type: 'assistant', message: { content: [{ type: 'text', text: '上期 [1]' }] } },
+  ],
   listAgentSessions: () => ['agent-0', 'agent-1', 'agent-2'].map(id => ({ id, workspaceId: 'workspace-a' })),
   getAgentSessionMeta: (sessionId: string) => ({ projectId: sessionId.startsWith('studio-') ? 'studio' : undefined, ownerReadOnly: sessionId === 'studio-owner', workspaceId: sessionId === 'agent-b' ? 'workspace-b' : 'workspace-a' }) }))
 mock.module('./browser-engine/browser-controller', () => ({ browserController: controller }))
@@ -1033,4 +1037,34 @@ test('文件提问按确认轮次追溯，跨窗口重读只标记变化原文�
     service.removeWorkbenchSource(event, sessionId, next)
     expect(() => uses(next)).toThrow('重新读取')
   } finally { service.closeWorkbenchBrowser(event, sessionId) }
+})
+
+test('答复网页标注只回跳同版唯一原文，登录、换版、伪造轮次或清空后阻断', async () => {
+  const event = { sender: { id: 721 } } as unknown as IpcMainInvokeEvent
+  const scope = { workspaceId: 'workspace-a', accountRef: 'answer' }
+  const { sessionId } = await service.openWorkbenchBrowser(event, { ...scope, bounds: { x: 1, y: 1, width: 500, height: 400 } })
+  try {
+    const { snapshot } = await service.captureWorkbenchBrowserSnapshot(event, sessionId)
+    const key = snapshot.snapshotId
+    await service.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId: key })
+    answerTurn = service.compareWorkbenchSources(event, sessionId, [{ snapshotId: key, row: 0 }]).snapshot.snapshotId
+    const request = { sessionId, snapshotId: answerTurn, channelId: 'channel-a', modelId: 'model-a', userMessage: '核对' }
+    const preview = service.previewWorkbenchSnapshot(event, request)
+    service.resolveWorkbenchSnapshotForAgent(event, { ...request, sessionId: 'agent-1', workspaceId: 'workspace-a',
+      clientQueueId: preview.clientQueueId, sourceSnapshot: { sessionId, snapshotId: answerTurn } })
+    const locate = (id = answerTurn) => service.locateAnswerQuote(event, sessionId, key, id, 1)
+    expect(await locate()).toBe('located')
+    await expect(locate('forged')).rejects.toThrow('失效')
+    await expect(service.locateAnswerQuote(event, sessionId, key, answerTurn, 2)).rejects.toThrow('失效')
+    login = true
+    expect(await locate()).toBe('changed')
+    login = false
+    currentText = '分子 44，分母 67'
+    expect(await locate()).toBe('changed')
+    service.workbenchLibrary(scope, { kind: 'clear-file-questions' })
+    await expect(locate()).rejects.toThrow('失效')
+  } finally {
+    answerTurn = ''
+    service.closeWorkbenchBrowser(event, sessionId)
+  }
 })

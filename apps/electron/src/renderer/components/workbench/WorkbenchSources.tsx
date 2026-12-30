@@ -39,8 +39,8 @@ function SourceCard({ item, onChange, remove, verify, inspect, questions, childr
       {doc.kind === 'file' && <button className="text-primary" onClick={verify}>重选并核对版本</button>}
     </div>
     {doc.kind === 'file' && <button className="text-primary" onClick={inspect}>检查此版对成片的影响</button>}
-    {doc.kind === 'file' && !doc.snapshot.sourceId?.startsWith('sqlite-') && <div>
-      <button className="text-primary" onClick={questions}>追溯关联提问</button>
+    {(doc.kind === 'webpage' || (doc.kind === 'file' && !doc.snapshot.sourceId?.startsWith('sqlite-'))) && <div>
+      <button className="text-primary" onClick={questions}>{doc.kind === 'webpage' ? '追溯网页提问' : '追溯关联提问'}</button>
       {children}
     </div>}
     {doc.snapshot.missingReasons.length > 0 && <p className="text-amber-700 dark:text-amber-400">{doc.snapshot.missingReasons.join('，')}</p>}
@@ -199,12 +199,12 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
         </>}
       </div>}
       <details>
-        <summary className="cursor-pointer">文件提问记录与隐私</summary>
-        <p>确认引用文件提问时，本机保留本范围最近 100 轮的会话编号、版本、位置和摘录摘要，不另存路径或正文。清空记录会保留原会话。</p>
+        <summary className="cursor-pointer">资料对照提问记录与隐私</summary>
+        <p>确认引用网页或文件对照提问时，本机保留本范围最近 100 轮的会话编号、版本、位置和摘录摘要，不另存路径或正文。清空记录会保留原会话。</p>
         <button className="text-primary" onClick={() => void run(async () => {
           setHistory(null)
           await refresh({ kind: 'clear-file-questions' })
-        })}>清空本范围文件提问记录</button>
+        })}>清空本范围资料提问记录</button>
       </details>
       {!items.length && <p className="leading-5 text-muted-foreground">先读取网页或选区，再加入摘录。也可选择 PDF、Word、Excel、PPT、CSV 或文本。每份资料选择一处原文，勾选后在本机核对。</p>}
       {items.map(item => <SourceCard key={item.snapshotId} item={item} questions={() => void run(async () => {
@@ -234,11 +234,11 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
         replace(items.filter(other => other !== item))
       })}>
         {history?.key === item.snapshotId && <div className="mt-2 max-h-44 space-y-2 overflow-auto" aria-label="关联提问">
-          <p>仅核对同路径的所选摘录。确认提问不代表模型已作答或采用了该引用。</p>
+          <p>仅核对同文件路径或同网页和筛选条件下的摘录。确认提问不代表模型已作答或采用了该引用。</p>
           {!history.entries.length && <p>未找到可打开的关联提问。</p>}
           {history.entries.map((entry, i) => <div key={i}>
             <p>{new Date(entry.at).toLocaleString()} · {entry.comparison.slice(0, 8)} · [{entry.citation}] {describePick(entry)}</p>
-            <p>{stateLabel[entry.state]}{entry.corrected && ' · 原引用有修正记录，需复核'} <button className="text-primary" onClick={() => void run(async () => {
+            <p>{item.document.kind === 'webpage' && entry.state === 'unchanged' ? '网页换版，摘录未变' : stateLabel[entry.state]}{entry.corrected && ' · 原引用有修正记录，需复核'} <button className="text-primary" onClick={() => void run(async () => {
               const fresh = await api.fileQuestions(sessionId, item.snapshotId)
               if (!fresh.some(row => row.sessionId === entry.sessionId && row.at === entry.at && row.comparison === entry.comparison)) {
                 setHistory(null)
@@ -248,12 +248,17 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
             })}>打开原会话</button></p>
             {entry.turnId ? <button className="text-primary" onClick={() => void run(async () => {
               setHistory(null)
-              const entries = await api.fileQuestions(sessionId, item.snapshotId, entry.turnId)
+              const entries = await api.fileQuestions(sessionId, item.snapshotId, entry.turnId, entry.citation)
               setHistory({ key: item.snapshotId, entries })
             })}>核对答复引用</button> : <p>旧记录缺少轮次，请打开原会话核对。</p>}
             {entry.excerpts && <div className="space-y-1">
               <p>{entry.excerpts.length ? '答复中标有该编号的正文（最多 20 行），请核对原文。' : '未找到可核对的正文标注，请查看原会话。'}</p>
               {entry.excerpts.map((line, j) => <p key={j} className="break-words">{line}</p>)}
+              {!!entry.excerpts.length && item.document.kind === 'webpage' && entry.state === 'same' && entry.turnId &&
+                <button className="text-primary" onClick={() => void run(async () => {
+                  const result = await api.locateAnswer(sessionId, item.snapshotId, entry.turnId!, entry.citation)
+                  setNotice(result === 'located' ? '已在当前页标出答复原文。' : '页面或引用已变化，请重新核对，未定位。')
+                })}>[{entry.citation}] 在当前网页定位</button>}
               {!!entry.excerpts.length && entry.currentRow !== undefined && item.document.rows[entry.currentRow] && <details>
                 <summary className="cursor-pointer text-primary">[{entry.citation}] {entry.state === 'changed' ? '查看新版位置（内容已变）' : '查看对应原文'}</summary>
                 <p>{item.document.rows[entry.currentRow]!.location}</p>

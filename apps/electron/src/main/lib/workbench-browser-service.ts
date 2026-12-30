@@ -1007,10 +1007,10 @@ export function compareWorkbenchSources(event: IpcMainInvokeEvent, id: string, p
     frozenSnapshots.delete(corrects)
   }
   const dependencies = picks.map(p => p.snapshotId)
-  // 切到 Agent 时浏览器可能已经关闭，仅冻结本轮选定文件的定位摘要。
+  // 切到 Agent 时浏览器可能已经关闭，只记录本轮文件和页面的定位摘要，沿用原有私有索引。
   const files = picks.flatMap(({ snapshotId, row, numberIndex }, index) => {
     const doc = entries.get(snapshotId)!.reading
-    if (doc.kind !== 'file' || !doc.snapshot.sourceId.startsWith('file-')) return []
+    if (!traceableReading(doc)) return []
     const { sourceId, version } = doc.snapshot
     return [{ sourceId, version, row, numberIndex, citation: index + 1, ...fileRowDigests(doc.rows[row]!) }]
   })
@@ -1080,11 +1080,16 @@ export async function saveWorkbenchStoryboard(event: IpcMainInvokeEvent, id: str
   }
 }
 
-export function workbenchFileQuestions(event: IpcMainInvokeEvent, id: string, key: string, turnId?: string) {
+function traceableReading(doc: WorkbenchReading) {
+  return (doc.kind === 'file' && doc.snapshot.sourceId.startsWith('file-')) ||
+    (doc.kind === 'webpage' && !!doc.snapshot.filterDigest && doc.snapshot.sourceId === 'page-' + doc.snapshot.filterDigest)
+}
+
+export function workbenchFileQuestions(event: IpcMainInvokeEvent, id: string, key: string, turnId?: string, citation?: number) {
   const scope = assertOwner(event, id)
   const entry = scope.readings?.get(key)
-  if (!entry || entry.superseded || entry.reading.kind !== 'file' || !entry.reading.snapshot.sourceId.startsWith('file-')
-    || Date.now() - entry.reading.snapshot.capturedAt >= 600_000) throw new Error('请重新读取当前文件')
+  if (!entry || entry.superseded || !traceableReading(entry.reading)
+    || Date.now() - entry.reading.snapshot.capturedAt >= 600_000) throw new Error('请重新读取当前资料')
   const allowed = new Set(listAgentSessions().filter(session =>
     session.workspaceId === scope.workspaceId && session.projectId === scope.projectId &&
     !session.archived && !session.parentSessionId && !session.sourceDelegationId && !session.sourceAutomationId &&
@@ -1092,11 +1097,30 @@ export function workbenchFileQuestions(event: IpcMainInvokeEvent, id: string, ke
   ).map(session => session.id))
   const questions = lookupFileQuestions(scope, entry.reading, allowed)
   if (turnId !== undefined) {
-    const question = questions.find(row => row.turnId === turnId)
-    if (!turnId || !question) throw new Error('提问记录或会话已失效')
+    const matches = questions.filter(row => row.turnId === turnId && (citation === undefined || row.citation === citation))
+    const question = matches[0]
+    if (!turnId || !question || matches.length !== 1) throw new Error('提问记录或会话已失效')
     question.excerpts = answerExcerpts(getAgentSessionSDKMessages(question.sessionId), turnId, question.citation)
   }
   return questions
+}
+
+/** 不接受渲染进程提供的网页文字或网址，只允许定位本轮有答复标注且版本一致的选段。 */
+export async function locateAnswerQuote(event: IpcMainInvokeEvent, id: string, key: string, turnId: string, citation: number) {
+  const scope = assertOwner(event, id)
+  const doc = scope.readings?.get(key)?.reading
+  if (doc?.kind !== 'webpage' || !turnId || !Number.isInteger(citation)) throw new Error('请重新选择网页引用')
+  const check = () => {
+    const hit = workbenchFileQuestions(event, id, key, turnId, citation).find(row => row.excerpts?.length)
+    if (!hit || hit.currentRow === undefined || hit.state !== 'same') return undefined
+    return doc.rows[hit.currentRow]?.text
+  }
+  const quote = check()
+  if (!quote) return 'changed'
+  const current = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
+  if (current.login || current.snapshot.filterDigest !== doc.snapshot.filterDigest ||
+    current.snapshot.version !== doc.snapshot.version || check() !== quote) return 'changed'
+  return browserController.locateQuote(id, current.tabId, quote, current)
 }
 
 export async function workbenchVideoImpact(event: IpcMainInvokeEvent, id: string, key: string) {

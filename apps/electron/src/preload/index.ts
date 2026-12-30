@@ -334,7 +334,8 @@ export interface PortSkillResult {
 export interface ElectronAPI {
   workbenchBrowser: {
     read: (id: string, input: import('@gravitas/shared').WorkbenchReadRequest) => Promise<import('@gravitas/shared').WorkbenchReading | null>
-    fileQuestions: (id: string, snapshotId: string, turnId?: string) => Promise<import('@gravitas/shared').WorkbenchFileQuestion[]>
+    locateAnswer: (id: string, key: string, turnId: string, citation: number) => Promise<'located' | 'changed'>
+    fileQuestions: (id: string, snapshotId: string, turnId?: string, citation?: number) => Promise<import('@gravitas/shared').WorkbenchFileQuestion[]>
     videoImpact: (id: string, snapshotId: string) => Promise<import('@gravitas/shared').WorkbenchVideoImpact[]>
     storyboard: (id: string, input: import('@gravitas/shared').WorkbenchStoryboardInput) => Promise<{ id: string; title: string }>
     compare: (id: string, picks: import('@gravitas/shared').WorkbenchPick[], corrects?: string) => Promise<import('@gravitas/shared').WorkbenchComparison>
@@ -2621,7 +2622,8 @@ interface MigrationExportResult {
 const electronAPI: ElectronAPI = {
   workbenchBrowser: {
     read: (id, input) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.READ, id, input),
-    fileQuestions: (id, key, turnId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.FILE_QUESTIONS, id, key, turnId),
+    locateAnswer: (id, key, turnId, citation) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.LOCATE_ANSWER, id, key, turnId, citation),
+    fileQuestions: (id, key, turnId, citation) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.FILE_QUESTIONS, id, key, turnId, citation),
     videoImpact: (id, key) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.VIDEO_IMPACT, id, key),
     storyboard: (id, input) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.STORYBOARD, id, input),
     compare: (id, picks, corrects) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.COMPARE, id, picks, corrects),

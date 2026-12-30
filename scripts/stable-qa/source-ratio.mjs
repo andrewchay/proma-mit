@@ -6,7 +6,7 @@ import { dialog } from 'electron'
 import { createAgentSession, updateAgentSessionMeta } from '../../apps/electron/src/main/lib/agent-session-manager'
 import { createChannel } from '../../apps/electron/src/main/lib/channel-manager'
 import { openWorkbenchBrowser, closeWorkbenchBrowser, previewWorkbenchSnapshot,
-  resolveWorkbenchSnapshotForAgent, workbenchFileQuestions } from '../../apps/electron/src/main/lib/workbench-browser-service'
+  resolveWorkbenchSnapshotForAgent, workbenchFileQuestions, locateAnswerQuote } from '../../apps/electron/src/main/lib/workbench-browser-service'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { buildWorkbenchComparison } from '../../apps/electron/src/main/lib/workbench-comparison'
 import { readPickedFile } from '../../apps/electron/src/main/lib/workbench-file-source'
@@ -62,6 +62,22 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
     const answers = workbenchFileQuestions(event, sessionId, first.snapshot.snapshotId, turn)
     assert.deepEqual(answers[0].excerpts, ['完成率变化 [1][2]。'])
     assert.equal(answers[1].excerpts, undefined)
+    const webpage = page.snapshot.snapshotId
+    const locate = () => locateAnswerQuote(event, sessionId, webpage, turn, 1)
+    assert.deepEqual(workbenchFileQuestions(event, sessionId, webpage, turn, 1)[0].excerpts,
+      ['两期 [1]。', '完成率变化 [1][2]。'])
+    await assert.rejects(locateAnswerQuote(event, sessionId, webpage, turn, 2), /失效/)
+    assert.equal(await locate(), 'located')
+    assert.equal(await evaluate('getSelection().toString()'), '完成率 43/67')
+    await evaluate("getSelection().removeAllRanges(); document.querySelector('p').textContent = '完成率 44/67'")
+    assert.equal(await locate(), 'changed')
+    await evaluate("document.querySelector('p').textContent = '完成率 43/67'; document.body.appendChild(document.querySelector('p').cloneNode(true))")
+    assert.equal(await locate(), 'changed')
+    await evaluate("document.body.lastElementChild.remove(); document.body.appendChild(document.createElement('input')).type = 'password'")
+    assert.equal(await locate(), 'changed')
+    assert.equal(await evaluate('getSelection().toString()'), '')
+    await evaluate('document.body.lastElementChild.remove()')
+    assert.equal(await locate(), 'located')
     const questions = key => workbenchFileQuestions(event, sessionId, key)
     assert.equal(questions(first.snapshot.snapshotId)[0].state, 'same')
     assert.deepEqual(questions(first.snapshot.snapshotId).map(q => [q.sessionId, q.corrected]), [[agentId, false], [correctedAgentId, true]])
