@@ -3,13 +3,13 @@ import type {StudioDomain} from '@gravitas/shared'
 
 export const coverage=['全部','流程','局部','入口'] as const
 export type Destination='overview'|'bindings'|'tasks'|'owner'|'room'|'agenda'|'knowledge'|'insights'|'domains'
-type Route={settings:SettingsTab[]}|{project:Destination;domain?:StudioDomain}|{view:'conversations'|'projects'|'analysis'}|{hidden:true}
+type Route={settings:SettingsTab[]}|{project:Destination;domain?:StudioDomain}|{home:'talk'|'projects'}|{view:'projects'|'analysis'}|{hidden:true}
 const settings=(...ids:SettingsTab[]):Route=>({settings:ids})
 const project=(page:Destination,domain?:StudioDomain):Route=>({project:page,domain})
 
 // ID 对应正式迁移台账，多个旧名可共用同一编辑器。此表只导航，不能变更权限。
 export const routes:Readonly<Record<number,Route>>={
-  1:{view:'conversations'},2:project('overview'),3:{view:'projects'},4:project('bindings'),
+  1:{home:'talk'},2:project('overview'),3:{home:'projects'},4:project('bindings'),
   5:project('tasks'),6:{view:'projects'},7:project('owner'),8:project('agenda'),9:project('owner'),10:project('owner'),
   11:project('tasks'),12:project('room'),13:project('knowledge'),14:project('room'),15:project('room'),
   16:project('agenda'),17:project('agenda'),18:{view:'analysis'},19:project('insights'),

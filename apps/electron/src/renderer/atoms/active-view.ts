@@ -19,7 +19,7 @@ export type ActiveView = 'conversations' | 'project-studio' | 'workbench' | 'set
 
 /** 当前活跃视图（不持久化，每次启动默认显示对话） */
 const viewAtom = atom<ActiveView>('conversations')
-type HomePage = 'talk' | 'catalog' | 'health' | 'prefs' | 'ledger' | null
+type HomePage = 'projects' | 'talk' | 'catalog' | 'health' | 'prefs' | 'ledger' | null
 const pageAtom = atom<HomePage>(null)
 export const sessionToolsOpenAtom = atom(false)
 export const projectQuestionAtom = atom<{ projectId: string; text: string } | null>(null)

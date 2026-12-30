@@ -46,7 +46,7 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
     <div className="gv-identity"><span className="gv-tile"><PanelsTopLeft size={19}/></span><div><b>我的空间</b><small>本地工作区</small></div></div>
     <button className="gv-button" aria-current={returnToProject || current ? undefined : 'page'} onClick={() => {close();if (returnToProject) return view('workbench');if(current) return home?.();document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)}}><PanelsTopLeft size={16}/>首页</button>
     <button className="gv-button" aria-label="全部对话" aria-current={current==='talk'?'page':undefined} onClick={() => { close(); landing('talk') }}><MessageSquare size={16}/>对话</button>
-    <button className="gv-button" aria-label="全部项目" aria-current={current==='projects'?'page':undefined} onClick={() => {clearOwner(null);view('projects')}}><LayoutGrid size={16}/>项目</button>
+    <button className="gv-button" aria-label="全部项目" aria-current={current==='projects'?'page':undefined} onClick={() => {close();clearOwner(null);landing('projects')}}><LayoutGrid size={16}/>项目</button>
     <button className="gv-button" aria-current={current==='people'?'page':undefined} onClick={()=>{close();if(onPeople) onPeople();else if(projects.length===1) enter(projects[0]!.id,'people');else pick('people')}}><Bot size={17}/>AI 员工</button>
     {choosing && <Sheet open onOpenChange={v=>{if(!v)pick(null)}}><SheetContent aria-describedby={undefined} className="titlebar-no-drag overflow-auto">
       <SheetTitle>选择项目查看{choosing==='people'?'成员':choosing==='agenda'?'日程':'资料'}</SheetTitle>

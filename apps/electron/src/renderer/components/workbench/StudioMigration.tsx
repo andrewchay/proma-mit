@@ -1,6 +1,6 @@
 import {useMemo,useRef} from 'react'
 import {atom,useAtom,useAtomValue,useSetAtom} from 'jotai'
-import {activeViewAtom,enterStudioAtom} from '@/atoms/active-view'
+import {activeViewAtom,enterStudioAtom,homePageAtom} from '@/atoms/active-view'
 import {enabledDevModulesAtom,isViewVisible} from '@/atoms/dev-gate'
 import {directory} from '@/atoms/settings-directory'
 import {settingsOpenAtom,settingsTabAtom} from '@/atoms/settings-tab'
@@ -18,12 +18,14 @@ function Actions({row,projects,jump,close}:Omit<Props,'back'>&{row:Row;close:()=
   const tab=useSetAtom(settingsTabAtom)
   const view=useSetAtom(activeViewAtom)
   const enter=useSetAtom(enterStudioAtom)
+  const landing=useSetAtom(homePageAtom)
   const route=row.route
   const button='gv-button gv-primary'
   if(!route||'hidden' in route)return <p>保留历史记录，未恢复独立入口。</p>
   if('settings' in route)return route.settings.map(key=><button className={button} key={key} onClick={()=>{close();tab(key);show(true)}}>
     打开{directory.find(([id])=>id===key)?.[2]}</button>)
-  if('view' in route)return <button className={button} onClick={()=>{close();view(route.view)}}>打开{route.view==='conversations'?'对话':route.view==='projects'?'项目管理':'全部工作分析'}</button>
+  if('home' in route)return <button className={button} onClick={()=>{close();landing(route.home)}}>打开{route.home==='talk'?'对话':'项目'}</button>
+  if('view' in route)return <button className={button} onClick={()=>{close();view(route.view)}}>打开{route.view==='projects'?'项目管理':'全部工作分析'}</button>
   if(!isViewVisible(route.domain??route.project,modules))return <p>当前版本未开放此功能。</p>
   if(jump)return <button className={button} onClick={()=>{close();jump(route.project,row.id)}}>在当前项目打开</button>
   if(!projects?.length)return <button className={button} onClick={()=>{close();view('projects')}}>打开项目管理</button>

@@ -1,6 +1,6 @@
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
-import { projectQuestionAtom } from '@/atoms/active-view'
+import { homePageAtom, projectQuestionAtom } from '@/atoms/active-view'
 import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
 import { StudioMigration } from './StudioMigration'
 import { StudioPreferences } from './StudioPreferences'
@@ -77,6 +77,7 @@ function Studio({ projectId }: { projectId: string }) {
   const showModule = target?.projectId === projectId
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
   const start = useAtomValue(studioStartAtom)
+  const openHome = useSetAtom(homePageAtom)
   const [page, setPage] = useAtom(useMemo(() => atom<Page>(start), [start]))
   const insightTab = useMemo(() => atom<InsightTab>('工作分析'), [])
   const [tab, setTab] = useAtom(insightTab)
@@ -157,7 +158,7 @@ function Studio({ projectId }: { projectId: string }) {
         {menu && <button className="gv-veil" aria-label="关闭导航" onClick={()=>toggle(false)}/>}
         {lab ? <HomeRail resources={go} hub={go} current={config?page:undefined} onPeople={()=>go('people')} open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go(resume)}/> :
         <nav aria-label="项目内容" className={'gv-rail gv-local'+(menu?' gv-open':'')}>
-          <button className="gv-button gv-caption" onClick={()=>{navigateOwner(null);setView('projects')}}><ArrowLeft size={16}/>返回全部项目</button>
+          <button className="gv-button gv-caption" onClick={()=>{navigateOwner(null);openHome('projects')}}><ArrowLeft size={16}/>返回全部项目</button>
           <button className="gv-button gv-caption" onClick={()=>setView('workbench')}><PanelsTopLeft size={16}/>首页</button>
           <div className="gv-identity"><span className="gv-tile"><ChartLine size={19}/></span>
             <div className="min-w-0"><b className="block truncate">{scope.project.title}</b><small>当前项目</small></div></div>

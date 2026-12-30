@@ -1,3 +1,4 @@
+import { StudioProjects } from './StudioProjects'
 import { StudioTalk } from './StudioTalk'
 import { StudioMigration } from './StudioMigration'
 import { StudioPreferences } from './StudioPreferences'
@@ -42,6 +43,10 @@ import {
   refreshWorkbenchCapabilityApprovalsAtom, workbenchCapabilityApprovalsAtom,
   workbenchApprovalsAtom, workbenchFilesAtom, workbenchProjectsAtom,
 } from './workbench-sources'
+
+const homeTitles = {
+  talk: '对话', projects: '项目', ledger: '迁移台账', prefs: '设置与账户', health: '系统健康', catalog: '应用与能力',
+}
 
 const pendingOptions = [['all', '全部'], ['decision', '待答复'], ['acceptance', '待验收'], ['approval', '待审批']] as const
 const recentOptions = [['all', '全部'], ['conversation', '对话'], ['file', '文件']] as const
@@ -201,6 +206,10 @@ export function WorkbenchView(): React.ReactElement {
 
   function openTarget(target: WorkbenchTarget): void {
     if (target.kind === 'project') {
+      if (!target.taskId && !target.focus && !target.decision) {
+        enterStudio(target.projectId, 'owner')
+        return
+      }
       navigateOwner({ projectId: target.projectId, taskId: target.taskId, focus: target.focus, decision: target.decision, at: Date.now() })
       setView('projects')
       return
@@ -255,7 +264,7 @@ export function WorkbenchView(): React.ReactElement {
   const title = focus?.reason && focus.reason.trim() !== description ? focus.reason : project?.title
   const knowledge = isViewVisible('knowledge', modules)
   const insights = () => project ? enterStudio(project.id, 'insights') : setView('analysis')
-  const all = () => {navigateOwner(null); setView('projects')}
+  const all = () => {navigateOwner(null); setHub('projects')}
   const attention: WorkbenchItem[] = pending.slice(0,2)
   if (attention.length < 2 && next) attention.push({id:'next',title:next.followUp.check,source:next.project.title+' · '+dateTime.format(next.followUp.dueAt),target:{kind:'project',projectId:next.project.id,taskId:next.followUp.taskId}})
   useEffect(() => {
@@ -266,11 +275,19 @@ export function WorkbenchView(): React.ReactElement {
   useEffect(() => { toggle(false) }, [hub, toggle])
   const home = () => {setHub(null);close()}
   return <div className="gv-shell relative">
-    <StudioBar title={hub==='talk'?'对话':hub==='ledger'?'迁移台账':hub==='prefs'?'设置与账户':hub==='health'?'系统健康':hub?'应用与能力':'首页'} menu={() => toggle(!menu)} home={hub?home:refresh} refresh={refresh}/>
+    <StudioBar title={hub ? homeTitles[hub] : '首页'} menu={() => toggle(!menu)} home={hub?home:refresh} refresh={refresh}/>
     <div className="gv-home">
       {menu && <button aria-label="关闭导航" className="gv-veil" onClick={close}/>}
       <HomeRail home={home} hub={setHub} current={hub ?? undefined} open={menu} close={close} projects={projects.map(row=>row.project)} knowledge={knowledge}/>
-      {hub ? <main className="gv-scroll" key={hub}>{hub==='talk' ? <StudioTalk projects={projectSource.data}/> : hub==='ledger'?<StudioMigration projects={projects.map(row=>row.project)} back={home}/>:hub==='prefs'?<StudioPreferences back={home} go={setHub}/>:hub==='health'?<StudioHealth back={home}/>:<StudioCatalog health={()=>setHub('health')} back={home}/>}</main> : <main aria-labelledby="workbench-title" className="gv-scroll">
+      {hub ? <main className="gv-scroll" key={hub}>
+        {hub === 'talk' && <StudioTalk projects={projectSource.data}/>}
+        {hub === 'projects' && <StudioProjects projects={projects} loading={projectLoading}
+          failed={projectSource.status === 'error'} refresh={refresh}/>}
+        {hub === 'ledger' && <StudioMigration projects={projectSource.data} back={home}/>}
+        {hub === 'prefs' && <StudioPreferences back={home} go={setHub}/>}
+        {hub === 'health' && <StudioHealth back={home}/>}
+        {hub === 'catalog' && <StudioCatalog health={() => setHub('health')} back={home}/>}
+      </main> : <main aria-labelledby="workbench-title" className="gv-scroll">
       <article className="gv-article">
         <div className="flex flex-wrap items-center gap-2">
           <div className="grow"><div className="gv-over">个人空间　 /　 {date.format(new Date())}</div>
@@ -342,7 +359,7 @@ export function WorkbenchView(): React.ReactElement {
             aria-expanded={checking} onClick={()=>setChecking(!checking)}>{checking?'收起工作检查':'检查当前工作'}</button>
           <WorkbenchControl />
           {!browserOpen && <WorkspaceRoomLauncher onIssues={setWatchIssues} onStart={entry=>{setWatchIssues([]);setRoomEntry(entry);setBrowserOpen(true)}}
-            onProjects={()=>setView('projects')}/>}
+            onProjects={all}/>}
           <button type="button" aria-label="浏览网页" onClick={() => setBrowserOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-primary hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
             <Globe size={14} aria-hidden />浏览
@@ -404,7 +421,7 @@ export function WorkbenchView(): React.ReactElement {
             {projects.length > 0 ? <ul className="max-h-[32rem] divide-y divide-border/40 overflow-y-auto">
               {projects.map(row => <li key={row.project.id} className="flex items-center pr-3">
                 <button type="button" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-muted/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-                  onClick={() => openTarget({ kind: 'project', projectId: row.project.id })}>
+                  onClick={() => enterStudio(row.project.id)}>
                   <span className="min-w-[8rem] flex-1 break-words text-sm font-medium">{row.project.title}</span>
                   <span className={cn('rounded-md px-2 py-0.5 text-xs', row.blocker ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-muted text-muted-foreground')}>
                     {projectStatusLabels[row.status]}

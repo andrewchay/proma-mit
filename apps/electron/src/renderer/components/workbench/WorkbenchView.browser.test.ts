@@ -34,7 +34,7 @@ beforeAll(async () => {
     import { ModeSwitcher } from '${renderer}/components/app-shell/ModeSwitcher'
     import { WorkbenchView } from '${renderer}/components/workbench/WorkbenchView'
     import { NewMediaModuleView } from '${renderer}/components/new-media/NewMediaModuleView'
-    import { activeViewAtom } from '${renderer}/atoms/active-view'
+    import { activeViewAtom, studioProjectIdAtom, studioStartAtom } from '${renderer}/atoms/active-view'
     import { appModeAtom } from '${renderer}/atoms/app-mode'
     import { agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom, agentChannelIdAtom, agentModelIdAtom } from '${renderer}/atoms/agent-atoms'
     import { channelsAtom, conversationsAtom, currentConversationIdAtom } from '${renderer}/atoms/chat-atoms'
@@ -177,7 +177,7 @@ beforeAll(async () => {
     store.set(conversationsAtom,[{id:'chat-1',title:'原聊天',updatedAt:250,createdAt:1}])
     window.fixture = {
       workbench:()=>store.set(activeViewAtom,'workbench'),
-      facts:()=>({view:store.get(activeViewAtom),mode:store.get(appModeAtom),
+      facts:()=>({view:store.get(activeViewAtom),project:store.get(studioProjectIdAtom),start:store.get(studioStartAtom),mode:store.get(appModeAtom),
         owner:store.get(ownerConversationNavigationAtom), agentId:store.get(currentAgentSessionIdAtom),
         chatId:store.get(currentConversationIdAtom), preview:store.get(previewFileMapAtom).get('agent-1'), previewRequests, savedFollowUps, conflictAt, browserCalls, agentQuestions, capabilityDecisions}),
     }
@@ -592,3 +592,26 @@ browserTest('首页冷启动可在深色窄屏查旧入口，保留隐藏项和�
   await click('返回首页')
   await page.getByText('功能索引',{exact:true}).first().waitFor({state:'attached'})
 },15000)
+
+browserTest('项目索引保留全局导航，空列表可管理，三十个项目按原 ID 进入各子页', async () => {
+  page.setDefaultTimeout(4000)
+  await renderWorkbenchFixture(0, 1440)
+  const workbench = page.getByRole('button', { name: '打开工作台', exact: true })
+  const index = page.getByRole('button', { name: '全部项目', exact: true })
+  await workbench.click()
+  await index.click()
+  await page.getByText('还没有项目。', { exact: false }).waitFor()
+  await page.getByRole('button', { name: '项目管理与新建' }).click()
+  expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ view: 'projects', owner: null })
+  await renderWorkbenchFixture(30, 1440)
+  for (const [button, start] of [['打开 Owner', 'owner'], ['继续工作', 'overview'], ['查看', 'tasks'], ['项目设置', 'bindings']] as const) {
+    await workbench.click()
+    await index.click()
+    const project = page.locator('[data-project-id="p19"]')
+    await project.waitFor()
+    expect(await page.locator('[data-project-id]').count()).toBe(30)
+    expect(await index.getAttribute('aria-current')).toBe('page')
+    await project.getByRole('button', { name: button, exact: true }).click()
+    expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ view: 'project-studio', project: 'p19', start })
+  }
+}, 30000)

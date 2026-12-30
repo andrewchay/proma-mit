@@ -138,6 +138,7 @@ export async function checkDesktop(win, dir) {
   const { checkNavigation } = await import('./global-navigation.mjs')
   const navigation = await checkNavigation(win, dir, restart, label)
   checks.push('studio-talk-shell','studio-project-draft-not-sent','studio-session-tools-narrow')
+  checks.push('studio-project-index','studio-project-owner-board-tasks-settings','studio-project-management-return')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation})+'\n')

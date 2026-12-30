@@ -70,5 +70,30 @@ export async function checkNavigation(win, dir, restart, label) {
   await until('document.querySelector("#workbench-title") && !document.querySelector(".gv-open")')
   win.setContentSize(1440,750)
   await wait(250)
-  return { talk }
+  await click('全部项目')
+  const card = '[...document.querySelectorAll("section[data-project-id]")].find(el=>el.getAttribute("aria-label")===' + JSON.stringify(label) + ')'
+  await until(card)
+  await shot('projects')
+  const projects = await boxes(['.gv-bar','.gv-global','.gv-article h1','.gv-panel'])
+  const gutter = await run('(()=>{const m=document.querySelector("main.gv-scroll");return m.offsetWidth-m.clientWidth})()')
+  assert.deepEqual(projects.slice(0,2),talk.slice(0,2))
+  assert.deepEqual(projects[2],[305,127,1074-gutter,39])
+  assert.deepEqual(projects[3].slice(0,3),[305,220,1074-gutter])
+  for (const [action, page] of [['打开 Owner','项目 Owner'],['继续工作','工作台'],['查看','任务与成果'],['项目设置','项目设置']]) {
+    await until(card)
+    await run('[...('+card+').querySelectorAll("button")].find(b=>b.textContent.trim()==='+JSON.stringify(action)+').click()')
+    await until('document.querySelector(".gv-local .gv-identity b")?.textContent===' + JSON.stringify(label))
+    await until('document.querySelector(".gv-local [aria-pressed=true]")?.textContent.trim()===' + JSON.stringify(page))
+    await click('返回全部项目')
+    await until('document.querySelector(".gv-global [aria-current=page]")?.textContent.trim()==="项目"')
+  }
+  await click('项目管理与新建')
+  await until('document.querySelector(".gv-global") && !document.querySelector(".gv-article h1")')
+  await until('[...document.querySelectorAll("button")].some(b=>b.offsetWidth && b.textContent.includes("新建项目"))')
+  await shot('management')
+  await click('全部对话')
+  await until('document.querySelector(".gv-question")?.value==="临时未发问题"')
+  await click('Gravitas 首页')
+  await until('document.querySelector("#workbench-title")')
+  return { talk, projects, gutter }
 }
