@@ -13,13 +13,17 @@ function toFen(value: FormDataEntryValue | null): number {
   return Number(yuan + fen.padEnd(2, '0'))
 }
 
+function budgetKey(option: EditorialVideoOption): string {
+  return JSON.stringify([option.channelId, option.model])
+}
+
 export function SeedanceBudgetSettings({ options }: { options: EditorialVideoOption[] }) {
   const seedance = options.filter(option => option.engine === 'seedance' && option.channelId)
-  const [channelId, setChannelId] = useAtom(useMemo(() => atom(''), []))
+  const [selection, setSelection] = useAtom(useMemo(() => atom(''), []))
   const [budgetMode, setBudgetMode] = useAtom(useMemo(() => atom<EditorialSeedanceBudgetMode>('text'), []))
   const setSettingsTab = useSetAtom(settingsTabAtom)
   const openSettings = useSetAtom(settingsOpenAtom)
-  const selected = seedance.find(option => option.channelId === channelId) ?? seedance[0]
+  const selected = seedance.find(option => budgetKey(option) === selection) ?? seedance[0]
   const frames = selected?.operations.includes('frames')
   const mode = frames ? budgetMode : 'text'
 
@@ -33,8 +37,8 @@ export function SeedanceBudgetSettings({ options }: { options: EditorialVideoOpt
     {selected ? <>
       {seedance.length > 1 && <label className="block text-xs">
         Seedance 渠道
-        <select className={field} value={selected.channelId} onChange={event => setChannelId(event.currentTarget.value)}>
-          {seedance.map(option => <option key={option.channelId} value={option.channelId}>{option.label} · {option.model}</option>)}
+        <select aria-label="Seedance 渠道" className={field} value={budgetKey(selected)} onChange={event => setSelection(event.currentTarget.value)}>
+          {seedance.map(option => <option key={budgetKey(option)} value={budgetKey(option)}>{option.label} · {option.model}</option>)}
         </select>
       </label>}
       {frames && <label className="block text-xs">

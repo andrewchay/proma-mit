@@ -20,7 +20,7 @@ mock.module('../../marketing/video/video-catalog-service', () => ({ listEditoria
 mock.module('../../new-media/editorial-topics', () => ({
   requireEditorialVersion: async (reference: EditorialCopyReference) => {
     if (reference.fingerprint !== 'current-version') throw new Error('成稿版本已更新，请刷新后重新核对')
-    return { draftId: reference.topicId + '-draft' }
+    return { draftId: reference.topicId + '-draft', videoAssetId: 'cut-1', videoShotCount: 2 }
   },
 }))
 
@@ -29,7 +29,8 @@ const submitted: string[] = []
 mock.module('../../new-media/editorial-media', () => ({
   generateEditorialVideo: async (reference: EditorialCopyReference, selected: typeof selection, revision: unknown, approval: SeedanceApprovalRequest) => {
     expect(selected).toEqual(selection)
-    expect(revision).toBeUndefined()
+    if (reference.topicId === 'revision') expect(revision).toEqual({ index: 1, visual: '蓝色天空' })
+    else expect(revision).toBeUndefined()
     const job = { draftId: reference.topicId + '-draft', fingerprint: reference.fingerprint, operation: 'first-render',
       assertAccess: approval.assertAccess }
     const dispatch = await prepareEditorialSeedanceDispatch(job, ['1'], config, {
@@ -117,4 +118,25 @@ test('拒绝、人机交互缺失、计划模式、失效版本或撤权均不�
   })
   expect((await editorialSeedanceTool.execute(request, revoked)).content).toContain('绑定已失效')
   expect(submitted).not.toContain(request.topicId)
+})
+
+test('Agent 单镜返工确认中列出原版、镜号和画面，拒绝错版或不完整参数', async () => {
+  const request = { ...input('revision'), baseAssetId: 'cut-1', shotNumber: 2, visual: '蓝色天空' }
+  const questions: string[] = []
+  const ctx = context(async req => {
+    questions.push((req.questions as [{ question: string }])[0].question)
+    return { behavior: 'allow', answers: { '0': '授权外发并生成' } }
+  })
+  for (const invalid of [{ baseAssetId: 'old' }, { shotNumber: 0 }, { shotNumber: 1.5 }, { shotNumber: 3 },
+    { visual: ' ' }, { baseAssetId: undefined }, { shotNumber: undefined }, { subtitle: '改写事实' }]) {
+    expect((await editorialSeedanceTool.execute({ ...request, ...invalid }, ctx)).isError).toBe(true)
+  }
+  expect(questions).toHaveLength(0)
+  const result = await editorialSeedanceTool.execute(request, ctx)
+  expect(result.isError).toBeFalsy()
+  expect(questions).toHaveLength(1)
+  expect(questions[0]).toContain('cut-1')
+  expect(questions[0]).toContain('仅重做第 2 镜')
+  expect(questions[0]).toContain('蓝色天空')
+  expect(submitted.filter(id => id === 'revision')).toHaveLength(1)
 })

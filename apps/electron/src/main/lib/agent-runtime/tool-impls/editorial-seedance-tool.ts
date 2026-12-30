@@ -4,7 +4,7 @@ import { assertOwnerToolGate, formatToolError, guardOwnerTool } from './tool-uti
 import { assertPlainObject, requireFiniteNumber, requireId, requireRichText } from '../../new-media/new-media-ipc-validation'
 
 export const EDITORIAL_SEEDANCE_TOOL_NAME = 'GenerateEditorialSeedanceVideo'
-export const EDITORIAL_SEEDANCE_DESCRIPTION = '使用已保存的当前抖音分镜和指定 Seedance 渠道制作成片。使用工作台复制的选题与版本，以及渠道目录返回的渠道字段。新生成需要用户确认外发和费用，成片保存到工作台。'
+export const EDITORIAL_SEEDANCE_DESCRIPTION = '使用已保存的当前抖音分镜和指定 Seedance 渠道制作成片。使用工作台复制的选题与版本，以及渠道目录返回的渠道字段。新生成需要用户确认外发和费用，成片保存到工作台。只返工一镜时同时提供 baseAssetId、shotNumber 和 visual，保留原字幕。'
 
 const approve = '授权外发并生成'
 const decline = '暂不生成'
@@ -29,6 +29,9 @@ async function execute(input: unknown, ctx: ToolContext): Promise<ToolResult> {
       platform: 'douyin' as const,
       fingerprint: requireId(args.fingerprint, '成稿版本'),
     }
+    if (args.subtitle !== undefined || args.revision !== undefined || args.shotIndex !== undefined) {
+      throw new Error('单镜制作请使用原成片、镜号和新画面，字幕在工作台核对')
+    }
     const channelId = requireId(args.channelId, '视频渠道')
     const channelUpdatedAt = requireFiniteNumber(args.channelUpdatedAt, '视频渠道版本', { min: 1 })
     const model = requireRichText(args.model, '视频模型', 256)
@@ -39,9 +42,17 @@ async function execute(input: unknown, ctx: ToolContext): Promise<ToolResult> {
 
     const { requireEditorialVersion } = await import('../../new-media/editorial-topics')
     const copy = await requireEditorialVersion(reference)
+    const revise = args.baseAssetId !== undefined || args.shotNumber !== undefined || args.visual !== undefined
+    const revision = revise ? {
+      index: requireFiniteNumber(args.shotNumber, '镜头序号', { min: 1, max: copy.videoShotCount ?? 0 }) - 1,
+      visual: requireRichText(args.visual, '新画面', 1500),
+    } : undefined
+    if (revision && (!Number.isInteger(revision.index) || requireId(args.baseAssetId, '原成片') !== copy.videoAssetId)) {
+      throw new Error('原成片或镜头序号已失效，请从当前成片重新复制返工指令')
+    }
     const { generateEditorialVideo } = await import('../../new-media/editorial-media')
     assertAccess()
-    const assetId = await generateEditorialVideo(reference, selection, undefined, {
+    const assetId = await generateEditorialVideo(reference, selection, revision, {
       assertAccess,
       signal: abortSignal,
       isRevoked: () => abortSignal.aborted,
@@ -51,6 +62,7 @@ async function execute(input: unknown, ctx: ToolContext): Promise<ToolResult> {
         const question = [
           '允许向 ' + origin + ' 外发该抖音分镜的提示词？',
           '选题 ' + reference.topicId + ' · 版本 ' + reference.fingerprint,
+          revision ? '原成片 ' + copy.videoAssetId + ' · 仅重做第 ' + (revision.index + 1) + ' 镜，保留字幕。新画面 ' + JSON.stringify(revision.visual) : '制作全部镜头',
           selection.label + ' · ' + model + ' · ' + shotCount + ' 个镜头',
           '已有预留 ¥' + yuan(committedFen) + '，新增预留 ¥' + yuan(additionalFen) + '，作业上限 ¥' + yuan(limitFen) + '。',
           '文生视频，实际费用待账单核对。',
@@ -84,6 +96,9 @@ export const editorialSeedanceTool = {
   parameters: {
     type: 'object' as const,
     properties: {
+      baseAssetId: { type: 'string' as const, description: '单镜返工时的当前成片 ID' },
+      shotNumber: { type: 'number' as const, description: '单镜返工序号，从 1 开始' },
+      visual: { type: 'string' as const, description: '返工镜头的新画面描述' },
       topicId: { type: 'string' as const, description: '工作台复制的选题 ID' },
       fingerprint: { type: 'string' as const, description: '工作台复制的成稿版本' },
       channelId: { type: 'string' as const, description: '视频目录返回的 Seedance 渠道 ID' },

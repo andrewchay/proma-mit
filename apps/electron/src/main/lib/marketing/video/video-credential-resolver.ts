@@ -184,15 +184,22 @@ export function resolveVideoEngineConfig(
   return engine === 'minimax-h3' ? resolveMiniMaxConfig(channelId, channels) : resolveSeedanceConfig(channelId, channels)
 }
 
+/** 兼容旧配置的缺省模型，有显式 Seedance 列表时仅允许启用项。 */
+export function selectableVideoModels(config: ResolvedVideoEngineConfig, channel?: Channel): string[] {
+  if (!config.model) return []
+  const explicit = channel?.provider === 'doubao' ? channel.models.filter(m => /seedance/i.test(m.id)) : []
+  const candidates = explicit.length ? explicit.filter(m => m.enabled).map(m => m.id) : [config.model]
+  return [...new Set(candidates)].filter(id => !channel?.models.some(m => m.id === id && m.enabled === false))
+}
+
 /** 使用提交时的渠道快照校验选项，避免旧选项转到其他凭据、模型或渠道。 */
 export function resolveSelectedVideoEngine(selection: EditorialVideoSelection): ResolvedVideoEngineConfig {
   const channels = listConfiguredChannels()
   const config = resolveVideoEngineConfig(selection.engine, selection.channelId, channels)
   const channel = channels.find(candidate => candidate.id === selection.channelId)
-  if (!config.apiKey || config.channelId !== selection.channelId || config.model !== selection.model
-    || config.channelUpdatedAt !== selection.channelUpdatedAt
-    || channel?.models.some(model => model.id === selection.model && model.enabled === false)) {
+  if (!config.apiKey || config.channelId !== selection.channelId || !selectableVideoModels(config, channel).includes(selection.model)
+    || config.channelUpdatedAt !== selection.channelUpdatedAt) {
     throw new Error('所选视频渠道或模型已变更，请刷新后重新选择')
   }
-  return config
+  return { ...config, model: selection.model }
 }

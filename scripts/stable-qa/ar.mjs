@@ -128,9 +128,14 @@ export async function checkDesktop(win, dir) {
   checks.push('workbench-cookie-renewal-otp')
   await checkResourceLease(dir, restart)
   checks.push('workbench-resource-lease')
+  let mediaChecks
+  if (existsSync(dir+'/media')) {
+    const { checkMedia } = await import('./media-delivery.mjs')
+    mediaChecks = await checkMedia(dir,restart)
+  }
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
-  appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,firstQuestion})+'\n')
+  appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
   if (!restart) app.relaunch()

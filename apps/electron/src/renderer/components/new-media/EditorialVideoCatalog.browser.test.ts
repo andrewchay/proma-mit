@@ -33,7 +33,7 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
         videoVersions: [{ assetId: 'historical' }], videoRecovery: 'needs-reconciliation' }
       const miniMax = { engine: 'minimax-h3', channelId: 'h3', model: 'MiniMax-H3', label: 'MiniMax', channelUpdatedAt: 1 }
       const seedance = { engine: 'seedance', channelId: 'ark', model: 'seedance', label: 'Seedance', channelUpdatedAt: 2, operations: ['text', 'frames'] }
-      let options = [miniMax, seedance]
+      let options = [miniMax, seedance, { ...seedance, model: 'seedance-alt' }]
       window.calls = []
       window.historyCalls = []
       window.narrationCalls = []
@@ -61,11 +61,11 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
         listTopics: async () => [topic],
         getTopic: async () => ({ topic, copies: [copy] }),
         listVideoOptions: async () => options,
-        getSeedanceBudget: async (_, mode) => budgets.get(mode) ?? { status: 'missing' },
+        getSeedanceBudget: async (option, mode) => budgets.get(option.model + ':' + mode) ?? { status: 'missing' },
         saveSeedanceBudget: async (option, input, mode) => {
           window.budgetCalls.push({ channelId: option.channelId, ...input, ...(mode ? { mode } : {}) })
           const budget = { status: 'ready', ...input, expiresAt: Date.now() + 86400000 }
-          budgets.set(mode, budget)
+          budgets.set(option.model + ':' + mode, budget)
           return budget
         },
         generateVideo: async (...args) => {
@@ -107,6 +107,12 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
     await page.getByRole('button', { name: '保存 Seedance 费用配置' }).click()
     await page.getByText(/每镜头预留 ¥1.25/).waitFor()
     expect(await page.evaluate<unknown>('window.budgetCalls')).toEqual([{ channelId: 'ark', perShotFen: 125, operationLimitFen: 400 }])
+    const budgets = page.getByLabel('Seedance 渠道', { exact: true })
+    await budgets.selectOption({ label: 'Seedance · seedance-alt' })
+    await page.getByLabel('每镜头估算（人民币元）').waitFor()
+    expect(await page.getByLabel('每镜头估算（人民币元）').inputValue()).not.toBe('1.25')
+    await budgets.selectOption({ label: 'Seedance · seedance' })
+    await page.getByText(/每镜头预留 ¥1.25/).waitFor()
     await page.getByLabel('生成方式').selectOption('first-frame')
     await page.getByLabel('每镜头估算（人民币元）').fill('2.50')
     await page.getByLabel('单作业预算上限（人民币元）').fill('2.50')
@@ -124,6 +130,12 @@ browserTest('旧抖音草稿共用渠道目录，历史成片按原版本加入 
     await channel.selectOption({ label: 'MiniMax · MiniMax-H3' })
     await page.getByRole('button', { name: '重新生成成片' }).click()
     await page.getByText('只重做一个镜头').click()
+    await page.getByLabel('要重做的镜头').selectOption('1')
+    await page.getByLabel('镜头的新画面描述').fill('蓝色天空')
+    await page.getByRole('button', { name: '复制 Agent 单镜返工指令' }).click()
+    expect(await page.evaluate<string>('window.agentInstruction')).toContain('"baseAssetId":"current","shotNumber":2,"visual":"蓝色天空"')
+    await page.getByLabel('要重做的镜头').selectOption('0')
+    await page.getByLabel('镜头的新画面描述').fill('')
     const shotChannel = page.getByLabel('单镜头视频渠道')
     await shotChannel.selectOption({ label: 'MiniMax · MiniMax-H3' })
     await page.evaluate('window.disableMiniMax()')

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../../apps/electron"
 test "$(uname -m)" = arm64 && test "$(uname)" = Darwin || exit 2
 prototype=${1:?请传入已确认原型的绝对路径}
 check=check
-if [ "$prototype" = '--ar' ]; then
+if [ "$prototype" = '--ar' ] || [ "$prototype" = '--media' ]; then
   check=ar
   prototype=../../scripts/stable-qa/ar.mjs
 elif [ "$prototype" = '--roundtrip' ]; then
@@ -18,6 +18,7 @@ tag=${qa##*.}
 entry="src/main/qa-$tag.ts"
 out="out-stable-qa/accept-$tag"
 echo "$qa"
+if [ "$1" = --media ]; then touch "$qa/media"; fi
 if [ -f src/renderer/components/workbench/ProjectStudio.tsx ]; then touch "$qa/studio"; fi
 # 仅在打包期间使用临时主进程，普通启动不得进入验收流程。
 restore_main() {
@@ -65,6 +66,11 @@ process.env.PROMA_ALLOW_MULTI_INSTANCE='1'
     } finally { app.quit() }
   },3600)
 """)
+# 媒体验收使用同样的临时配置目录，但必须像正式作业一样获取单实例锁。
+if Path(d,'media').exists():
+  override='  allowMultipleInstancesForTest,\n)'
+  assert s.count(override)==1
+  s=s.replace(override,'  true,\n)').replace("process.env.PROMA_ALLOW_MULTI_INSTANCE='1'", "process.env.PROMA_ALLOW_MULTI_INSTANCE='0'")
 Path(entry).write_text(s.replace('__RUN__',d).replace('/stable-qa/check.mjs','/stable-qa/'+check+'.mjs'))
 PY
 build=$(bun -e 'console.log(require("./package.json").scripts["build:main"].replace("src/main/index.ts",process.argv[1]))' "$entry")

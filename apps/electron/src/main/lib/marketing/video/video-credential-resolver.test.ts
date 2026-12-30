@@ -308,3 +308,18 @@ describe('工作台与 Agent 视频目录', () => {
     expect(() => resolveSelectedVideoEngine(fallback!)).toThrow('请刷新后重新选择')
   })
 })
+
+test('同一方舟渠道的多个启用模型分别列出，提交不串模型且停用立即拒绝', async () => {
+  const { listEditorialVideoOptions } = await import('./video-catalog-service')
+  const other = { id: 'doubao-seedance-1-0', name: '另一模型', enabled: true }
+  const ch = makeDoubaoChannel()
+  ch.models.push(other, { ...other }, { ...other, id: 'chat-only' })
+  mockChannels = [ch]
+  const options = listEditorialVideoOptions()
+  expect(options.map(option => option.model)).toEqual([SEEDANCE_DEFAULT_MODEL, other.id])
+  expect(resolveSelectedVideoEngine(options[1]!).model).toBe(other.id)
+  expect(() => resolveSelectedVideoEngine({ ...options[0]!, model: 'chat-only' })).toThrow()
+  other.enabled = false
+  expect(() => resolveSelectedVideoEngine(options[1]!)).toThrow()
+  expect(listEditorialVideoOptions().map(option => option.model)).toEqual([SEEDANCE_DEFAULT_MODEL])
+})

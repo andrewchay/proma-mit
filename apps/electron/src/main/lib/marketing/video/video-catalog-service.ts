@@ -1,7 +1,7 @@
 import { legacyVideoProvider, listMediaModels } from '@gravitas/core/media'
 import type { Channel, EditorialVideoEngine, EditorialVideoOption } from '@gravitas/shared'
 import { listConfiguredChannels } from '../../channel-manager'
-import { resolveVideoEngineConfig, type ResolvedVideoEngineConfig } from './video-credential-resolver'
+import { resolveVideoEngineConfig, selectableVideoModels, type ResolvedVideoEngineConfig } from './video-credential-resolver'
 
 const engines = [
   { engine: 'seedance', label: 'Seedance', providers: ['doubao'] },
@@ -11,8 +11,7 @@ const engines = [
 function toVideoOption(
   engine: EditorialVideoEngine, label: string, config: ResolvedVideoEngineConfig, channel?: Channel,
 ): EditorialVideoOption | undefined {
-  if (!config.apiKey || !config.model || config.channelId !== channel?.id
-    || channel?.models.some(model => model.id === config.model && model.enabled === false)) return undefined
+  if (!config.apiKey || !config.model || config.channelId !== channel?.id) return undefined
   const provider = legacyVideoProvider(engine)
   const operations = provider ? listMediaModels([{
     channelId: config.channelId ?? 'environment',
@@ -38,8 +37,11 @@ export function listEditorialVideoOptions(): EditorialVideoOption[] {
   for (const { engine, label, providers } of engines) {
     const candidates = channels.filter(channel => channel.enabled && providers.some(provider => channel.provider === provider))
     for (const channel of candidates) {
-      const option = toVideoOption(engine, label, resolveVideoEngineConfig(engine, channel.id, channels), channel)
-      if (option) options.push(option)
+      const config = resolveVideoEngineConfig(engine, channel.id, channels)
+      for (const model of selectableVideoModels(config, channel)) {
+        const option = toVideoOption(engine, label, { ...config, model }, channel)
+        if (option) options.push(option)
+      }
     }
     const fallback = resolveVideoEngineConfig(engine, undefined, channels)
     if (fallback.source === 'env') {

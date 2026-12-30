@@ -296,6 +296,23 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
     void run('正在生图', () => api.generateImage(input))
   }
 
+  function copyShotInstruction(form: HTMLFormElement | null): void {
+    if (!form || !editableReference || !copy.videoAssetId) return
+    const data = new FormData(form)
+    void run('正在复制单镜返工指令', async () => {
+      const visual = String(data.get('visual') ?? '').trim()
+      if (!visual) throw new Error('请填写要重做的画面描述')
+      if (data.has('firstFrame') || String(data.get('subtitle') ?? '').trim()) {
+        throw new Error('首帧或字幕变更请直接在工作台重做')
+      }
+      const target = {
+        topicId: editableReference.topicId, fingerprint: editableReference.fingerprint,
+        baseAssetId: copy.videoAssetId, shotNumber: Number(data.get('shotIndex')) + 1, visual,
+      }
+      await navigator.clipboard.writeText('仅重做指定镜头，保留字幕。用 ListEditorialVideoOptions 查询渠道，等我选定后用 GenerateEditorialSeedanceVideo 制作。参数 ' + JSON.stringify(target))
+    })
+  }
+
   function generateVideo(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault()
     if (!reference) return
@@ -421,6 +438,9 @@ function EditorialCard({ topic, copy, accounts, productionRunning, videoOptions,
             <input type="checkbox" name="firstFrame" disabled={operation.busy || productionRunning} />选择本地首帧图片
           </label>}
           <button className={quietButton} disabled={!videoOptions.length || operation.busy || productionRunning}>重做选中镜头</button>
+          {editableReference && videoOptions.some(option => option.engine === 'seedance' && !!option.channelId)
+            && <button type="button" className={quietButton} disabled={operation.busy || productionRunning}
+              onClick={event => copyShotInstruction(event.currentTarget.form)}>复制 Agent 单镜返工指令</button>}
         </form>
       </details>}
     </div>}
