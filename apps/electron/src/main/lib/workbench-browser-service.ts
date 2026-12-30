@@ -445,6 +445,7 @@ function roomEvidence(event: IpcMainInvokeEvent, id: string, snapshotId: string)
     const entry = scope.readings?.get(pick.snapshotId)
     const row = entry?.reading.rows[pick.row]
     if (!entry || !row) throw new Error('资料已失效，请重新读取')
+    if (entry.superseded) throw new Error('文件已换版，请重新选择当前版本')
     const { snapshot, label, kind } = entry.reading
     if (kind !== 'connector') return material(snapshot,label,row.location,row.text,kind)
     if (snapshot.sourceId.startsWith('sqlite-') && scope.dataPlugin && !scope.dataPlugin.signal.aborted) {
@@ -931,6 +932,17 @@ export async function readWorkbenchSource(event: IpcMainInvokeEvent, id: string,
     link.check()
   } else throw new Error('请选择已授权的资料来源')
   assertOwner(event, id)
+  if (request.kind === 'file') {
+    // 同路径换版或恢复原版时，仅撤销依赖状态发生变化的预览，原文仍可用于历史对照。
+    for (const [key, entry] of readings) {
+      const original = entry.reading.snapshot
+      if (original.sourceId !== reading.snapshot.sourceId) continue
+      const superseded = original.version !== reading.snapshot.version
+      if (!!entry.superseded === superseded) continue
+      entry.superseded = superseded
+      invalidateReadingSnapshots(id, key)
+    }
+  }
   if (request.kind === 'file' || request.kind === 'sqlite' || request.kind === 'connector') observeRoom(scope,reading.snapshot)
   if (verifyId) {
     const original = readings.get(verifyId)?.reading
@@ -986,6 +998,10 @@ function dropReading(scope: SessionScope, id: string, snapshotId: string) {
   clearTimeout(entry.expiry)
   scope.readings?.delete(snapshotId)
   releaseUnused(scope, entry.link)
+  invalidateReadingSnapshots(id, snapshotId)
+}
+
+function invalidateReadingSnapshots(id: string, snapshotId: string) {
   for (const [key, item] of frozenSnapshots) {
     if (item.browserSessionId === id && (item.dependencies?.includes(snapshotId) || key === snapshotId)) frozenSnapshots.delete(key)
   }
@@ -1004,7 +1020,9 @@ export async function saveWorkbenchStoryboard(event: IpcMainInvokeEvent, id: str
   }
   check()
   const rows = frozen.picks.map(pick => {
-    const reading = scope.readings?.get(pick.snapshotId)?.reading
+    const entry = scope.readings?.get(pick.snapshotId)
+    if (entry?.superseded) throw new Error('文件已换版，请重新选择当前版本')
+    const reading = entry?.reading
     const row = reading?.rows[pick.row]
     if (!reading || !row) throw new Error('已选资料失效，请重新核对')
     return { snapshot: reading.snapshot, label: reading.label, location: row.location, text: row.text }

@@ -109,6 +109,7 @@ export async function checkDesktop(win, dir) {
   bindWorkspaceToProject(projectId, workspaceId)
   await checkWebEvidence(win, workspaceId, projectId, dir)
   checks.push('workbench-page-csv-ratio')
+  checks.push('workbench-file-revision')
   checks.push('workbench-period-watch')
   checks.push('workbench-login-evidence')
   checkOfficialDomains(dir)

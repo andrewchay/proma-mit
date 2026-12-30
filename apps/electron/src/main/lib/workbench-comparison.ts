@@ -4,7 +4,7 @@ import { compareAuthorizedSourceMetrics } from './source-comparison-service'
 import { digest } from './workbench-file-source'
 
 export type ResourceLink = Awaited<ReturnType<typeof import('./workbench-connector').connectResourceList>>
-export interface LocalReading { reading: WorkbenchReading; link?: ResourceLink; expiry?: NodeJS.Timeout }
+export interface LocalReading { reading: WorkbenchReading; superseded?: boolean; link?: ResourceLink; expiry?: NodeJS.Timeout }
 
 export function readingKey(snapshot: WorkbenchReading['snapshot']) {
   return digest(JSON.stringify([snapshot.sourceId, snapshot.version, snapshot.contentDigest]))
@@ -48,6 +48,7 @@ export function buildWorkbenchComparison(
     seen.add(duplicate)
     const tag = '[' + (quotes.length + 1) + ']'
     quotes.push(`${tag} ${label} · ${row.location} · ${new Date(snapshot.capturedAt).toISOString()} · ${snapshot.version.slice(0, 12)}\n${row.text}`)
+    if (entry.superseded) warnings.add(tag + ' 文件已换版，仅供历史对照，请重新选择当前版本')
     for (const reason of snapshot.missingReasons) warnings.add(`${tag} ${reason}`)
     if (pick.numberIndex === undefined) continue
     const value = workbenchNumbers(row.text, row.locator?.kind === 'csv')[pick.numberIndex]

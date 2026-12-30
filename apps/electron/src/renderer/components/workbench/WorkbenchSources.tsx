@@ -167,7 +167,13 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
           impact.shots.map(shot => '镜头 ' + (shot.index + 1) + (shot.state === 'changed' ? ' 原文变化' : ' 原位置未找到')).join('、')).join('；')
           : '在当前范围内，未发现同路径资料影响已绑定的成片。')
       })} verify={() => void run(async () => {
-        const verified = await api.read(sessionId, { kind: 'file', verifySnapshotId: item.snapshotId })
+        const verified = await api.read(sessionId, { kind: 'file', verifySnapshotId: item.snapshotId }).catch(error => {
+          if (item.included) {
+            setResult(null)
+            invalidate()
+          }
+          throw error
+        })
         if (verified) setNotice(verified.label + ' 与原版一致')
       })} onChange={next => replace(items.map(other => other === item ? next : other))} remove={() => void run(async () => {
         invalidate(item.snapshotId)
