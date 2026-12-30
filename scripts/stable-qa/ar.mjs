@@ -102,7 +102,12 @@ export async function checkDesktop(win, dir) {
   checks.push('typed-tab-restore')
   await checkRetainedTasks(win, restart)
   checks.push('legacy-assignment-ipc')
-  await checkWebEvidence(win, ws.createAgentWorkspace('工作台回跳 '+(restart ? '重开' : '首启')).id)
+  const label = '工作台回跳 ' + (restart ? '重开' : '首启')
+  const workspaceId = ws.createAgentWorkspace(label).id
+  const projectId = project.createProject({ title: label, description: '' }).id
+  bindWorkspaceToProject(projectId, workspaceId)
+  await checkWebEvidence(win, workspaceId, projectId)
+  checks.push('workbench-period-watch')
   checks.push('workbench-login-evidence')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
