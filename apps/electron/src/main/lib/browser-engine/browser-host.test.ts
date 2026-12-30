@@ -6,12 +6,14 @@ interface FakeViewOptions { webPreferences?: { partition?: string } }
 class FakeWebContents {
   snapshotValues: Array<{ url: string; title: string; text: string; truncated: boolean; fullLength?: number; fullHash?: string; selection?: string }> = []
   lastExpression = ''
+  locateExpression?: string
   readonly debugger = {
     attach: () => undefined,
     isAttached: () => true,
     sendCommand: (_method: string, params?: { expression?: string }) => {
       if (params?.expression) this.lastExpression = params.expression
-      if (params?.expression?.includes('createTreeWalker')) return Promise.resolve({ result: { value: true } })
+      // 快照登录检查也会遍历 DOM。仅对本例明确指定的定位脚本返回高亮结果。
+      if (this.locateExpression && params?.expression === this.locateExpression) return Promise.resolve({ result: { value: true } })
       const value = this.snapshotValues.length > 1 ? this.snapshotValues.shift()! : this.snapshotValues[0]
       return Promise.resolve({ result: { value: value ? JSON.stringify(value) : undefined } })
     },
@@ -59,7 +61,7 @@ class FakeBrowserWindow {
 
 const question = mock(async () => ({ response: 0 }))
 mock.module('electron', () => ({ dialog: { showMessageBox: question }, BrowserWindow: FakeBrowserWindow, WebContentsView: FakeWebContentsView }))
-const { BrowserController } = await import('./browser-controller')
+const { BrowserController, buildLocateQuoteExpression } = await import('./browser-controller')
 
 beforeEach(() => {
   FakeWebContentsView.instances = []
@@ -135,7 +137,9 @@ test('Given G47 实际回跳表达式 When 交给 JavaScript 解析器 Then 不�
   const host = new FakeBrowserWindow()
   controller.attachHost('syntax', host as unknown as BrowserWindow, { partition: 'partition-syntax' })
   const tab = controller.createNewTab('syntax')
-  await controller.locateQuote('syntax', tab.tabId, '证据', { url: 'https://example.com/', title: '原页', fullHash: 'abc' })
+  const expected = { url: 'https://example.com/', title: '原页', fullHash: 'abc' }
+  FakeWebContentsView.instances[0]!.webContents.locateExpression = buildLocateQuoteExpression('证据', expected)
+  expect(await controller.locateQuote('syntax', tab.tabId, '证据', expected)).toBe('located')
   const expression = FakeWebContentsView.instances[0]!.webContents.lastExpression
   expect(expression).toContain('createTreeWalker')
   expect(() => new Function(expression)).not.toThrow()
