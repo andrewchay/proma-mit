@@ -625,7 +625,7 @@ function rememberSnapshot(
   captured: Awaited<ReturnType<typeof browserController.captureSnapshot>>,
 ): FrozenBrowserSnapshot {
   const scope = assertOwner(event, sessionId)
-  if (captured.login) throw new Error('页面含可见密码框，请完成登录或关闭登录框后重新读取')
+  if (captured.login) throw new Error('页面含可见密码或验证码输入框，请完成登录或关闭登录框后重新读取')
   observeRoom(scope, captured.snapshot)
   const frozen = {
     pageRevision: pageRevision(captured),

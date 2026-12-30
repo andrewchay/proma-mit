@@ -211,3 +211,17 @@ browserTest('组件或同源内嵌页出现密码框时停止回跳和筛选，�
     expect(await page.evaluate<string | boolean>(locate)).toBe(true)
   }
 })
+
+browserTest('一次性验证码出现时冻结读取与回跳，隐藏后恢复且不采集值', async () => {
+  const capture = async () => JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression(true)))
+  await page.setContent('<p>本机报表 20</p><input autocomplete="section-auth ONE-TIME-CODE" value="不可带出" hidden>')
+  const before = await capture()
+  expect(before.login).toBe(false)
+  await page.evaluate(() => { document.querySelector('input')!.hidden = false })
+  const locked = await capture()
+  expect(locked.login).toBe(true)
+  expect(JSON.stringify(locked)).not.toContain('不可带出')
+  expect(await page.evaluate<boolean | 'changed'>(buildLocateQuoteExpression('本机报表 20', before))).toBe('changed')
+  await page.evaluate(() => { document.querySelector('input')!.hidden = true })
+  expect((await capture()).login).toBe(false)
+})

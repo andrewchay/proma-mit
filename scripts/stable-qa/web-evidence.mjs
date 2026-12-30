@@ -9,7 +9,21 @@ import * as workbench from '../../apps/electron/src/main/lib/workbench-browser-s
 
 // 隔离包只访问回环页。模拟登录框覆盖，但不改变 URL 或正文。
 export async function checkWebEvidence(win, workspaceId, projectId, dir) {
-  const server = createServer((_, response) => {
+  // 令牌仅用于回环测试站点，实际由 Chromium 管理 HttpOnly 会话。
+  let generation = 0
+  const server = createServer((request, response) => {
+    if (request.url === '/renew' && request.method === 'POST') {
+      generation++
+      response.writeHead(204, { 'Set-Cookie': 'qa_session=' + generation + '; HttpOnly; SameSite=Strict; Path=/' }).end()
+      return
+    }
+    if (request.url === '/report') {
+      const valid = generation > 0 && request.headers.cookie?.split('; ').includes('qa_session=' + generation)
+      response.writeHead(valid ? 200 : 401, { 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8' })
+      response.end(valid ? '<p>合计 ' + (generation === 1 ? 100 : 120) + ' 元</p>'
+        : '<p>请重新登录</p><input autocomplete="one-time-code" value="不采集的验证码">')
+      return
+    }
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     response.end('<title>工作台验收</title><p>合计 <b>100</b> 元</p><input type="password" hidden><input type="date" value="2026-10-01">')
   })
@@ -61,10 +75,50 @@ export async function checkWebEvidence(win, workspaceId, projectId, dir) {
     await evaluate("document.getElementById('qa-gate').remove()")
     assert.equal(await locate(), 'located')
     await checkPeriod(event, sessionId, evaluate, locate)
+    await checkRenewal(event, sessionId, evaluate, () => { generation++ })
     await checkSourceRatio(event, sessionId, evaluate, { workspaceId, projectId }, dir)
   } finally {
     server.close()
     if (sessionId) workbench.closeWorkbenchBrowser(event, sessionId)
+  }
+}
+
+async function checkRenewal(event, sessionId, evaluate, expire) {
+  const watch = action => workbench.workbenchWatch(event, sessionId, action)
+  const request = renew => evaluate(`(async () => {
+    if (${renew}) await fetch('/renew', { method: 'POST' })
+    const result = await fetch('/report')
+    document.body.innerHTML = await result.text()
+    return result.status
+  })()`)
+  const enabled = getSettings().notificationsEnabled
+  try {
+    updateSettings({ notificationsEnabled: false })
+    assert.equal(await request(true), 200)
+    const { snapshot } = await workbench.captureWorkbenchBrowserSnapshot(event, sessionId)
+    const { snapshotId } = snapshot
+    const page = await workbench.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId })
+    const row = page.rows.findIndex(r => r.text === '合计 100 元')
+    assert(row >= 0)
+    const first = await watch({ kind: 'start', snapshotId, row, minutes: 5, until: Date.now() + 3600000 })
+    expire()
+    assert.equal(await request(false), 401)
+    await assert.rejects(workbench.captureWorkbenchBrowserSnapshot(event, sessionId), /登录/)
+    const blocked = await watch({ kind: 'check', revision: first.revision })
+    assert.match(blocked.problem, /登录/)
+    assert.equal(blocked.lastSuccess, first.lastSuccess)
+    assert.equal(blocked.changes, 0)
+    assert.doesNotMatch(JSON.stringify(blocked), /不采集的验证码|qa_session/)
+    assert.equal(await request(false), 401)
+    assert.equal(await request(true), 200)
+    const resumed = await watch({ kind: 'check', revision: blocked.revision })
+    assert.equal(resumed.problem, undefined)
+    assert.equal(resumed.changes, 1)
+    const steady = await watch({ kind: 'check', revision: resumed.revision })
+    assert.equal(steady.changes, 1)
+    assert.equal(await watch({ kind: 'cancel', revision: steady.revision }), null)
+  } finally {
+    updateSettings({ notificationsEnabled: enabled })
   }
 }
 

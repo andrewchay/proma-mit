@@ -778,14 +778,15 @@ const snapshotControls = 'select,input[type="checkbox"],input[type="radio"],inpu
 /** 固定快照表达式：全文与选择控件共同形成变化指纹，不读取自由文本表单值。 */
 export function buildSnapshotDomExpression(includeSelection = false): string {
   return `(() => {
-    // 在开放组件和可见同源子页面中仅检查密码框是否存在，不提取子页面内容。
+    // 在开放组件和可见同源子页面中仅检查登录控件是否存在，不提取子页面内容。
     const hasLogin = () => {
       const roots = [document];
       const visible = node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
       for (const root of roots) {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          if (node.localName === 'input' && node.type === 'password' && visible(node)) return true;
+          if (node.localName === 'input' && (node.type === 'password'
+            || node.matches('[autocomplete~="one-time-code" i],[autocomplete~="current-password" i]')) && visible(node)) return true;
           if (node.shadowRoot) roots.push(node.shadowRoot);
           if (node.localName === 'iframe' && node.contentDocument && visible(node)) roots.push(node.contentDocument);
         }
