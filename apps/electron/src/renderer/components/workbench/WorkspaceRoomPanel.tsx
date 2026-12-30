@@ -166,6 +166,10 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
   const reviewPanel=React.useRef<HTMLElement>(null)
   const reportPanel = React.useRef<HTMLElement>(null)
   const affected = React.useMemo(()=>outdatedReportRefs(room),[room])
+  const blockedReview = room && report?.paragraphs.some(p => p.reviewId &&
+    !approvedRoomReview(room,room.rounds.find(r=>r.id===p.reviewId),p.roundId,p.id))
+  const canTransfer = !affected.size && !blockedReview && !!report?.paragraphs.length &&
+    report.paragraphs.every(p => p.reviewId) && !room?.operations.some(op=>op.state==='unknown'||op.state==='dispatched')
   const manual = editingDraft?.revision === room?.revision ? editingDraft : undefined
   const archive = historyPick?.frozenId === snapshot?.snapshotId && historyPick
     ? room?.rounds.find(r => r.id === historyPick.roundId) : undefined
@@ -384,7 +388,7 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
         {report && <button className={btn} onClick={() => {
           reportPanel.current?.focus()
           reportPanel.current?.scrollIntoView({ block: 'start' })
-        }}>报告 v{report.version} · {affected.size ? '待复核' :
+        }}>报告 v{report.version} · {affected.size || blockedReview ? '待复核' :
           report.paragraphs.every(p => p.reviewId) ? '已交叉复核' : '草稿'}</button>}
         {drafts.length>0 && <button className={btn} onClick={e=>{
           const panel=reviewPanel.current
@@ -472,11 +476,11 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
           <p>全部段落交叉复核后可转交。受控来源不参与转交。</p>
           {(['owner','storyboard'] as const).map(destination=>{
             const existing=room.transfers?.some(t=>t.destination===destination && t.version===report.version && !['cancelled','blocked'].includes(t.state))
-            return !existing && <button key={destination} className={btn} disabled={busy || running || room.paused}
+            return !existing && <button key={destination} className={btn} disabled={!canTransfer || busy || running || room.paused}
               onClick={()=>void act({kind:'transfer',destination,artifactId:report.artifactId,version:report.version,revision:room.revision})}>
               {destination==='owner'?'预览 Owner 跟进':'预览本机分镜'}</button>
           })}
-          {transfer && <div className="space-y-2 rounded border p-2">
+          {transfer && canTransfer && <div className="space-y-2 rounded border p-2">
             <strong>第 {transfer.version} 版 · {transfer.destination==='owner'?'项目 Owner':'本机选题'}</strong>
             <p>{transfer.destination==='owner'?'仅向现有 Owner 对话登记版本与引用编号。当空间再次读取并发现变化或报告更新时提醒一次。不会后台抓取或调用模型。':'以下画面说明和字幕将写入本机新媒体选题。不会调用模型、生成成片或发布。'}</p>
             {transfer.locations.map((location,i)=><div key={i} className="break-words">{location}
@@ -569,7 +573,7 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
                 onClick={() => {
                   if (stale) setHistoryPick(undefined)
                   startEdit({paragraphId:p.id,version:version.version},p.agent)
-                }}>{stale ? '用新版资料改写第' : '改写第'} {i + 1} 段</button>}
+                }}>{stale && !blocked ? '用新版资料改写第' : '改写第'} {i + 1} 段</button>}
             </div>}
           })
           return current ? <div key={version.version}>{sections.map(s => s.block)}

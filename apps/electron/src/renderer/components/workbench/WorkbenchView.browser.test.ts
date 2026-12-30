@@ -664,3 +664,27 @@ browserTest('对话页仅列有效历史，按更新时间打开同名对话且�
     expect(await draft.inputValue()).toBe('仅保留，不发给其他会话')
   }
 }, 20000)
+
+browserTest('旧批准正文否决时报告摘要与交付入口一致，仍可查看原文和返工', async () => {
+  await renderWorkbenchFixture(1,1280)
+  await page.getByRole('button',{name:'打开工作台',exact:true}).click()
+  await page.evaluate(`window.room = {
+    id:'r',revision:1,members:['user','analyst','reviewer'],outdated:[],timeline:[],operations:[],taskLinks:[],changes:[],observed:[],
+    evidence:[{id:'e',title:'看板',location:'第 2 行',text:'43/67',version:'v1'}],
+    rounds:[{id:'draft',at:1,question:'改写',audience:'analyst',evidence:['e'],replies:[
+      {agent:'analyst',state:'done',message:'原始送审稿',citations:['e']}]},
+      {id:'check',at:2,question:'核对',audience:'reviewer',evidence:['e'],edit:{version:1,draftId:'draft',paragraphId:'p'},
+      replies:[{agent:'reviewer',state:'done',message:'审核结论：不通过（引用错误）',approvesEdit:true,citations:['e']}]}],
+    reports:[{artifactId:'art',version:2,baseVersion:1,paragraphs:[{id:'p',agent:'analyst',roundId:'draft',reviewId:'check'}]}]
+  }`)
+  await page.getByRole('button',{name:'继续协同'}).click()
+  const button = (name:string) => page.getByRole('button',{name,exact:true})
+  await button('导出 HTML 报告').waitFor()
+  expect(await button('报告 v2 · 待复核').count()).toBe(1)
+  expect(await button('采用修订').count()).toBe(0)
+  for (const name of ['导出 HTML 报告','预览 Owner 跟进','预览本机分镜']) {
+    expect(await button(name).isDisabled()).toBe(true)
+  }
+  expect(await button('改写第 1 段').isEnabled()).toBe(true)
+  expect(await page.getByText(/原始送审稿/).count()).toBeGreaterThan(0)
+},20000)

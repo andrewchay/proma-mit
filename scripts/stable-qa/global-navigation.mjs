@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-export async function checkNavigation(win, dir, restart, label) {
+export async function checkNavigation(win, dir, restart, label, readReview) {
   const web = win.webContents
   // 此包完成后自行退出。与逐屏 QA 一致，避免被其他窗口遮挡后只拿到上一页的帧。
   web.setBackgroundThrottling(false)
@@ -179,5 +179,7 @@ export async function checkNavigation(win, dir, restart, label) {
   await until('document.querySelector(".gv-question")?.value==="临时未发问题"')
   await click('Gravitas 首页')
   await until('document.querySelector("#workbench-title")')
+  const {checkReviewDelivery}=await import('./review-delivery.mjs')
+  await checkReviewDelivery({read:readReview,dir,run,until,click,shot,restart,label})
   return { talk, projects, gutter, chatCanvas, manageCanvas, primary, chatBox, talkGutter, fileBounds }
 }
