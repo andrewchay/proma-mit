@@ -1,12 +1,21 @@
 import { useRef, type ReactNode } from 'react'
-import { BookOpen, History, Menu, X } from 'lucide-react'
+import { useSetAtom } from 'jotai'
+import { sessionToolsOpenAtom } from '@/atoms/active-view'
+import { PanelLeft, BookOpen, History, Menu, X } from 'lucide-react'
 import './studio.css'
+
+export function SessionToolsButton() {
+  const show = useSetAtom(sessionToolsOpenAtom)
+  return <button className="gv-button gv-outline" onClick={() => show(true)}>
+    <PanelLeft size={15}/>会话与工具
+  </button>
+}
 
 interface Props {
   project?: string
   title: string
   home: () => void
-  refresh: () => void
+  refresh?: () => void
   menu?: () => void
   children?: ReactNode
 }
@@ -28,7 +37,7 @@ export function StudioBar({ project, title, home, refresh, menu, children }: Pro
     {children}
     <span className="gv-pill gv-optional">{project ? '当前项目' : '个人空间'}</span>
     <button className="gv-button gv-guide" onClick={() => guide.current?.showModal()}><BookOpen size={16}/>体验向导</button>
-    <button className="gv-button" aria-label="刷新当前页面" title="刷新当前页面" onClick={refresh}><History size={17}/></button>
+    {refresh && <button className="gv-button" aria-label="刷新当前页面" title="刷新当前页面" onClick={refresh}><History size={17}/></button>}
     <dialog ref={guide} className="gv-dialog titlebar-no-drag">
       <button aria-label="关闭向导" className="gv-button float-right" onClick={() => guide.current?.close()}><X size={16}/></button>
       <h2>从项目开始工作</h2>

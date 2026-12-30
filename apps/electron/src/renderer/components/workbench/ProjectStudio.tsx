@@ -1,5 +1,6 @@
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
+import { projectQuestionAtom } from '@/atoms/active-view'
 import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
 import { StudioMigration } from './StudioMigration'
 import { StudioPreferences } from './StudioPreferences'
@@ -313,6 +314,12 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
   }
   const hint = scope.entries.length ? '请先选择执行环境。' : '先为当前项目绑定执行环境，再开始协同。'
   const [draft, edit] = useAtom(useMemo(() => atom(''), []))
+  const [question, consume] = useAtom(projectQuestionAtom)
+  useEffect(() => {
+    if (!entry || question?.projectId !== projectId || draft) return
+    edit(question.text)
+    consume(null)
+  }, [entry, question, projectId, draft, edit, consume])
   const [roomHost, setRoomHost] = useAtom(useMemo(() => atom<HTMLDivElement|null>(null), []))
   const [history, showHistory] = useAtom(useMemo(() => atom(false), []))
   const model = useAtomValue(agentModelIdAtom)

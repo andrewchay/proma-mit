@@ -135,9 +135,12 @@ export async function checkDesktop(win, dir) {
     const { checkMedia } = await import('./media-delivery.mjs')
     mediaChecks = await checkMedia(dir,restart)
   }
+  const { checkNavigation } = await import('./global-navigation.mjs')
+  const navigation = await checkNavigation(win, dir, restart, label)
+  checks.push('studio-talk-shell','studio-project-draft-not-sent','studio-session-tools-narrow')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
-  appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion})+'\n')
+  appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
   if (!restart) app.relaunch()
@@ -277,7 +280,7 @@ async function checkNote(win,restart) {
   const web=win.webContents
   const file=paths.getScratchPadPath()
   if (!restart) {
-    updateSettings({onboardingCompleted:true})
+    updateSettings({onboardingCompleted:true, tutorialBannerDismissed:true, themeMode:"light"})
     // 另一窗口留下内容，未编辑的原窗口卸载时不能空写覆盖。
     writeFileSync(file,'AR08-existing')
     const loaded=new Promise(resolve=>web.once('did-finish-load',resolve))

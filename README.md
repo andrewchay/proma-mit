@@ -6,6 +6,8 @@ Gravitas 是一个本地优先的 AI 工作台：把多模型 Chat、通用 Agen
 
 它不只是聊天框，而是一个可以长期沉淀个人与团队工作流的 Agent 操作系统：简单问题用 Chat，复杂任务交给 Agent，反复执行的流程固化为 Workflow，管理性工作交给项目看板与 AI 员工，垂直领域（营销、出海 sourcing）通过领域能力包按需订阅启用。
 
+在首页选择「对话」可起草临时问题。选择「带入项目对话」后先指定目标项目，再在项目里确认发送。原稿保留在本次应用会话中。「会话与工具」可访问历史、搜索、Agent 工作区和原有模块。
+
 ![Gravitas 品牌海报](<./generated-images/gravitas-brand-doc-v2.png>)
 
 <video width="560" controls>

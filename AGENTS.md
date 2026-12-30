@@ -316,6 +316,10 @@ Owner 普通对话中的成果修订必须绑定准确交付版本及原完成�
 | `AgentListenersInitializer` | 挂载 `useGlobalAgentListeners`，全局 Agent IPC 监听 |
 | `UpdaterInitializer` | 订阅主进程推送的自动更新状态变化事件 |
 
+### 全局界面
+
+主窗口导航统一使用 StudioBar 和 HomeRail。首页子页走 homePageAtom，打开会话与通知继续按原 ID 定位。切换视图清除临时工具抽屉与待转入内容，未经明确发送操作不得派发项目草稿。全局导航验收使用隔离包和合成资料。
+
 ### 共享工作空间
 
 - 共享工作空间变更须同时验证独立交卷隔离、冲突标记和旧报告转交，历史批准仍须复核正文。

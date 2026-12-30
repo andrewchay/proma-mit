@@ -1,0 +1,74 @@
+// 仅由隔离安装包载入。走主窗口真实 DOM、项目绑定和会话创建，不注入业务状态。
+import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+export async function checkNavigation(win, dir, restart, label) {
+  const web = win.webContents
+  const run = source => web.executeJavaScript(source, true)
+  const prefix = dir + (restart ? '/reopen-' : '/first-')
+  const shot = async name => {
+    await wait(250)
+    writeFileSync(prefix + name + '.png', (await web.capturePage()).toPNG())
+  }
+  const until = async condition => {
+    for (let i = 0; i < 75; i++) {
+      if (await run('Boolean(' + condition + ')')) return
+      await wait(120)
+    }
+    await shot('error')
+    throw Error('导航未就绪 ' + condition + ' ' + await run('document.body.innerText.slice(0,180)'))
+  }
+  const click = async name => {
+    const text = JSON.stringify(name)
+    const button = '[...document.querySelectorAll("button")].find(b=>b.offsetWidth && !b.disabled && (b.getAttribute("aria-label")===' + text + '||b.textContent.trim()===' + text + '))'
+    await until(button)
+    await run(button + '.click()')
+    await wait(180)
+  }
+  const boxes = selectors => run('(' + JSON.stringify(selectors) + ').map(s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})')
+  const measure = async name => {
+    await shot(name)
+    const rects = await boxes(['.gv-bar','.gv-global','.gv-article h1','.gv-panel'])
+    assert.deepEqual(rects.slice(0,2), [[0,0,1440,51],[0,51,245,699]])
+    writeFileSync(prefix + name + '.json', JSON.stringify(rects))
+    assert.deepEqual(rects[2],[305,127,1074,39])
+    assert.deepEqual(rects[3].slice(0,3),[305,220,1074])
+    assert.equal(await run('document.querySelectorAll(".gv-bar").length'),1)
+    return rects
+  }
+  win.setContentSize(1440,750)
+  await click('Gravitas 首页')
+  await until('document.querySelector("#workbench-title")')
+  await click('全部对话')
+  await until('document.querySelector(".gv-question")')
+  const talk = await measure('talk')
+  assert.equal(talk[3][3],221)
+  assert.deepEqual(await boxes(['.gv-question']), [[327,271,1030,78]])
+  await run(`(()=>{const a=document.querySelector('.gv-question');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(a,'临时未发问题');a.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+  await click('带入项目对话')
+  const target = '[...document.querySelectorAll("dialog[open] button")].find(b=>b.querySelector("b")?.textContent===' + JSON.stringify(label) + ')'
+  await until(target)
+  await run(target + '.click()')
+  await until(`document.querySelector('textarea[aria-label="起草项目问题"]')?.value==='临时未发问题'`)
+  assert.equal(await run('document.querySelectorAll("[data-studio-session]").length'),0)
+  await shot('transfer')
+  await click('Gravitas 首页')
+  await click('全部对话')
+  await until(`document.querySelector('.gv-question')?.value==='临时未发问题'`)
+  await click('会话与工具')
+  await click('关闭会话与工具')
+  await click('新建完整对话')
+  await until(`document.querySelector('.gv-global [aria-current="page"]')?.textContent.trim()==='对话' && !document.querySelector('.gv-question')`)
+  await shot('chat')
+  await click('全部对话')
+  win.setContentSize(960,720)
+  await wait(350)
+  await click('导航菜单')
+  await click('首页')
+  await until('document.querySelector("#workbench-title") && !document.querySelector(".gv-open")')
+  win.setContentSize(1440,750)
+  await wait(250)
+  return { talk }
+}

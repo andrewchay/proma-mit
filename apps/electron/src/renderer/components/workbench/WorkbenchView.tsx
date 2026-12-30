@@ -1,3 +1,4 @@
+import { StudioTalk } from './StudioTalk'
 import { StudioMigration } from './StudioMigration'
 import { StudioPreferences } from './StudioPreferences'
 import { StudioHealth } from './StudioHealth'
@@ -21,7 +22,7 @@ import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ArrowUpRight, Clock3, FileText, Globe, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
-import { activeViewAtom, enterStudioAtom } from '../../atoms/active-view'
+import { activeViewAtom, enterStudioAtom, homePageAtom } from '../../atoms/active-view'
 import { agentSessionsAtom } from '../../atoms/agent-atoms'
 import { conversationsAtom } from '../../atoms/chat-atoms'
 import { draftSessionIdsAtom } from '../../atoms/draft-session-atoms'
@@ -260,15 +261,16 @@ export function WorkbenchView(): React.ReactElement {
   useEffect(() => {
     if (browserOpen || checking || capabilityApproval) document.getElementById('workbench-title')?.closest('main')?.scrollTo(0,0)
   }, [browserOpen,checking,capabilityApproval])
-  const [hub,setHub]=useAtom(useMemo(()=>atom<'catalog'|'health'|'prefs'|'ledger'|null>(null),[]))
+  const [hub,setHub]=useAtom(homePageAtom)
   const close = () => toggle(false)
+  useEffect(() => { toggle(false) }, [hub, toggle])
   const home = () => {setHub(null);close()}
   return <div className="gv-shell relative">
-    <StudioBar title={hub==='ledger'?'迁移台账':hub==='prefs'?'设置与账户':hub==='health'?'系统健康':hub?'应用与能力':'首页'} menu={() => toggle(!menu)} home={hub?home:refresh} refresh={refresh}/>
+    <StudioBar title={hub==='talk'?'对话':hub==='ledger'?'迁移台账':hub==='prefs'?'设置与账户':hub==='health'?'系统健康':hub?'应用与能力':'首页'} menu={() => toggle(!menu)} home={hub?home:refresh} refresh={refresh}/>
     <div className="gv-home">
       {menu && <button aria-label="关闭导航" className="gv-veil" onClick={close}/>}
       <HomeRail home={home} hub={setHub} current={hub ?? undefined} open={menu} close={close} projects={projects.map(row=>row.project)} knowledge={knowledge}/>
-      {hub ? <main className="gv-scroll" key={hub}>{hub==='ledger'?<StudioMigration projects={projects.map(row=>row.project)} back={home}/>:hub==='prefs'?<StudioPreferences back={home} go={setHub}/>:hub==='health'?<StudioHealth back={home}/>:<StudioCatalog health={()=>setHub('health')} back={home}/>}</main> : <main aria-labelledby="workbench-title" className="gv-scroll">
+      {hub ? <main className="gv-scroll" key={hub}>{hub==='talk' ? <StudioTalk projects={projectSource.data}/> : hub==='ledger'?<StudioMigration projects={projects.map(row=>row.project)} back={home}/>:hub==='prefs'?<StudioPreferences back={home} go={setHub}/>:hub==='health'?<StudioHealth back={home}/>:<StudioCatalog health={()=>setHub('health')} back={home}/>}</main> : <main aria-labelledby="workbench-title" className="gv-scroll">
       <article className="gv-article">
         <div className="flex flex-wrap items-center gap-2">
           <div className="grow"><div className="gv-over">个人空间　 /　 {date.format(new Date())}</div>

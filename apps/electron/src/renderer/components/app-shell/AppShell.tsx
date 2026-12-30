@@ -1,16 +1,5 @@
-/**
- * AppShell - 应用主布局容器
- *
- * 布局结构：[LeftSidebar 可折叠/可拖宽] | [MainArea: 当前会话] | [RightSidePanel 可折叠/可拖宽]
- *
- * MainArea 支持多标签页，Settings 视图为独立覆盖。
- *
- * 布局规则：
- * - 左侧边栏、中间主区、右侧文件面板两两之间无视觉间隔（不设 padding）。
- * - 左侧边栏宽度可拖拽调整（min 224 / max 440），持久化到 localStorage。
- * - 右侧文件面板打开时紧贴主区右侧，关闭时主区保留窗口右缘 padding。
- */
-
+/** 主窗口共用 Studio 导航，保留会话工具和 Agent 文件面板的真实状态。 */
+import { StudioSurface } from '../workbench/StudioSurface'
 import * as React from 'react'
 import { useAtom, useAtomValue } from 'jotai'
 import { LeftSidebar } from './LeftSidebar'
@@ -19,7 +8,7 @@ import { MainArea } from '@/components/tabs/MainArea'
 import { AppShellProvider, type AppShellContextType } from '@/contexts/AppShellContext'
 import { appModeAtom } from '@/atoms/app-mode'
 import { agentSidePanelWidthAtom, currentAgentSessionIdAtom, currentSessionSidePanelOpenAtom } from '@/atoms/agent-atoms'
-import { activeViewAtom } from '@/atoms/active-view'
+import { activeViewAtom, sessionToolsOpenAtom } from '@/atoms/active-view'
 import { sidebarCollapsedAtom } from '@/atoms/sidebar'
 import { sidebarWidthAtom } from '@/atoms/sidebar-atoms'
 import { WindowControls } from '@/components/WindowControls'
@@ -50,8 +39,17 @@ export function AppShell({ contextValue }: AppShellProps): React.ReactElement {
   const activeView = useAtomValue(activeViewAtom)
   const currentSessionId = useAtomValue(currentAgentSessionIdAtom)
   const isPanelOpen = useAtomValue(currentSessionSidePanelOpenAtom)
+  const [tools, showTools] = useAtom(sessionToolsOpenAtom)
   const studio = activeView === 'project-studio' || activeView === 'workbench'
   const showRightPanel = appMode === 'agent' && !!currentSessionId && activeView !== 'projects' && activeView !== 'project-studio' && activeView !== 'workbench'
+  React.useEffect(() => {
+    if (!tools) return
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) showTools(false)
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [tools, showTools])
   const isWindows = React.useMemo(() => detectIsWindows(), [])
   const sidebarCollapsed = useAtomValue(sidebarCollapsedAtom)
 
@@ -160,51 +158,24 @@ export function AppShell({ contextValue }: AppShellProps): React.ReactElement {
       {/* Windows 自定义窗口控制按钮（最小化/最大化/关闭） */}
       <WindowControls />
 
-      <div className="shell-bg relative h-screen w-screen flex overflow-hidden bg-gradient-to-br from-zinc-50 to-zinc-100 dark:from-zinc-950 dark:to-zinc-900">
-        {/* 左侧边栏：可折叠、可拖宽。仅保留窗口边缘 padding（p-2 左右），右侧与主区无间隔 */}
-        <div hidden={studio} className="p-2 pr-0 relative z-[60]">
+      <div className={cn('gv-host relative h-screen w-screen overflow-hidden', isWindows ? 'gv-win' : detectIsMac() && 'gv-mac')}>
+        {tools && <button className="absolute inset-0 z-[70] bg-black/20 titlebar-no-drag" onClick={() => showTools(false)} aria-label="关闭会话与工具" />}
+        <div hidden={!tools} className="absolute inset-y-0 left-0 z-[71] titlebar-no-drag">
           <LeftSidebar width={clampedSidebarWidth} resizing={sidebarResizing} />
+          {tools && !sidebarCollapsed && <div
+            className="absolute inset-y-0 right-0 w-2 cursor-col-resize hover:bg-primary/30"
+            onMouseDown={handleLeftMouseDown} title="拖拽调整侧边栏宽度"
+          />}
         </div>
-
-        {/* 左侧拖拽手柄 — 位于侧边栏与主区之间（侧边栏展开时可用） */}
-        {!studio && !sidebarCollapsed && (
-          <div
-            className={cn(
-              'absolute z-[70] top-0 bottom-0 w-[8px] -translate-x-1/2 cursor-col-resize transition-colors',
-              sidebarResizing ? 'bg-primary/50' : 'hover:bg-primary/30'
-            )}
-            style={{ left: 8 + clampedSidebarWidth }}
-            onMouseDown={handleLeftMouseDown}
-            title="拖拽调整侧边栏宽度"
-          />
-        )}
-
-        {/* 中间容器：侧边栏展开时左侧无间隔；右侧面板打开时右侧无间隔 */}
-        <div
-          className={cn(
-            'flex-1 min-w-0 relative z-[60]',
-            studio ? 'gv-host' : sidebarCollapsed ? 'p-2' : 'p-2 pl-0',
-            isWindows ? 'gv-win' : detectIsMac() && 'gv-mac',
-            studio || (showRightPanel && isPanelOpen) ? 'pr-0' : 'pr-2'
-          )}
-        >
-          {/* 主内容区域（当前会话 / 工作模块） */}
-          <MainArea />
+        <div className="relative h-full z-[60]">
+          {studio ? <MainArea /> : <StudioSurface>
+            <div className="flex-1 min-w-0 h-full overflow-hidden"><MainArea /></div>
+            {showRightPanel && <div className="relative flex items-stretch">
+              {isPanelOpen && <div className="absolute z-10 inset-y-0 -left-1 w-2 cursor-col-resize hover:bg-primary/30" onMouseDown={handleRightMouseDown}/>}
+              <RightSidePanel width={clampedRightPanelWidth}/>
+            </div>}
+          </StudioSurface>}
         </div>
-
-        {/* 右侧边栏：Agent 文件面板，拖拽手柄在间距中间 */}
-        {showRightPanel && (
-          <div className={cn('relative z-[60] flex items-stretch transition-[padding] duration-300 ease-in-out', isPanelOpen ? 'p-2 pl-0' : 'p-0')}>
-            {/* 拖拽手柄 — 绝对定位，居中于主区域和右侧面板的缝隙 */}
-            {isPanelOpen && (
-              <div
-                className="absolute left-0 top-0 bottom-0 w-[8px] -translate-x-1/2 cursor-col-resize active:bg-primary/50 transition-colors z-10"
-                onMouseDown={handleRightMouseDown}
-              />
-            )}
-            <RightSidePanel width={clampedRightPanelWidth} />
-          </div>
-        )}
       </div>
     </AppShellProvider>
   )

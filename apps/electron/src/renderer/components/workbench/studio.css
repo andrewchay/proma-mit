@@ -351,3 +351,11 @@
   .gv-home .gv-config .gv-row { padding-block:10px; gap:7px }
   .gv-home .gv-config .gv-row b { font-size:13px }
 }
+
+.gv-question {
+  display:block; resize:vertical; min-height:78px; width:100%; padding:10px 13px;
+  color:var(--gv-fg); background:var(--gv-paper); border:1px solid var(--gv-border);
+  border-radius:9px; font:inherit;
+}
+.gv-question:focus { outline:2px solid var(--gv-green); outline-offset:1px }
+.gv-config .gv-question + .gv-actions { margin-top:20px }
