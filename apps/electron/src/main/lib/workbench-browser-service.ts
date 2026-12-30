@@ -77,9 +77,9 @@ function checkScope(scope: WorkbenchScope): void {
   }
 }
 
-export function workbenchLibrary(scope: WorkbenchScope, action?: WorkbenchLibraryAction) {
-  checkScope(scope)
-  return action ? editLibrary(scope, action) : readLibrary(scope)
+export function workbenchLibrary(event: IpcMainInvokeEvent, sessionId: string, action?: WorkbenchLibraryAction) {
+  const scope = assertOwner(event, sessionId)
+  return action === undefined ? readLibrary(scope) : editLibrary(scope, action)
 }
 
 /** 冻结摘录只留在主进程内存，供本轮 Agent 引用；渲染层只拿到 Snapshot 元数据。 */
@@ -487,7 +487,7 @@ function releaseSession(sessionId: string): void {
 }
 
 function assertOwner(event: IpcMainInvokeEvent, sessionId: string): SessionScope {
-  if (!sessionId || owners.get(sessionId) !== event.sender.id) throw new Error('无权操作该浏览器会话')
+  if (typeof sessionId !== 'string' || !sessionId || owners.get(sessionId) !== event.sender.id) throw new Error('无权操作该浏览器会话')
   const scope = scopes.get(sessionId)!
   checkScope(scope)
   return scope

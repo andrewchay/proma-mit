@@ -344,7 +344,7 @@ export interface ElectronAPI {
     watch: (id: string, action: import('@gravitas/shared').WorkbenchWatchAction) => Promise<import('@gravitas/shared').WorkbenchWatch | null>
     control: (action: 'take' | 'return' | 'status') => Promise<boolean>
     resources: (id: string, server?: string) => Promise<import('@gravitas/shared').WorkbenchResource[]>
-    library: (scope: import('@gravitas/shared').WorkbenchScope, action?: import('@gravitas/shared').WorkbenchLibraryAction) => Promise<import('@gravitas/shared').WorkbenchLibrary>
+    library: (sessionId: string, action?: import('@gravitas/shared').WorkbenchLibraryAction) => Promise<import('@gravitas/shared').WorkbenchLibrary>
     bookmark: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchLibrary>
     sync: (sessionId: string) => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
     travel: (sessionId: string, action: 'back' | 'forward' | 'reload') => Promise<import('@gravitas/shared').WorkbenchBrowserSessionState>
@@ -2632,7 +2632,7 @@ const electronAPI: ElectronAPI = {
     watch: (id, action) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.WATCH, id, action),
     control: (action) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.CONTROL, action),
     resources: (id, server) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.RESOURCES, id, server),
-    library: (scope, action) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.LIBRARY, scope, action),
+    library: (sessionId, action) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.LIBRARY, sessionId, action),
     bookmark: id => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.BOOKMARK, id),
     sync: id => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.SYNC, id),
     travel: (id, action) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.TRAVEL, id, action),

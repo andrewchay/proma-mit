@@ -50,7 +50,7 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
     assert.match(revised.text, /分子增加 8，分母增加 8/)
     assert.doesNotMatch(revised.text, /第 3 行/)
     assert.throws(() => compareWorkbenchSources(event, sessionId, [web, pick(first)], wrong.snapshot.snapshotId), /原对照/)
-    const changes = workbenchLibrary(scope).corrections
+    const changes = workbenchLibrary(event, sessionId).corrections
     assert.equal(changes.length, 1)
     assert.equal(changes[0].from, wrong.snapshot.version)
     assert.equal(changes[0].to, revised.snapshot.version)
@@ -107,11 +107,15 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
   }
 }
 
-export function checkCorrectionRestart(dir) {
+export async function checkCorrectionRestart(win,dir) {
   const { scope, changes } = JSON.parse(readFileSync(dir + '/correction.json', 'utf8'))
-  assert.deepEqual(workbenchLibrary(scope).corrections, changes)
-  assert.equal(workbenchLibrary(scope, { kind: 'clear-corrections' }).corrections.length, 0)
-  assert.equal(workbenchLibrary(scope).corrections.length, 0)
+  const event = { sender: win.webContents }
+  const { sessionId } = await openWorkbenchBrowser(event, { ...scope, bounds: {x:0,y:0,width:640,height:460} })
+  try {
+    assert.deepEqual(workbenchLibrary(event,sessionId).corrections, changes)
+    assert.equal(workbenchLibrary(event,sessionId,{kind:'clear-corrections'}).corrections.length, 0)
+    assert.equal(workbenchLibrary(event,sessionId).corrections.length, 0)
+  } finally { closeWorkbenchBrowser(event,sessionId) }
 }
 
 // 只走回环服务，使用真实预览、编排和会话落盘。选区用独立问题和固定回复。
@@ -180,7 +184,7 @@ export async function checkQuestionRestart(win, dir) {
     const answer = () => workbenchFileQuestions(event, sessionId, file.snapshot.snapshotId, turn)[0]
     assert.deepEqual(answer().excerpts, ['完成率变化 [1][2]。'])
     assert.equal(answer().currentRow, 1)
-    workbenchLibrary(scope, { kind: 'clear-file-questions' })
+    workbenchLibrary(event, sessionId, { kind: 'clear-file-questions' })
     assert.throws(answer, /已失效/)
     assert.deepEqual(trace(), [])
   } finally {

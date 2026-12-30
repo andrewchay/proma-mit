@@ -100,6 +100,8 @@ function ScopedBrowser({ workspaceId, onClose }: { workspaceId: string; onClose:
   </div>
 }
 
+type LibrarySection = 'bookmarks' | 'history' | 'excerpts'
+
 function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: ProjectChat; scope: WorkbenchScope; onClose: () => void; startRoom?:boolean }) {
   const api = window.electronAPI?.workbenchBrowser
   const { workspaceId } = scope
@@ -137,27 +139,38 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
   const [busy, setBusy] = useField(false)
   const [error, setError] = useField<string | null>(null)
   const [library, setLibrary] = useField<WorkbenchLibrary | null>(null)
-  const [section, setSection] = useField<'bookmarks' | 'history' | 'excerpts' | null>(null)
+  const [section, setSection] = useField<LibrarySection | null>(null)
   const mounted = React.useRef(true)
   const editing = React.useRef(false)
   const contentRef = React.useRef<HTMLDivElement>(null)
   const sessionRef = React.useRef(session)
   sessionRef.current = session
 
+  const sessionId = session?.sessionId
+  const libraryRequest = React.useRef(0)
   const refresh = React.useCallback(async (action?: WorkbenchLibraryAction) => {
-    if (!api?.library) return
+    if (!api?.library || !sessionId || sessionRef.current?.sessionId !== sessionId) return
+    const request = ++libraryRequest.current
+    const current = () => request === libraryRequest.current && sessionRef.current?.sessionId === sessionId
     try {
-      const data = await api.library(scope, action)
+      const data = await api.library(sessionId, action)
+      if (!current()) return
       setLibrary(data)
       if (action?.kind === 'remove-evidence') { setEvidence(null); setEvidenceStatus('') }
-    } catch (cause) { setError(String(cause)) }
-  }, [api, scope, setLibrary, setError, setEvidence, setEvidenceStatus])
+    } catch (cause) {
+      if (current()) { setLibrary(null); setError(String(cause)) }
+    }
+  }, [api, sessionId, setLibrary, setError, setEvidence, setEvidenceStatus])
 
   React.useEffect(() => {
     mounted.current = true
-    void refresh()
     return () => { mounted.current = false }
-  }, [refresh])
+  }, [])
+
+  React.useEffect(() => {
+    setLibrary(null)
+    void refresh()
+  }, [refresh, setLibrary])
 
   // 仅用户点击项目入口后创建空白承载页。启动时不自动访问任何历史 URL。
   React.useEffect(()=>{
@@ -175,7 +188,6 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
     return ()=>{live=false;clearTimeout(timer)}
   },[api,scope,startRoom,setSession,setBusy,setError])
 
-  const sessionId = session?.sessionId
   React.useEffect(() => {
     if (!sessionId || !api?.sync || busy) return
     let live = true
@@ -252,7 +264,7 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
     setEvidenceStatus('')
   }, [api, setSession, setSnapshot, setEvidence, setEvidenceStatus])
 
-  async function run(action: () => Promise<WorkbenchBrowserSessionState>): Promise<void> {
+  async function run(action: () => Promise<WorkbenchBrowserSessionState>, show: LibrarySection | null = null): Promise<void> {
     if (busy) return
     setBusy(true)
     setError(null)
@@ -263,8 +275,8 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
       setSession(result)
       const url = result.tabs.find(tab => tab.visible)?.url
       if (url) setAddress(url)
-      setSection(null)
-      void refresh()
+      setSection(show)
+      if (sessionId === result.sessionId) void refresh()
       setSnapshot(null)
       setEvidence(null)
       setEvidenceStatus('')
@@ -275,7 +287,7 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
     }
   }
 
-  async function open(url = address.trim(), restoreTabs = false): Promise<void> {
+  async function open(url = address.trim(), restoreTabs = false, show: LibrarySection | null = null): Promise<void> {
     if (!api) return setError('当前环境不支持工作台浏览器')
     if (!workspaceId) return setError('请先选择 Agent 工作区，以隔离浏览分区')
     const target = contentRef.current
@@ -285,7 +297,7 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
       const opened = await api.open({ ...scope, restoreTabs, url: url || undefined, bounds: clippedBounds(target) })
       if (previous && previous.sessionId!==opened.sessionId) await api.close(previous.sessionId).catch(()=>undefined)
       return opened
-    })
+    }, show)
   }
 
   async function capture(mode: 'page' | 'selection' | 'region' = 'page'): Promise<void> {
@@ -406,12 +418,22 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
         <button aria-label="后退" disabled={busy || !activeTab?.canGoBack} className="disabled:opacity-30" onClick={() => void run(() => api.travel(session.sessionId, 'back'))}>←</button>
         <button aria-label="前进" disabled={busy || !activeTab?.canGoForward} className="disabled:opacity-30" onClick={() => void run(() => api.travel(session.sessionId, 'forward'))}>→</button>
         <button disabled={!activeTab || busy} onClick={() => void run(() => api.travel(session.sessionId, 'reload'))}>刷新</button>
-        <button disabled={!activeTab || busy} onClick={() => void api.bookmark(session.sessionId).then(data => { setLibrary(data); setSection('bookmarks') }).catch(cause => setError(String(cause)))}>收藏此页</button>
+        <button disabled={!activeTab || busy} onClick={() => void api.bookmark(session.sessionId).then(() => {
+          if (sessionRef.current?.sessionId !== session.sessionId) return
+          setSection('bookmarks')
+          void refresh()
+        }).catch(cause => setError(String(cause)))}>收藏此页</button>
       </>}
-      {(['bookmarks', 'history', 'excerpts'] as const).map(k => <button key={k} aria-pressed={section === k} className="aria-pressed:text-primary" onClick={() => { setSection(section === k ? null : k); void refresh() }}>
-        {{ bookmarks: '收藏夹', history: '浏览历史', excerpts: '证据列表' }[k]} {library?.[k].length ?? 0}
+      {(['bookmarks', 'history', 'excerpts'] as const).map(k => <button key={k} disabled={busy} aria-pressed={section === k} className="aria-pressed:text-primary" onClick={() => {
+        // 尚未浏览时只开空白会话，不访问输入框地址或上次网页。
+        if (!session) return void open('', false, k)
+        setSection(section === k ? null : k)
+        void refresh()
+      }}>
+        {{ bookmarks: '收藏夹', history: '浏览历史', excerpts: '证据列表' }[k]} {library?.[k].length}
       </button>)}
-      {(!session || (startRoom && session.tabs.length===1 && session.tabs.every(t=>!t.url || t.url==='about:blank'))) && !!library?.tabs.length && <>
+      {!session && <button disabled={busy} className="text-primary" onClick={() => void open('', true)}>恢复上次标签</button>}
+      {session && session.tabs.length===1 && session.tabs.every(t=>!t.url || t.url==='about:blank') && !!library?.tabs.length && <>
         <button disabled={busy} className="text-primary" onClick={() => void open('', true)}>恢复上次 {library.tabs.length} 个标签</button>
         <button onClick={() => void refresh({kind: 'forget-tabs'})}>忘记标签</button>
       </>}

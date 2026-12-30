@@ -5157,58 +5157,10 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
 
   // ===== G44 工作台浏览器：仅开放宿主、导航和标签操作 =====
   const workbenchBrowser = require('./lib/workbench-browser-service') as typeof import('./lib/workbench-browser-service')
-  const workbenchBrowserChannels = require('@gravitas/shared').WORKBENCH_BROWSER_IPC_CHANNELS as typeof import('@gravitas/shared').WORKBENCH_BROWSER_IPC_CHANNELS
   ipcMain.handle(PROJECT_CHAIN_IPC.STUDIO_SOURCE, (event, request) =>
     workbenchBrowser.freezeStudioSource(event, request, () => isDevModuleEnabled('knowledge')))
-  ipcMain.handle(workbenchBrowserChannels.DATA, (event, id, input) => workbenchBrowser.workbenchData(event, id, input))
-  ipcMain.handle(workbenchBrowserChannels.WATCH, (event, id, input) => workbenchBrowser.workbenchWatch(event, id, input))
-  ipcMain.handle(workbenchBrowserChannels.CONTROL, (event, action) => workbenchBrowser.workbenchControl(event, action))
-  ipcMain.handle(workbenchBrowserChannels.READ, (event, id, input) => workbenchBrowser.readWorkbenchSource(event, id, input))
-  ipcMain.handle(workbenchBrowserChannels.FILE_QUESTIONS, (event, id, key, turnId, citation) => workbenchBrowser.workbenchFileQuestions(event, id, key, turnId, citation))
-  ipcMain.handle(workbenchBrowserChannels.LOCATE_ANSWER, (event, id, key, turnId, citation) => workbenchBrowser.locateAnswerQuote(event, id, key, turnId, citation))
-  ipcMain.handle(workbenchBrowserChannels.VIDEO_IMPACT, (event, id, key) => workbenchBrowser.workbenchVideoImpact(event, id, key))
-  ipcMain.handle(workbenchBrowserChannels.STORYBOARD, (event, id, input) => workbenchBrowser.saveWorkbenchStoryboard(event, id, input))
-  ipcMain.handle(workbenchBrowserChannels.COMPARE, (event, id, picks, corrects) => workbenchBrowser.compareWorkbenchSources(event, id, picks, corrects))
-  ipcMain.handle(workbenchBrowserChannels.REMOVE, (event, id, key) => workbenchBrowser.removeWorkbenchSource(event, id, key))
-  ipcMain.handle(workbenchBrowserChannels.RESOURCES, (event, id, server) => workbenchBrowser.listWorkbenchResources(event, id, server))
-  ipcMain.handle(workbenchBrowserChannels.LIBRARY, (_event, scope, action) => workbenchBrowser.workbenchLibrary(scope, action))
-  ipcMain.handle(workbenchBrowserChannels.SYNC, (event, id) => workbenchBrowser.syncWorkbench(event, id))
-  ipcMain.handle(workbenchBrowserChannels.BOOKMARK, (event, id) => workbenchBrowser.bookmarkWorkbench(event, id))
-  ipcMain.handle(workbenchBrowserChannels.TRAVEL, (event, id, action) => workbenchBrowser.travelWorkbench(event, id, action))
-  ipcMain.handle(workbenchBrowserChannels.OPEN, async (event, input) => workbenchBrowser.openWorkbenchBrowser(event, input))
-  ipcMain.handle(workbenchBrowserChannels.NAVIGATE, async (event, sessionId, url) => workbenchBrowser.navigateWorkbenchBrowser(event, sessionId, url))
-  ipcMain.handle(workbenchBrowserChannels.CREATE_TAB, async (event, sessionId, url) => workbenchBrowser.createWorkbenchBrowserTab(event, sessionId, url))
-  ipcMain.handle(workbenchBrowserChannels.SELECT_TAB, async (event, sessionId, tabId) => workbenchBrowser.selectWorkbenchBrowserTab(event, sessionId, tabId))
-  ipcMain.handle(workbenchBrowserChannels.CLOSE_TAB, async (event, sessionId, tabId) => workbenchBrowser.closeWorkbenchBrowserTab(event, sessionId, tabId))
-  async function assertRoomWindow(event: import('electron').IpcMainInvokeEvent) {
-    const {getMainWindow}=await import('./main-window')
-    if (getMainWindow()?.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) {
-      throw new Error('仅主窗口可访问项目协同')
-    }
-  }
-  ipcMain.handle(workbenchBrowserChannels.REPORT_NOTICE, async (event, projectId, messageId, latest) => {
-    await assertRoomWindow(event)
-    const {readReportNotice} = await import('./lib/workspace-room-notice')
-    return readReportNotice(projectId,messageId,latest)
-  })
-  ipcMain.handle(workbenchBrowserChannels.TEAM, async (event, scope, command) => {
-    await assertRoomWindow(event)
-    return workbenchBrowser.workspaceTeam(scope, command)
-  })
-  ipcMain.handle(workbenchBrowserChannels.ROOMS, async event => {
-    await assertRoomWindow(event)
-    return workbenchBrowser.listWorkbenchRooms()
-  })
-  ipcMain.handle(workbenchBrowserChannels.ROOM, async (event, id, command) => {
-    await assertRoomWindow(event)
-    return workbenchBrowser.workspaceRoom(event, id, command)
-  })
-  ipcMain.handle(workbenchBrowserChannels.PREVIEW, (event, input) => workbenchBrowser.previewCurrentSnapshot(event, input))
-  ipcMain.handle(workbenchBrowserChannels.CAPTURE_SNAPSHOT, async (event, sessionId, mode) => workbenchBrowser.captureWorkbenchBrowserSnapshot(event, sessionId, mode))
-  ipcMain.handle(workbenchBrowserChannels.CREATE_EVIDENCE, async (event, sessionId) => workbenchBrowser.createWorkbenchBrowserEvidence(event, sessionId))
-  ipcMain.handle(workbenchBrowserChannels.LOCATE_EVIDENCE, async (event, sessionId, evidenceId) => workbenchBrowser.locateWorkbenchBrowserEvidence(event, sessionId, evidenceId))
-  ipcMain.handle(workbenchBrowserChannels.SET_BOUNDS, async (event, sessionId, bounds) => workbenchBrowser.setWorkbenchBrowserBounds(event, sessionId, bounds))
-  ipcMain.handle(workbenchBrowserChannels.CLOSE, async (event, sessionId) => workbenchBrowser.closeWorkbenchBrowser(event, sessionId))
+  const { registerWorkbenchBrowserIpc } = require('./lib/workbench-browser-ipc') as typeof import('./lib/workbench-browser-ipc')
+  registerWorkbenchBrowserIpc(ipcMain)
 
   // ===== 研究工作台（M1：独立于旧论文 pipeline 的新领域模型） =====
   const { registerAcademicResearchIpcHandlers } = require('./lib/academic/academic-ipc-handlers') as typeof import('./lib/academic/academic-ipc-handlers')

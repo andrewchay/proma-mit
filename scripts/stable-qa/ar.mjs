@@ -114,10 +114,11 @@ export async function checkDesktop(win, dir) {
   const projectId = project.createProject({ title: label, description: '' }).id
   bindWorkspaceToProject(projectId, workspaceId)
   if (restart) {
-    checkCorrectionRestart(dir)
+    await checkCorrectionRestart(win,dir)
     await checkQuestionRestart(win, dir)
   }
   const firstQuestion = await checkWebEvidence(win, workspaceId, projectId, dir)
+  checks.push('workbench-library-window-session')
   checks.push('workbench-first-selection-citation')
   checks.push('workbench-correction-recompute')
   checks.push('workbench-file-questions')

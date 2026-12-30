@@ -163,7 +163,7 @@ test('登录框覆盖原页时禁止新取证和旧引文定位，恢复后仍�
   await expect(service.captureWorkbenchBrowserSnapshot(event, sessionId)).rejects.toThrow('登录')
   await expect(service.captureWorkbenchBrowserSnapshot(event, sessionId, 'selection')).rejects.toThrow('登录')
   await expect(service.createWorkbenchBrowserEvidence(event, sessionId)).rejects.toThrow('登录')
-  expect(service.workbenchLibrary(scope).excerpts.map(item => item.evidence.evidenceId)).toEqual([evidence.evidenceId])
+  expect(service.workbenchLibrary(event, sessionId).excerpts.map(item => item.evidence.evidenceId)).toEqual([evidence.evidenceId])
   login = false
   expect((await locate()).status).toBe('located')
   service.closeWorkbenchBrowser(event, sessionId)
@@ -271,14 +271,17 @@ test('G44 重开工作台可恢复标签和收藏，地址不保留查询参数�
   service.syncWorkbench(event, first.sessionId)
   service.bookmarkWorkbench(event, first.sessionId)
   service.closeWorkbenchBrowser(event, first.sessionId)
-  const data = service.workbenchLibrary(input)
+  expect(()=>service.workbenchLibrary(event,first.sessionId)).toThrow('无权')
+  const next = await service.openWorkbenchBrowser(event, { ...input, restoreTabs: true })
+  const data = service.workbenchLibrary(event,next.sessionId)
   for (const list of [data.history, data.tabs, data.bookmarks]) expect(list[0]?.url).toBe('https://example.org/a')
   expect(JSON.stringify(data)).not.toContain('HIDDEN')
-  expect(service.workbenchLibrary({ ...input, accountRef: 'b' }).tabs).toHaveLength(0)
-  const next = await service.openWorkbenchBrowser(event, { ...input, restoreTabs: true })
+  const isolated = await service.openWorkbenchBrowser(event,{...input,accountRef:'b'})
+  expect(service.workbenchLibrary(event,isolated.sessionId).tabs).toHaveLength(0)
+  service.closeWorkbenchBrowser(event,isolated.sessionId)
   expect(next.sessionId).not.toBe(first.sessionId)
-  expect(service.workbenchLibrary(input, { kind: 'clear-history' }).bookmarks).toHaveLength(1)
-  expect(service.workbenchLibrary(input).history).toHaveLength(0)
+  expect(service.workbenchLibrary(event,next.sessionId, { kind: 'clear-history' }).bookmarks).toHaveLength(1)
+  expect(service.workbenchLibrary(event,next.sessionId).history).toHaveLength(0)
 })
 
 test('G47 跨会话回跳须同项目同版本且仍有授权，移除证据后旧引用失效', async () => {
@@ -288,16 +291,18 @@ test('G47 跨会话回跳须同项目同版本且仍有授权，移除证据后�
   selection = '分母 67'
   const { evidence } = await service.createWorkbenchBrowserEvidence(event, first.sessionId)
   service.closeWorkbenchBrowser(event, first.sessionId)
-  expect(service.workbenchLibrary({ ...input, projectId: 'project-b' }).excerpts).toHaveLength(0)
+  const isolated = await service.openWorkbenchBrowser(event,{...input,projectId:'project-b'})
+  expect(service.workbenchLibrary(event,isolated.sessionId).excerpts).toHaveLength(0)
+  service.closeWorkbenchBrowser(event,isolated.sessionId)
   const next = await service.openWorkbenchBrowser(event, input)
   const locate = () => service.locateWorkbenchBrowserEvidence(event, next.sessionId, evidence.evidenceId)
   expect((await locate()).status).toBe('located')
   currentText = '已换版'
   expect((await locate()).status).toBe('changed')
-  expect(service.workbenchLibrary(input).excerpts[0]?.quote).toBe('分母 67')
+  expect(service.workbenchLibrary(event,next.sessionId).excerpts[0]?.quote).toBe('分母 67')
   bound = false
   try { await expect(locate()).rejects.toThrow('绑定') } finally { bound = true }
-  service.workbenchLibrary(input, { kind: 'remove-evidence', evidenceId: evidence.evidenceId })
+  service.workbenchLibrary(event,next.sessionId, { kind: 'remove-evidence', evidenceId: evidence.evidenceId })
   await expect(locate()).rejects.toThrow('无权')
 })
 
@@ -339,7 +344,7 @@ test('G47 版本检查和高亮之间改变筛选时将 changed 返回给用户'
   const { evidence } = await service.createWorkbenchBrowserEvidence(event, sessionId)
   changedAtHighlight = true
   expect(await service.locateWorkbenchBrowserEvidence(event, sessionId, evidence.evidenceId)).toMatchObject({ status: 'changed' })
-  expect(service.workbenchLibrary(scope).excerpts[0]?.quote).toBe('分子 43')
+  expect(service.workbenchLibrary(event, sessionId).excerpts[0]?.quote).toBe('分子 43')
   service.closeWorkbenchBrowser(event, sessionId)
 })
 
@@ -995,13 +1000,15 @@ test('人工纠正对照仅替换指定预览，按原始行和数字重算并�
     expect(() => preview(id)).toThrow('无权预览')
     expect(() => compare(corrected, id)).toThrow('原对照')
     expect(preview(separate.snapshot.snapshotId).text).toBe(separate.text)
-    const history = service.workbenchLibrary(scope).corrections
+    const history = service.workbenchLibrary(event, sessionId).corrections
     expect(history).toHaveLength(1)
     expect(history?.[0]).toMatchObject({ from: prior.snapshot.version, to: result.snapshot.version,
       changes: [{ citation: 2, before: { row: 0, numberIndex: 0 }, after: { row: 1, numberIndex: 1 } }] })
     expect(JSON.stringify(history)).not.toMatch(/上月|本月|15元|对照.csv|PRIVATE|https:/)
-    expect(service.workbenchLibrary({ ...scope, accountRef: 'other' }).corrections).toBeUndefined()
-    expect(service.workbenchLibrary(scope, { kind: 'clear-corrections' }).corrections).toHaveLength(0)
+    const other=await service.openWorkbenchBrowser(event,{...scope,accountRef:'other',bounds:{x:0,y:0,width:500,height:400}})
+    expect(service.workbenchLibrary(event,other.sessionId).corrections).toBeUndefined()
+    service.closeWorkbenchBrowser(event,other.sessionId)
+    expect(service.workbenchLibrary(event, sessionId, { kind: 'clear-corrections' }).corrections).toHaveLength(0)
   } finally { service.closeWorkbenchBrowser(event, sessionId) }
 })
 
@@ -1041,8 +1048,8 @@ test('文件提问按确认轮次追溯，跨窗口重读只标记变化原文�
       ['agent-2', 'unresolved'], ['agent-1', 'unchanged'], ['agent-0', 'changed'],
     ])
     expect(JSON.stringify(results)).not.toMatch(/隐私指标|未改|移除|核对|15元|对照.csv/)
-    expect(JSON.stringify(service.workbenchLibrary(scope))).not.toContain('agent-0')
-    service.workbenchLibrary(scope, { kind: 'clear-file-questions' })
+    expect(JSON.stringify(service.workbenchLibrary(event, sessionId))).not.toContain('agent-0')
+    service.workbenchLibrary(event, sessionId, { kind: 'clear-file-questions' })
     expect(uses(next)).toEqual([])
     service.removeWorkbenchSource(event, sessionId, next)
     expect(() => uses(next)).toThrow('重新读取')
@@ -1071,10 +1078,79 @@ test('答复网页标注只回跳同版唯一原文，登录、换版、伪造�
     login = false
     currentText = '分子 44，分母 67'
     expect(await locate()).toBe('changed')
-    service.workbenchLibrary(scope, { kind: 'clear-file-questions' })
+    service.workbenchLibrary(event, sessionId, { kind: 'clear-file-questions' })
     await expect(locate()).rejects.toThrow('失效')
   } finally {
     answerTurn = ''
     service.closeWorkbenchBrowser(event, sessionId)
+  }
+})
+
+test('浏览记录 IPC 只接受主窗口主框架的有效会话，跨窗口读取和删除均不落盘', async () => {
+  const { WORKBENCH_BROWSER_IPC_CHANNELS: channels } = await import('@gravitas/shared')
+  const { registerWorkbenchBrowserIpc } = await import('./workbench-browser-ipc')
+  const { readLibrary } = await import('./workbench-browser-library')
+  type Handler = Parameters<import('electron').IpcMain['handle']>[1]
+  const handlers=new Map<string,Handler>()
+  registerWorkbenchBrowserIpc({handle:(key,fn)=>{handlers.set(key,fn)}})
+  expect([...handlers.keys()].sort()).toEqual(Object.values(channels).sort())
+  const frame={detached:false}
+  const sender={id:786,mainFrame:frame,isDestroyed:()=>false}
+  const event={sender,senderFrame:frame} as unknown as IpcMainInvokeEvent
+  const host={webContents:sender,isDestroyed:()=>false} as unknown as import('electron').BrowserWindow
+  let current: typeof host | null=host
+  mock.module('../main-window',()=>({getMainWindow:()=>current}))
+  const scope={workspaceId:'workspace-a',projectId:'library-qa',accountRef:randomUUID()}
+  const input={...scope,bounds:{x:0,y:0,width:540,height:300}}
+  const invoke=async (e:IpcMainInvokeEvent,channel:string,...args:unknown[])=>handlers.get(channel)!(e,...args)
+  const {sessionId}=await service.openWorkbenchBrowser(event,input)
+  try {
+    service.syncWorkbench(event,sessionId)
+    service.bookmarkWorkbench(event,sessionId)
+    selection='分母 67'
+    const {evidence}=await service.createWorkbenchBrowserEvidence(event,sessionId)
+    const original=readLibrary(scope)
+    expect(original.excerpts[0]?.quote).toBe(selection)
+    const actions=[undefined,{kind:'remove-evidence',evidenceId:evidence.evidenceId},{kind:'clear-history'},
+      {kind:'remove-bookmark',url:original.bookmarks[0]!.url},{kind:'clear-corrections'},{kind:'clear-file-questions'},{kind:'forget-tabs'}]
+    current=null
+    await expect(invoke(event,channels.LIBRARY,sessionId)).rejects.toThrow('主窗口')
+    current=host
+    frame.detached=true
+    await expect(invoke(event,channels.LIBRARY,sessionId)).rejects.toThrow('主窗口')
+    frame.detached=false
+    for(const other of [
+      {...event,sender:{...sender,id:787}}, {...event,senderFrame:{}}, {...event,senderFrame:null},
+    ] as unknown as IpcMainInvokeEvent[]) {
+      for (const channel of Object.values(channels)) {
+        await expect(invoke(other,channel)).rejects.toThrow('主窗口')
+      }
+      for(const action of actions) {
+        await expect(invoke(other,channels.LIBRARY,scope,action)).rejects.toThrow('主窗口')
+        await expect(invoke(other,channels.LIBRARY,sessionId,action)).rejects.toThrow('主窗口')
+      }
+      await expect(invoke(other,channels.OPEN,input)).rejects.toThrow('主窗口')
+      await expect(invoke(other,channels.BOOKMARK,sessionId)).rejects.toThrow('主窗口')
+    }
+    await expect(invoke(event,channels.LIBRARY,scope)).rejects.toThrow('无权')
+    await expect(invoke(event,channels.LIBRARY,'missing')).rejects.toThrow('无权')
+    const foreign={...event,sender:{...sender,id:788}} as unknown as IpcMainInvokeEvent
+    const other=await service.openWorkbenchBrowser(foreign,{...input,accountRef:'foreign'})
+    for(const action of actions) {
+      await expect(invoke(event,channels.LIBRARY,other.sessionId,action)).rejects.toThrow('无权')
+    }
+    service.closeWorkbenchBrowser(foreign,other.sessionId)
+    bound=false
+    for(const action of actions) await expect(invoke(event,channels.LIBRARY,sessionId,action)).rejects.toThrow('绑定')
+    bound=true
+    expect(readLibrary(scope)).toEqual(original)
+    expect(await invoke(event,channels.LIBRARY,sessionId)).toEqual(original)
+    expect((await invoke(event,channels.LIBRARY,sessionId,actions[1])).excerpts).toHaveLength(0)
+    service.closeWorkbenchBrowser(event,sessionId)
+    for(const action of actions) await expect(invoke(event,channels.LIBRARY,sessionId,action)).rejects.toThrow('无权')
+    expect(readLibrary(scope).bookmarks).toHaveLength(1)
+  } finally {
+    bound=true
+    current=null
   }
 })

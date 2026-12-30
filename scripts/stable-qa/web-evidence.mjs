@@ -1,3 +1,5 @@
+import { BrowserWindow } from 'electron'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { manualControl } from '../../apps/electron/src/main/lib/agent-runtime/tool-impls/controlled-interaction'
 import { answerFixture, checkSourceRatio } from './source-ratio.mjs'
@@ -50,6 +52,7 @@ export async function checkWebEvidence(win, workspaceId, projectId, dir) {
     await evaluate("getSelection().selectAllChildren(document.querySelector('p'))")
     const firstQuestion = await checkFirstQuestion(event, sessionId, evaluate, { workspaceId, projectId }, started)
     const { evidence } = await workbench.createWorkbenchBrowserEvidence(event, sessionId)
+    await checkLibraryWindow(win, sessionId, evidence.evidenceId)
     const locate = async () => (await workbench.locateWorkbenchBrowserEvidence(event, sessionId, evidence.evidenceId)).status
     assert.equal(await locate(), 'located')
     const before = await browserController.captureSnapshot(sessionId)
@@ -191,5 +194,32 @@ async function checkPeriod(event, sessionId, evaluate, locate) {
     assert.equal(await watch({ kind: 'cancel', revision: steady.revision }), null)
   } finally {
     updateSettings({ notificationsEnabled: enabled })
+  }
+}
+
+// 两扇窗口使用同一份打包 preload。副窗口只有本地空白页，拒绝时必须来自主进程授权检查。
+async function checkLibraryWindow(win, sessionId, evidenceId) {
+  const other = new BrowserWindow({
+    show: false,
+    webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+  })
+  const invoke = (target, id, action) => target.webContents.executeJavaScript(`
+    (async () => {
+      try {
+        return await window.electronAPI.workbenchBrowser.library(...${JSON.stringify(action ? [id, action] : [id])})
+      } catch (err) { return String(err) }
+    })()
+  `)
+  try {
+    await other.loadURL('about:blank')
+    const original = await invoke(win, sessionId)
+    assert(original.excerpts?.some(item => item.evidence.evidenceId === evidenceId), '主窗口未读到本次摘录')
+    assert.match(await invoke(win, { workspaceId: 'qa' }), /无权操作该浏览器会话/)
+    for (const action of [undefined, { kind: 'remove-evidence', evidenceId }, { kind: 'clear-history' }]) {
+      assert.match(await invoke(other, sessionId, action), /仅主窗口的主框架/)
+    }
+    assert.deepEqual(await invoke(win, sessionId), original)
+  } finally {
+    other.destroy()
   }
 }

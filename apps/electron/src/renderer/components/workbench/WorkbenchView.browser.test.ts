@@ -103,6 +103,11 @@ beforeAll(async () => {
         return path.endsWith('报告.html') ? {resolvedPath:path} : null
       },
       workbenchBrowser: {
+        library: async (id,action) => {
+          ;(window.libraryCalls ??= []).push({id,action})
+          return {tabs:[{url:'https://example.invalid/',title:'上次页面'}],active:0,bookmarks:[],excerpts:[],
+            history:action?.kind==='clear-history'?[]:[{url:'https://example.invalid/',title:'浏览记录样例',at:1}]}
+        },
         rooms:async()=>window.revoked?[]:[{projectId:'p0',workspaceId:'ws-other',project:'联测项目',workspace:'协作环境',accountRef:'secondary',updatedAt:10,needsReview:true}],
         room: async (id, command) => {
           const room = window.room ??= { id:'r', revision:0, members:['user','analyst','reviewer'], rounds:[], evidence:[], outdated:[], timeline:[], operations:[], taskLinks:[], reports:[], changes:[], observed:[] }
@@ -687,4 +692,28 @@ browserTest('旧批准正文否决时报告摘要与交付入口一致，仍可�
   }
   expect(await button('改写第 1 段').isEnabled()).toBe(true)
   expect(await page.getByText(/原始送审稿/).count()).toBeGreaterThan(0)
+},20000)
+
+
+browserTest('浏览记录按需打开空白会话，清空只传会话编号，切换身份不展示旧记录',async()=>{
+  await renderWorkbenchFixture(1,1280)
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  await click('打开工作台')
+  await click('浏览网页')
+  await page.getByLabel('网页地址').fill('https://pending.invalid/')
+  expect(await page.evaluate<unknown>('window.libraryCalls')).toBeUndefined()
+  await click('浏览历史')
+  await page.getByText(/浏览记录样例/).waitFor()
+  const calls=await page.evaluate<BrowserCalls>('window.fixture.facts().browserCalls')
+  expect(calls.open).toHaveLength(1)
+  expect(calls.open[0]?.url).toBeUndefined()
+  expect(calls.open[0]).toMatchObject({restoreTabs:false})
+  expect(calls.navigate).toEqual([])
+  await click('清空历史')
+  await page.getByText('暂无记录').waitFor()
+  expect(await page.evaluate<unknown>('window.libraryCalls')).toEqual([{id:'browser-1'},{id:'browser-1',action:{kind:'clear-history'}}])
+  await page.getByLabel('浏览身份').selectOption('secondary')
+  await page.getByRole('button',{name:'启用浏览'}).waitFor()
+  expect(await page.getByText('暂无记录').count()).toBe(0)
+  expect(await page.evaluate<number>('window.libraryCalls.length')).toBe(2)
 },20000)
