@@ -92,3 +92,35 @@ test('三个本机服务各有两个工作区，相同资源名称与 URI 也不
     for (const link of connections) link.release()
   }
 }, 30_000)
+
+test('释放一份资源租约立即拒绝旧读取，最后一份释放后重连新进程', async () => {
+  const workspace = createAgentWorkspace('资源租约隔离')
+  const scope = { workspaceId: workspace.id }
+  const entry = { enabled: true, type: 'stdio', command: process.execPath,
+    args: ['-e', script.replace("'本月 43/67'", 'String(process.pid)')] }
+  writeFileSync(getWorkspaceMcpPath(workspace.slug), JSON.stringify({ servers: { local: entry } }))
+  const connect = () => connectResourceList(scope, 'local')
+  const first = await connect()
+  const read = async (link: typeof first) => (await link.read(link.choices[0]!.id)).rows[0]!.text
+  try {
+    const sibling = await connect()
+    const pid = await read(first)
+    try {
+      first.release()
+      first.release()
+      expect(await read(sibling)).toBe(pid)
+      expect(first.check).toThrow('已断开')
+      await expect(read(first)).rejects.toThrow('已断开')
+    } finally { sibling.release() }
+    const renewed = await connect()
+    try {
+      expect(await read(renewed)).not.toBe(pid)
+      renewed.release('handoff')
+      expect(renewed.check).not.toThrow()
+      await expect(read(renewed)).rejects.toThrow('已断开')
+      writeFileSync(getWorkspaceMcpPath(workspace.slug), '{"servers":{}}')
+      expect(renewed.check).toThrow('授权已变化')
+    }
+    finally { renewed.release() }
+  } finally { first.release() }
+}, 15000)

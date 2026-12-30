@@ -31,10 +31,17 @@ export async function connectResourceList(scope: WorkbenchScope, server: string)
   const config = Object.hasOwn(servers, server) && servers[server]
   if (!config || !config.enabled) throw new Error('连接器尚未启用')
   const revision = resourceRevision(slug, config)
-  const { manager, release } = await acquireMcpClientManager(slug, { [server]: config }, getAgentWorkspacePath(slug), { leaseRevision: revision })
+  const { manager, release: releaseLease } = await acquireMcpClientManager(slug, { [server]: config }, getAgentWorkspacePath(slug), { leaseRevision: revision })
+  let state: 'active' | 'handoff' | 'closed' = 'active'
+  const release = (mode: 'handoff' | 'closed' = 'closed') => {
+    if (state !== 'active') return
+    state = mode
+    releaseLease({ disconnectIfIdle: mode === 'closed' })
+  }
   try {
     const identity = manager.getConnectionIdentity(server)
     const check = () => {
+      if (state === 'closed') throw new Error('资源连接已断开，请重新选择')
       const current = settings(scope.workspaceId)
       const active = current.servers[server]
       if (current.slug !== slug || !active?.enabled || resourceRevision(slug, active) !== revision
@@ -49,8 +56,13 @@ export async function connectResourceList(scope: WorkbenchScope, server: string)
       id: randomUUID(),
       label: item.name && item.name !== item.uri && !item.name.includes('://') ? item.name.slice(0, 120) : `资源 ${index + 1}`,
     }))
-    async function read(id: string): Promise<WorkbenchReading> {
+    // 切换到 Agent 时可继续核验冻结正文，但不得再发起或接收资源读取。
+    const checkRead = () => {
+      if (state !== 'active') throw new Error('资源连接已断开，请重新选择')
       check()
+    }
+    async function read(id: string): Promise<WorkbenchReading> {
+      checkRead()
       const index = choices.findIndex(c => c.id === id)
       if (index < 0) throw new Error('请选择列表中的资源')
       const uri = entries[index]!.uri
@@ -59,9 +71,9 @@ export async function connectResourceList(scope: WorkbenchScope, server: string)
         await registerMcpResourceSource(manager, {
           sourceId, server, uri, workspaceId: scope.workspaceId, projectId: scope.projectId, policyRevision: revision,
         })
-        check()
+        checkRead()
         const result = await readMcpResourceSource(manager, sourceId)
-        check()
+        checkRead()
         if (result.mimeType && !/^(text\/|application\/(?:json|xml|[\w-]+\+json)\b)/i.test(result.mimeType)) throw new Error('当前仅支持文本资源')
         if (result.content.length > 2_000_000) throw new Error('资源过大，请在来源中缩小范围')
         const parsed = readingRows()
