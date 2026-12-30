@@ -615,3 +615,22 @@ browserTest('项目索引保留全局导航，空列表可管理，三十个项�
     expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ view: 'project-studio', project: 'p19', start })
   }
 }, 30000)
+
+browserTest('主窗口会话和项目沿用原型配色，特殊主题与独立窗口仍使用用户设置', async () => {
+  await page.goto('about:blank')
+  await page.setContent('<div class="gv-host"><div class="gv-shell"><div class="bg-content-area"></div></div></div><button class="bg-primary">操作</button>')
+  await page.addStyleTag({ path: join(dir, 'app.css') })
+  await page.addStyleTag({ path: join(dir, 'entry.css') })
+  const colors = (theme: string, main: boolean) => page.evaluate(({ theme, main }) => {
+    document.documentElement.className = theme
+    document.body.firstElementChild!.classList.toggle('gv-host', main)
+    return ['.bg-content-area', 'button'].map(selector => getComputedStyle(document.querySelector(selector)!).backgroundColor)
+  }, { theme, main })
+  const original = await colors('', false)
+  expect(await colors('', true)).toEqual(['rgb(250, 251, 249)', 'rgb(23, 106, 78)'])
+  expect(await colors('dark', true)).toEqual(['rgb(19, 29, 24)', 'rgb(130, 217, 174)'])
+  for (const theme of ['theme-ocean-light', 'dark theme-forest-dark']) {
+    expect(await colors(theme, true)).toEqual(await colors(theme, false))
+  }
+  expect(await colors('', false)).toEqual(original)
+})

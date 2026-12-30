@@ -1,4 +1,41 @@
-/* Gravitas-2.0.html 的尺寸与排版仅应用于新版界面，保留嵌入工具自身样式。 */
+/* 主窗口和挂到 body 的菜单共用 2.0 色值。保留 Tailwind 的 HSL 透明度语法，
+   不重写用户指定的特殊主题、警告与错误色，也不作用于独立窗口。 */
+:root:not([class*="theme-"]) body:has(.gv-host) {
+  --content-area: 90 20% 98%;
+  --background: 120 12.5% 96.9%;
+  --foreground: 160 15.8% 14.9%;
+  --primary: 159.8 64.3% 25.3%;
+  --primary-foreground: 0 0% 100%;
+  --card: 0 0% 100%;
+  --muted: 140 16.7% 92.9%;
+  --muted-foreground: 142.1 10.3% 36.3%;
+  --accent: 137.1 28% 90.2%;
+  --border: 127.5 12.9% 87.8%;
+  --input: var(--border);
+  --secondary: var(--muted);
+  --popover: var(--card);
+  --dialog: var(--card);
+  --ring: var(--primary);
+  --selection-accent: var(--primary);
+  --card-foreground: var(--foreground);
+  --secondary-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --dialog-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+}
+:root.dark:not([class*="theme-"]) body:has(.gv-host) {
+  --content-area: 150 20.8% 9.4%;
+  --background: 147.3 19.3% 11.2%;
+  --foreground: 138 26.3% 92.5%;
+  --primary: 150.3 53.4% 68%;
+  --primary-foreground: var(--content-area);
+  --card: 147.7 18.3% 13.9%;
+  --muted: 150 22.4% 19.2%;
+  --muted-foreground: 146.2 9.8% 67.8%;
+  --accent: 145.7 25.5% 21.6%;
+  --border: 147.3 14.7% 29.4%;
+}
+
 .gv-shell {
   --gv-fg: #202c28;
   --gv-muted: #738079;

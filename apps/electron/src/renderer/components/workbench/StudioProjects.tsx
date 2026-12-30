@@ -44,12 +44,14 @@ export function StudioProjects({ projects, loading, failed, refresh }: ProjectsP
   const manage = () => { owner(null); navigate('projects') }
   const counts = new Map<string, number>()
   for (const { project } of projects) counts.set(project.title, (counts.get(project.title) ?? 0) + 1)
-  return <ConfigPage path="Gravitas　 /　 个人空间" title="项目" subtitle="进入项目后，资料、对话、成员和历史都限定在当前项目。">
+  return <ConfigPage path="Gravitas　 /　 个人空间" title="项目" subtitle={<>
+    进入项目后，资料、对话、成员和历史都限定在当前项目。
+    <button className="ml-3 font-medium text-primary hover:underline" onClick={manage}>项目管理与新建</button>
+  </>}>
     {failed && <p role="alert">项目列表读取失败。<button className="gv-button gv-link" onClick={refresh}>重新读取</button></p>}
     {!failed && !projects.length && <p role="status" className="gv-call">{loading ? '正在读取项目…' : '还没有项目。可在项目管理中创建或恢复项目。'}</p>}
     <div className="grid gap-4">
       {projects.map(row => <ProjectPanel key={row.project.id} row={row} duplicate={(counts.get(row.project.title) ?? 0) > 1}/>)}
     </div>
-    <div className="gv-actions"><button className="gv-button gv-outline" onClick={manage}>项目管理与新建</button></div>
   </ConfigPage>
 }
