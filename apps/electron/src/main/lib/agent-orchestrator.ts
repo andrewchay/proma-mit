@@ -687,6 +687,7 @@ export class AgentOrchestrator {
     workflowCapabilityPolicy?: import('@gravitas/shared').WorkflowCapabilityPolicy
     disableTools?: boolean
     snapshotOnly?: boolean
+    workbenchSnapshotId?: string
   }): Promise<void> {
     const { sessionId, agentRuntime = 'proma', channelId, workspaceId, userMessage, prompt = userMessage, modelId, provider, adapterProvider, apiKey, baseUrl, callbacks, startedAt, permissionMode, worktreeScopedWrite, attachments, triggeredBy, isDelegationSession, skillMentions, requestedOperation, onGoalCheckpoint, prepareGoalRun, assertRunOwner, disableTools } = options
     let userMessageUuid = ''
@@ -720,6 +721,7 @@ export class AgentOrchestrator {
           message: { content: [{ type: 'text', text: userMessage }] },
           parent_tool_use_id: null,
           uuid: userMessageUuid,
+          ...(options.workbenchSnapshotId && { workbenchSnapshotId: options.workbenchSnapshotId }),
           _createdAt: Date.now(),
           _attachments: attachments,
         } as unknown as SDKMessage
@@ -1005,6 +1007,7 @@ export class AgentOrchestrator {
     workflowCapabilityPolicy?: import('@gravitas/shared').WorkflowCapabilityPolicy
     disableTools?: boolean
     snapshotOnly?: boolean
+    workbenchSnapshotId?: string
   }): Promise<void> {
     const { sessionId, channelId, workspaceId, userMessage, prompt = userMessage, modelId, provider, apiKey, baseUrl, callbacks, startedAt, permissionMode, attachments, triggeredBy, isDelegationSession, skillMentions, requestedOperation, runtimeBudgetLimitUsd, onGoalCheckpoint, prepareGoalRun, assertRunOwner, disableTools } = options
     let userMessageUuid = ''
@@ -1063,6 +1066,7 @@ export class AgentOrchestrator {
           message: { content: [{ type: 'text', text: userMessage }] },
           parent_tool_use_id: null,
           uuid: userMessageUuid,
+          ...(options.workbenchSnapshotId && { workbenchSnapshotId: options.workbenchSnapshotId }),
           _attachments: attachments,
           _createdAt: Date.now(),
         } as unknown as SDKMessage
@@ -2496,6 +2500,7 @@ export class AgentOrchestrator {
           permissionMode: initialPermissionMode,
           disableTools,
           snapshotOnly,
+          workbenchSnapshotId: input.sourceSnapshot?.snapshotId,
           attachments,
           triggeredBy,
           isDelegationSession,
@@ -2529,6 +2534,7 @@ export class AgentOrchestrator {
         permissionMode: initialPermissionMode,
         disableTools,
         snapshotOnly,
+        workbenchSnapshotId: input.sourceSnapshot?.snapshotId,
         worktreeScopedWrite: worktreeScopedWrite === true,
         attachments,
         triggeredBy,

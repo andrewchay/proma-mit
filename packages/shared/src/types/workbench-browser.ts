@@ -159,6 +159,10 @@ export interface WorkbenchPick {
   numberIndex?: number
 }
 export interface WorkbenchFileQuestion {
+  turnId?: string
+  currentRow?: number
+  /** 仅主动核对时返回，历史索引不保存答复正文。 */
+  excerpts?: string[]
   sessionId: string
   at: number
   comparison: string

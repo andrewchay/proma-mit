@@ -26,7 +26,8 @@ import type { WorkbenchCaptureMode, WorkbenchScope, WorkbenchLibraryAction } fro
 import { bookmarkPage, editLibrary, libraryPage, readLibrary, fileRowDigests, lookupFileQuestions, saveFileQuestion, type FileCitation, saveCorrection, saveExcerpt, saveTabs } from './workbench-browser-library'
 import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
 import { getAgentWorkspace } from './agent-workspace-manager'
-import { getAgentSessionMeta, listAgentSessions } from './agent-session-manager'
+import { answerExcerpts } from './workbench-answer'
+import { getAgentSessionSDKMessages, getAgentSessionMeta, listAgentSessions } from './agent-session-manager'
 import { browserController } from './browser-engine/browser-controller'
 import { assertSafeBrowserUrl } from './browser-engine/browser-policy'
 
@@ -781,7 +782,7 @@ function resolveVerified(event: IpcMainInvokeEvent, input: AgentSendInput, studi
   if (digest !== frozen.previewDigest) throw new Error('发送内容或目标已变化，请重新预览确认')
   if (frozen.fileCitations && !frozen.consumedRequest) {
     const { scope, files } = frozen.fileCitations
-    saveFileQuestion(scope, { files, sessionId: input.sessionId, at: Date.now(), comparison: frozen.snapshot.version })
+    saveFileQuestion(scope, { files, turnId: frozen.snapshot.snapshotId, sessionId: input.sessionId, at: Date.now(), comparison: frozen.snapshot.version })
   }
   frozen.consumedRequest = request
   const context = JSON.stringify({
@@ -1079,7 +1080,7 @@ export async function saveWorkbenchStoryboard(event: IpcMainInvokeEvent, id: str
   }
 }
 
-export function workbenchFileQuestions(event: IpcMainInvokeEvent, id: string, key: string) {
+export function workbenchFileQuestions(event: IpcMainInvokeEvent, id: string, key: string, turnId?: string) {
   const scope = assertOwner(event, id)
   const entry = scope.readings?.get(key)
   if (!entry || entry.superseded || entry.reading.kind !== 'file' || !entry.reading.snapshot.sourceId.startsWith('file-')
@@ -1089,7 +1090,13 @@ export function workbenchFileQuestions(event: IpcMainInvokeEvent, id: string, ke
     !session.archived && !session.parentSessionId && !session.sourceDelegationId && !session.sourceAutomationId &&
     !session.ownerHandoff && !session.ownerReadOnly && !session.ownerPlanningProjectId
   ).map(session => session.id))
-  return lookupFileQuestions(scope, entry.reading, allowed)
+  const questions = lookupFileQuestions(scope, entry.reading, allowed)
+  if (turnId !== undefined) {
+    const question = questions.find(row => row.turnId === turnId)
+    if (!turnId || !question) throw new Error('提问记录或会话已失效')
+    question.excerpts = answerExcerpts(getAgentSessionSDKMessages(question.sessionId), turnId, question.citation)
+  }
+  return questions
 }
 
 export async function workbenchVideoImpact(event: IpcMainInvokeEvent, id: string, key: string) {

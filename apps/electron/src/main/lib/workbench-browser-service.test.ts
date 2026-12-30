@@ -54,6 +54,7 @@ mock.module('electron', () => ({ ...buildElectronMock(), BrowserWindow: { fromWe
 }))
 mock.module('./agent-workspace-manager', () => ({ getAgentWorkspace: () => ({ id: 'workspace-a', slug: 'workspace-a' }), getWorkspaceMcpConfig: () => ({ servers: {} }) }))
 mock.module('./agent-session-manager', () => ({
+  getAgentSessionSDKMessages: () => [],
   listAgentSessions: () => ['agent-0', 'agent-1', 'agent-2'].map(id => ({ id, workspaceId: 'workspace-a' })),
   getAgentSessionMeta: (sessionId: string) => ({ projectId: sessionId.startsWith('studio-') ? 'studio' : undefined, ownerReadOnly: sessionId === 'studio-owner', workspaceId: sessionId === 'agent-b' ? 'workspace-b' : 'workspace-a' }) }))
 mock.module('./browser-engine/browser-controller', () => ({ browserController: controller }))
@@ -1018,6 +1019,10 @@ test('文件提问按确认轮次追溯，跨窗口重读只标记变化原文�
     writeFileSync(picked, '隐私指标,18元\n未改,11元')
     const next = await read()
     const results = uses(next)
+    expect(results.map(q => q.currentRow)).toEqual([undefined, 1, 0])
+    expect(results.every(q => !q.excerpts)).toBe(true)
+    expect(service.workbenchFileQuestions(event, sessionId, next, prompts[0]!.snapshotId)[2]?.excerpts).toEqual([])
+    expect(() => service.workbenchFileQuestions(event, sessionId, next, 'other')).toThrow('已失效')
     expect(results.map(item => [item.sessionId, item.state])).toEqual([
       ['agent-2', 'unresolved'], ['agent-1', 'unchanged'], ['agent-0', 'changed'],
     ])

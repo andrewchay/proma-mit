@@ -246,6 +246,20 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
               }
               openSession('agent', entry.sessionId, '关联提问')
             })}>打开原会话</button></p>
+            {entry.turnId ? <button className="text-primary" onClick={() => void run(async () => {
+              setHistory(null)
+              const entries = await api.fileQuestions(sessionId, item.snapshotId, entry.turnId)
+              setHistory({ key: item.snapshotId, entries })
+            })}>核对答复引用</button> : <p>旧记录缺少轮次，请打开原会话核对。</p>}
+            {entry.excerpts && <div className="space-y-1">
+              <p>{entry.excerpts.length ? '答复中标有该编号的正文（最多 20 行），请核对原文。' : '未找到可核对的正文标注，请查看原会话。'}</p>
+              {entry.excerpts.map((line, j) => <p key={j} className="break-words">{line}</p>)}
+              {!!entry.excerpts.length && entry.currentRow !== undefined && item.document.rows[entry.currentRow] && <details>
+                <summary className="cursor-pointer text-primary">[{entry.citation}] {entry.state === 'changed' ? '查看新版位置（内容已变）' : '查看对应原文'}</summary>
+                <p>{item.document.rows[entry.currentRow]!.location}</p>
+                <blockquote className="whitespace-pre-wrap break-words">{item.document.rows[entry.currentRow]!.text}</blockquote>
+              </details>}
+            </div>}
           </div>)}
         </div>}
       </SourceCard>)}

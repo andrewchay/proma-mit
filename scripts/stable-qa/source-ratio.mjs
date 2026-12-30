@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { runAgentHeadless } from '../../apps/electron/src/main/lib/agent-service'
 import { dialog } from 'electron'
 import { createAgentSession, updateAgentSessionMeta } from '../../apps/electron/src/main/lib/agent-session-manager'
 import { createChannel } from '../../apps/electron/src/main/lib/channel-manager'
@@ -42,7 +45,7 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
     const pick = doc => ({ snapshotId: doc.snapshot.snapshotId, row: 1, numberIndex: 0 })
     const compareWith = doc => compareWorkbenchSources(event, sessionId, [web, pick(doc)])
     const wrong = compareWorkbenchSources(event, sessionId, [web, { ...pick(first), row: 2 }])
-    const correctedAgentId = confirmFixture(event, sessionId, scope, wrong.snapshot.snapshotId, /68%/)
+    const correctedAgentId = confirmFixture(event, sessionId, scope, wrong.snapshot.snapshotId, /68%/).sessionId
     const revised = compareWorkbenchSources(event, sessionId, [web, pick(first)], wrong.snapshot.snapshotId)
     assert.match(revised.text, /分子增加 8，分母增加 8/)
     assert.doesNotMatch(revised.text, /第 3 行/)
@@ -54,11 +57,15 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
     assert.deepEqual(changes[0].changes, [{ citation: 2, before: { row: 2, numberIndex: 0 }, after: { row: 1, numberIndex: 0 } }])
     assert.doesNotMatch(JSON.stringify(changes), /rates|完成率|51\/75|http:/)
     writeFileSync(dir + '/correction.json', JSON.stringify({ scope, changes }))
-    const agentId = confirmFixture(event, sessionId, scope, revised.snapshot.snapshotId)
+    const turn = revised.snapshot.snapshotId
+    const agentId = await answerFixture(event, sessionId, scope, turn)
+    const answers = workbenchFileQuestions(event, sessionId, first.snapshot.snapshotId, turn)
+    assert.deepEqual(answers[0].excerpts, ['完成率变化 [1][2]。'])
+    assert.equal(answers[1].excerpts, undefined)
     const questions = key => workbenchFileQuestions(event, sessionId, key)
     assert.equal(questions(first.snapshot.snapshotId)[0].state, 'same')
     assert.deepEqual(questions(first.snapshot.snapshotId).map(q => [q.sessionId, q.corrected]), [[agentId, false], [correctedAgentId, true]])
-    writeFileSync(dir + '/question.json', JSON.stringify({ scope, agentId, correctedAgentId }))
+    writeFileSync(dir + '/question.json', JSON.stringify({ scope, agentId, correctedAgentId, turn }))
     const before = compareWith(first)
     assert.match(before.text, /分子增加 8，分母增加 8/)
     writeFileSync(file, '指标,结果\n完成率,50/75')
@@ -92,10 +99,42 @@ export function checkCorrectionRestart(dir) {
 }
 
 // 只验证确认与交接，停止在编排器之前。没有真实模型请求。
-function confirmFixture(event, sessionId, scope, snapshotId, expected = /51\/75/) {
+// 只走回环服务，使用真实预览、编排和会话落盘。答复为固定测试文本。
+async function answerFixture(event, sessionId, scope, turn) {
+  const requests = []
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    requests.push(body)
+    const meta = { id: 'chatcmpl-qa', created: 1767225600, model: 'local-qa', object: 'chat.completion.chunk',
+      usage: { prompt_tokens: 16, completion_tokens: 8, total_tokens: 24 } }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const message = { role: 'assistant', content: '两期 [1]。\n完成率变化 [1][2]。\n不存在 [22]。' }
+    for (const [delta, finish_reason] of [[message, null], [{}, 'stop']]) {
+      res.write('data: ' + JSON.stringify({ ...meta, choices: [{ index: 0, delta, finish_reason }] }) + '\n\n')
+    }
+    res.end('data: [DONE]\n\n')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const input = confirmFixture(event, sessionId, scope, turn, /51\/75/, server.address().port)
+    const errors = []
+    await runAgentHeadless({ ...input, agentRuntime: 'ai-sdk', permissionMode: 'auto', startedAt: Date.now() },
+      { onError: error => errors.push(error), onComplete() {}, onTitleUpdated() {} })
+    assert.deepEqual(errors, [])
+    assert.equal(requests.length, 1)
+    assert.match(requests[0], /51\/75/)
+    return input.sessionId
+  } finally {
+    server.close()
+  }
+}
+
+function confirmFixture(event, sessionId, scope, snapshotId, expected, port = 1) {
   const modelId = 'local-qa'
   const { id: channelId } = createChannel({ name: '文件核对 ' + snapshotId, provider: 'openai',
-    baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'qa-only', enabled: true, models: [{ id: modelId, name: 'QA', enabled: true }] })
+    baseUrl: 'http://127.0.0.1:' + port + '/v1', apiKey: 'qa-only', enabled: true, models: [{ id: modelId, name: 'QA', enabled: true }] })
   const { id } = createAgentSession('合成文件核对', channelId, scope.workspaceId, modelId, 'ai-sdk')
   updateAgentSessionMeta(id, { projectId: scope.projectId })
   const target = { channelId, modelId, userMessage: '核对两项比例' }
@@ -104,11 +143,11 @@ function confirmFixture(event, sessionId, scope, snapshotId, expected = /51\/75/
     clientQueueId, sourceSnapshot: { sessionId, snapshotId } })
   assert.equal(input.disableTools, true)
   assert.match(input.runtimeInstruction, expected)
-  return id
+  return input
 }
 
 export async function checkQuestionRestart(win, dir) {
-  const { scope, agentId, correctedAgentId } = JSON.parse(readFileSync(dir + '/question.json', 'utf8'))
+  const { scope, agentId, correctedAgentId, turn } = JSON.parse(readFileSync(dir + '/question.json', 'utf8'))
   const event = { sender: win.webContents }
   const { sessionId } = await openWorkbenchBrowser(event, { ...scope, bounds: { x: 0, y: 0, width: 640, height: 460 } })
   const original = dialog.showOpenDialog
@@ -118,7 +157,11 @@ export async function checkQuestionRestart(win, dir) {
     const trace = () => workbenchFileQuestions(event, sessionId, file.snapshot.snapshotId)
     assert.deepEqual(trace().map(row => [row.sessionId, row.state]), [[agentId, 'changed'], [correctedAgentId, 'unresolved']])
     assert.doesNotMatch(JSON.stringify(trace()), /rates|完成率|51\/75|http:/)
+    const answer = () => workbenchFileQuestions(event, sessionId, file.snapshot.snapshotId, turn)[0]
+    assert.deepEqual(answer().excerpts, ['完成率变化 [1][2]。'])
+    assert.equal(answer().currentRow, 1)
     workbenchLibrary(scope, { kind: 'clear-file-questions' })
+    assert.throws(answer, /已失效/)
     assert.deepEqual(trace(), [])
   } finally {
     dialog.showOpenDialog = original

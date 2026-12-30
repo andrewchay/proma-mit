@@ -116,6 +116,7 @@ export async function checkDesktop(win, dir) {
   await checkWebEvidence(win, workspaceId, projectId, dir)
   checks.push('workbench-correction-recompute')
   checks.push('workbench-file-questions')
+  checks.push('workbench-answer-citation-loopback')
   checks.push('workbench-page-csv-ratio')
   checks.push('workbench-file-revision')
   checks.push('workbench-period-watch')

@@ -25,7 +25,7 @@ function libraryPath(scope: WorkbenchScope): string {
 export type FileCitation = Pick<WorkbenchFileQuestion, 'citation' | 'row' | 'numberIndex'> & {
   sourceId: string; version: string; position: string; excerpt: string
 }
-type Confirmation = Pick<WorkbenchFileQuestion, 'at' | 'comparison' | 'sessionId'> & { files: FileCitation[] }
+type Confirmation = Pick<WorkbenchFileQuestion, 'at' | 'comparison' | 'sessionId' | 'turnId'> & { files: FileCitation[] }
 type StoredLibrary = WorkbenchLibrary & { fileQuestions?: Confirmation[] }
 
 // 不通过通用浏览记录接口暴露会话编号和文件摘要。
@@ -81,24 +81,25 @@ export function fileRowDigests(row: WorkbenchReading['rows'][number]) {
 }
 
 export function lookupFileQuestions(scope: WorkbenchScope, reading: WorkbenchReading, allowed: Set<string>): WorkbenchFileQuestion[] {
-  const positions = new Map<string, string | null>()
-  for (const row of reading.rows) {
+  const positions = new Map<string, { excerpt: string; index: number } | null>()
+  for (const [index, row] of reading.rows.entries()) {
     const { position, excerpt } = fileRowDigests(row)
-    positions.set(position, positions.has(position) ? null : excerpt)
+    positions.set(position, positions.has(position) ? null : { excerpt, index })
   }
   const results: WorkbenchFileQuestion[] = []
   const { fileQuestions = [], corrections = [] } = load(scope)
-  for (const { files, at, sessionId, comparison } of fileQuestions) {
+  for (const { files, at, sessionId, comparison, turnId } of fileQuestions) {
     if (!allowed.has(sessionId)) continue
     for (const file of files) {
       if (file.sourceId !== reading.snapshot.sourceId) continue
-      const excerpt = positions.get(file.position)
+      const current = positions.get(file.position)
+      const excerpt = current?.excerpt
       const state = !excerpt ? 'unresolved' : excerpt !== file.excerpt ? 'changed'
         : file.version === reading.snapshot.version ? 'same' : 'unchanged'
       const corrected = corrections.some(record => record.from === comparison && record.at >= at &&
         record.changes.some(change => change.citation === file.citation && change.before.row === file.row &&
           change.before.numberIndex === file.numberIndex))
-      results.push({ sessionId, at, comparison, corrected, citation: file.citation, row: file.row, numberIndex: file.numberIndex, state })
+      results.push({ sessionId, turnId, currentRow: current?.index, at, comparison, corrected, citation: file.citation, row: file.row, numberIndex: file.numberIndex, state })
     }
   }
   return results

@@ -304,6 +304,8 @@ export interface SDKAssistantMessage {
 
 /** SDK user 消息 */
 export interface SDKUserMessage {
+  /** 本机定位工作台已确认的提问轮次。 */
+  workbenchSnapshotId?: string
   type: 'user'
   message?: {
     content?: SDKUserContentBlock[]
