@@ -13,10 +13,10 @@
  * 本模块可以被注入替代实现（测试用），服务层只依赖 RunExecutor 接口。
  */
 
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, resolve, sep } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { ALLOWED_INTERPRETERS } from '@gravitas/core/services/academic'
 import type { RunBudget, RunInputManifest } from '@gravitas/shared'
 
@@ -84,6 +84,34 @@ export function minimalEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Proc
   return env
 }
 
+/**
+ * 桌面包直接使用随 Electron 交付的 Node。仅在非 Node 宿主（例如 Bun）下
+ * 探测 PATH 中的绝对路径。探测不带用户脚本，不能按脚本退出码重试。
+ */
+async function nodeRuntime(env: NodeJS.ProcessEnv, deadline: number, signal: AbortSignal) {
+  if (process.versions.electron) {
+    env.ELECTRON_RUN_AS_NODE = '1'
+    return process.execPath
+  }
+  if (!process.versions.bun && process.release.name === 'node') return process.execPath
+  const name = process.platform === 'win32' ? 'node.exe' : 'node'
+  for (const dir of new Set(env.PATH?.split(delimiter))) {
+    if (!isAbsolute(dir)) continue
+    const binary = join(dir, name)
+    if (!existsSync(binary)) continue
+    const timeout = Math.min(2000, deadline - Date.now())
+    if (timeout <= 0 || signal.aborted) break
+    const valid = await new Promise<boolean>(done => {
+      execFile(binary, ['-p', 'process.versions.node'], {
+        cwd: dirname(process.execPath), env, signal, timeout, killSignal: 'SIGKILL',
+        shell: false, windowsHide: true, maxBuffer: 1024,
+      }, (error, stdout) => done(!error && /^\d+\.\d+\.\d+$/.test(stdout.trim())))
+    })
+    if (valid) return binary
+  }
+  return undefined
+}
+
 /** 真实本地执行器 */
 export class LocalRunExecutor implements RunExecutor {
   async execute(request: RunExecutionRequest, signal: AbortSignal): Promise<RunExecutionResult> {
@@ -99,15 +127,24 @@ export class LocalRunExecutor implements RunExecutor {
     }
     const scriptAbs = resolveScriptInsideRoot(root, input.scriptPath!)
 
+    const env = minimalEnv()
+    const deadline = Date.now() + budget.timeoutMs
+    const binary = interpreter === 'node' ? await nodeRuntime(env, deadline, signal) : interpreter
+    if (signal.aborted || Date.now() >= deadline || !binary) {
+      const status = signal.aborted ? 'cancelled' : Date.now() >= deadline ? 'timed-out' : 'failed'
+      const statusReason = status === 'cancelled' ? '运行被取消' : status === 'timed-out' ? '解释器预检超时'
+        : '找不到可用的 Node.js。请检查 Node.js 安装、PATH 和受管启动器配置。项目脚本未运行。'
+      return {status, statusReason, logBytes: 0, outputTruncated: false}
+    }
     mkdirSync(dirname(request.logPath), { recursive: true })
     const logStream = createWriteStream(request.logPath, { flags: 'a' })
     const hash = createHash('sha256')
     let written = 0
     let truncated = false
 
-    const child = spawn(interpreter, [scriptAbs, ...(input.args ?? [])], {
+    const child = spawn(binary, [scriptAbs, ...(input.args ?? [])], {
       cwd: root,
-      env: minimalEnv(),
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
       // 不用 shell: true —— 这是本执行器的关键安全属性
       shell: false,
@@ -133,7 +170,7 @@ export class LocalRunExecutor implements RunExecutor {
     const timer = setTimeout(() => {
       timedOut = true
       child.kill('SIGKILL')
-    }, budget.timeoutMs)
+    }, Math.max(1, deadline - Date.now()))
 
     const abortHandler = () => child.kill('SIGTERM')
     signal.addEventListener('abort', abortHandler, { once: true })

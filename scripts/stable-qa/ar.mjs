@@ -50,6 +50,8 @@ export async function checkDesktop(win, dir) {
   checkRestore(dir,restart)
   checks.push('same-tick-backup-retention')
   checks.push(restart?'restore-full-config-skill':'backup-refusal-retention')
+  await checkAcademicNode(dir,restart)
+  checks.push('academic-packaged-node-minimal-env')
   checkSkill(dir,restart)
   checks.push(restart?'inactive-upgrade-local-protected':'origin-conflict')
   checkWorkflow(dir,restart)
@@ -1150,4 +1152,32 @@ async function checkRoomVerdicts(dir,restart) {
     },()=>{}),/未决问题/)
   }
   assert.equal(read().transfers?.length??0,0)
+}
+
+
+// 由安装包的真实执行器运行；无终端 PATH、无用户项目、无外部请求。
+async function checkAcademicNode(dir,restart) {
+  const {LocalRunExecutor}=await import('../../apps/electron/src/main/lib/academic/run-executor')
+  const root=dir+'/academic-node-'+(restart?'reopen':'first')
+  mkdirSync(root,{recursive:true})
+  writeFileSync(root+'/check.cjs',`
+    if (process.env.PROMA_TEST_CONFIG_DIR || process.env.NODE_OPTIONS) process.exit(41)
+    if (process.argv[2] !== 'a b;echo') process.exit(42)
+    console.log(JSON.stringify([process.versions.node,6*7]))
+  `)
+  const logPath=root+'/run.log'
+  const previous=process.env.PATH
+  try {
+    process.env.PATH='/usr/bin:/bin'
+    const result=await new LocalRunExecutor().execute({
+      projectRoot:root,runId:'fixture',logPath,
+      input:{interpreter:'node',scriptPath:'check.cjs',args:['a b;echo']},
+      budget:{maxOutputBytes:4096,timeoutMs:15000},
+    },new AbortController().signal)
+    assert.equal(result.exitCode,0)
+    assert.deepEqual(JSON.parse(readFileSync(logPath,'utf8')),[process.versions.node,42])
+  } finally {
+    if(previous===undefined) delete process.env.PATH
+    else process.env.PATH=previous
+  }
 }

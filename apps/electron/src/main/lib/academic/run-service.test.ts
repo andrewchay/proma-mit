@@ -390,3 +390,42 @@ describe('外部运行导入与 DVC 指针（M6.2）', () => {
     expect(await svc.listArtifacts(projectId)).toHaveLength(0)
   })
 })
+
+describe('Node 解释器预检', () => {
+  async function compute(script: string, brokenOnly = false) {
+    const { run: svc, projectId, workdir } = await setupProject()
+    // 模拟依赖终端私有变量的受管包装器，最小环境不可恢复该变量。
+    const bin = join(tempDir, 'broken')
+    mkdirSync(bin)
+    writeFileSync(join(bin,'node'), '#!/bin/sh\nexec "$PRIVATE_NODE_BIN" "$@"\n', {mode:0o700})
+    process.env.PATH = brokenOnly ? bin : bin + ':' + process.env.PATH
+    process.env.PRIVATE_NODE_BIN = '/private/not-for-children'
+    process.env.NODE_OPTIONS = '--require=missing-module'
+    writeFileSync(join(workdir,'only-once.cjs'),script)
+    const run = await svc.createAndExecuteRun(projectId,{
+      kind:'compute',title:'本地计算',input:{interpreter:'node',scriptPath:'only-once.cjs'},
+      budget:{timeoutMs:10000},
+    })
+    return {run,workdir}
+  }
+
+  test('受管包装器不可用时找到可用 Node，不将私有变量或启动参数交给脚本',async()=>{
+    const {run}=await compute('if(process.env.PRIVATE_NODE_BIN || process.env.NODE_OPTIONS || !process.versions.node) process.exit(22)')
+    expect(run.status).toBe('completed')
+    expect(run.exitCode).toBe(0)
+  })
+
+  test('找不到可用 Node 时说明解释器问题，不尝试执行项目脚本', async()=>{
+    const {run,workdir}=await compute('require("node:fs").writeFileSync("ran","bad")',true)
+    expect(run.status).toBe('failed')
+    expect(run.statusReason).toContain('Node.js')
+    expect((await import('node:fs')).existsSync(join(workdir,'ran'))).toBe(false)
+  })
+
+  test('脚本本身退出 127 时保留退出码且不重试',async()=>{
+    const {run,workdir}=await compute('require("node:fs").appendFileSync("ran","1"); process.exit(127)')
+    expect(run.status).toBe('failed')
+    expect(run.exitCode).toBe(127)
+    expect((await import('node:fs')).readFileSync(join(workdir,'ran'),'utf8')).toBe('1')
+  })
+})
