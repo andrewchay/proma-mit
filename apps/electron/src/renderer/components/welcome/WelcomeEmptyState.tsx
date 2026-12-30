@@ -10,6 +10,7 @@
 import * as React from 'react'
 import { useAtomValue, useAtom } from 'jotai'
 import { Lightbulb, MessageSquare, Bot } from 'lucide-react'
+import { useStandaloneSession } from '../tabs/SessionFrame'
 import { cn } from '@/lib/utils'
 import { userProfileAtom } from '@/atoms/user-profile'
 import { appModeAtom, type AppMode } from '@/atoms/app-mode'
@@ -31,6 +32,7 @@ const MODE_CONFIG: Record<AppMode, { icon: React.ReactNode; label: string }> = {
 }
 
 export function WelcomeEmptyState(): React.ReactElement {
+  const standalone = useStandaloneSession()
   const userProfile = useAtomValue(userProfileAtom)
   const [mode, setMode] = useAtom(appModeAtom)
   const themeStyle = useAtomValue(themeStyleAtom)
@@ -50,6 +52,17 @@ export function WelcomeEmptyState(): React.ReactElement {
     if (targetMode === mode) return
     setMode(targetMode)
   }, [mode, setMode])
+
+  if (standalone) {
+    const config = MODE_CONFIG[mode]
+    return <section className="gv-session-welcome">
+      <div className="gv-over">{displayName}，{greeting}</div>
+      <h1 className="gv-heading"><span className="gv-tile">{config.icon}</span>
+        {mode === 'agent' ? '要完成什么工作？' : '想聊点什么？'}
+      </h1>
+      <p>{tip.text}</p>
+    </section>
+  }
 
   return (
     <div className="flex h-full flex-col items-center justify-center gap-6 px-4">

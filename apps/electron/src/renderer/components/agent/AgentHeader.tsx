@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react'
+import { SessionHeader } from '../tabs/SessionFrame'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Pencil, Check, X, PanelRight, Globe2, Square, Target } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -115,10 +116,7 @@ export function AgentHeader({ sessionId }: AgentHeaderProps): React.ReactElement
   }
 
   return (
-    <div className="relative z-[51] flex items-center gap-2 px-4 h-[48px]">
-      {/* 拖拽层仅覆盖左侧区域，避开右上角 WindowControls（Windows 上 ~126px）。
-          否则 header 的 drag-region 会与按钮重叠，导致 OS hitmask 把单击当成标题栏点击。 */}
-      <div className="absolute inset-0 right-[126px] titlebar-drag-region pointer-events-none" />
+    <SessionHeader>
       {editing ? (
         <div className="flex items-center gap-1.5 flex-1 min-w-0 titlebar-no-drag">
           <input
@@ -150,7 +148,7 @@ export function AgentHeader({ sessionId }: AgentHeaderProps): React.ReactElement
       ) : (
         <>
           <div className="flex items-center gap-1.5 flex-1 min-w-0">
-            <span className="truncate text-sm font-medium text-foreground">
+            <span className="truncate text-sm font-medium text-foreground" title={session.title}>
               {session.title}
             </span>
             <button
@@ -189,7 +187,7 @@ export function AgentHeader({ sessionId }: AgentHeaderProps): React.ReactElement
                   variant="ghost"
                   size="icon"
                   className="relative titlebar-no-drag h-7 w-7 flex-shrink-0"
-                  onClick={togglePanel}
+                  aria-label="打开文件面板" onClick={togglePanel}
                 >
                   <PanelRight className="size-3.5" />
                   {hasFileChanges && (
@@ -204,7 +202,7 @@ export function AgentHeader({ sessionId }: AgentHeaderProps): React.ReactElement
           )}
         </>
       )}
-    </div>
+    </SessionHeader>
   )
 }
 

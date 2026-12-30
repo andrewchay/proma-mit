@@ -32,13 +32,15 @@ export async function checkNavigation(win, dir, restart, label) {
     await wait(180)
   }
   const boxes = selectors => run('(' + JSON.stringify(selectors) + ').map(s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})')
+  const scrollbar = () => run('(()=>{const m=document.querySelector("main.gv-scroll");return m.offsetWidth-m.clientWidth})()')
   const measure = async name => {
     await shot(name)
     const rects = await boxes(['.gv-bar','.gv-global','.gv-article h1','.gv-panel'])
     assert.deepEqual(rects.slice(0,2), [[0,0,1440,51],[0,51,245,699]])
     writeFileSync(prefix + name + '.json', JSON.stringify(rects))
-    assert.deepEqual(rects[2],[305,127,1074,39])
-    assert.deepEqual(rects[3].slice(0,3),[305,220,1074])
+    const width = 1074 - await scrollbar()
+    assert.deepEqual(rects[2],[305,127,width,39])
+    assert.deepEqual(rects[3].slice(0,3),[305,220,width])
     assert.equal(await run('document.querySelectorAll(".gv-bar").length'),1)
     return rects
   }
@@ -54,7 +56,8 @@ export async function checkNavigation(win, dir, restart, label) {
   await until('document.querySelector(".gv-question")')
   const talk = await measure('talk')
   assert.equal(talk[3][3],221)
-  assert.deepEqual(await boxes(['.gv-question']), [[327,271,1030,78]])
+  const talkGutter = await scrollbar()
+  assert.deepEqual(await boxes(['.gv-question']), [[327,271,1030-talkGutter,78]])
   await run(`(()=>{const a=document.querySelector('.gv-question');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(a,'临时未发问题');a.dispatchEvent(new Event('input',{bubbles:true}))})()`)
   await click('带入项目对话')
   const target = '[...document.querySelectorAll("dialog[open] button")].find(b=>b.querySelector("b")?.textContent===' + JSON.stringify(label) + ')'
@@ -77,9 +80,62 @@ export async function checkNavigation(win, dir, restart, label) {
   const chatCanvas = await canvas()
   const dark = await run('document.documentElement.classList.contains("dark")')
   assert.equal(chatCanvas, dark ? 'rgb(19, 29, 24)' : 'rgb(250, 251, 249)')
+  const session = async mode => {
+    await until(`document.querySelector('.gv-session-head [aria-pressed=true]')?.textContent.trim() === "${mode}"`)
+    await until(`document.querySelector('.gv-session [data-input-mode="${mode.toLowerCase()}"]')?.offsetWidth`)
+    assert.equal(await run('document.querySelectorAll(".gv-session-head .titlebar-drag-region, .gv-session-head .gv-tabs").length'), 1)
+    assert.equal(await run('document.querySelectorAll(".gv-bar").length'), 1)
+    assert(await run('document.querySelector(".gv-session").scrollWidth <= document.querySelector(".gv-session").clientWidth'))
+  }
+  await session('Chat')
+  await until('document.querySelector(".gv-session-welcome")')
+  const chatBox = await boxes(['.gv-session-head'])
+  assert.equal(chatBox[0][3], 50)
   await shot('chat')
-  await click('全部对话')
+  await click('编辑标题')
+  await until('document.querySelector(".gv-session-head input")')
+  await run('document.querySelector(".gv-session-head input").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))')
+  await until('!document.querySelector(".gv-session-head input")')
+  await click('Agent')
+  await session('Agent')
+  await shot('agent')
   await resize(960,720)
+  await session('Agent')
+  const files = '.gv-file-panel'
+  const visibleFiles = 'document.querySelector(".gv-file-panel")?.offsetWidth >= 220'
+  if (!await run(visibleFiles)) await click('打开文件面板')
+  await until(visibleFiles)
+  await until(`document.querySelector('.gv-file-panel [aria-label^="附加文件夹"]')?.offsetWidth`)
+  const fileBounds = await run(`(()=>{
+    const panel = document.querySelector('.gv-file-panel').getBoundingClientRect()
+    const actions = document.querySelectorAll('.gv-file-tabs button, .gv-file-panel [aria-label^="附加文件夹"], .gv-file-panel [aria-label^="添加文件到"]')
+    return { width: panel.width, clipped: [...actions].filter(b=>{
+      const r=b.getBoundingClientRect()
+      return r.width > 0 && (r.left < panel.left - 1 || r.right > Math.min(innerWidth, panel.right) + 1)
+    }).map(b=>b.getAttribute('aria-label') || b.innerText) }
+  })()`)
+  await shot('agent-narrow')
+  assert.deepEqual(fileBounds.clipped, [])
+  await click('折叠文件面板')
+  await until('document.querySelector(".gv-file-panel")?.offsetWidth === 0')
+  await click('打开文件面板')
+  await until(visibleFiles)
+  await wait(350)
+  assert.equal((await boxes([files]))[0][2], Math.round(fileBounds.width))
+  await click('Chat')
+  await session('Chat')
+  await click('返回对话列表')
+  await until(`document.querySelector('.gv-question')?.value==='临时未发问题'`)
+  if (restart) {
+    const recent = `[...document.querySelectorAll('section[aria-label="最近对话"] button')].find(b=>b.textContent.includes("AR27"))`
+    await until(recent)
+    await run(recent + '.click()')
+    await session('Chat')
+    await until('document.querySelector(".gv-session")?.innerText.includes("QA27")')
+    await shot('history')
+    await click('返回对话列表')
+    await until(`document.querySelector('.gv-question')?.value==='临时未发问题'`)
+  }
   await click('导航菜单')
   await click('首页')
   await until('document.querySelector("#workbench-title") && !document.querySelector(".gv-open")')
@@ -89,7 +145,7 @@ export async function checkNavigation(win, dir, restart, label) {
   await until(card)
   await shot('projects')
   const projects = await boxes(['.gv-bar','.gv-global','.gv-article h1','.gv-panel'])
-  const gutter = await run('(()=>{const m=document.querySelector("main.gv-scroll");return m.offsetWidth-m.clientWidth})()')
+  const gutter = await scrollbar()
   assert.deepEqual(projects.slice(0,2),talk.slice(0,2))
   assert.deepEqual(projects[2],[305,127,1074-gutter,39])
   assert.deepEqual(projects[3].slice(0,3),[305,220,1074-gutter])
@@ -123,5 +179,5 @@ export async function checkNavigation(win, dir, restart, label) {
   await until('document.querySelector(".gv-question")?.value==="临时未发问题"')
   await click('Gravitas 首页')
   await until('document.querySelector("#workbench-title")')
-  return { talk, projects, gutter, chatCanvas, manageCanvas, primary }
+  return { talk, projects, gutter, chatCanvas, manageCanvas, primary, chatBox, talkGutter, fileBounds }
 }

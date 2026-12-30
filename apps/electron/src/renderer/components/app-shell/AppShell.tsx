@@ -170,7 +170,7 @@ export function AppShell({ contextValue }: AppShellProps): React.ReactElement {
         <div className="relative h-full z-[60]">
           {studio ? <MainArea /> : <StudioSurface>
             <div className="flex-1 min-w-0 h-full overflow-hidden"><MainArea /></div>
-            {showRightPanel && <div className="relative flex items-stretch">
+            {showRightPanel && <div className="gv-file-slot relative flex items-stretch">
               {isPanelOpen && <div className="absolute z-10 inset-y-0 -left-1 w-2 cursor-col-resize hover:bg-primary/30" onMouseDown={handleRightMouseDown}/>}
               <RightSidePanel width={clampedRightPanelWidth}/>
             </div>}

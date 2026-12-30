@@ -138,6 +138,8 @@ export async function checkDesktop(win, dir) {
   const { checkNavigation } = await import('./global-navigation.mjs')
   const navigation = await checkNavigation(win, dir, restart, label)
   checks.push('studio-talk-shell','studio-project-draft-not-sent','studio-session-tools-narrow')
+  checks.push('studio-session-switch','studio-session-narrow','studio-title-cancel','studio-file-panel-fit-restore')
+  checks.push(restart ? 'studio-history-reopen' : 'studio-return-personal-draft')
   checks.push('studio-module-colors','studio-project-create-cancel')
   checks.push('studio-project-index','studio-project-owner-board-tasks-settings','studio-project-management-return')
   checkOfficialDomains(dir)

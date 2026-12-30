@@ -5,6 +5,7 @@
  */
 
 import * as React from 'react'
+import { SessionHeader } from '../tabs/SessionFrame'
 import { useSetAtom } from 'jotai'
 import { Pencil, Check, X, Star, Columns2 } from 'lucide-react'
 import { conversationsAtom } from '@/atoms/chat-atoms'
@@ -65,10 +66,7 @@ export function ChatHeader({ conversation }: ChatHeaderProps): React.ReactElemen
   }
 
   return (
-    <div className="relative z-[51] flex items-center gap-2 px-4 h-[48px]">
-      {/* 拖拽层仅覆盖左侧区域，避开右上角 WindowControls（Windows 上 ~126px）。
-          否则 header 的 drag-region 会与按钮重叠，导致 OS hitmask 把单击当成标题栏点击。 */}
-      <div className="absolute inset-0 right-[126px] titlebar-drag-region pointer-events-none" />
+    <SessionHeader>
       {editing ? (
         <div className="flex items-center gap-1.5 flex-1 min-w-0 titlebar-no-drag">
           <input
@@ -99,7 +97,7 @@ export function ChatHeader({ conversation }: ChatHeaderProps): React.ReactElemen
         </div>
       ) : (
         <div className="flex items-center gap-1.5 flex-1 min-w-0">
-          <span className="truncate text-sm font-medium text-foreground">
+          <span className="truncate text-sm font-medium text-foreground" title={conversation.title}>
             {conversation.title}
           </span>
           <button
@@ -123,6 +121,7 @@ export function ChatHeader({ conversation }: ChatHeaderProps): React.ReactElemen
               type="button"
               variant="ghost"
               size="icon"
+              aria-label={conversation.pinned ? '取消星标' : '星标对话'}
               className={cn('h-7 w-7', conversation.pinned && 'bg-accent text-accent-foreground')}
               onClick={async () => {
                 const updated = await window.electronAPI.togglePinConversation(conversation.id)
@@ -141,6 +140,7 @@ export function ChatHeader({ conversation }: ChatHeaderProps): React.ReactElemen
               variant="ghost"
               size="icon"
               className={cn('h-7 w-7', parallelMode && 'bg-accent text-accent-foreground')}
+              aria-label="并排模式" aria-pressed={parallelMode}
               onClick={() => setParallelMode(!parallelMode)}
             >
               <Columns2 className="size-3.5" />
@@ -149,6 +149,6 @@ export function ChatHeader({ conversation }: ChatHeaderProps): React.ReactElemen
           <TooltipContent side="bottom"><p>{parallelMode ? '关闭并排模式' : '并排模式'}</p></TooltipContent>
         </Tooltip>
       </div>
-    </div>
+    </SessionHeader>
   )
 }

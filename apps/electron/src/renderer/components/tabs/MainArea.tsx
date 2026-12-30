@@ -12,6 +12,7 @@ import { useAtomValue } from 'jotai'
 import { Panel } from '@/components/app-shell/Panel'
 import { SettingsDialog, SettingsModuleView } from '@/components/settings'
 import { WelcomeView } from '@/components/welcome/WelcomeView'
+import { SessionFrame } from './SessionFrame'
 import { SessionErrorBoundary } from './SessionErrorBoundary'
 import { ChatView } from '@/components/chat'
 import { AgentView } from '@/components/agent'
@@ -45,7 +46,6 @@ export function MainArea(): React.ReactElement {
 
   /** 当前激活的会话内容；没有任何选中会话时回落欢迎页。 */
   const renderSession = (): React.ReactElement => {
-    if (scratchPadOpen) return <ScratchPadView />
     if (appMode === 'chat' && currentConversationId) {
       return (
         <SessionErrorBoundary key={currentConversationId} sessionId={currentConversationId}>
@@ -82,14 +82,9 @@ export function MainArea(): React.ReactElement {
           <React.Suspense fallback={<div role="status" className="p-6 text-muted-foreground">加载中…</div>}><WorkModuleComponent /></React.Suspense>
         </Panel>
       ) : (
-      <Panel
-        variant="grow"
-        className={mainPanelClassName}
-      >
-        <div className="flex-1 min-h-0 min-w-0 overflow-hidden titlebar-no-drag">
-          {renderSession()}
-        </div>
-      </Panel>
+        <Panel variant="grow" className={mainPanelClassName}>
+          {scratchPadOpen ? <ScratchPadView /> : <SessionFrame>{renderSession()}</SessionFrame>}
+        </Panel>
       )}
       <SettingsDialog />
     </>

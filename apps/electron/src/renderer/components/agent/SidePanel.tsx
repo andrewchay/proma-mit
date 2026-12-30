@@ -45,7 +45,6 @@ import {
   agentDiffRefreshVersionAtom,
 } from '@/atoms/agent-atoms'
 import { previewPanelOpenMapAtom, previewFileMapAtom } from '@/atoms/preview-atoms'
-import { detectIsWindows } from '@/lib/platform'
 import type { FileEntry, AgentPendingFile } from '@gravitas/shared'
 import { clampRightWorkspaceSplitRatio, createRightWorkspaceSplit } from '@/lib/right-workspace-split'
 
@@ -76,7 +75,6 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
   const revealRightWorkspacePreview = useSetAtom(revealRightWorkspacePreviewAtom)
   const [splitMap, setSplitMap] = useAtom(agentRightWorkspaceSplitAtom)
   const splitState = splitMap[sessionId] ?? null
-  const isWindows = React.useMemo(() => detectIsWindows(), [])
 
   const updateSplitState = React.useCallback((next: typeof splitState) => {
     setSplitMap((prev) => ({ ...prev, [sessionId]: next }))
@@ -511,7 +509,7 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
   return (
     <div
       className={cn(
-        'relative h-full flex-shrink-0 overflow-hidden titlebar-drag-region bg-content-area rounded-r-2xl shadow-xl',
+        'gv-file-panel relative h-full flex-shrink-0 overflow-hidden titlebar-no-drag bg-content-area',
         shouldAnimate && 'transition-[width] duration-300 ease-in-out',
         isOpen ? '' : '!w-0',
       )}
@@ -521,7 +519,6 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
       <div
         className={cn(
           'w-full h-full flex flex-col titlebar-no-drag',
-          isWindows ? 'pt-[34px]' : 'pt-0',
           shouldAnimate && 'transition-opacity duration-300',
           isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none',
         )}
@@ -537,7 +534,7 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
           <div className="flex-1 min-h-0 flex overflow-hidden">
           <div
             className={cn(
-              'min-h-0',
+              'min-h-0 min-w-0',
               splitState ? 'flex flex-col overflow-hidden' : auxiliaryTab === 'terminal' || auxiliaryTab === 'preview' ? 'hidden' : 'contents',
             )}
             style={splitState ? { width: `${splitState.ratio * 100}%` } : undefined}
@@ -558,7 +555,7 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
               <div className="flex-1 flex items-center justify-center text-muted-foreground text-xs">等待会话初始化...</div>
             )
           ) : (
-          <div className="flex-1 min-h-0 flex flex-col pt-0.5">
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col pt-0.5">
                   {/* ===== 统一文件搜索栏（会话 + 项目） ===== */}
                   <div className="pb-1.5 flex-shrink-0">
                     <FileSearchBar

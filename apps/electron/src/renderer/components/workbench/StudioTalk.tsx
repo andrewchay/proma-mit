@@ -1,8 +1,12 @@
 import { useEffect, useRef } from 'react'
-import { atom, useAtom, useSetAtom, useStore } from 'jotai'
+import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
 import { activeViewAtom, enterStudioAtom, homePageAtom } from '@/atoms/active-view'
-import { chatPendingMessageAtom, selectedModelAtom } from '@/atoms/chat-atoms'
+import { chatPendingMessageAtom, conversationsAtom, selectedModelAtom } from '@/atoms/chat-atoms'
+import { draftSessionIdsAtom } from '@/atoms/draft-session-atoms'
+import { scratchPadOpenAtom } from '@/atoms/scratch-pad'
+import { useOpenSession } from '@/hooks/useOpenSession'
+import { MessageSquare } from 'lucide-react'
 import { useCreateSession } from '@/hooks/useCreateSession'
 import { ModelSelector } from '../chat/ModelSelector'
 import type { WorkbenchProject } from '../projects/project-owner-workbench-model'
@@ -11,6 +15,24 @@ import { SessionToolsButton } from './StudioFrame'
 
 const personalDraftAtom = atom('')
 const creatingAtom = atom(false)
+
+function RecentChats() {
+  const chats = useAtomValue(conversationsAtom)
+  const drafts = useAtomValue(draftSessionIdsAtom)
+  const { openSession } = useOpenSession()
+  const recent = chats.filter(chat => !chat.archived && !drafts.has(chat.id))
+    .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 5)
+  if (!recent.length) return null
+  return <section className="gv-panel" aria-label="最近对话">
+    <h2>最近对话</h2>
+    {recent.map(chat => <button key={chat.id} className="gv-row w-full text-left hover:bg-muted/40"
+      onClick={() => openSession('chat', chat.id, chat.title)}>
+      <span className="gv-tile"><MessageSquare size={16}/></span>
+      <span className="min-w-0 flex-1 truncate" title={chat.title}>{chat.title}</span>
+      <small>{new Date(chat.updatedAt).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}</small>
+    </button>)}
+  </section>
+}
 
 export function StudioTalk({ projects }: { projects: WorkbenchProject[] }) {
   const [text, edit] = useAtom(personalDraftAtom)
@@ -58,9 +80,10 @@ export function StudioTalk({ projects }: { projects: WorkbenchProject[] }) {
     </section>
     <div className="gv-actions">
       <SessionToolsButton/>
-      <button className="gv-button gv-link" onClick={() => view('conversations')}>返回当前会话</button>
+      <button className="gv-button gv-link" onClick={() => { store.set(scratchPadOpenAtom, false); view('conversations') }}>返回当前会话</button>
       <button className="gv-button gv-link" onClick={() => void createChat({ draft: true, shouldOpen: () => mounted.current })}>新建完整对话</button>
     </div>
+    <RecentChats/>
     <dialog className="gv-dialog" ref={pick} aria-label="选择目标项目">
       <h2>选择目标项目</h2><p>只复制这段文字到项目草稿，原稿保留。确认后再发送。</p>
       {!projects.length && <p>没有可用项目，请先创建项目。</p>}

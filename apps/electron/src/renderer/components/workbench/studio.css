@@ -247,18 +247,50 @@
   .gv-bottom .gv-day { display:none }
 }
 
-.gv-chat [data-input-mode=agent] { padding:0 15px 13px }
-.gv-chat [data-input-mode=agent] > div.border-solid:not(.plan-mode-border):not(.border-dashed) {
+:is(.gv-chat,.gv-session) [data-input-mode] { padding:0 15px 13px }
+:is(.gv-chat,.gv-session) [data-input-mode] > div.border-solid:not(.plan-mode-border):not(.border-dashed) {
   border:1px solid var(--gv-border); border-radius:15px; box-shadow:0 3px 10px #253b2c0c; background:var(--gv-paper)
 }
-.gv-chat [data-input-mode=agent] > div.border-solid:not(.plan-mode-border):focus-within { border-color:#70a88b; box-shadow:0 0 0 3px var(--gv-mint) }
+:is(.gv-chat,.gv-session) [data-input-mode] > div.border-solid:not(.plan-mode-border):focus-within { border-color:#70a88b; box-shadow:0 0 0 3px var(--gv-mint) }
+/* 完整会话沿用工作台的标签、消息和输入区。弹出菜单不能由标签滚动区裁剪。 */
+.gv-session { background:var(--gv-paper); container-type:inline-size }
+.gv-session-head {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:50px; flex-shrink:0;
+  padding:0 16px; border-bottom:1px solid var(--gv-line); background:var(--gv-paper); position:relative; z-index:10
+}
+.gv-session-head .gv-tabs { padding:0; height:49px; gap:0; border:0; margin-right:6px }
+.gv-session-head .gv-tabs .gv-button { padding-inline:9px }
+.gv-session-head .gv-tabs .gv-button:first-child { padding-left:0 }
+.gv-session-head > .flex-1 { min-width:min(120px,100%) }
+.gv-session-welcome { margin:clamp(16px,5vh,64px) auto 0; max-width:620px; overflow-wrap:anywhere }
+.gv-session-welcome h1 { display:flex; gap:12px; align-items:center }
+.gv-session-welcome p { margin-top:12px; font-size:13px; color:var(--gv-muted) }
+@container (max-width:690px) {
+  .gv-session-head { padding:0 12px 6px }
+  .gv-session-head .gv-tabs { height:36px; width:100% }
+  .gv-session-head .gv-tabs .gv-button { height:36px }
+}
+/* 宽度偏好只约束实际布局，不把窄窗临时尺寸写回会话。 */
+.gv-file-slot { max-width:calc(100% - 400px); min-width:0 }
+.gv-file-panel { max-width:100%; container-type:inline-size; box-shadow:inset 1px 0 var(--gv-line) }
+.gv-file-tabs { display:flex; align-items:center; flex:none; height:50px; gap:2px; padding-inline:6px; border-bottom:1px solid var(--gv-line) }
+.gv-file-tabs button { margin:0; height:32px; width:27px; display:grid; place-items:center; border-radius:7px; color:var(--gv-muted) }
+.gv-file-tabs button:nth-child(-n+2) { width:auto; flex:1; font-size:12px; white-space:nowrap }
+.gv-file-tabs button:hover { background:var(--gv-hover) }
+.gv-file-tabs button[aria-pressed=true] { background:var(--gv-mint); color:var(--gv-green); font-weight:570 }
+@container (max-width:250px) {
+  .gv-file-tabs { padding-inline:2px; gap:0 }
+  .gv-file-tabs button { width:23px }
+  .gv-file-tabs button:nth-child(-n+2) { font-size:11px }
+}
+body:has(.gv-session-head) [data-sonner-toaster][data-y-position=top] { top:144px }
 .gv-chat .gv-log .gv-button { padding:4px 8px }
 .gv-table { margin-top:7px }
 .gv-reference { padding:8px 12px; margin-bottom:6px; max-height:39vh; background:var(--gv-bg); border:1px solid var(--gv-border); border-radius:13px; font-size:12px; line-height:1.6 }
 .gv-reference .gv-button { padding:5px 7px; font-size:12px }
 .gv-reference .gv-primary { justify-content:center; margin-top:6px }
 .gv-reference pre { color:var(--gv-fg); border:1px solid var(--gv-line); margin-block:6px }
-.gv-chat [data-message-role] { font-size:14px; line-height:1.85; overflow-wrap:anywhere }
+:is(.gv-chat,.gv-session) [data-message-role] { font-size:14px; line-height:1.85; overflow-wrap:anywhere }
 .gv-chat .gv-thread { padding:14px 19px 6px; gap:10px }
 .gv-thread .gv-log { padding:0 }
 .gv-thread [data-message-role] > .group { padding:4px 0 }
@@ -268,7 +300,7 @@
 .gv-thread .is-user > div:first-child > :first-child { display:none }
 .gv-thread [data-message-role] > .group > div:not(:first-child) { padding-left:0 }
 .gv-thread .is-user > div:nth-child(2) { align-items:flex-end; max-width:94% }
-.gv-thread .is-user .message-bubble { background:var(--gv-mint); border-radius:13px 13px 3px 13px }
+:is(.gv-thread,.gv-session) .is-user .message-bubble { background:var(--gv-mint); border-radius:13px 13px 3px 13px }
 .gv-thread .is-assistant > div:first-child { align-items:center; margin-bottom:6px }
 .gv-thread .is-assistant > div:first-child > div:first-child { border-radius:50%; overflow:hidden; height:32px; width:32px }
 .gv-thread .is-assistant > div:first-child > div:nth-child(2) { flex-direction:row; align-items:center; gap:8px; height:auto }

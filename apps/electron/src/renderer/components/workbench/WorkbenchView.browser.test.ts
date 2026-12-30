@@ -35,6 +35,7 @@ beforeAll(async () => {
     import { WorkbenchView } from '${renderer}/components/workbench/WorkbenchView'
     import { NewMediaModuleView } from '${renderer}/components/new-media/NewMediaModuleView'
     import { activeViewAtom, studioProjectIdAtom, studioStartAtom } from '${renderer}/atoms/active-view'
+    import { draftSessionIdsAtom } from '${renderer}/atoms/draft-session-atoms'
     import { appModeAtom } from '${renderer}/atoms/app-mode'
     import { agentSessionsAtom, currentAgentSessionIdAtom, currentAgentWorkspaceIdAtom, agentChannelIdAtom, agentModelIdAtom } from '${renderer}/atoms/agent-atoms'
     import { channelsAtom, conversationsAtom, currentConversationIdAtom } from '${renderer}/atoms/chat-atoms'
@@ -176,6 +177,15 @@ beforeAll(async () => {
     store.set(agentModelIdAtom,'model-a')
     store.set(conversationsAtom,[{id:'chat-1',title:'原聊天',updatedAt:250,createdAt:1}])
     window.fixture = {
+      history:()=>{
+        store.set(draftSessionIdsAtom,new Set(['unsent']))
+        store.set(conversationsAtom,[
+          {id:'older',title:'同名讨论',updatedAt:100,createdAt:1},
+          {id:'archived',title:'已归档',updatedAt:500,createdAt:1,archived:true},
+          {id:'unsent',title:'空草稿',updatedAt:600,createdAt:1},
+          {id:'newer',title:'同名讨论',updatedAt:300,createdAt:1},
+        ])
+      },
       workbench:()=>store.set(activeViewAtom,'workbench'),
       facts:()=>({view:store.get(activeViewAtom),project:store.get(studioProjectIdAtom),start:store.get(studioStartAtom),mode:store.get(appModeAtom),
         owner:store.get(ownerConversationNavigationAtom), agentId:store.get(currentAgentSessionIdAtom),
@@ -634,3 +644,23 @@ browserTest('主窗口会话和项目沿用原型配色，特殊主题与独立�
   }
   expect(await colors('', false)).toEqual(original)
 })
+
+browserTest('对话页仅列有效历史，按更新时间打开同名对话且保留未发问题', async () => {
+  await renderWorkbenchFixture(1, 1440)
+  await page.evaluate('window.fixture.history()')
+  const open = async () => {
+    await page.getByRole('button', { name: '打开工作台', exact: true }).click()
+    await page.getByRole('button', { name: '全部对话', exact: true }).click()
+  }
+  await open()
+  const draft = page.getByRole('textbox', { name: '临时对话' })
+  await draft.fill('仅保留，不发给其他会话')
+  const chats = page.getByRole('region', { name: '最近对话' }).getByRole('button')
+  expect(await chats.count()).toBe(2)
+  for (const [index, chatId] of ['newer', 'older'].entries()) {
+    await chats.nth(index).click()
+    expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ view: 'conversations', mode: 'chat', chatId, agentQuestions: [] })
+    await open()
+    expect(await draft.inputValue()).toBe('仅保留，不发给其他会话')
+  }
+}, 20000)
