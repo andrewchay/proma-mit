@@ -50,7 +50,7 @@ function publicationStatus(record: WechatPublishRecord): EditorialPublication['s
   return 'failed'
 }
 
-export async function publishEditorialWechat(input: EditorialPublishInput): Promise<void> {
+export async function publishEditorialWechat(input: EditorialPublishInput, checkConsent?: () => void): Promise<void> {
   if (input.platform !== CHANNEL) throw new Error('此入口只支持公众号')
   const id = editorialCopyId(input.topicId, CHANNEL)
   await withPublication(id, async () => {
@@ -80,9 +80,10 @@ export async function publishEditorialWechat(input: EditorialPublishInput): Prom
     if (record.status === 'submitted' || record.status === 'published') return
     let latest = record
     try {
+      checkConsent?.()
       const remote = await syncDirectorWechatDraft({
         draftId: record.draftId, accountId: record.accountId, assetId,
-      }, { assertCurrentDraft: async () => { await requireEditorialVersion(input) }, openComments: isWechatCommentSyncEnabled(account) })
+      }, { assertCurrentDraft: async () => { await requireEditorialVersion(input); checkConsent?.() }, openComments: isWechatCommentSyncEnabled(account) })
       const actions = await listControlledActions()
       let action = actions.find(item => item.id === latest.actionId)
         ?? actions.find(item => item.kind === 'publish' && item.platform === CHANNEL && item.targetId === remote.id && item.accountId === record.accountId && item.status !== 'rejected')
@@ -98,7 +99,7 @@ export async function publishEditorialWechat(input: EditorialPublishInput): Prom
       }
       if (action.status === 'pending_approval') action = await approveControlledAction(action.id)
       if (action.status !== 'approved') throw new Error('已有外发记录需先核对，请在外发审批中处理')
-      const result = await executeControlledAction(action.id)
+      const result = await executeControlledAction(action.id, undefined, checkConsent)
       if (result.status !== 'executed') throw new Error('微信发布请求未完成，请在外发审批中核对')
       await save(latest, { status: 'submitted', message: '已提交微信，等待平台发布回执' })
     } catch (error) {

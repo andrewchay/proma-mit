@@ -6,7 +6,8 @@
  * 所有入参先经 new-media-ipc-validation 校验，再进入服务层。
  */
 
-import type { OpenDialogOptions, WebContents } from 'electron'
+import { requireMainFrame } from '../main-frame'
+import type { IpcMainInvokeEvent, OpenDialogOptions, WebContents } from 'electron'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { NEW_MEDIA_IPC_CHANNELS } from '@gravitas/shared'
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises'
@@ -34,7 +35,7 @@ export function registerNewMediaIpcHandlers(): void {
    * 统一包装：校验错误以 `new_media:<code>:<field>` 形式抛出，
    * 渲染进程可按稳定错误码分支，无需解析自由文本。
    */
-  const handle = (channel: string, listener: (event: { sender: WebContents }, ...args: never[]) => Promise<unknown>): void => {
+  const handle = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: never[]) => Promise<unknown>): void => {
     ipcMain.handle(channel, (event, ...args) => withNewMediaIpcValidation(() => listener(event, ...(args as never[]))))
   }
 
@@ -290,25 +291,31 @@ export function registerNewMediaIpcHandlers(): void {
     await (await import('./editorial-media')).replaceEditorialVideoNarration(reference, result.filePaths[0]!)
     return true
   })
-  handle(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_WECHAT, async (_: unknown, input: unknown) => {
+  const publishRequest = async (input: unknown, platform: string) => {
     const v = await nmValidation()
     const publish = v.assertPlainObject(input, '确认发布')
-    if (publish.confirmed !== true) throw new Error('请确认发布到指定公众号')
-    await (await import('./editorial-wechat')).publishEditorialWechat({
-      ...await editorialReference(publish), accountId: v.requireId(publish.accountId, '发布账号'),
-    })
+    if (publish.confirmed !== true || publish.platform !== platform) throw new Error('请确认发布平台')
+    return { ...await editorialReference(publish), accountId: v.requireId(publish.accountId, '发布账号') }
+  }
+  handle(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_WECHAT, async (event, input: unknown) => {
+    requireMainFrame(event)
+    const request = await publishRequest(input, 'wechat-official-account')
+    const { publishEditorialWechat } = await import('./editorial-wechat')
+    const { editorialPreview, withPublicationConsent } = await import('./publication-consent')
+    await withPublicationConsent(event, '确认发布到公众号', () => editorialPreview(request),
+      check => publishEditorialWechat(request, check))
   })
   handle(NEW_MEDIA_IPC_CHANNELS.REFRESH_EDITORIAL_WECHAT, async (_: unknown, topicId: unknown) => {
     const { requireId } = await nmValidation()
     await (await import('./editorial-wechat')).refreshEditorialWechat(requireId(topicId, '选题'))
   })
-  handle(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_DOUYIN, async (_: unknown, input: unknown) => {
-    const v = await nmValidation()
-    const publish = v.assertPlainObject(input, '确认发布')
-    if (publish.confirmed !== true) throw new Error('请确认发布到指定抖音账号')
-    await (await import('./editorial-douyin')).publishEditorialDouyin({
-      ...await editorialReference(publish), accountId: v.requireId(publish.accountId, '发布账号'),
-    })
+  handle(NEW_MEDIA_IPC_CHANNELS.PUBLISH_EDITORIAL_DOUYIN, async (event, input: unknown) => {
+    requireMainFrame(event)
+    const request = await publishRequest(input, 'douyin')
+    const { publishEditorialDouyin } = await import('./editorial-douyin')
+    const { editorialPreview, withPublicationConsent } = await import('./publication-consent')
+    await withPublicationConsent(event, '确认发布到抖音', () => editorialPreview(request),
+      check => publishEditorialDouyin(request, check))
   })
   handle(NEW_MEDIA_IPC_CHANNELS.RECONCILE_EDITORIAL_DOUYIN, async (_: unknown, topicId: unknown, itemId: unknown) => {
     const v = await nmValidation()
@@ -563,9 +570,12 @@ export function registerNewMediaIpcHandlers(): void {
   // 只有 approved 状态可以进入执行；执行器缺失时保持 approved 并明确报错。
   handle(NEW_MEDIA_IPC_CHANNELS.LIST_CONTROLLED_EXECUTORS, async () => (await import('./new-media-controlled-executor')).listControlledActionExecutors())
 
-  handle(NEW_MEDIA_IPC_CHANNELS.EXECUTE_CONTROLLED_ACTION, async (_: unknown, actionId: unknown) => {
-    const { requireId } = await nmValidation()
-    return (await import('./controlled-actions')).executeControlledAction(requireId(actionId, 'actionId'))
+  handle(NEW_MEDIA_IPC_CHANNELS.EXECUTE_CONTROLLED_ACTION, async (event, actionId: unknown) => {
+    requireMainFrame(event)
+    const id = (await nmValidation()).requireId(actionId, 'actionId')
+    const actions = await import('./controlled-actions')
+    const { actionPreview, withPublicationConsent } = await import('./publication-consent')
+    return withPublicationConsent(event, '确认执行外发', () => actionPreview(id), check => actions.executeControlledAction(id, undefined, check))
   })
 
   handle(NEW_MEDIA_IPC_CHANNELS.RECONCILE_CONTROLLED_EXECUTION, async (_: unknown, input: unknown) => {
@@ -577,9 +587,12 @@ export function registerNewMediaIpcHandlers(): void {
     return (await import('./controlled-actions')).reconcileControlledExecution(actionId, { note, platformAccepted: payload.platformAccepted })
   })
 
-  handle(NEW_MEDIA_IPC_CHANNELS.RETRY_CONTROLLED_EXECUTION, async (_: unknown, actionId: unknown) => {
-    const { requireId } = await nmValidation()
-    return (await import('./controlled-actions')).retryControlledExecution(requireId(actionId, 'actionId'))
+  handle(NEW_MEDIA_IPC_CHANNELS.RETRY_CONTROLLED_EXECUTION, async (event, actionId: unknown) => {
+    requireMainFrame(event)
+    const id = (await nmValidation()).requireId(actionId, 'actionId')
+    const actions = await import('./controlled-actions')
+    const { actionPreview, withPublicationConsent } = await import('./publication-consent')
+    return withPublicationConsent(event, '确认重新外发', () => actionPreview(id), check => actions.retryControlledExecution(id, check))
   })
 
   // ===== 微信发布状态（P2-05） =====

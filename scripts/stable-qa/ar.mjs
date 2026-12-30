@@ -1,3 +1,4 @@
+import { checkPublication } from "./security.mjs"
 // 仅由 build.sh --ar 在隔离包中注入，不提供生产入口。
 import assert from 'node:assert/strict'
 import { checkVersionChoice } from './version-choice.mjs'
@@ -117,6 +118,8 @@ export async function checkDesktop(win, dir) {
     await checkCorrectionRestart(win,dir)
     await checkQuestionRestart(win, dir)
   }
+  await checkPublication(win)
+  checks.push("publication-native-consent")
   const firstQuestion = await checkWebEvidence(win, workspaceId, projectId, dir)
   checks.push('workbench-library-window-session')
   checks.push('workbench-first-selection-citation')

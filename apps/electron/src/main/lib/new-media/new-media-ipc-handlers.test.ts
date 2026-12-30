@@ -543,3 +543,48 @@ describe('系列方案 IPC', () => {
     expect(confirmed.status).toBe('confirmed')
   })
 })
+
+test('外发只接受主窗口原生确认，取消、页面切换和换号都不消耗批准', async () => {
+  const { setMainWindow } = await import('../../main-window')
+  const { dialog } = await import('electron')
+  const frame = { detached: false }
+  const sender = Object.assign(new EventEmitter(), { id: 77, mainFrame: frame, isDestroyed: () => false })
+  const main = { sender, senderFrame: frame }
+  const host = { webContents: sender, isDestroyed: () => false } as unknown as import('electron').BrowserWindow
+  setMainWindow(host)
+  const channels = NEW_MEDIA_IPC_CHANNELS
+  const account = { id: 'qa-wechat', status: 'connected', platform: 'wechat-official-account',
+    credentialRef: 'private-test-ref', displayName: '测试公众号', wechatDirect: { appId: 'qa-origin' } }
+  const put = (appId: string) => putNewMediaRecord('connected-account', { ...account, wechatDirect: { appId } })
+  await put('qa-origin')
+  const actions = await import('./controlled-actions')
+  const action = await actions.requestControlledAction({ kind:'publish', platform:'wechat-official-account',
+    accountId: account.id, targetId:'qa-publication', summary:'本地演练' })
+  await actions.approveControlledAction(action.id)
+  const execute = () => handlers.get(channels.EXECUTE_CONTROLLED_ACTION)!(main, action.id)
+  const prompt = spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 0, checkboxChecked: false })
+  try {
+    for (const channel of [channels.PUBLISH_EDITORIAL_WECHAT, channels.PUBLISH_EDITORIAL_DOUYIN,
+      channels.EXECUTE_CONTROLLED_ACTION, channels.RETRY_CONTROLLED_EXECUTION]) {
+      await expect(handlers.get(channel)!({ sender, senderFrame: {} }, {confirmed:true})).rejects.toThrow('主窗口')
+    }
+    expect(prompt).not.toHaveBeenCalled()
+    await expect(execute()).rejects.toThrow('取消')
+    expect(JSON.stringify(prompt.mock.calls[0]?.at(-1))).not.toContain('private-test-ref')
+    prompt.mockImplementationOnce(async () => {
+      sender.emit('did-start-navigation')
+      return { response: 1, checkboxChecked: false }
+    })
+    await expect(execute()).rejects.toThrow('失效')
+    prompt.mockImplementationOnce(async () => {
+      await put('qa-changed')
+      return { response: 1, checkboxChecked: false }
+    })
+    await expect(execute()).rejects.toThrow('变更')
+    expect((await actions.listControlledActions()).find(a => a.id === action.id)?.status).toBe('approved')
+    expect(sender.listenerCount('did-start-navigation')).toBe(0)
+  } finally {
+    prompt.mockRestore()
+    setMainWindow(null)
+  }
+})

@@ -210,7 +210,7 @@ export async function simulateControlledAction(actionId: string): Promise<Contro
  *    既不消耗审批、也不会退回模拟成功。
  * 4. 失败时按 outcome 分类：unknown 必须人工对账后才允许重试，避免重复发布。
  */
-export async function executeControlledAction(actionId: string, actor = 'local-user'): Promise<ControlledActionRequest> {
+export async function executeControlledAction(actionId: string, actor = 'local-user', checkConsent?: () => void): Promise<ControlledActionRequest> {
   const current = await requireAction(actionId)
   // 能力开关（P4-13）：外发能力被 kill switch 关闭时拒绝执行，动作保持原状态。
   const { isCapabilityActive, listCapabilityFlags } = await import('./new-media-feature-flags')
@@ -270,9 +270,13 @@ export async function executeControlledAction(actionId: string, actor = 'local-u
   }
 
   try {
+    checkConsent?.()
     checkBeforeSend(executing)
     const receipt = await executor.execute({
-      beforeSend: () => checkBeforeSend(executing),
+      beforeSend: () => {
+        checkConsent?.()
+        checkBeforeSend(executing)
+      },
       actionId,
       kind: current.kind,
       platform: current.platform,
@@ -361,7 +365,7 @@ export async function reconcileControlledExecution(
  *
  * 仅当上一次失败是 confirmed_failure / not_started，或结果未知但已通过对账确认平台未接收时允许。
  */
-export async function retryControlledExecution(actionId: string): Promise<ControlledActionRequest> {
+export async function retryControlledExecution(actionId: string, checkConsent?: () => void): Promise<ControlledActionRequest> {
   const current = await requireAction(actionId)
   if (current.status !== 'failed') throw new Error('只有失败的请求可以重试')
   if (current.retryRequiresReconciliation) {
@@ -373,7 +377,7 @@ export async function retryControlledExecution(actionId: string): Promise<Contro
     previousFailureCode: current.failureCode ?? '',
     previousOutcome: current.failureOutcome ?? '',
   }))
-  return executeControlledAction(actionId, TRUSTED_LOCAL_ACTOR)
+  return executeControlledAction(actionId, TRUSTED_LOCAL_ACTOR, checkConsent)
 }
 
 function normalizeReceipt(receipt: NewMediaExecutionReceipt, platform: NewMediaPlatform): NewMediaExecutionReceipt {

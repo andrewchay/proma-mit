@@ -47,10 +47,11 @@ function save(record: Publication, patch: Partial<Publication> = {}): Promise<Pu
   return putNewMediaRecord(KIND, { ...record, ...patch, updatedAt: Date.now() })
 }
 
-export async function publishEditorialDouyin(input: EditorialPublishInput): Promise<void> {
+export async function publishEditorialDouyin(input: EditorialPublishInput, checkConsent?: () => void): Promise<void> {
   if (input.platform !== CHANNEL) throw new Error('此入口只支持抖音视频')
   const id = editorialCopyId(input.topicId, CHANNEL)
   await withWechatAccountLock(input.accountId, async () => {
+    checkConsent?.()
     const { account, token, scopes } = await grant(input.accountId)
     if (!account.externalAccountId || !hasDouyinVideoScope(scopes, 'create')) {
       throw new Error('抖音账号缺少发布权限')
@@ -81,12 +82,15 @@ export async function publishEditorialDouyin(input: EditorialPublishInput): Prom
       if (!current.coverAssetId) throw new Error('抖音成稿缺少封面')
       const { png } = await readDirectorDesign(current.coverAssetId)
       const bytes = await readFile(path)
+      checkConsent?.()
       assertPublishAccountActive(account.id)
       const videoId = await client.upload('video', new Blob([new Uint8Array(bytes)], { type: 'video/mp4' }), 'video.mp4')
+      checkConsent?.()
       assertPublishAccountActive(account.id)
       const coverId = await client.upload('image', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'cover.png')
       await requireEditorialVersion(input)
       await save(record, { status: 'submitted', needsReconciliation: true, message: '已开始提交，等待抖音回执' })
+      checkConsent?.()
       assertPublishAccountActive(account.id)
       submitted = true
       const itemId = await client.publish(videoId, coverId, text)
