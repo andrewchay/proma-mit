@@ -250,7 +250,8 @@ export function contextFor(room: WorkspaceSession, audience: RoomAudience, provi
   const anchor=eligible.find(r=>r.id===anchorId)
   if (anchor && !recent.includes(anchor)) recent.splice(0,1,anchor)
   return recent.map(r => ({ roundId:r.id, question: r.question, answers: r.replies.filter(m => m.state === 'done')
-      .map(m => ({ agent: m.agent, message: m.message, citations: m.citations.map(id => room.focus.indexOf(id) + 1) })) }))
+      .map(m => ({ agent: m.agent, message: m.message, dissent: m.dissent, verdictConflict: m.verdictConflict,
+        citations: m.citations.map(id => room.focus.indexOf(id) + 1) })) }))
 }
 
 // 同一来源换版后只撤销引用该版本的判断。即使文件退回早先的字节，也不能自动恢复旧的审阅。

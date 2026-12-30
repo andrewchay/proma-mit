@@ -364,6 +364,10 @@ test('仅复述模板的批准不会通过，正文明确否决时保留原句�
   oldReport.paragraphs[0]!.roundId = draft.id
   oldReport.paragraphs[0]!.reviewId = prior.id
   expect(()=>renderRoomReport(legacy,oldReport.artifactId,oldReport.version)).toThrow('未决问题')
+  for (const message of ['核对结果：不通过。','审核结论：不同意采用。','同意采用。','通过。依据待核实。']) {
+    prior.replies[0]!.message = message
+    expect(()=>renderRoomReport(legacy,oldReport.artifactId,oldReport.version)).toThrow('未决问题')
+  }
   const veto = '两期基数缺失。\n判断：不能直接使用。'
   expect(await review(veto)).toMatchObject({state:'done',message:veto,verdictConflict:true,dissent:true,approvesEdit:false})
   expect(await review('引用一致，对照两期结果无误',[1])).toMatchObject({state:'done',approvesEdit:false})
@@ -475,7 +479,7 @@ test('同版纠错按原始引用预览，确认绑定选区和理由，阻止�
   expect(new WorkspaceRoomStore(root).read(id).corrections?.[0]?.to).toBe(next.id)
 })
 
-for (const phase of ['readonly','working','pending','dispatched','changed-model'] as const) {
+for (const phase of ['readonly','working','pending','dispatched','changed-model','conflict'] as const) {
   test('按成员限制筛选，撤权不接受迟到回执 · '+phase,async()=>{
     const id=key('permission-'+phase)
     const service=new RoomService(store)
@@ -483,7 +487,7 @@ for (const phase of ['readonly','working','pending','dispatched','changed-model'
     const access={id,sessionId:'owner',sources:()=>[{...page,filters:['地区：北区']}],target:()=> 'v',
       provider:()=>({fingerprint:'fp',destination:'测试',run:async()=>{
         await wait.promise
-        return JSON.stringify({message:'核对',citations:[1],filter:{label:'地区',value:'南区'}})
+        return JSON.stringify({message:phase==='conflict'?'审核结论：不通过。':'核对',dissent:false,citations:[1],filter:{label:'地区',value:'南区'}})
       }})}
     const revision=()=>store.read(id).revision
     const grant=(allow:boolean)=>service.request(access,{kind:'permission',revision:revision(),agent:'analyst',allow,channelId:'c',modelId:'m'})
@@ -516,6 +520,31 @@ for (const phase of ['readonly','working','pending','dispatched','changed-model'
     expect(new WorkspaceRoomStore(root).read(id).filterGrants).toBeUndefined()
   })
 }
+
+test('独立答卷先认可又要求核实关键数字，讨论与定向追问均保留冲突，盲审仍隔离', async () => {
+  const id = key('conditional-acceptance')
+  const service = new RoomService(store)
+  const conditional = '结论与数字正确。但需确认两渠道客户集合是否重叠。'
+  const qualified = '原文认为资料不足，需核实交集才能去重。这一限制成立。'
+  const access = { id, sessionId:'blind', sources:()=>[page,sheet], provider:()=>({
+    fingerprint:'local', destination:'local', run:async (agent:string)=>JSON.stringify({
+      message:agent==='analyst' ? conditional : qualified, citations:[1,2], dissent:false,
+    }),
+  }) }
+  const ask = {question:'核对',channelId:'a',modelId:'m',snapshotId:'s',audience:'independent' as const}
+  const { preview } = service.request(access, { kind:'preview', revision:0, ask })
+  service.request(access, { kind:'submit', revision:0, token:preview!.token })
+  await Bun.sleep(0)
+  const room = store.read(id)
+  const [first, second] = room.rounds[0]!.replies
+  expect(first).toMatchObject({message:conditional,dissent:true,verdictConflict:true})
+  expect(second).toMatchObject({message:qualified,dissent:false})
+  for (const audience of ['discussion','reviewer'] as const) {
+    const context = contextFor(room,audience)
+    expect(context[0]?.answers[0]).toMatchObject({message:conditional,dissent:true,verdictConflict:true,citations:[1,2]})
+  }
+  expect(contextFor(room,'independent')).toEqual([])
+})
 
 test('讨论五轮后仍保留点选的原始判断，盲审始终空历史',()=>{
   const room=store.read(key('anchor'))

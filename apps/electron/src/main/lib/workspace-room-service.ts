@@ -4,7 +4,7 @@ import { isRestrictedAdapter } from '@gravitas/shared'
 import { applyCorrection, planCorrection } from './workspace-room-correction'
 import { recordEdit, reportTask, updateReport } from './workspace-room-report'
 import { randomUUID } from 'node:crypto'
-import { memberInstruction, responseGuidance, ratioChecks, explicitRejection, unresolvedReview, unsupportedReview, RoomCitationError, RoomOutputLimitError } from './workspace-room-policy'
+import { memberInstruction, responseGuidance, ratioChecks, conditionalAcceptance, explicitRejection, unresolvedReview, unsupportedReview, RoomCitationError, RoomOutputLimitError } from './workspace-room-policy'
 import type { RoomFailure, RoomContextManifest, RoomTaskLink, RoomEmployee, RoomAgent, RoomAsk, RoomCommand, RoomEvidence, RoomResult, WorkspaceSession } from '@gravitas/shared'
 import { sealed, archivedEvidence, observeRevision, selectedEvidence, dispatchFilter, proposeFilter, beginRound, latestGuidance, contextFor, logRoom, recipients, roomDigest, takeControl, type WorkspaceRoomStore } from './workspace-room'
 
@@ -108,7 +108,7 @@ function prepare(access: RoomAccess, room: WorkspaceSession, ask: RoomAsk) {
   return { prompt, digest, requests, contexts, destination, sources, agents, target, required, supplement, originals: [task?.original,task?.retry?.draft] }
 }
 
-function parseReply(raw: string, sources: RoomEvidence[], reviewing: boolean) {
+function parseReply(raw: string, sources: RoomEvidence[], reviewing: boolean, independent: boolean) {
   const data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as {
     verificationGap?: unknown; message: string; citations: number[]; dissent?: boolean; approvesEdit?: boolean; filter?: { label: string; value: string }
   }
@@ -123,10 +123,11 @@ function parseReply(raw: string, sources: RoomEvidence[], reviewing: boolean) {
     !/[\x00-\x1f\u202a-\u202e]/.test(f.value) && f.value.trim() &&
     sources.some(s => s.filters?.some(label => label.startsWith(f.label + '：'))) ? f : undefined
   const conflict = data.dissent !== true && (explicitRejection(data.message) ||
+    ((independent || reviewing) && conditionalAcceptance(data.message)) ||
     (reviewing && data.approvesEdit === true && unresolvedReview(data.message)))
   return {
     ...(gap ? {verificationGap:gap} : {}),
-    filter: gap ? undefined : filter, message: data.message, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))],
+    filter: gap || conflict ? undefined : filter, message: data.message, citations: [...new Set(data.citations.map(i => sources[i - 1]!.id))],
     approvesEdit: !gap && data.approvesEdit === true && data.dissent === false && !conflict,
     dissent: !gap && (data.dissent === true || conflict),
     ...(conflict && !gap ? {verdictConflict:true} : {}),
@@ -434,7 +435,7 @@ export class RoomService {
         const employee=context.employee
         if (employee && roomDigest([access.employee?.(employee.id)]) !== roomDigest([employee])) throw new Error('成员已变化')
         failure = 'format'
-        const parsed = parseReply(answer, plan.sources, !!review.ask.edit?.draftId)
+        const parsed = parseReply(answer, plan.sources, !!review.ask.edit?.draftId, review.ask.audience === 'independent')
         if (plan.supplement && !plan.supplement.some(id=>parsed.citations.includes(id))) throw new RoomCitationError()
         if (plan.required.some(id => !parsed.citations.includes(id))) throw new RoomCitationError()
         if (plan.originals.some(original => original && original.replace(/\s/g, '') === parsed.message.replace(/\s/g, ''))) {

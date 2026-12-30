@@ -29,7 +29,7 @@ export async function checkAdoption(dir,log) {
       const draftId=answer(room,src,'analyst','修订 '+src.text)
       room.rounds.at(-1).edit=edit
       recordEdit(room)
-      answer(room,src,'reviewer','已核对')
+      answer(room,src,'reviewer','已核对原表，修订后的数值与 '+src.text+' 一致。')
       room.rounds.at(-1).edit={...edit,draftId}
       room.rounds.at(-1).replies[0].approvesEdit=true
       recordEdit(room)

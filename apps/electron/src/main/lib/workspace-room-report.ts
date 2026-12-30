@@ -3,7 +3,7 @@ import {recheckTargets} from '@gravitas/shared'
 import { correctedEvidence } from './workspace-room-correction'
 import { randomUUID } from 'node:crypto'
 import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, RoomRound, WorkspaceSession } from '@gravitas/shared'
-import { unresolvedReview } from './workspace-room-policy'
+import { reviewBlocksDelivery } from './workspace-room-policy'
 import { sealed, logRoom, latestGuidance, roomDigest } from './workspace-room'
 
 function paragraph(room: WorkspaceSession, edit: RoomEdit) {
@@ -30,7 +30,7 @@ export function paragraphReferences(room: WorkspaceSession, part: RoomParagraph,
   // 旧报告的复核不完整时仍允许用户发起返工，不能直接导出。
   if (forExport && (!linked ||
       check?.state !== 'done' || check.verificationGap || check.agent === part.agent || !check.approvesEdit || check.dissent ||
-      !check.message || unresolvedReview(check.message) || priorDissent(room, part.roundId) ||
+      check.verdictConflict || reviewBlocksDelivery(check.message) || priorDissent(room, part.roundId) ||
       citations.some(id => !check.citations.includes(id)))) {
     throw new Error('复核意见缺失或存在未决问题，请重新改写并复核该段')
   }
@@ -260,7 +260,7 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
     if(issue) throw Error(issue)
     // 旧版本可能已将有保留的答复保存为通过，采用时也要检查。
     if (check.verificationGap) throw Error('反例待核实，请补充只读依据再复核')
-    if (!check.approvesEdit || priorDissent(room, edit.draftId) || !check.message || unresolvedReview(check.message) || check.agent === proposed.reply.agent ||
+    if (!check.approvesEdit || priorDissent(room, edit.draftId) || check.verdictConflict || reviewBlocksDelivery(check.message) || check.agent === proposed.reply.agent ||
         proposed.reply.citations.some(id => !check.citations.includes(id))) throw new Error('尚未通过独立复核或引用不全')
     openChange(room, edit.draftId).reviewDecisions.push({actor:'user',decision:'accepted',at:Date.now(),reviewId:review.id})
     parts = parts.map(p => p.id === old.id ? {

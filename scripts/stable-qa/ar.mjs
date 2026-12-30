@@ -87,6 +87,8 @@ export async function checkDesktop(win, dir) {
   checks.push('4-entry-verdict')
   await checkRoomHandoff(dir,restart)
   checks.push('room-private-blind-handoff')
+  await checkRoomVerdicts(dir,restart)
+  checks.push('room-qualified-verdict-no-operation','room-legacy-veto-no-transfer')
   await checkCapabilityLease(dir,restart)
   checks.push('plugin-disable-mcp-revoke')
   await checkMemoryAccess(dir,restart)
@@ -1090,4 +1092,55 @@ function checkLocalFailure() {
     {errors:[reason,'network']},{result:'partial'}]) {
     assert.equal(ownerPlanningLocalFailure({...result,...changed},'owner-local'),undefined)
   }
+}
+
+
+// 真实盲测中出现过“先肯定，再要求核实交集”却声明无异议。只重放合成样例。
+import { beginRound as startRoomRound } from '../../apps/electron/src/main/lib/workspace-room'
+import { transferRoomReport } from '../../apps/electron/src/main/lib/workspace-room-transfer'
+async function checkRoomVerdicts(dir,restart) {
+  const scope={workspaceId:'qa-verdict',projectId:'synthetic-verdict'}
+  const store=new WorkspaceRoomStore(dir+'/room')
+  const id=roomKey(scope)
+  const service=new RoomService(store)
+  const source={id:'src',sourceId:'sales',title:'合成明细',version:'1',text:'独立访客数待确认',location:'第一行',
+    allowArchive:true,gaps:[],filters:['地区：北区'],capturedAt:1}
+  const access={id,sessionId:'verdict',sources:()=>[source],target:()=> 'tab',provider:()=>({
+    fingerprint:'local',destination:'QA',run:async agent=>{
+      assert(!restart)
+      return JSON.stringify({message:agent==='analyst'?'结论与数字正确。但需确认两渠道客户集合是否重叠。':'证据不足，交集未知。',
+        citations:[1],dissent:agent==='reviewer',filter:{label:'地区',value:'南区'}})
+    }})}
+  const read=()=>store.read(id)
+  const ask={channelId:'local',modelId:'qa',snapshotId:'s',question:'核对原文',audience:'independent'}
+  const preview=audience=>service.request(access,{kind:'preview',ask:{...ask,audience},revision:read().revision}).preview
+  if(!restart) {
+    service.request(access,{kind:'permission',revision:0,agent:'analyst',allow:true,channelId:'local',modelId:'qa'})
+    const {token}=preview('independent')
+    service.request(access,{kind:'submit',token,revision:read().revision})
+    await new Promise(resolve=>setImmediate(resolve))
+    store.change(id,read().revision,r=>{
+      const draftId=startRoomRound(r,'草稿','analyst','qa',[source])
+      Object.assign(r.rounds.at(-1).replies[0],{state:'done',message:'原稿',citations:['src']})
+      const reviewId=startRoomRound(r,'审核','reviewer','qa',[source])
+      const review=r.rounds.at(-1)
+      review.edit={draftId,version:1,paragraphId:'p'}
+      Object.assign(review.replies[0],{state:'done',message:'审核结论：不通过。',citations:['src'],approvesEdit:true,dissent:false})
+      r.reports.push({artifactId:'artifact',baseVersion:1,version:2,at:1,paragraphs:[{id:'p',agent:'analyst',roundId:draftId,reviewId}]})
+    })
+  }
+  assert.equal(read().operations.length,0)
+  assert.equal(read().rounds[0].replies[0].verdictConflict,true)
+  for(const audience of ['discussion','reviewer']) {
+    const {history}=JSON.parse(preview(audience).prompt)
+    assert.equal(history[0].answers[0].verdictConflict,true)
+    assert.equal(history[0].answers[0].dissent,true)
+  }
+  assert.deepEqual(JSON.parse(preview('independent').prompt).history,[])
+  for(const destination of ['owner','storyboard']) {
+    await assert.rejects(transferRoomReport(store,scope,'verdict',{
+      kind:'transfer',destination,artifactId:'artifact',version:2,revision:read().revision,
+    },()=>{}),/未决问题/)
+  }
+  assert.equal(read().transfers?.length??0,0)
 }

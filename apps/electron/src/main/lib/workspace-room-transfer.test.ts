@@ -603,3 +603,19 @@ test('只读回看不改写在途派发和现场修订号',()=>{
   expect(f.read().revision).toBe(room.revision)
   expect(other.read(f.id).operations[0]!.state).toBe('unknown')
 })
+
+test('旧批准与正文冲突时阻止 Owner 和本机分镜转交，保留原始报告', async () => {
+  const f=fixture()
+  f.goal()
+  f.store.change(f.id,f.read().revision,room=>{
+    const reply=room.rounds[1]!.replies[0]!
+    reply.message='**审核结论：不通过。**'
+    reply.dissent=false
+  })
+  const before=f.read()
+  await expect(f.move('owner')).rejects.toThrow('未决问题')
+  await expect(f.move('storyboard')).rejects.toThrow('未决问题')
+  expect(f.read().transfers).toEqual(before.transfers)
+  expect(f.read().reports).toEqual(before.reports)
+  expect(f.messages()).toHaveLength(0)
+})
