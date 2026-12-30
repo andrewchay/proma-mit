@@ -112,6 +112,8 @@ export async function checkDesktop(win, dir) {
   checks.push('workbench-file-revision')
   checks.push('workbench-period-watch')
   checks.push('workbench-login-evidence')
+  await checkResourceLease(dir, restart)
+  checks.push('workbench-resource-lease')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')
@@ -120,6 +122,7 @@ export async function checkDesktop(win, dir) {
   if (!restart) app.relaunch()
 }
 
+import { checkResourceLease } from './resource-lease.mjs'
 import * as ws from '../../apps/electron/src/main/lib/agent-workspace-manager'
 import * as paths from '../../apps/electron/src/main/lib/config-paths'
 import * as versions from '../../apps/electron/src/main/lib/workspace-config-version-service'

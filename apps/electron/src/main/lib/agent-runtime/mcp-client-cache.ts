@@ -43,12 +43,18 @@ function acquireLease(entry: CachedEntry) {
   let released = false
   return {
     manager: entry.manager,
-    release() {
+    release(options?: { disconnectIfIdle: boolean }) {
       if (released) return
       released = true
       entry.leases--
       if (entry.leases) return
       if (cache.get(entry.key) !== entry) {
+        disconnectEntry(entry)
+        return
+      }
+      // 工作台撤销资源时不保留空闲连接，普通 Agent 会话仍沿用缓存。
+      if (options?.disconnectIfIdle) {
+        cache.delete(entry.key)
         disconnectEntry(entry)
         return
       }
@@ -75,7 +81,7 @@ export async function acquireMcpClientManager(
     leaseRevision?: string
     onMcpAuthRequired?: (payload: McpAuthRequiredPayload) => void
   },
-): Promise<{ manager: McpClientManager; release: () => void }> {
+): Promise<{ manager: McpClientManager; release: (options?: { disconnectIfIdle: boolean }) => void }> {
   configs = Object.fromEntries(Object.entries(configs).filter(([name, entry]) =>
     mcpSnapshotCurrent(entry, mcpKey(workspaceSlug, name))))
   // Pi 按服务并行租用，工作目录或服务集合不同的连接不能相互替换。

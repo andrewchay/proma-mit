@@ -469,7 +469,16 @@ function releaseSession(sessionId: string): void {
     clearTimeout(item.expiry)
     links.add(item.link)
   }
-  for (const link of links) link?.release()
+  // 创建 Agent 会话可能先卸载工作台。仅已预览、待发送的摘录保留验权能力。
+  const pending = new Set<ResourceLink>()
+  for (const item of frozenSnapshots.values()) {
+    if (item.browserSessionId !== sessionId || !item.previewDigest || item.consumedRequest) continue
+    for (const key of item.dependencies ?? []) {
+      const link = scope?.readings?.get(key)?.link
+      if (link) pending.add(link)
+    }
+  }
+  for (const link of links) if (link) link.release(pending.has(link) ? 'handoff' : 'closed')
   scope?.detach?.()
   scopes.delete(sessionId)
 }
