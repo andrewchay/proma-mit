@@ -112,3 +112,22 @@ describe('Turn 级文件改动收集', () => {
     expect(render(false)).toContain('>generated.pdf<')
   })
 })
+
+test('已迁移历史只允许内联差异，旧写入与正文链接不能跳到同名文件', () => {
+  const root = '/home/user/.proma/agent-workspaces/old/project'
+  const recorded = [
+    assistantWithToolUses({ id: 'e1', name: 'Edit', input: { file_path: root + '/a.ts', old_string: 'a', new_string: 'b' } }),
+    userWithToolResults({ toolUseId: 'e1', isError: false }),
+    { type: 'assistant', uuid: 'end', message: { content: [{ type: 'text', text: '[报告](' + root + '/report.pdf)' }] } },
+  ] as SDKMessage[]
+  const render = (sessionPath: string) => renderToStaticMarkup(createElement(
+    TooltipProvider, null, createElement(AgentMessages, {
+      sessionId: 'qa', sessionPath, persistedSDKMessages: recorded, messagesLoaded: true, streaming: false,
+    }),
+  ))
+  const migrated = render('/other/project')
+  expect(migrated).toContain('历史差异')
+  expect(migrated).toContain('历史记录')
+  expect(migrated).not.toContain('在右侧预览 ' + root)
+  expect(render(root)).toContain('在右侧预览 ' + root)
+})

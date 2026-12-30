@@ -7,6 +7,7 @@
  */
 
 import * as React from 'react'
+import { historicalFileOnly } from '../../../types/historical-file'
 import { useStore } from 'jotai'
 import { AppWindow, Compass, Copy, FileText, FolderSearch } from 'lucide-react'
 import { toast } from 'sonner'
@@ -252,6 +253,14 @@ export function FilePathChip({ filePath, basePath, basePaths, label, readOnly, e
       setEditorsLoaded(true)
     }
   }, [editorsLoaded])
+
+  // 必须在预览、复制和系统打开的共同入口截断，不能给旧文件创建右键菜单。
+  if (ownerSessionId && historicalFileOnly(cleanPath, basePath)) {
+    return <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+      title="历史文件未绑定到当前会话，仅显示原文件名">
+      <FileText className="size-3.5" />{filename} · 历史记录
+    </span>
+  }
 
   const chip = (
     <button

@@ -94,6 +94,17 @@ export async function checkDesktop(win, dir) {
     const active='document.querySelector('+q('[data-studio-session="'+id+'"]')+')'
     await ready('opened',active+'?.querySelector("[data-message-role=user]") && '+active+'.querySelector("[data-message-role=assistant]")')
     assert(!getAgentSessionMeta(id).archived)
+    if(row.historyOnly) {
+      const diff=active+'.querySelector('+q('[title="仅查看当时记录的差异，不打开旧目录"]')+')'
+      await ready('history-only',diff)
+      const external='[title^="在右侧预览 "][title*="/.proma/agent-workspaces/"]'
+      assert(!await run(active+'.querySelector('+q(external)+')!==null'))
+      await run(diff+'.click()')
+      await ready('inline-diff',diff+'.getAttribute("aria-expanded")==="true"')
+      await run(diff+'.click()')
+      await ready('collapse',diff+'.getAttribute("aria-expanded")==="false"')
+      log({historyOnly:true,sample:i})
+    }
     if(row.image) {
       const img=active+'.querySelector("img[src^=\'data:image\'][class*=cursor-pointer]")'
       await ready('thumbnail',img+'?.naturalWidth>0')

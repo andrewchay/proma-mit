@@ -22,3 +22,20 @@ test('Given 交付路径已失效且其他目录存在同名文档 When 精确�
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('旧工作空间中的绝对路径失效后，不搜索其他项目的同名文件', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gravitas-history-'))
+  try {
+    const path = join(dir, '.proma', 'agent-workspaces', 'old', 'project', 'index.ts')
+    const other = join(dir, 'current')
+    mkdirSync(other)
+    writeFileSync(join(other, 'index.ts'), 'unrelated')
+    expect(resolveFilePath(path, [other])).toBeNull()
+    expect(resolveAndReadFile(path, [other])).toBeNull()
+    mkdirSync(join(dir, '.proma', 'agent-workspaces', 'old', 'project'), { recursive: true })
+    writeFileSync(path, 'original')
+    expect(resolveFilePath(path, [other])).toBe(path)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

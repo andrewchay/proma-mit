@@ -14,6 +14,7 @@
  */
 
 import * as React from 'react'
+import { historicalFileOnly } from '../../../types/historical-file'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronDown, ChevronUp, FileDiff } from 'lucide-react'
 import { toast } from 'sonner'
@@ -118,6 +119,16 @@ export function TurnFileChangesSummary({
         <div className="flex flex-wrap gap-1.5">
           {changes.map((change) => {
             const expandable = change.ops.length > 0
+            if ((sessionIdProp || scope.sessionId) && historicalFileOnly(change.path, basePath)) {
+              const name = change.path.split(/[\\/]/).pop()
+              return expandable ? <button key={change.path} type="button"
+                className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-muted-foreground"
+                title="仅查看当时记录的差异，不打开旧目录" aria-expanded={expandedPath === change.path}
+                onClick={() => toggle(change.path)}>
+                <FileDiff className="size-3.5" />{name} · 历史差异
+              </button> : <span key={change.path} className="px-2 py-1 text-xs text-muted-foreground"
+                title="历史文件未绑定到当前会话，仅显示原文件名">{name} · 历史记录</span>
+            }
             if (!expandable) {
               // 整文件写入（Write / NotebookEdit）无片段可对比，保持原有文件预览
               return <FilePathChip key={change.path} filePath={change.path} basePath={basePath} readOnly exactPath />

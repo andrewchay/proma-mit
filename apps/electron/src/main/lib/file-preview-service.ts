@@ -5,6 +5,7 @@
  * 供 PreviewPanel 内联面板使用。
  */
 
+import { isLegacyWorkspacePath } from '../../types/historical-file'
 import { basename, join, dirname, extname, resolve, posix as pathPosix } from 'node:path'
 import { readFileSync, readdirSync, statSync, mkdirSync, existsSync, writeFileSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -99,7 +100,8 @@ function searchFileInDir(dir: string, targetName: string, maxDepth = 8): string 
 function resolveTargetPath(filePath: string, basePaths?: string[], exactPath = false): string {
   if (filePath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(filePath)) {
     const direct = resolve(filePath)
-    if (exactPath || existsSync(direct)) return direct
+    // 旧版绝对路径失效时不得按文件名猜测替代文件。
+    if (exactPath || isLegacyWorkspacePath(filePath) || isLegacyWorkspacePath(direct) || existsSync(direct)) return direct
     const name = basename(direct)
     if (basePaths) {
       for (const base of basePaths) {
