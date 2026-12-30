@@ -45,6 +45,21 @@ export async function checkWebEvidence(win, workspaceId, projectId, dir) {
     await evaluate("document.querySelector('input').hidden = true")
     assert.equal(await locate(), 'located')
     assert.equal(await evaluate('getSelection().toString()'), '合计 100 元')
+    await evaluate(`(() => {
+      getSelection().removeAllRanges()
+      const host = document.body.appendChild(document.createElement('div'))
+      host.id = 'qa-gate'
+      const frame = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('iframe'))
+      frame.contentDocument.body.innerHTML = '<p>嵌入页私有内容</p><input type="password" value="禁止采集">'
+    })()`)
+    const blocked = await browserController.captureSnapshot(sessionId)
+    assert.equal(blocked.login, true)
+    assert.doesNotMatch(JSON.stringify(blocked), /禁止采集|嵌入页私有内容/)
+    assert.equal(await locate(), 'changed')
+    await assert.rejects(workbench.captureWorkbenchBrowserSnapshot(event, sessionId), /登录/)
+    assert.equal(await evaluate('getSelection().toString()'), '')
+    await evaluate("document.getElementById('qa-gate').remove()")
+    assert.equal(await locate(), 'located')
     await checkPeriod(event, sessionId, evaluate, locate)
     await checkSourceRatio(event, sessionId, evaluate, { workspaceId, projectId }, dir)
   } finally {

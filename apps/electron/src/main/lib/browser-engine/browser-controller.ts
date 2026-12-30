@@ -778,6 +778,20 @@ const snapshotControls = 'select,input[type="checkbox"],input[type="radio"],inpu
 /** 固定快照表达式：全文与选择控件共同形成变化指纹，不读取自由文本表单值。 */
 export function buildSnapshotDomExpression(includeSelection = false): string {
   return `(() => {
+    // 在开放组件和可见同源子页面中仅检查密码框是否存在，不提取子页面内容。
+    const hasLogin = () => {
+      const roots = [document];
+      const visible = node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
+      for (const root of roots) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.localName === 'input' && node.type === 'password' && visible(node)) return true;
+          if (node.shadowRoot) roots.push(node.shadowRoot);
+          if (node.localName === 'iframe' && node.contentDocument && visible(node)) roots.push(node.contentDocument);
+        }
+      }
+      return false;
+    };
     const full = document.body?.innerText || '';
     const selection = ${includeSelection} ? (window.getSelection()?.toString() || '').trim().slice(0, 1001) : '';
     const controls = [...document.querySelectorAll('${snapshotControls}')].map(element => {
@@ -801,7 +815,7 @@ export function buildSnapshotDomExpression(includeSelection = false): string {
         .filter(([k,v]) => /^(月份|日期|季度|年份|统计周期|地区|区域|渠道|分类|Month|Year|Quarter|Region|Channel|Category)$/i.test(k) && v && v.length <= 40)
         .map(([k,v]) => k + '：' + v),
       filters: JSON.stringify(controls),
-      login: [...document.querySelectorAll('input[type=password]')].some(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'),
+      login: hasLogin(),
       truncated: full.length > 16000, fullLength: full.length, fullHash: hash.toString(16) });
   })()`
 }

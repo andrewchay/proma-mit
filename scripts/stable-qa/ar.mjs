@@ -121,6 +121,7 @@ export async function checkDesktop(win, dir) {
   checks.push('workbench-period-watch')
   checks.push('workbench-watch-takeover-login')
   checks.push('workbench-login-evidence')
+  checks.push('workbench-nested-login')
   await checkResourceLease(dir, restart)
   checks.push('workbench-resource-lease')
   checkOfficialDomains(dir)

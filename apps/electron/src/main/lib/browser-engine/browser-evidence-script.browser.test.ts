@@ -185,3 +185,29 @@ browserTest('同址切换日期筛选时引用和跟进指纹失效，文本输�
     expect(await page.evaluate<boolean | 'changed'>(buildLocateQuoteExpression('合计 100', before))).toBe('changed')
   }
 })
+
+browserTest('组件或同源内嵌页出现密码框时停止回跳和筛选，不采集其内容', async () => {
+  const capture = async () => JSON.parse(await page.evaluate<string>(buildSnapshotDomExpression()))
+  for (const kind of ['shadow', 'frame']) {
+    await page.setContent('<p>可见合计 320</p><select aria-label="月份"><option>十月</option><option>十一月</option></select><div id="host"></div>')
+    const before = { ...await capture(), filterEpoch: await page.evaluate<string>(buildRoomFilterEpochExpression()) }
+    const locate = buildLocateQuoteExpression('可见合计 320', before)
+    const filter = buildRoomFilterExpression(before, '月份', '十一月')
+    await page.evaluate(kind => {
+      const host = document.querySelector('#host')!
+      const inner = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('div'))
+      const root = kind === 'shadow' ? inner.attachShadow({ mode: 'open' })
+        : inner.appendChild(document.createElement('iframe')).contentDocument!.body
+      root.innerHTML = '<input type="password" value="不应读取"><input value="不应读取">'
+    }, kind)
+    const active = await capture()
+    expect(active.login).toBe(true)
+    expect(JSON.stringify(active)).not.toContain('不应读取')
+    expect(await page.evaluate<string | boolean>(buildLocateQuoteExpression('可见合计 320', active))).toBe('changed')
+    expect(await page.evaluate<string>(filter)).toBe('cancelled')
+    expect(await page.locator('select').inputValue()).toBe('十月')
+    await page.evaluate(() => { document.querySelector<HTMLElement>('#host')!.hidden = true })
+    expect((await capture()).login).toBe(false)
+    expect(await page.evaluate<string | boolean>(locate)).toBe(true)
+  }
+})
