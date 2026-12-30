@@ -5164,6 +5164,7 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   ipcMain.handle(workbenchBrowserChannels.WATCH, (event, id, input) => workbenchBrowser.workbenchWatch(event, id, input))
   ipcMain.handle(workbenchBrowserChannels.CONTROL, (event, action) => workbenchBrowser.workbenchControl(event, action))
   ipcMain.handle(workbenchBrowserChannels.READ, (event, id, input) => workbenchBrowser.readWorkbenchSource(event, id, input))
+  ipcMain.handle(workbenchBrowserChannels.FILE_QUESTIONS, (event, id, key) => workbenchBrowser.workbenchFileQuestions(event, id, key))
   ipcMain.handle(workbenchBrowserChannels.VIDEO_IMPACT, (event, id, key) => workbenchBrowser.workbenchVideoImpact(event, id, key))
   ipcMain.handle(workbenchBrowserChannels.STORYBOARD, (event, id, input) => workbenchBrowser.saveWorkbenchStoryboard(event, id, input))
   ipcMain.handle(workbenchBrowserChannels.COMPARE, (event, id, picks, corrects) => workbenchBrowser.compareWorkbenchSources(event, id, picks, corrects))

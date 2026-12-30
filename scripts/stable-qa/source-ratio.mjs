@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 import { dialog } from 'electron'
+import { createAgentSession, updateAgentSessionMeta } from '../../apps/electron/src/main/lib/agent-session-manager'
+import { createChannel } from '../../apps/electron/src/main/lib/channel-manager'
+import { openWorkbenchBrowser, closeWorkbenchBrowser, previewWorkbenchSnapshot,
+  resolveWorkbenchSnapshotForAgent, workbenchFileQuestions } from '../../apps/electron/src/main/lib/workbench-browser-service'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { buildWorkbenchComparison } from '../../apps/electron/src/main/lib/workbench-comparison'
 import { readPickedFile } from '../../apps/electron/src/main/lib/workbench-file-source'
@@ -38,6 +42,7 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
     const pick = doc => ({ snapshotId: doc.snapshot.snapshotId, row: 1, numberIndex: 0 })
     const compareWith = doc => compareWorkbenchSources(event, sessionId, [web, pick(doc)])
     const wrong = compareWorkbenchSources(event, sessionId, [web, { ...pick(first), row: 2 }])
+    const correctedAgentId = confirmFixture(event, sessionId, scope, wrong.snapshot.snapshotId, /68%/)
     const revised = compareWorkbenchSources(event, sessionId, [web, pick(first)], wrong.snapshot.snapshotId)
     assert.match(revised.text, /分子增加 8，分母增加 8/)
     assert.doesNotMatch(revised.text, /第 3 行/)
@@ -49,6 +54,11 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
     assert.deepEqual(changes[0].changes, [{ citation: 2, before: { row: 2, numberIndex: 0 }, after: { row: 1, numberIndex: 0 } }])
     assert.doesNotMatch(JSON.stringify(changes), /rates|完成率|51\/75|http:/)
     writeFileSync(dir + '/correction.json', JSON.stringify({ scope, changes }))
+    const agentId = confirmFixture(event, sessionId, scope, revised.snapshot.snapshotId)
+    const questions = key => workbenchFileQuestions(event, sessionId, key)
+    assert.equal(questions(first.snapshot.snapshotId)[0].state, 'same')
+    assert.deepEqual(questions(first.snapshot.snapshotId).map(q => [q.sessionId, q.corrected]), [[agentId, false], [correctedAgentId, true]])
+    writeFileSync(dir + '/question.json', JSON.stringify({ scope, agentId, correctedAgentId }))
     const before = compareWith(first)
     assert.match(before.text, /分子增加 8，分母增加 8/)
     writeFileSync(file, '指标,结果\n完成率,50/75')
@@ -58,7 +68,15 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
     const history = compareWith(first)
     assert.match(history.text, /\[2\] 文件已换版/)
     await assert.rejects(save(history), /文件已换版/)
-    const updated = compareWith(await read())
+    const newFile = await read()
+    assert.throws(() => questions(first.snapshot.snapshotId), /重新读取/)
+    const used = questions(newFile.snapshot.snapshotId)
+    assert.equal(used.length, 2)
+    assert.equal(used[1].state, 'unresolved')
+    assert.equal(used[0].citation, 2)
+    assert.equal(used[0].state, 'changed')
+    assert.equal(used[0].sessionId, agentId)
+    const updated = compareWith(newFile)
     assert.match(updated.text, /分子增加 7，分母增加 8/)
     assert.doesNotMatch(updated.text, /文件已换版|51\/75/)
   } finally {
@@ -71,4 +89,39 @@ export function checkCorrectionRestart(dir) {
   assert.deepEqual(workbenchLibrary(scope).corrections, changes)
   assert.equal(workbenchLibrary(scope, { kind: 'clear-corrections' }).corrections.length, 0)
   assert.equal(workbenchLibrary(scope).corrections.length, 0)
+}
+
+// 只验证确认与交接，停止在编排器之前。没有真实模型请求。
+function confirmFixture(event, sessionId, scope, snapshotId, expected = /51\/75/) {
+  const modelId = 'local-qa'
+  const { id: channelId } = createChannel({ name: '文件核对 ' + snapshotId, provider: 'openai',
+    baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'qa-only', enabled: true, models: [{ id: modelId, name: 'QA', enabled: true }] })
+  const { id } = createAgentSession('合成文件核对', channelId, scope.workspaceId, modelId, 'ai-sdk')
+  updateAgentSessionMeta(id, { projectId: scope.projectId })
+  const target = { channelId, modelId, userMessage: '核对两项比例' }
+  const { clientQueueId } = previewWorkbenchSnapshot(event, { ...target, sessionId, snapshotId })
+  const input = resolveWorkbenchSnapshotForAgent(event, { ...target, sessionId: id, workspaceId: scope.workspaceId,
+    clientQueueId, sourceSnapshot: { sessionId, snapshotId } })
+  assert.equal(input.disableTools, true)
+  assert.match(input.runtimeInstruction, expected)
+  return id
+}
+
+export async function checkQuestionRestart(win, dir) {
+  const { scope, agentId, correctedAgentId } = JSON.parse(readFileSync(dir + '/question.json', 'utf8'))
+  const event = { sender: win.webContents }
+  const { sessionId } = await openWorkbenchBrowser(event, { ...scope, bounds: { x: 0, y: 0, width: 640, height: 460 } })
+  const original = dialog.showOpenDialog
+  try {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir + '/rates.csv'] })
+    const file = await readWorkbenchSource(event, sessionId, { kind: 'file' })
+    const trace = () => workbenchFileQuestions(event, sessionId, file.snapshot.snapshotId)
+    assert.deepEqual(trace().map(row => [row.sessionId, row.state]), [[agentId, 'changed'], [correctedAgentId, 'unresolved']])
+    assert.doesNotMatch(JSON.stringify(trace()), /rates|完成率|51\/75|http:/)
+    workbenchLibrary(scope, { kind: 'clear-file-questions' })
+    assert.deepEqual(trace(), [])
+  } finally {
+    dialog.showOpenDialog = original
+    closeWorkbenchBrowser(event, sessionId)
+  }
 }

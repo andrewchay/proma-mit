@@ -53,7 +53,9 @@ mock.module('electron', () => ({ ...buildElectronMock(), BrowserWindow: { fromWe
   dialog: { showOpenDialog: async () => ({ filePaths: [picked] }) },
 }))
 mock.module('./agent-workspace-manager', () => ({ getAgentWorkspace: () => ({ id: 'workspace-a', slug: 'workspace-a' }), getWorkspaceMcpConfig: () => ({ servers: {} }) }))
-mock.module('./agent-session-manager', () => ({ getAgentSessionMeta: (sessionId: string) => ({ projectId: sessionId.startsWith('studio-') ? 'studio' : undefined, ownerReadOnly: sessionId === 'studio-owner', workspaceId: sessionId === 'agent-b' ? 'workspace-b' : 'workspace-a' }) }))
+mock.module('./agent-session-manager', () => ({
+  listAgentSessions: () => ['agent-0', 'agent-1', 'agent-2'].map(id => ({ id, workspaceId: 'workspace-a' })),
+  getAgentSessionMeta: (sessionId: string) => ({ projectId: sessionId.startsWith('studio-') ? 'studio' : undefined, ownerReadOnly: sessionId === 'studio-owner', workspaceId: sessionId === 'agent-b' ? 'workspace-b' : 'workspace-a' }) }))
 mock.module('./browser-engine/browser-controller', () => ({ browserController: controller }))
 mock.module('./workspace-room-entries',()=>({roomEntries:()=>[{projectId:'team-p',workspaceId:'workspace-a'}]}))
 const service = await import('./workbench-browser-service')
@@ -960,12 +962,20 @@ test('人工纠正对照仅替换指定预览，按原始行和数字重算并�
     const separate = compare(picks.slice(0, 1))
     const preview = (snapshotId: string) => service.previewWorkbenchSnapshot(event,
       { sessionId, snapshotId, channelId: 'channel-a', modelId: 'model-a', userMessage: '核对' })
-    expect(preview(id).text).toContain('5 元')
+    const original = preview(id)
+    expect(original.text).toContain('5 元')
+    service.resolveWorkbenchSnapshotForAgent(event, {
+      sessionId: 'agent-0', workspaceId: scope.workspaceId, channelId: 'channel-a', modelId: 'model-a', userMessage: '核对',
+      clientQueueId: original.clientQueueId, sourceSnapshot: { sessionId, snapshotId: id },
+    })
     expect(() => compare(picks, id)).toThrow('没有变化')
     expect(() => compare(picks.slice(0, 1), id)).toThrow('同一组')
     const corrected = [picks[0]!, { ...picks[1]!, row: 1, numberIndex: 1 }]
     const result = compare(corrected, id)
     expect(result.difference).toContain('8 元')
+    expect(service.workbenchFileQuestions(event, sessionId, file!.snapshot.snapshotId)).toMatchObject([
+      { state: 'same', corrected: true, citation: 2, sessionId: 'agent-0' },
+    ])
     expect(result.text).not.toContain('上月')
     expect(() => preview(id)).toThrow('无权预览')
     expect(() => compare(corrected, id)).toThrow('原对照')
@@ -977,5 +987,45 @@ test('人工纠正对照仅替换指定预览，按原始行和数字重算并�
     expect(JSON.stringify(history)).not.toMatch(/上月|本月|15元|对照.csv|PRIVATE|https:/)
     expect(service.workbenchLibrary({ ...scope, accountRef: 'other' }).corrections).toBeUndefined()
     expect(service.workbenchLibrary(scope, { kind: 'clear-corrections' }).corrections).toHaveLength(0)
+  } finally { service.closeWorkbenchBrowser(event, sessionId) }
+})
+
+test('文件提问按确认轮次追溯，跨窗口重读只标记变化原文，撤销后清空', async () => {
+  const event = { sender: { id: 614 } } as unknown as IpcMainInvokeEvent
+  const scope = { workspaceId: 'workspace-a', accountRef: 'follow' }
+  const open = async (accountRef = scope.accountRef) => (await service.openWorkbenchBrowser(event, { ...scope, accountRef,
+    bounds: { x: 1, y: 1, width: 500, height: 400 } })).sessionId
+  let sessionId = await open()
+  const read = async () => (await service.readWorkbenchSource(event, sessionId, { kind: 'file' }))!.snapshot.snapshotId
+  const uses = (id: string) => service.workbenchFileQuestions(event, sessionId, id)
+  try {
+    writeFileSync(picked, '隐私指标,15元\n未改,11元\n移除,20元')
+    const snapshotId = await read()
+    const prompts = [0, 1, 2].map(row => {
+      const result = service.compareWorkbenchSources(event, sessionId, [{ snapshotId, row }])
+      const request = { sessionId, snapshotId: result.snapshot.snapshotId, channelId: 'channel-a', modelId: 'model-a', userMessage: '核对' }
+      const preview = service.previewWorkbenchSnapshot(event, request)
+      return { ...request, sessionId: 'agent-' + row, workspaceId: 'workspace-a', clientQueueId: preview.clientQueueId,
+        sourceSnapshot: { sessionId, snapshotId: request.snapshotId } }
+    })
+    expect(uses(snapshotId)).toEqual([])
+    service.closeWorkbenchBrowser(event, sessionId)
+    for (const input of [...prompts, prompts[0]!]) service.resolveWorkbenchSnapshotForAgent(event, input)
+    sessionId = await open('another')
+    expect(uses(await read())).toEqual([])
+    service.closeWorkbenchBrowser(event, sessionId)
+    sessionId = await open()
+    writeFileSync(picked, '隐私指标,18元\n未改,11元')
+    const next = await read()
+    const results = uses(next)
+    expect(results.map(item => [item.sessionId, item.state])).toEqual([
+      ['agent-2', 'unresolved'], ['agent-1', 'unchanged'], ['agent-0', 'changed'],
+    ])
+    expect(JSON.stringify(results)).not.toMatch(/隐私指标|未改|移除|核对|15元|对照.csv/)
+    expect(JSON.stringify(service.workbenchLibrary(scope))).not.toContain('agent-0')
+    service.workbenchLibrary(scope, { kind: 'clear-file-questions' })
+    expect(uses(next)).toEqual([])
+    service.removeWorkbenchSource(event, sessionId, next)
+    expect(() => uses(next)).toThrow('重新读取')
   } finally { service.closeWorkbenchBrowser(event, sessionId) }
 })

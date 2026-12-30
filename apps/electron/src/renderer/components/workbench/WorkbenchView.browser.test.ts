@@ -126,6 +126,7 @@ beforeAll(async () => {
           const file = request.kind === 'file'
           return { label:file?'报告.csv':'网页',kind:request.kind,snapshot:{snapshotId:file?'doc':'web',version:'1234',capturedAt:100,missingReasons:[]},rows:[{location:'第 1 行',text:file?'收入 15 元':'收入 10 元'}] }
         },
+        fileQuestions: async (_, key) => key === 'doc' ? [{ sessionId:'linked', at:1000, citation:2, row:0, comparison:'initial', state:'changed' }] : [],
         videoImpact: async () => [{ title: '两期比较', assetId: '12345678', shots: [{ index: 1, state: 'changed' }] }],
         storyboard: async (_, input) => { window.savedStoryboard = input; return { id: 'new-topic', title: input.title } },
         compare: async (_, picks, corrects) => ({ snapshot:{snapshotId:'combined',version:'v1',sourceId:'comparison-1',missingReasons:['仅选定摘录']},text:(corrects ? '修正 '+corrects : '核对结果')+' '+JSON.stringify(picks) }),
@@ -438,6 +439,9 @@ browserTest('G49 分栏勾选网页与文件，预览后移除一份立即撤掉
   await click('修正上次引用并重新核对')
   await panel.getByText(/修正 combined/).waitFor()
   expect(await panel.locator('pre').textContent()).not.toContain('"snapshotId":"doc","row":0,"numberIndex"')
+  await click('追溯关联提问')
+  await panel.getByText(/原文变化，需复核/).waitFor()
+  expect(await panel.getByRole('button', { name: '打开原会话' }).count()).toBe(1)
   await click('检查此版对成片的影响')
   await panel.getByText(/镜头 2 原文变化/).waitFor()
   await click('用引用起草分镜')

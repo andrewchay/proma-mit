@@ -108,6 +108,7 @@ export interface WorkbenchLibrary {
 export type WorkbenchLibraryAction =
   | { kind: 'clear-history' }
   | { kind: 'clear-corrections' }
+  | { kind: 'clear-file-questions' }
   | { kind: 'forget-tabs' }
   | { kind: 'remove-bookmark'; url: string }
   | { kind: 'remove-evidence'; evidenceId: string }
@@ -119,6 +120,7 @@ export const WORKBENCH_BROWSER_IPC_CHANNELS = {
   READ: 'workbench-browser:read',
   COMPARE: 'workbench-browser:compare',
   STORYBOARD: 'workbench-browser:storyboard',
+  FILE_QUESTIONS: 'workbench-browser:file-questions',
   VIDEO_IMPACT: 'workbench-browser:video-impact',
   REMOVE: 'workbench-browser:remove',
   RESOURCES: 'workbench-browser:resources',
@@ -156,6 +158,17 @@ export interface WorkbenchPick {
   /** 选中的数字在原文中的序号，主进程重新解析，不采信渲染层传值。 */
   numberIndex?: number
 }
+export interface WorkbenchFileQuestion {
+  sessionId: string
+  at: number
+  comparison: string
+  citation: number
+  row: number
+  numberIndex?: number
+  corrected: boolean
+  state: 'same' | 'changed' | 'unchanged' | 'unresolved'
+}
+
 export interface WorkbenchVideoImpact {
   title: string
   assetId: string

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { WorkbenchBrowserTab, WorkbenchCorrection, WorkbenchExcerpt, WorkbenchLibrary, WorkbenchLibraryAction, WorkbenchPage, WorkbenchScope } from '@gravitas/shared'
+import type { WorkbenchBrowserTab, WorkbenchCorrection, WorkbenchFileQuestion, WorkbenchReading, WorkbenchExcerpt, WorkbenchLibrary, WorkbenchLibraryAction, WorkbenchPage, WorkbenchScope } from '@gravitas/shared'
 import { writeFileAtomic } from '@gravitas/shared/utils/node'
 import { getConfigDir } from './config-paths'
 
@@ -22,10 +22,25 @@ function libraryPath(scope: WorkbenchScope): string {
   return join(getConfigDir(), 'workbench-browser', key + '.json')
 }
 
-export function readLibrary(scope: WorkbenchScope): WorkbenchLibrary {
+export type FileCitation = Pick<WorkbenchFileQuestion, 'citation' | 'row' | 'numberIndex'> & {
+  sourceId: string; version: string; position: string; excerpt: string
+}
+type Confirmation = Pick<WorkbenchFileQuestion, 'at' | 'comparison' | 'sessionId'> & { files: FileCitation[] }
+type StoredLibrary = WorkbenchLibrary & { fileQuestions?: Confirmation[] }
+
+// 不通过通用浏览记录接口暴露会话编号和文件摘要。
+function visible({ fileQuestions: _private, ...library }: StoredLibrary): WorkbenchLibrary {
+  return library
+}
+
+export function readLibrary(scope: WorkbenchScope) {
+  return visible(load(scope))
+}
+
+function load(scope: WorkbenchScope): StoredLibrary {
   try {
-    const data = JSON.parse(readFileSync(libraryPath(scope), 'utf8')) as WorkbenchLibrary
-    if (![data.history, data.bookmarks, data.tabs, data.excerpts, data.corrections ?? []].every(Array.isArray)) throw new Error('记录格式无效')
+    const data = JSON.parse(readFileSync(libraryPath(scope), 'utf8')) as StoredLibrary
+    if (![data.history, data.bookmarks, data.tabs, data.excerpts, data.corrections ?? [], data.fileQuestions ?? []].every(Array.isArray)) throw new Error('记录格式无效')
     return data
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('浏览记录读取失败，已保留原文件。')
@@ -33,14 +48,15 @@ export function readLibrary(scope: WorkbenchScope): WorkbenchLibrary {
   }
 }
 
-function save(scope: WorkbenchScope, data: WorkbenchLibrary): WorkbenchLibrary {
+function save(scope: WorkbenchScope, data: StoredLibrary): WorkbenchLibrary {
   writeFileAtomic(libraryPath(scope), JSON.stringify(data))
-  return data
+  return visible(data)
 }
 
 export function editLibrary(scope: WorkbenchScope, action: WorkbenchLibraryAction): WorkbenchLibrary {
-  const data = readLibrary(scope)
+  const data = load(scope)
   switch (action.kind) {
+    case 'clear-file-questions': data.fileQuestions = []; break
     case 'clear-corrections': data.corrections = []; break
     case 'clear-history': data.history = []; break
     case 'forget-tabs': data.tabs = []; data.active = 0; break
@@ -51,14 +67,51 @@ export function editLibrary(scope: WorkbenchScope, action: WorkbenchLibraryActio
   return save(scope, data)
 }
 
+export function saveFileQuestion(scope: WorkbenchScope, entry: Confirmation) {
+  const data = load(scope)
+  data.fileQuestions = [entry, ...(data.fileQuestions ?? [])].slice(0, 100)
+  save(scope, data)
+}
+
+export function fileRowDigests(row: WorkbenchReading['rows'][number]) {
+  return {
+    position: createHash('sha256').update(JSON.stringify([row.location, row.locator])).digest('hex'),
+    excerpt: createHash('sha256').update(row.text).digest('hex'),
+  }
+}
+
+export function lookupFileQuestions(scope: WorkbenchScope, reading: WorkbenchReading, allowed: Set<string>): WorkbenchFileQuestion[] {
+  const positions = new Map<string, string | null>()
+  for (const row of reading.rows) {
+    const { position, excerpt } = fileRowDigests(row)
+    positions.set(position, positions.has(position) ? null : excerpt)
+  }
+  const results: WorkbenchFileQuestion[] = []
+  const { fileQuestions = [], corrections = [] } = load(scope)
+  for (const { files, at, sessionId, comparison } of fileQuestions) {
+    if (!allowed.has(sessionId)) continue
+    for (const file of files) {
+      if (file.sourceId !== reading.snapshot.sourceId) continue
+      const excerpt = positions.get(file.position)
+      const state = !excerpt ? 'unresolved' : excerpt !== file.excerpt ? 'changed'
+        : file.version === reading.snapshot.version ? 'same' : 'unchanged'
+      const corrected = corrections.some(record => record.from === comparison && record.at >= at &&
+        record.changes.some(change => change.citation === file.citation && change.before.row === file.row &&
+          change.before.numberIndex === file.numberIndex))
+      results.push({ sessionId, at, comparison, corrected, citation: file.citation, row: file.row, numberIndex: file.numberIndex, state })
+    }
+  }
+  return results
+}
+
 export function saveCorrection(scope: WorkbenchScope, record: WorkbenchCorrection): void {
-  const data = readLibrary(scope)
+  const data = load(scope)
   data.corrections = [record, ...(data.corrections ?? [])].slice(0, 50)
   save(scope, data)
 }
 
 export function saveExcerpt(scope: WorkbenchScope, entry: WorkbenchExcerpt): void {
-  const data = readLibrary(scope)
+  const data = load(scope)
   data.excerpts = data.excerpts.filter(item => item.evidence.version !== entry.evidence.version || item.quote !== entry.quote)
   if (data.excerpts.length >= 500) throw new Error('已保存 500 条证据，请先整理历史证据')
   data.excerpts.unshift(entry)
@@ -68,14 +121,14 @@ export function saveExcerpt(scope: WorkbenchScope, entry: WorkbenchExcerpt): voi
 export function bookmarkPage(scope: WorkbenchScope, tab: WorkbenchBrowserTab): WorkbenchLibrary {
   const page = libraryPage(tab)
   if (!page) throw new Error('请先打开可收藏的网页')
-  const data = readLibrary(scope)
+  const data = load(scope)
   data.bookmarks = data.bookmarks.filter(item => item.url !== page.url)
   data.bookmarks.unshift(page)
   return save(scope, data)
 }
 
 export function saveTabs(scope: WorkbenchScope, tabs: WorkbenchBrowserTab[], visit: boolean): void {
-  const data = readLibrary(scope)
+  const data = load(scope)
   const pages = tabs.flatMap(tab => {
     const page = libraryPage(tab)
     return page ? [{ page, visible: tab.visible }] : []

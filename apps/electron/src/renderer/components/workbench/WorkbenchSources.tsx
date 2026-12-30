@@ -1,9 +1,10 @@
 import { workbenchAdapters } from '@gravitas/shared'
+import { useOpenSession } from '../../hooks/useOpenSession'
 import { PageWatch } from './WorkbenchControls'
 import { WorkbenchStoryboard } from './WorkbenchStoryboard'
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
-import { workbenchNumbers, type Snapshot, type WorkbenchComparison, type WorkbenchLibrary, type WorkbenchLibraryAction, type WorkbenchPick, type WorkbenchReading, type WorkbenchResource } from '@gravitas/shared'
+import { workbenchNumbers, type Snapshot, type WorkbenchComparison, type WorkbenchFileQuestion, type WorkbenchLibrary, type WorkbenchLibraryAction, type WorkbenchPick, type WorkbenchReading, type WorkbenchResource } from '@gravitas/shared'
 
 interface Selection extends WorkbenchPick { document: WorkbenchReading; included: boolean }
 const selectStyle = 'w-full min-w-0 rounded-md bg-background px-2 py-1.5 ring-1 ring-border/60'
@@ -13,7 +14,8 @@ function useLocal<T>(initial: T) {
   return useAtom(React.useMemo(() => atom<T>(saved.current), []))
 }
 
-function SourceCard({ item, onChange, remove, verify, inspect }: {
+function SourceCard({ item, onChange, remove, verify, inspect, questions, children }: {
+  questions: () => void; children?: React.ReactNode
   item: Selection; onChange: (item: Selection) => void; remove: () => void; verify: () => void; inspect: () => void
 }) {
   const { document: doc, row, numberIndex } = item
@@ -37,6 +39,10 @@ function SourceCard({ item, onChange, remove, verify, inspect }: {
       {doc.kind === 'file' && <button className="text-primary" onClick={verify}>重选并核对版本</button>}
     </div>
     {doc.kind === 'file' && <button className="text-primary" onClick={inspect}>检查此版对成片的影响</button>}
+    {doc.kind === 'file' && !doc.snapshot.sourceId?.startsWith('sqlite-') && <div>
+      <button className="text-primary" onClick={questions}>追溯关联提问</button>
+      {children}
+    </div>}
     {doc.snapshot.missingReasons.length > 0 && <p className="text-amber-700 dark:text-amber-400">{doc.snapshot.missingReasons.join('，')}</p>}
     {doc.rows.length > 1 && <>
       <input className={selectStyle} type="search" aria-label={'查找 ' + doc.label} placeholder="查找原文、页码或单元格" value={search} onChange={e => setSearch(e.target.value)} />
@@ -60,6 +66,11 @@ function describePick(pick: Pick<WorkbenchPick, 'row' | 'numberIndex'>) {
   return '第 ' + (pick.row + 1) + ' 条 · ' + (pick.numberIndex === undefined ? '原文' : '数值 ' + (pick.numberIndex + 1))
 }
 
+const stateLabel = {
+  same: '同一版本', unchanged: '文件换版，原位置摘录未变',
+  changed: '原文变化，需复核', unresolved: '原位置无法确认，需复核',
+}
+
 export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate, corrections, refresh }: {
   corrections: WorkbenchLibrary['corrections']
   refresh: (action?: WorkbenchLibraryAction) => Promise<void>
@@ -67,6 +78,8 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
   onUse: (result: WorkbenchComparison) => void; invalidate: (removed?: string) => void
 }) {
   const api = window.electronAPI.workbenchBrowser
+  const { openSession } = useOpenSession()
+  const [history, setHistory] = useLocal<{ key: string; entries: WorkbenchFileQuestion[] } | null>(null)
   const [items, setItems] = useLocal<Selection[]>([])
   const [basis, setBasis] = useLocal<{ id: string; picks: WorkbenchPick[] } | null>(null)
   const [result, setResult] = useLocal<WorkbenchComparison | null>(null)
@@ -98,6 +111,7 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
     setResult(next)
     setBasis({ id: next.snapshot.snapshotId, picks })
     if (corrects) {
+      setHistory(null)
       setNotice('已替换原预览。历史答复和已保存的分镜不会自动改写。')
       await refresh()
     }
@@ -105,6 +119,7 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
   const replace = (next: Selection[]) => {
     setNotice('')
     if (next.length !== items.length || next.some((item, i) => item.included !== items[i]?.included)) setBasis(null)
+    setHistory(null)
     setItems(next)
     setResult(null)
     invalidate()
@@ -183,13 +198,26 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
           </> : <p>未找到可读资源，请检查授权和服务状态。</p>)}
         </>}
       </div>}
+      <details>
+        <summary className="cursor-pointer">文件提问记录与隐私</summary>
+        <p>确认引用文件提问时，本机保留本范围最近 100 轮的会话编号、版本、位置和摘录摘要，不另存路径或正文。清空记录会保留原会话。</p>
+        <button className="text-primary" onClick={() => void run(async () => {
+          setHistory(null)
+          await refresh({ kind: 'clear-file-questions' })
+        })}>清空本范围文件提问记录</button>
+      </details>
       {!items.length && <p className="leading-5 text-muted-foreground">先读取网页或选区，再加入摘录。也可选择 PDF、Word、Excel、PPT、CSV 或文本。每份资料选择一处原文，勾选后在本机核对。</p>}
-      {items.map(item => <SourceCard key={item.snapshotId} item={item} inspect={() => void run(async () => {
+      {items.map(item => <SourceCard key={item.snapshotId} item={item} questions={() => void run(async () => {
+        setHistory(null)
+        const key = item.snapshotId
+        setHistory({ key, entries: await api.fileQuestions(sessionId, key) })
+      })} inspect={() => void run(async () => {
         const impacts = await api.videoImpact(sessionId, item.snapshotId)
         setNotice(impacts.length ? impacts.map(impact => '《' + impact.title + '》' + impact.assetId.slice(0, 8) + ' 需复核 · ' +
           impact.shots.map(shot => '镜头 ' + (shot.index + 1) + (shot.state === 'changed' ? ' 原文变化' : ' 原位置未找到')).join('、')).join('；')
           : '在当前范围内，未发现同路径资料影响已绑定的成片。')
       })} verify={() => void run(async () => {
+        setHistory(null)
         const verified = await api.read(sessionId, { kind: 'file', verifySnapshotId: item.snapshotId }).catch(error => {
           if (item.included) {
             setBasis(null)
@@ -204,7 +232,23 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
         setResult(null)
         await api.remove(sessionId, item.snapshotId)
         replace(items.filter(other => other !== item))
-      })} />)}
+      })}>
+        {history?.key === item.snapshotId && <div className="mt-2 max-h-44 space-y-2 overflow-auto" aria-label="关联提问">
+          <p>仅核对同路径的所选摘录。确认提问不代表模型已作答或采用了该引用。</p>
+          {!history.entries.length && <p>未找到可打开的关联提问。</p>}
+          {history.entries.map((entry, i) => <div key={i}>
+            <p>{new Date(entry.at).toLocaleString()} · {entry.comparison.slice(0, 8)} · [{entry.citation}] {describePick(entry)}</p>
+            <p>{stateLabel[entry.state]}{entry.corrected && ' · 原引用有修正记录，需复核'} <button className="text-primary" onClick={() => void run(async () => {
+              const fresh = await api.fileQuestions(sessionId, item.snapshotId)
+              if (!fresh.some(row => row.sessionId === entry.sessionId && row.at === entry.at && row.comparison === entry.comparison)) {
+                setHistory(null)
+                throw new Error('提问记录或会话已失效')
+              }
+              openSession('agent', entry.sessionId, '关联提问')
+            })}>打开原会话</button></p>
+          </div>)}
+        </div>}
+      </SourceCard>)}
       {items.length > 0 && <button className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-40" disabled={!selected.length} onClick={() => void run(() => compare())}>本机核对已选资料（{selected.length}）</button>}
       {canCorrect && <div className="space-y-1">
         <button className="text-primary" onClick={() => void run(() => compare(basis.id))}>修正上次引用并重新核对</button>

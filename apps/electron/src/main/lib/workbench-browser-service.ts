@@ -23,10 +23,10 @@ import { getChannelById } from './channel-manager'
 import { resolveRequestedOperation } from './agent-runtime/requested-operation'
 import type { WorkbenchPreview, WorkbenchPreviewRequest, AgentSendInput, EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserOpenInput, WorkbenchBrowserSessionState, WorkbenchEvidenceCreateResult, WorkbenchEvidenceLocateResult } from '@gravitas/shared'
 import type { WorkbenchCaptureMode, WorkbenchScope, WorkbenchLibraryAction } from '@gravitas/shared'
-import { bookmarkPage, editLibrary, libraryPage, readLibrary, saveCorrection, saveExcerpt, saveTabs } from './workbench-browser-library'
+import { bookmarkPage, editLibrary, libraryPage, readLibrary, fileRowDigests, lookupFileQuestions, saveFileQuestion, type FileCitation, saveCorrection, saveExcerpt, saveTabs } from './workbench-browser-library'
 import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
 import { getAgentWorkspace } from './agent-workspace-manager'
-import { getAgentSessionMeta } from './agent-session-manager'
+import { getAgentSessionMeta, listAgentSessions } from './agent-session-manager'
 import { browserController } from './browser-engine/browser-controller'
 import { assertSafeBrowserUrl } from './browser-engine/browser-policy'
 
@@ -49,6 +49,7 @@ interface FrozenBrowserSnapshot {
   pageRevision?: string
   consumedRequest?: string
   dependencies?: string[]
+  fileCitations?: { scope: WorkbenchScope; files: FileCitation[] }
   picks?: WorkbenchPick[]
   storyboardStarted?: boolean
   verifyStudio?: () => Promise<void>
@@ -778,6 +779,10 @@ function resolveVerified(event: IpcMainInvokeEvent, input: AgentSendInput, studi
   }
   const { digest } = previewTarget({ ...reference, agentSessionId: frozen.previewSession, channelId: input.channelId, modelId: input.modelId, userMessage: input.userMessage }, input.clientQueueId)
   if (digest !== frozen.previewDigest) throw new Error('发送内容或目标已变化，请重新预览确认')
+  if (frozen.fileCitations && !frozen.consumedRequest) {
+    const { scope, files } = frozen.fileCitations
+    saveFileQuestion(scope, { files, sessionId: input.sessionId, at: Date.now(), comparison: frozen.snapshot.version })
+  }
   frozen.consumedRequest = request
   const context = JSON.stringify({
     snapshotId: frozen.snapshot.snapshotId,
@@ -1001,10 +1006,19 @@ export function compareWorkbenchSources(event: IpcMainInvokeEvent, id: string, p
     frozenSnapshots.delete(corrects)
   }
   const dependencies = picks.map(p => p.snapshotId)
+  // 切到 Agent 时浏览器可能已经关闭，仅冻结本轮选定文件的定位摘要。
+  const files = picks.flatMap(({ snapshotId, row, numberIndex }, index) => {
+    const doc = entries.get(snapshotId)!.reading
+    if (doc.kind !== 'file' || !doc.snapshot.sourceId.startsWith('file-')) return []
+    const { sourceId, version } = doc.snapshot
+    return [{ sourceId, version, row, numberIndex, citation: index + 1, ...fileRowDigests(doc.rows[row]!) }]
+  })
+  const { workspaceId, projectId, accountRef } = scope
   const checks = dependencies.map(key => entries.get(key)?.link?.check)
   frozenSnapshots.set(result.snapshot.snapshotId, {
     ownerId: event.sender.id, browserSessionId: id, tabId: '', workspaceId: scope.workspaceId,
     projectId: scope.projectId, source: `资料对照 · ${picks.length} 份`, snapshot: result.snapshot,
+    fileCitations: files.length ? { scope: { workspaceId, projectId, accountRef }, files } : undefined,
     text: result.text, dependencies, picks: picks.map(({ snapshotId, row, numberIndex }) => ({ snapshotId, row, numberIndex })), checkSources: () => checks.forEach(check => check?.()),
   })
   pruneFrozenSnapshots()
@@ -1063,6 +1077,19 @@ export async function saveWorkbenchStoryboard(event: IpcMainInvokeEvent, id: str
     frozen.storyboardStarted = false
     throw error
   }
+}
+
+export function workbenchFileQuestions(event: IpcMainInvokeEvent, id: string, key: string) {
+  const scope = assertOwner(event, id)
+  const entry = scope.readings?.get(key)
+  if (!entry || entry.superseded || entry.reading.kind !== 'file' || !entry.reading.snapshot.sourceId.startsWith('file-')
+    || Date.now() - entry.reading.snapshot.capturedAt >= 600_000) throw new Error('请重新读取当前文件')
+  const allowed = new Set(listAgentSessions().filter(session =>
+    session.workspaceId === scope.workspaceId && session.projectId === scope.projectId &&
+    !session.archived && !session.parentSessionId && !session.sourceDelegationId && !session.sourceAutomationId &&
+    !session.ownerHandoff && !session.ownerReadOnly && !session.ownerPlanningProjectId
+  ).map(session => session.id))
+  return lookupFileQuestions(scope, entry.reading, allowed)
 }
 
 export async function workbenchVideoImpact(event: IpcMainInvokeEvent, id: string, key: string) {
