@@ -23,7 +23,7 @@ import { getChannelById } from './channel-manager'
 import { resolveRequestedOperation } from './agent-runtime/requested-operation'
 import type { WorkbenchPreview, WorkbenchPreviewRequest, AgentSendInput, EvidenceRef, Snapshot, WorkbenchBrowserBounds, WorkbenchBrowserOpenInput, WorkbenchBrowserSessionState, WorkbenchEvidenceCreateResult, WorkbenchEvidenceLocateResult } from '@gravitas/shared'
 import type { WorkbenchCaptureMode, WorkbenchScope, WorkbenchLibraryAction } from '@gravitas/shared'
-import { bookmarkPage, editLibrary, libraryPage, readLibrary, saveExcerpt, saveTabs } from './workbench-browser-library'
+import { bookmarkPage, editLibrary, libraryPage, readLibrary, saveCorrection, saveExcerpt, saveTabs } from './workbench-browser-library'
 import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
 import { getAgentWorkspace } from './agent-workspace-manager'
 import { getAgentSessionMeta } from './agent-session-manager'
@@ -976,17 +976,36 @@ export async function readWorkbenchSource(event: IpcMainInvokeEvent, id: string,
   return reading
 }
 
-export function compareWorkbenchSources(event: IpcMainInvokeEvent, id: string, picks: WorkbenchPick[]) {
+export function compareWorkbenchSources(event: IpcMainInvokeEvent, id: string, picks: WorkbenchPick[], corrects?: string) {
   const scope = assertOwner(event, id)
   const entries = scope.readings
   if (!entries) throw new Error('请先加入资料')
   const result = buildWorkbenchComparison(scope, entries, picks)
+  if (corrects !== undefined) {
+    const previous = frozenSnapshots.get(corrects)
+    if (!previous?.picks || previous.ownerId !== event.sender.id || previous.browserSessionId !== id ||
+      Date.now() - previous.snapshot.capturedAt >= 600_000) throw new Error('原对照已失效，请重新核对')
+    previous.checkSources?.()
+    const prior = previous.picks
+    if (prior.length !== picks.length || picks.some((pick, i) => pick.snapshotId !== prior[i]!.snapshotId)) {
+      throw new Error('修正须保留同一组资料及顺序')
+    }
+    const position = ({ row, numberIndex }: WorkbenchPick) => ({ row, numberIndex })
+    const changes = picks.flatMap((pick, i) => {
+      const before = position(prior[i]!)
+      if (pick.row === before.row && pick.numberIndex === before.numberIndex) return []
+      return [{ citation: i + 1, before, after: position(pick) }]
+    })
+    if (!changes.length) throw new Error('原文位置和选定数值没有变化')
+    saveCorrection(scope, { at: Date.now(), from: previous.snapshot.version, to: result.snapshot.version, changes })
+    frozenSnapshots.delete(corrects)
+  }
   const dependencies = picks.map(p => p.snapshotId)
   const checks = dependencies.map(key => entries.get(key)?.link?.check)
   frozenSnapshots.set(result.snapshot.snapshotId, {
     ownerId: event.sender.id, browserSessionId: id, tabId: '', workspaceId: scope.workspaceId,
     projectId: scope.projectId, source: `资料对照 · ${picks.length} 份`, snapshot: result.snapshot,
-    text: result.text, dependencies, picks: picks.map(({ snapshotId, row }) => ({ snapshotId, row })), checkSources: () => checks.forEach(check => check?.()),
+    text: result.text, dependencies, picks: picks.map(({ snapshotId, row, numberIndex }) => ({ snapshotId, row, numberIndex })), checkSources: () => checks.forEach(check => check?.()),
   })
   pruneFrozenSnapshots()
   return result

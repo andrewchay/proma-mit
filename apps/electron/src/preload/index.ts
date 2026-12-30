@@ -336,7 +336,7 @@ export interface ElectronAPI {
     read: (id: string, input: import('@gravitas/shared').WorkbenchReadRequest) => Promise<import('@gravitas/shared').WorkbenchReading | null>
     videoImpact: (id: string, snapshotId: string) => Promise<import('@gravitas/shared').WorkbenchVideoImpact[]>
     storyboard: (id: string, input: import('@gravitas/shared').WorkbenchStoryboardInput) => Promise<{ id: string; title: string }>
-    compare: (id: string, picks: import('@gravitas/shared').WorkbenchPick[]) => Promise<import('@gravitas/shared').WorkbenchComparison>
+    compare: (id: string, picks: import('@gravitas/shared').WorkbenchPick[], corrects?: string) => Promise<import('@gravitas/shared').WorkbenchComparison>
     remove: (id: string, snapshotId: string) => Promise<void>
     data: (id: string, action: 'load' | 'unload' | 'status' | 'disconnect') => Promise<import('@gravitas/shared').WorkbenchDataStatus>
     watch: (id: string, action: import('@gravitas/shared').WorkbenchWatchAction) => Promise<import('@gravitas/shared').WorkbenchWatch | null>
@@ -2622,7 +2622,7 @@ const electronAPI: ElectronAPI = {
     read: (id, input) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.READ, id, input),
     videoImpact: (id, key) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.VIDEO_IMPACT, id, key),
     storyboard: (id, input) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.STORYBOARD, id, input),
-    compare: (id, picks) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.COMPARE, id, picks),
+    compare: (id, picks, corrects) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.COMPARE, id, picks, corrects),
     remove: (id, snapshotId) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.REMOVE, id, snapshotId),
     data: (id, action) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.DATA, id, action),
     watch: (id, action) => ipcRenderer.invoke(WORKBENCH_BROWSER_IPC_CHANNELS.WATCH, id, action),

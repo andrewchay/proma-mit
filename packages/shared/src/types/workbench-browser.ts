@@ -84,7 +84,20 @@ export interface WorkbenchExcerpt extends WorkbenchPage {
   evidence: EvidenceRef
 }
 
+/** 仅保留对照版本、被修正的序号与位置，不复制文件名、网址或原文。 */
+export interface WorkbenchCorrection {
+  at: number
+  from: string
+  to: string
+  changes: Array<{
+    citation: number
+    before: Pick<WorkbenchPick, 'row' | 'numberIndex'>
+    after: Pick<WorkbenchPick, 'row' | 'numberIndex'>
+  }>
+}
+
 export interface WorkbenchLibrary {
+  corrections?: WorkbenchCorrection[]
   history: WorkbenchPage[]
   bookmarks: WorkbenchPage[]
   tabs: WorkbenchPage[]
@@ -94,6 +107,7 @@ export interface WorkbenchLibrary {
 
 export type WorkbenchLibraryAction =
   | { kind: 'clear-history' }
+  | { kind: 'clear-corrections' }
   | { kind: 'forget-tabs' }
   | { kind: 'remove-bookmark'; url: string }
   | { kind: 'remove-evidence'; evidenceId: string }

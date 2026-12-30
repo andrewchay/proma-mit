@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { dialog } from 'electron'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { buildWorkbenchComparison } from '../../apps/electron/src/main/lib/workbench-comparison'
 import { readPickedFile } from '../../apps/electron/src/main/lib/workbench-file-source'
-import { captureWorkbenchBrowserSnapshot, readWorkbenchSource, compareWorkbenchSources, saveWorkbenchStoryboard } from '../../apps/electron/src/main/lib/workbench-browser-service'
+import { captureWorkbenchBrowserSnapshot, readWorkbenchSource, compareWorkbenchSources, saveWorkbenchStoryboard, workbenchLibrary } from '../../apps/electron/src/main/lib/workbench-browser-service'
 
 export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
   await evaluate("document.querySelector('p').textContent = '完成率 43/67'")
@@ -37,6 +37,18 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
     const web = { snapshotId: page.snapshot.snapshotId, row, numberIndex: 0 }
     const pick = doc => ({ snapshotId: doc.snapshot.snapshotId, row: 1, numberIndex: 0 })
     const compareWith = doc => compareWorkbenchSources(event, sessionId, [web, pick(doc)])
+    const wrong = compareWorkbenchSources(event, sessionId, [web, { ...pick(first), row: 2 }])
+    const revised = compareWorkbenchSources(event, sessionId, [web, pick(first)], wrong.snapshot.snapshotId)
+    assert.match(revised.text, /分子增加 8，分母增加 8/)
+    assert.doesNotMatch(revised.text, /第 3 行/)
+    assert.throws(() => compareWorkbenchSources(event, sessionId, [web, pick(first)], wrong.snapshot.snapshotId), /原对照/)
+    const changes = workbenchLibrary(scope).corrections
+    assert.equal(changes.length, 1)
+    assert.equal(changes[0].from, wrong.snapshot.version)
+    assert.equal(changes[0].to, revised.snapshot.version)
+    assert.deepEqual(changes[0].changes, [{ citation: 2, before: { row: 2, numberIndex: 0 }, after: { row: 1, numberIndex: 0 } }])
+    assert.doesNotMatch(JSON.stringify(changes), /rates|完成率|51\/75|http:/)
+    writeFileSync(dir + '/correction.json', JSON.stringify({ scope, changes }))
     const before = compareWith(first)
     assert.match(before.text, /分子增加 8，分母增加 8/)
     writeFileSync(file, '指标,结果\n完成率,50/75')
@@ -52,4 +64,11 @@ export async function checkSourceRatio(event, sessionId, evaluate, scope, dir) {
   } finally {
     dialog.showOpenDialog = original
   }
+}
+
+export function checkCorrectionRestart(dir) {
+  const { scope, changes } = JSON.parse(readFileSync(dir + '/correction.json', 'utf8'))
+  assert.deepEqual(workbenchLibrary(scope).corrections, changes)
+  assert.equal(workbenchLibrary(scope, { kind: 'clear-corrections' }).corrections.length, 0)
+  assert.equal(workbenchLibrary(scope).corrections.length, 0)
 }

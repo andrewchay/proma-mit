@@ -524,7 +524,7 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
     {chat?.roomHost ? createPortal(roomPanel ?? <p className="gv-caption p-4" role="status">{error || '正在读取项目协同记录…'}</p>,chat.roomHost)
       : !chat && <div className={showRoom ? 'min-w-0' : 'hidden'}>{roomPanel}</div>}
     {session && <div className={showSources ? 'min-w-0' : 'hidden'}>
-      <WorkbenchSources key={session.sessionId} sessionId={session.sessionId} snapshot={comparing ? null : snapshot} busy={busy}
+      <WorkbenchSources corrections={library?.corrections} refresh={refresh} key={session.sessionId} sessionId={session.sessionId} snapshot={comparing ? null : snapshot} busy={busy}
         onUse={result => { setSnapshot(result.snapshot); setExcerpt(result.text); setReview(null); setError(null) }}
         invalidate={removed => { if (comparing || (removed && removed === snapshot?.snapshotId)) { setSnapshot(null); setExcerpt(''); setReview(null) } }} />
     </div>}

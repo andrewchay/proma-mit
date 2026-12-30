@@ -943,3 +943,39 @@ test('用户接管时不读取跟进页面，接管后立即交还也丢弃在�
     service.closeWorkbenchBrowser(event, sessionId)
   }
 })
+test('人工纠正对照仅替换指定预览，按原始行和数字重算并隔离记录', async () => {
+  const event = { sender: { id: 613 } } as unknown as IpcMainInvokeEvent
+  const scope = { workspaceId: 'workspace-a', accountRef: 'correction' }
+  const { sessionId } = await service.openWorkbenchBrowser(event, { ...scope, bounds: { x: 1, y: 1, width: 500, height: 400 } })
+  try {
+    currentText = '金额 10 元'
+    const page = await service.captureWorkbenchBrowserSnapshot(event, sessionId)
+    const web = await service.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId: page.snapshot.snapshotId })
+    writeFileSync(picked, '上月,15元\n本月,16元,18元')
+    const file = await service.readWorkbenchSource(event, sessionId, { kind: 'file' })
+    const picks = [web!, file!].map(doc => ({ snapshotId: doc.snapshot.snapshotId, row: 0, numberIndex: 0 }))
+    const compare = (next = picks, id?: string) => service.compareWorkbenchSources(event, sessionId, next, id)
+    const prior = compare()
+    const id = prior.snapshot.snapshotId
+    const separate = compare(picks.slice(0, 1))
+    const preview = (snapshotId: string) => service.previewWorkbenchSnapshot(event,
+      { sessionId, snapshotId, channelId: 'channel-a', modelId: 'model-a', userMessage: '核对' })
+    expect(preview(id).text).toContain('5 元')
+    expect(() => compare(picks, id)).toThrow('没有变化')
+    expect(() => compare(picks.slice(0, 1), id)).toThrow('同一组')
+    const corrected = [picks[0]!, { ...picks[1]!, row: 1, numberIndex: 1 }]
+    const result = compare(corrected, id)
+    expect(result.difference).toContain('8 元')
+    expect(result.text).not.toContain('上月')
+    expect(() => preview(id)).toThrow('无权预览')
+    expect(() => compare(corrected, id)).toThrow('原对照')
+    expect(preview(separate.snapshot.snapshotId).text).toBe(separate.text)
+    const history = service.workbenchLibrary(scope).corrections
+    expect(history).toHaveLength(1)
+    expect(history?.[0]).toMatchObject({ from: prior.snapshot.version, to: result.snapshot.version,
+      changes: [{ citation: 2, before: { row: 0, numberIndex: 0 }, after: { row: 1, numberIndex: 1 } }] })
+    expect(JSON.stringify(history)).not.toMatch(/上月|本月|15元|对照.csv|PRIVATE|https:/)
+    expect(service.workbenchLibrary({ ...scope, accountRef: 'other' }).corrections).toBeUndefined()
+    expect(service.workbenchLibrary(scope, { kind: 'clear-corrections' }).corrections).toHaveLength(0)
+  } finally { service.closeWorkbenchBrowser(event, sessionId) }
+})

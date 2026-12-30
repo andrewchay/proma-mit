@@ -3,7 +3,7 @@ import { PageWatch } from './WorkbenchControls'
 import { WorkbenchStoryboard } from './WorkbenchStoryboard'
 import * as React from 'react'
 import { atom, useAtom } from 'jotai'
-import { workbenchNumbers, type Snapshot, type WorkbenchComparison, type WorkbenchPick, type WorkbenchReading, type WorkbenchResource } from '@gravitas/shared'
+import { workbenchNumbers, type Snapshot, type WorkbenchComparison, type WorkbenchLibrary, type WorkbenchLibraryAction, type WorkbenchPick, type WorkbenchReading, type WorkbenchResource } from '@gravitas/shared'
 
 interface Selection extends WorkbenchPick { document: WorkbenchReading; included: boolean }
 const selectStyle = 'w-full min-w-0 rounded-md bg-background px-2 py-1.5 ring-1 ring-border/60'
@@ -56,12 +56,19 @@ function SourceCard({ item, onChange, remove, verify, inspect }: {
   </article>
 }
 
-export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate }: {
+function describePick(pick: Pick<WorkbenchPick, 'row' | 'numberIndex'>) {
+  return '第 ' + (pick.row + 1) + ' 条 · ' + (pick.numberIndex === undefined ? '原文' : '数值 ' + (pick.numberIndex + 1))
+}
+
+export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate, corrections, refresh }: {
+  corrections: WorkbenchLibrary['corrections']
+  refresh: (action?: WorkbenchLibraryAction) => Promise<void>
   sessionId: string; snapshot: Snapshot | null; busy: boolean
   onUse: (result: WorkbenchComparison) => void; invalidate: (removed?: string) => void
 }) {
   const api = window.electronAPI.workbenchBrowser
   const [items, setItems] = useLocal<Selection[]>([])
+  const [basis, setBasis] = useLocal<{ id: string; picks: WorkbenchPick[] } | null>(null)
   const [result, setResult] = useLocal<WorkbenchComparison | null>(null)
   const [error, setError] = useLocal('')
   const [notice, setNotice] = useLocal('')
@@ -72,6 +79,10 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
   const [server, setServer] = useLocal('')
   const [resource, setResource] = useLocal('')
   const selected = items.filter(item => item.included)
+  const picks = selected.map(({ snapshotId, row, numberIndex }) => ({ snapshotId, row, numberIndex }))
+  const canCorrect = basis && basis.picks.length === picks.length &&
+    picks.every((pick, i) => pick.snapshotId === basis.picks[i]!.snapshotId) &&
+    picks.some((pick, i) => pick.row !== basis.picks[i]!.row || pick.numberIndex !== basis.picks[i]!.numberIndex)
   const run = async (task: () => Promise<void>) => {
     setError('')
     setNotice('')
@@ -80,8 +91,20 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setPending(false) }
   }
+  const compare = async (corrects?: string) => {
+    setResult(null)
+    invalidate()
+    const next = await api.compare(sessionId, picks, corrects)
+    setResult(next)
+    setBasis({ id: next.snapshot.snapshotId, picks })
+    if (corrects) {
+      setNotice('已替换原预览。历史答复和已保存的分镜不会自动改写。')
+      await refresh()
+    }
+  }
   const replace = (next: Selection[]) => {
     setNotice('')
+    if (next.length !== items.length || next.some((item, i) => item.included !== items[i]?.included)) setBasis(null)
     setItems(next)
     setResult(null)
     invalidate()
@@ -169,6 +192,7 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
       })} verify={() => void run(async () => {
         const verified = await api.read(sessionId, { kind: 'file', verifySnapshotId: item.snapshotId }).catch(error => {
           if (item.included) {
+            setBasis(null)
             setResult(null)
             invalidate()
           }
@@ -181,13 +205,22 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate 
         await api.remove(sessionId, item.snapshotId)
         replace(items.filter(other => other !== item))
       })} />)}
-      {items.length > 0 && <button className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-40" disabled={!selected.length} onClick={() => void run(async () => {
-        setResult(null)
-        invalidate()
-        setResult(await api.compare(sessionId, selected.map(({ snapshotId, row, numberIndex }) => ({ snapshotId, row, numberIndex }))))
-      })}>本机核对已选资料（{selected.length}）</button>}
+      {items.length > 0 && <button className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-40" disabled={!selected.length} onClick={() => void run(() => compare())}>本机核对已选资料（{selected.length}）</button>}
+      {canCorrect && <div className="space-y-1">
+        <button className="text-primary" onClick={() => void run(() => compare(basis.id))}>修正上次引用并重新核对</button>
+        <p>替换上次预览，仅在本机记录版本和位置。要保留原预览，请另做一次本机核对。</p>
+      </div>}
+      {!!corrections?.length && <details>
+        <summary className="cursor-pointer">本机修正记录（{corrections.length}）</summary>
+        <p>仅保留最近 50 次。条目和数值序号按当时的资料列表计算。</p>
+        {corrections.map((record, index) => <div key={index} className="my-2">
+          <p>{new Date(record.at).toLocaleString()} · {record.from.slice(0, 8)} → {record.to.slice(0, 8)}</p>
+          {record.changes.map(change => <p key={change.citation}>[{change.citation}] {describePick(change.before)} → {describePick(change.after)}</p>)}
+        </div>)}
+        <button className="text-primary" onClick={() => void run(() => refresh({ kind: 'clear-corrections' }))}>清空本机修正记录</button>
+      </details>}
       {result && <div className="space-y-2 rounded-xl bg-card p-3 shadow-sm">
-        <strong>引用预览</strong>
+        <strong>引用预览 · {result.snapshot.version?.slice(0, 8)}</strong>
         <div className="flex flex-wrap gap-3 text-primary">
           {selected.map((item, index) => <button key={item.snapshotId} onClick={() => {
             const card = document.getElementById('source-' + item.snapshotId)

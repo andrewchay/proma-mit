@@ -4,6 +4,7 @@ import { checkVersionChoice } from './version-choice.mjs'
 import { checkReconnect } from './mcp-reconnect.mjs'
 import { checkAttachmentRace } from './attachment-race.mjs'
 import { app } from 'electron'
+import { checkCorrectionRestart } from './source-ratio.mjs'
 import { checkWebEvidence } from './web-evidence.mjs'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -108,7 +109,9 @@ export async function checkDesktop(win, dir) {
   const workspaceId = ws.createAgentWorkspace(label).id
   const projectId = project.createProject({ title: label, description: '' }).id
   bindWorkspaceToProject(projectId, workspaceId)
+  if (restart) checkCorrectionRestart(dir)
   await checkWebEvidence(win, workspaceId, projectId, dir)
+  checks.push('workbench-correction-recompute')
   checks.push('workbench-page-csv-ratio')
   checks.push('workbench-file-revision')
   checks.push('workbench-period-watch')

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { WorkbenchBrowserTab, WorkbenchExcerpt, WorkbenchLibrary, WorkbenchLibraryAction, WorkbenchPage, WorkbenchScope } from '@gravitas/shared'
+import type { WorkbenchBrowserTab, WorkbenchCorrection, WorkbenchExcerpt, WorkbenchLibrary, WorkbenchLibraryAction, WorkbenchPage, WorkbenchScope } from '@gravitas/shared'
 import { writeFileAtomic } from '@gravitas/shared/utils/node'
 import { getConfigDir } from './config-paths'
 
@@ -25,7 +25,7 @@ function libraryPath(scope: WorkbenchScope): string {
 export function readLibrary(scope: WorkbenchScope): WorkbenchLibrary {
   try {
     const data = JSON.parse(readFileSync(libraryPath(scope), 'utf8')) as WorkbenchLibrary
-    if (![data.history, data.bookmarks, data.tabs, data.excerpts].every(Array.isArray)) throw new Error('记录格式无效')
+    if (![data.history, data.bookmarks, data.tabs, data.excerpts, data.corrections ?? []].every(Array.isArray)) throw new Error('记录格式无效')
     return data
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('浏览记录读取失败，已保留原文件。')
@@ -41,6 +41,7 @@ function save(scope: WorkbenchScope, data: WorkbenchLibrary): WorkbenchLibrary {
 export function editLibrary(scope: WorkbenchScope, action: WorkbenchLibraryAction): WorkbenchLibrary {
   const data = readLibrary(scope)
   switch (action.kind) {
+    case 'clear-corrections': data.corrections = []; break
     case 'clear-history': data.history = []; break
     case 'forget-tabs': data.tabs = []; data.active = 0; break
     case 'remove-bookmark': data.bookmarks = data.bookmarks.filter(item => item.url !== action.url); break
@@ -48,6 +49,12 @@ export function editLibrary(scope: WorkbenchScope, action: WorkbenchLibraryActio
     default: throw new Error('未知浏览记录操作')
   }
   return save(scope, data)
+}
+
+export function saveCorrection(scope: WorkbenchScope, record: WorkbenchCorrection): void {
+  const data = readLibrary(scope)
+  data.corrections = [record, ...(data.corrections ?? [])].slice(0, 50)
+  save(scope, data)
 }
 
 export function saveExcerpt(scope: WorkbenchScope, entry: WorkbenchExcerpt): void {
