@@ -1,5 +1,7 @@
 // 仅由隔离安装包载入。走主窗口真实 DOM、项目绑定和会话创建，不注入业务状态。
 import assert from 'node:assert/strict'
+import baseline from './prototype-geometry.json' with { type: 'json' }
+import {checkGeometry} from './prototype-geometry.mjs'
 import { writeFileSync } from 'node:fs'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -38,9 +40,6 @@ export async function checkNavigation(win, dir, restart, label, readReview) {
     const rects = await boxes(['.gv-bar','.gv-global','.gv-article h1','.gv-panel'])
     assert.deepEqual(rects.slice(0,2), [[0,0,1440,51],[0,51,245,699]])
     writeFileSync(prefix + name + '.json', JSON.stringify(rects))
-    const width = 1074 - await scrollbar()
-    assert.deepEqual(rects[2],[305,127,width,39])
-    assert.deepEqual(rects[3].slice(0,3),[305,220,width])
     assert.equal(await run('document.querySelectorAll(".gv-bar").length'),1)
     return rects
   }
@@ -52,12 +51,16 @@ export async function checkNavigation(win, dir, restart, label, readReview) {
   await resize(1440,750)
   await click('Gravitas 首页')
   await until('document.querySelector("#workbench-title")')
+  await shot('home')
+  const home = await boxes(['.gv-bar','.gv-global','.gv-hero','.gv-columns'])
+  const homeGutter = await scrollbar()
+  const differences = {home:checkGeometry('home',home,homeGutter)}
   await click('全部对话')
   await until('document.querySelector(".gv-question")')
   const talk = await measure('talk')
-  assert.equal(talk[3][3],221)
   const talkGutter = await scrollbar()
-  assert.deepEqual(await boxes(['.gv-question']), [[327,271,1030-talkGutter,78]])
+  const question=await boxes(['.gv-question'])
+  differences.talk=checkGeometry('talk',[...talk,...question],talkGutter)
   await run(`(()=>{const a=document.querySelector('.gv-question');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(a,'临时未发问题');a.dispatchEvent(new Event('input',{bubbles:true}))})()`)
   await click('带入项目对话')
   const target = '[...document.querySelectorAll("dialog[open] button")].find(b=>b.querySelector("b")?.textContent===' + JSON.stringify(label) + ')'
@@ -146,14 +149,18 @@ export async function checkNavigation(win, dir, restart, label, readReview) {
   await shot('projects')
   const projects = await boxes(['.gv-bar','.gv-global','.gv-article h1','.gv-panel'])
   const gutter = await scrollbar()
-  assert.deepEqual(projects.slice(0,2),talk.slice(0,2))
-  assert.deepEqual(projects[2],[305,127,1074-gutter,39])
-  assert.deepEqual(projects[3].slice(0,3),[305,220,1074-gutter])
+  differences.projects=checkGeometry('projects',projects,gutter)
+  let work
   for (const [action, page] of [['打开 Owner','项目 Owner'],['继续工作','工作台'],['查看','任务与成果'],['项目设置','项目设置']]) {
     await until(card)
     await run('[...('+card+').querySelectorAll("button")].find(b=>b.textContent.trim()==='+JSON.stringify(action)+').click()')
     await until('document.querySelector(".gv-local .gv-identity b")?.textContent===' + JSON.stringify(label))
     await until('document.querySelector(".gv-local [aria-pressed=true]")?.textContent.trim()===' + JSON.stringify(page))
+    if (page==='工作台') {
+      await shot('work')
+      work=await boxes(['.gv-local','.gv-tabs','.gv-chat','.gv-bottom','.gv-chathead'])
+      differences.work=checkGeometry('work',work)
+    }
     await click('返回全部项目')
     await until('document.querySelector(".gv-global [aria-current=page]")?.textContent.trim()==="项目"')
   }
@@ -181,5 +188,5 @@ export async function checkNavigation(win, dir, restart, label, readReview) {
   await until('document.querySelector("#workbench-title")')
   const {checkReviewDelivery}=await import('./review-delivery.mjs')
   await checkReviewDelivery({read:readReview,dir,run,until,click,shot,restart,label})
-  return { talk, projects, gutter, chatCanvas, manageCanvas, primary, chatBox, talkGutter, fileBounds }
+  return { prototype:baseline.sha256, home, homeGutter, question, work, differences, talk, projects, gutter, chatCanvas, manageCanvas, primary, chatBox, talkGutter, fileBounds }
 }
