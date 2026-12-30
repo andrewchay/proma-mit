@@ -613,11 +613,12 @@ function rememberSnapshot(
   captured: Awaited<ReturnType<typeof browserController.captureSnapshot>>,
 ): FrozenBrowserSnapshot {
   const scope = assertOwner(event, sessionId)
+  if (captured.login) throw new Error('页面含可见密码框，请完成登录或关闭登录框后重新读取')
   observeRoom(scope, captured.snapshot)
   const frozen = {
     pageRevision: pageRevision(captured),
-    roomTarget: captured.labels?.length && !captured.login ? pageTarget(sessionId, captured) : undefined,
-    labels: captured.login ? undefined : captured.labels,
+    roomTarget: captured.labels?.length ? pageTarget(sessionId, captured) : undefined,
+    labels: captured.labels,
     source: libraryPage(captured)?.title || '当前页',
     ownerId: event.sender.id, browserSessionId: sessionId, tabId: captured.tabId,
     workspaceId: scopes.get(sessionId)!.workspaceId, projectId: scopes.get(sessionId)!.projectId, snapshot: captured.snapshot, text: captured.text,
@@ -827,7 +828,7 @@ export async function locateWorkbenchBrowserEvidence(
   if (!record) throw new Error('证据无效或无权使用')
   const current = await browserController.captureSnapshot(sessionId)
   if (!lookup()) throw new Error('证据已移除')
-  if (current.snapshot.version !== record.evidence.version) return { status: 'changed', evidence: record.evidence }
+  if (current.login || current.snapshot.version !== record.evidence.version) return { status: 'changed', evidence: record.evidence }
   const status = await browserController.locateQuote(sessionId, current.tabId, record.quote, current)
   return { status, evidence: record.evidence }
 }

@@ -4,6 +4,7 @@ import { checkVersionChoice } from './version-choice.mjs'
 import { checkReconnect } from './mcp-reconnect.mjs'
 import { checkAttachmentRace } from './attachment-race.mjs'
 import { app } from 'electron'
+import { checkWebEvidence } from './web-evidence.mjs'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { getConfigDir, getConfigPathForPrompt } from '../../apps/electron/src/main/lib/config-paths'
@@ -102,6 +103,8 @@ export async function checkDesktop(win, dir) {
   checks.push('typed-tab-restore')
   await checkRetainedTasks(win, restart)
   checks.push('legacy-assignment-ipc')
+  await checkWebEvidence(win, ws.createAgentWorkspace('工作台回跳 '+(restart ? '重开' : '首启')).id)
+  checks.push('workbench-login-evidence')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks})+'\n')

@@ -24,6 +24,7 @@ let modelEnabled = true
 let channelVersion = 1
 mock.module('./channel-manager', () => ({ decryptApiKey: () => 'local-test', getChannelById: (id: string) => ({ id, name: id, baseUrl: endpoint, enabled: true, provider: 'openai', updatedAt: channelVersion, models: [{ id: 'model-a', enabled: modelEnabled }] }) }))
 let bound = true
+let login = false
 let changedAtHighlight = false
 mock.module('./project-workspace-bindings', () => ({ hasProjectWorkspaceBinding: () => bound }))
 const hostWindow = { isDestroyed: () => false, once: () => undefined }
@@ -39,7 +40,7 @@ const controller = {
   listTabs: () => [{ tabId: 'tab-1', visible: true, url: 'https://example.org/a?token=HIDDEN#private', title: '新闻', loading: false }],
   locateQuote: async (_sessionId: string, _tabId: string, quote: string) => { locateCalls.push(quote); return changedAtHighlight ? 'changed' : 'located' },
   captureSnapshot: async () => ({
-    tabId: 'tab-1', generation:1, viewEpoch:1, login:false, labels:['月份：十月'],
+    tabId: 'tab-1', generation:1, viewEpoch:1, login, labels:['月份：十月'],
     text: currentText, selection, url: 'https://example.org/a?token=HIDDEN#private', title: '新闻',
     snapshot: {
       snapshotId: `snapshot-${++captureSequence}`, sourceId: 'source-1', capturedAt: Date.now(), version: currentText === '分子 43，分母 67' ? 'v1' : 'v2', contentDigest: 'a'.repeat(64),
@@ -61,6 +62,7 @@ beforeEach(() => {
   currentText = '分子 43，分母 67'
   selection = ''
   endpoint = 'http://127.0.0.1:1234/v1?private=credential'
+  login = false
   changedAtHighlight = false
   captureSequence = 0
   locateCalls.length = 0
@@ -139,6 +141,25 @@ test('Given 冻结快照与合法会话 When 构造 Agent 输入 Then 只读指�
   expect(resolved.disableTools).toBe(true)
   expect(resolved.workflowCapabilityPolicy?.allowedTools).toEqual([])
   expect(() => service.resolveWorkbenchSnapshotForAgent({ sender: { id: 10 } } as unknown as IpcMainInvokeEvent, input)).toThrow('无权使用')
+})
+
+test('登录框覆盖原页时禁止新取证和旧引文定位，恢复后仍可回跳', async () => {
+  const event = { sender: { id: 421 } } as unknown as IpcMainInvokeEvent
+  const scope = { workspaceId: 'workspace-a', accountRef: 'expired' }
+  const { sessionId } = await service.openWorkbenchBrowser(event, { ...scope, bounds: { x: 0, y: 0, width: 800, height: 600 } })
+  selection = '分母 67'
+  const { evidence } = await service.createWorkbenchBrowserEvidence(event, sessionId)
+  const locate = () => service.locateWorkbenchBrowserEvidence(event, sessionId, evidence.evidenceId)
+  login = true
+  expect((await locate()).status).toBe('changed')
+  expect(locateCalls).toHaveLength(0)
+  await expect(service.captureWorkbenchBrowserSnapshot(event, sessionId)).rejects.toThrow('登录')
+  await expect(service.captureWorkbenchBrowserSnapshot(event, sessionId, 'selection')).rejects.toThrow('登录')
+  await expect(service.createWorkbenchBrowserEvidence(event, sessionId)).rejects.toThrow('登录')
+  expect(service.workbenchLibrary(scope).excerpts.map(item => item.evidence.evidenceId)).toEqual([evidence.evidenceId])
+  login = false
+  expect((await locate()).status).toBe('located')
+  service.closeWorkbenchBrowser(event, sessionId)
 })
 
 test('Given 唯一选区证据 When 同版回跳 Then 定位原标签并保留引用', async () => {

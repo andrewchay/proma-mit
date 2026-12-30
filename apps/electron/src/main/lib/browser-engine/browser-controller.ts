@@ -839,7 +839,7 @@ interface PageFingerprint { url: string; title: string; fullHash: string; filter
 export function buildLocateQuoteExpression(quote: string, expected?: PageFingerprint): string {
   const guard = expected ? `
     const now = JSON.parse(${buildSnapshotDomExpression()});
-    if (now.url !== ${JSON.stringify(expected.url)} || now.title !== ${JSON.stringify(expected.title)}
+    if (now.login || now.url !== ${JSON.stringify(expected.url)} || now.title !== ${JSON.stringify(expected.title)}
       || now.fullHash !== ${JSON.stringify(expected.fullHash)}) return 'changed';` : ''
   return `(() => {
     ${guard}
