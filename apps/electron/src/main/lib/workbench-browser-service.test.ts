@@ -326,6 +326,36 @@ test('G47 版本检查和高亮之间改变筛选时将 changed 返回给用户'
   service.closeWorkbenchBrowser(event, sessionId)
 })
 
+test('同路径换版撤销已确认的对照，保留无关引用和带标记的历史原文', async () => {
+  const event = { sender: { id: 516 } } as unknown as IpcMainInvokeEvent
+  const { sessionId } = await service.openWorkbenchBrowser(event, { workspaceId: 'workspace-a', bounds: { x: 1, y: 1, width: 500, height: 400 } })
+  try {
+    writeFileSync(picked, '原值,68%')
+    const file = await service.readWorkbenchSource(event, sessionId, { kind: 'file' })
+    const page = await service.captureWorkbenchBrowserSnapshot(event, sessionId)
+    const web = await service.readWorkbenchSource(event, sessionId, { kind: 'webpage', snapshotId: page.snapshot.snapshotId })
+    const picks = [web!, file!].map(doc => ({ snapshotId: doc.snapshot.snapshotId, row: 0 }))
+    const before = service.compareWorkbenchSources(event, sessionId, picks)
+    const separate = service.compareWorkbenchSources(event, sessionId, picks.slice(0, 1))
+    const request = { sessionId, snapshotId: before.snapshot.snapshotId, channelId: 'channel-a', modelId: 'model-a', userMessage: '核对' }
+    const preview = service.previewWorkbenchSnapshot(event, request)
+    const input = { ...request, sessionId: 'agent-1', workspaceId: 'workspace-a', clientQueueId: preview.clientQueueId, sourceSnapshot: { sessionId, snapshotId: request.snapshotId } }
+    writeFileSync(picked, '新值,81%')
+    await expect(service.readWorkbenchSource(event, sessionId, { kind: 'file', verifySnapshotId: file!.snapshot.snapshotId })).rejects.toThrow('文件已换版')
+    expect(() => service.resolveWorkbenchSnapshotForAgent(event, input)).toThrow('快照无效')
+    expect(service.previewWorkbenchSnapshot(event, { ...request, snapshotId: separate.snapshot.snapshotId }).text).toBe(separate.text)
+    const next = await service.readWorkbenchSource(event, sessionId, { kind: 'file' })
+    const history = service.compareWorkbenchSources(event, sessionId, [picks[1]!, { snapshotId: next!.snapshot.snapshotId, row: 0 }])
+    expect(history.text).toContain('[1] 文件已换版')
+    expect(history.text).not.toContain('[2] 文件已换版')
+    expect(history.text).toContain('原值,68%')
+    expect(history.text).toContain('新值,81%')
+    writeFileSync(picked, '再改,85%')
+    await service.readWorkbenchSource(event, sessionId, { kind: 'file' })
+    expect(() => service.previewWorkbenchSnapshot(event, { ...request, snapshotId: history.snapshot.snapshotId })).toThrow('无权预览')
+  } finally { service.closeWorkbenchBrowser(event, sessionId) }
+})
+
 test('Given 选定网页与 CSV 原文 When 对照并预览 Then 不夹带未选行，移除后拒绝复用', async () => {
   const event = { sender: { id: 68 } } as unknown as IpcMainInvokeEvent
   const { sessionId } = await service.openWorkbenchBrowser(event, { workspaceId: 'workspace-a', bounds: { x: 1, y: 1, width: 500, height: 400 } })
