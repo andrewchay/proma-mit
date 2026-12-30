@@ -30,7 +30,7 @@ import type {
 
 /** 单个工作区最大快照数量 */
 const MAX_SNAPSHOTS_PER_WORKSPACE = 50
-type LocalSnapshot = WorkspaceConfigSnapshot & { deletedSkill?: { slug: string; digest: string } }
+type LocalSnapshot = WorkspaceConfigSnapshot & { tickOrder?: number; deletedSkill?: { slug: string; digest: string } }
 
 function readConfig(slug: string): Record<string, unknown> {
   const file = join(getAgentWorkspacePath(slug), 'config.json')
@@ -69,10 +69,15 @@ export function createWorkspaceSnapshot(
     attachedFiles,
   }
 
+  // 同毫秒的快照不能按随机文件名决定去留。旧格式视为该毫秒的首份记录。
+  const previous = listWorkspaceSnapshots(workspaceSlug)
+  const timestamp = Date.now()
+  const sameTick = previous.find(item => item.timestamp === timestamp) as LocalSnapshot | undefined
   const snapshot: LocalSnapshot = {
     id: randomUUID(),
     workspaceSlug,
-    timestamp: Date.now(),
+    timestamp,
+    ...(sameTick ? { tickOrder: (sameTick.tickOrder ?? 0) + 1 } : {}),
     description: input.description ?? '',
     triggeredBy: input.triggeredBy ?? 'manual',
     config,
@@ -88,7 +93,7 @@ export function createWorkspaceSnapshot(
     snapshot.deletedSkill = { slug: options.deleting, digest }
   }
   writeJsonFileAtomic(path, snapshot, true)
-  cleanupOldSnapshots(workspaceSlug, snapshot.id, options.protect)
+  cleanupOldSnapshots(workspaceSlug, [snapshot, ...previous], snapshot.id, options.protect)
 
   console.log(`[配置版本化] 已创建工作区快照: ${workspaceSlug}/${snapshot.id}`)
   return snapshot
@@ -120,7 +125,7 @@ export function listWorkspaceSnapshots(workspaceSlug: string): WorkspaceConfigSn
 
   try {
     const entries = readdirSync(dir, { withFileTypes: true })
-    const snapshots: WorkspaceConfigSnapshot[] = []
+    const snapshots: LocalSnapshot[] = []
 
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
@@ -137,7 +142,7 @@ export function listWorkspaceSnapshots(workspaceSlug: string): WorkspaceConfigSn
       }
     }
 
-    return snapshots.sort((a, b) => b.timestamp - a.timestamp)
+    return snapshots.sort((a, b) => b.timestamp - a.timestamp || (b.tickOrder ?? 0) - (a.tickOrder ?? 0))
   } catch {
     return []
   }
@@ -265,8 +270,8 @@ export function deleteWorkspaceSnapshot(workspaceSlug: string, snapshotId: strin
  * 当快照数量超过 MAX_SNAPSHOTS_PER_WORKSPACE 时，删除最旧的快照。
  * 保留所有手动创建的快照，只删除自动快照。
  */
-function cleanupOldSnapshots(workspaceSlug: string, newest: string, protect?: string): void {
-  const automatic = listWorkspaceSnapshots(workspaceSlug)
+function cleanupOldSnapshots(workspaceSlug: string, snapshots: WorkspaceConfigSnapshot[], newest: string, protect?: string): void {
+  const automatic = snapshots
     .filter(s => s.triggeredBy === 'auto' || s.triggeredBy === 'pre-update')
   let excess = automatic.length - MAX_SNAPSHOTS_PER_WORKSPACE
   for (const item of automatic.reverse()) {

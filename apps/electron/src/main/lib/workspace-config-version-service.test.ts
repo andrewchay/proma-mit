@@ -54,3 +54,27 @@ test('拒绝篡改、跨目录及同名覆盖，备份不能写入时禁止删�
   expect(()=>deleteWorkspaceSkill('blocked','a')).toThrow()
   expect(readFileSync(kept,'utf8')).toBe('kept')
 })
+
+test('同毫秒写满自动快照时按写入顺序淘汰，保留并恢复删除前原件', () => {
+  const slug = 'same-time'
+  const dir = join(getWorkspaceSkillsDir(slug), 'example')
+  const file = join(dir, 'SKILL.md')
+  mkdirSync(dir)
+  writeFileSync(file, 'original')
+  const now = Date.now
+  const time = now()
+  try {
+    Date.now = () => time
+    const first = createWorkspaceSnapshot(slug, { triggeredBy: 'pre-update', description: '配置' })
+    deleteWorkspaceSkill(slug, 'example')
+    const target = listWorkspaceSnapshots(slug).find(item => item.description.includes('example'))!
+    const retained = [target.id]
+    for (let i = 0; i < 49; i++) retained.push(createWorkspaceSnapshot(slug, { triggeredBy: 'auto' }).id)
+    const ids = listWorkspaceSnapshots(slug).map(item => item.id)
+    expect(ids).not.toContain(first.id)
+    expect(ids).toEqual(retained.reverse())
+    expect(restoreWorkspaceSnapshot(slug, target.id).success).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe('original')
+    expect(listWorkspaceSnapshots(slug).map(item => item.id)).toContain(target.id)
+  } finally { Date.now = now }
+})

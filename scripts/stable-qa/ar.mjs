@@ -47,6 +47,7 @@ export async function checkDesktop(win, dir) {
   }
   checks.push('profile','resource')
   checkRestore(dir,restart)
+  checks.push('same-tick-backup-retention')
   checks.push(restart?'restore-full-config-skill':'backup-refusal-retention')
   checkSkill(dir,restart)
   checks.push(restart?'inactive-upgrade-local-protected':'origin-conflict')
@@ -134,12 +135,18 @@ function checkRestore(dir,restart) {
     const folder=paths.getWorkspaceSkillsDir(slug)+'/example'
     mkdirSync(folder)
     writeFileSync(folder+'/SKILL.md','AR06 original')
-    ws.setWorkspaceTypedContextCompilerEnabled(slug,true)
-    ws.deleteWorkspaceSkill(slug,'example')
+    const now = Date.now
+    const timestamp = now()
+    try {
+      Date.now = () => timestamp
+      ws.setWorkspaceTypedContextCompilerEnabled(slug,true)
+      ws.deleteWorkspaceSkill(slug,'example')
+    } finally { Date.now = now }
     assert(!existsSync(folder))
     const id=versions.listWorkspaceSnapshots(slug).find(x=>x.description.includes('example')).id
     for (let i=0;i<49;i++) versions.autoSnapshotBeforeUpdate(slug,'fill')
     assert.equal(versions.listWorkspaceSnapshots(slug).length,50)
+    assert(versions.getWorkspaceSnapshot(slug,id))
     writeFileSync(record,JSON.stringify({slug,id}))
     const blocked=ws.createAgentWorkspace('AR06 blocked').slug
     const snapshots=paths.getWorkspaceSnapshotsDir(blocked)
