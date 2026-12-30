@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { manualControl } from '../../apps/electron/src/main/lib/agent-runtime/tool-impls/controlled-interaction'
 import { checkSourceRatio } from './source-ratio.mjs'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -75,7 +76,27 @@ async function checkPeriod(event, sessionId, evaluate, locate) {
     assert.equal(restored.problem, undefined)
     assert.equal(restored.changes, 0)
     assert.equal(await locate(), 'located')
-    assert.equal(await watch({ kind: 'cancel', revision: restored.revision }), null)
+    const beforeTakeover = await watch({ kind: 'status' })
+    assert.equal(beforeTakeover.revision, restored.revision)
+    assert.equal(manualControl('status'), false)
+    try {
+      manualControl('take')
+      await evaluate("document.querySelector('p').textContent = '合计 125 元'")
+      await assert.rejects(watch({ kind: 'check', revision: restored.revision }), /接管/)
+      assert.deepEqual(await watch({ kind: 'status' }), beforeTakeover)
+    } finally { manualControl('return') }
+    await evaluate("document.querySelector('input[type=password]').hidden = false")
+    const blocked = await watch({ kind: 'check', revision: restored.revision })
+    assert.match(blocked.problem, /登录/)
+    assert.equal(blocked.changes, 0)
+    assert.equal(blocked.lastSuccess, restored.lastSuccess)
+    await evaluate("document.querySelector('input[type=password]').hidden = true")
+    const resumed = await watch({ kind: 'check', revision: blocked.revision })
+    assert.equal(resumed.problem, undefined)
+    assert.equal(resumed.changes, 1)
+    const steady = await watch({ kind: 'check', revision: resumed.revision })
+    assert.equal(steady.changes, 1)
+    assert.equal(await watch({ kind: 'cancel', revision: steady.revision }), null)
   } finally {
     updateSettings({ notificationsEnabled: enabled })
   }

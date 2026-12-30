@@ -1089,10 +1089,20 @@ export async function workbenchControl(event: IpcMainInvokeEvent, action: 'take'
   return paused
 }
 
+// 接管期间不读取跟进页，即使采集完成前已交还，也不能提交接管前的结果。
+function watchGuard(event: IpcMainInvokeEvent, id: string, scope: SessionScope) {
+  const epoch = controlEpoch
+  const { manualControl } = require('./agent-runtime/tool-impls/controlled-interaction') as typeof import('./agent-runtime/tool-impls/controlled-interaction')
+  return () => {
+    if (epoch !== controlEpoch || manualControl('status')) throw new Error('用户已接管，请交还控制后重新检查')
+    return assertOwner(event, id) === scope
+  }
+}
+
 async function tickWatch(event: IpcMainInvokeEvent, id: string, scope: SessionScope, revision?: string) {
   return checkWatch({
     scope,
-    valid: () => assertOwner(event, id) === scope,
+    valid: watchGuard(event, id, scope),
     capture: async () => {
       const page = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
       if (page.login || !page.snapshot.filterDigest) throw new Error('登录或筛选状态不可用')
@@ -1124,8 +1134,10 @@ export async function workbenchWatch(event: IpcMainInvokeEvent, id: string, acti
     const page = scope.readings?.get(action.snapshotId)?.reading
     const original = frozenSnapshots.get(action.snapshotId)
     if (!page || !original || original.browserSessionId !== id || page.kind !== 'webpage') throw new Error('请选取当前页的指标行')
+    const valid = watchGuard(event, id, scope)
+    if (!valid()) throw new Error('跟进范围已失效')
     const current = await browserController.captureSnapshot(id, AbortSignal.timeout(8000))
-    if (assertOwner(event, id) !== scope || scope.readings?.get(action.snapshotId)?.reading !== page ||
+    if (!valid() || scope.readings?.get(action.snapshotId)?.reading !== page ||
       current.login || current.tabId !== original.tabId || current.snapshot.version !== page.snapshot.version ||
       current.snapshot.filterDigest !== page.snapshot.filterDigest) throw new Error('页面或筛选已变化，请重新读取')
     return changeWatch(scope, action, page)

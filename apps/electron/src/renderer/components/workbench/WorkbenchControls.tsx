@@ -24,7 +24,7 @@ export function WorkbenchControl() {
         toast.success(current ? '已接管。网页与桌面工具暂停，重启后仍生效。' : '已交还控制。结果未知的操作仍需核对。')
       } catch { toast.error('切换失败，请核对接管状态') }
     }}>{held ? '我正在操作 · 交还控制' : '暂停 Agent 操作网页与桌面'}</button>
-    {held && <span role="status" className="max-w-72 text-xs text-amber-700 dark:text-amber-300">请直接操作原网页或桌面。交还后才允许 Agent 操作，旧动作不会自动重试。</span>}
+    {held && <span role="status" className="max-w-72 text-xs text-amber-700 dark:text-amber-300">网页跟进检查已暂停。交还后仅补查仍打开的跟进页，旧操作不会自动重试。</span>}
   </div>
 }
 

@@ -112,6 +112,7 @@ export async function checkDesktop(win, dir) {
   checks.push('workbench-page-csv-ratio')
   checks.push('workbench-file-revision')
   checks.push('workbench-period-watch')
+  checks.push('workbench-watch-takeover-login')
   checks.push('workbench-login-evidence')
   await checkResourceLease(dir, restart)
   checks.push('workbench-resource-lease')

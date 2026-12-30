@@ -908,3 +908,38 @@ test('成员页只允许当前项目改派和调整读取权限，旧修订与�
   expect(result.deniedResources?.reviewer).toBeUndefined()
   expect(service.workspaceTeam(scope,{kind:'read'})).toEqual(result)
 })
+test('用户接管时不读取跟进页面，接管后立即交还也丢弃在途结果', async () => {
+  const sender = { id: 519, mainFrame: {} }
+  mock.module('../main-window', () => ({ getMainWindow: () => ({ webContents: sender }) }))
+  const event = { sender, senderFrame: sender.mainFrame } as unknown as IpcMainInvokeEvent
+  const scope = { workspaceId: 'workspace-a', projectId: 'watch-control' }
+  const { changeWatch } = await import('./workbench-watch')
+  const { sessionId } = await service.openWorkbenchBrowser(event, { ...scope, bounds: { x: 1, y: 1, width: 500, height: 400 } })
+  const first = changeWatch(scope, { kind: 'start', snapshotId: 'selected', row: 0, minutes: 5, until: Date.now() + 3600000 }, {
+    kind: 'webpage', label: '合成页', rows: [{ location: '第 1 行', text: '合计 100 元' }],
+    snapshot: { snapshotId: 'selected', sourceId: 'page', version: '1', filterDigest: 'jan', capturedAt: Date.now(),
+      coverage: 'complete', contentDigest: 'a'.repeat(64), missingReasons: [] },
+  })!
+  const check = () => service.workbenchWatch(event, sessionId, { kind: 'check', revision: first.revision })
+  const capture = controller.captureSnapshot
+  try {
+    await service.workbenchControl(event, 'take')
+    await expect(check()).rejects.toThrow('接管')
+    expect(captureSequence).toBe(0)
+    await service.workbenchControl(event, 'return')
+    controller.captureSnapshot = async () => {
+      const page = await capture()
+      await service.workbenchControl(event, 'take')
+      await service.workbenchControl(event, 'return')
+      return page
+    }
+    await expect(check()).rejects.toThrow('接管')
+    expect(captureSequence).toBe(1)
+    expect(changeWatch(scope, { kind: 'status' })).toEqual(first)
+  } finally {
+    controller.captureSnapshot = capture
+    await service.workbenchControl(event, 'return')
+    changeWatch(scope, { kind: 'cancel', revision: changeWatch(scope, { kind: 'status' })!.revision })
+    service.closeWorkbenchBrowser(event, sessionId)
+  }
+})
