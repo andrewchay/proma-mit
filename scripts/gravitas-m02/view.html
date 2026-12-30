@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>Gravitas · 迁移预览与映射确认</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#182c37;--grey:#566a74;--line:#dae3e6;--teal:#09675e;--tint:#e8f5ef;--amber:#914713}
+body{margin:0;background:#f3f6f7;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1280px;margin:auto;padding:24px 3% 60px}
+header,section,aside{background:white;border:1px solid var(--line);border-radius:14px;padding:22px;margin-bottom:16px;min-width:0}
+header{background:#12343d;color:white;padding:26px 30px}
+header p{color:#d5e6e8}
+small,.note,summary{font-size:13px;color:var(--grey)}
+header small{color:#97e9d0;letter-spacing:.08em}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,3vw,32px);margin:6px 0}h2{font-size:19px}h3{font-size:16px}
+.flex,.tools,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header .tag{color:#c8f5e4;border:1px solid #507078;border-radius:20px;padding:4px 13px;font-size:13px}
+.stats{margin:17px 0 0;display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid #3a5861;padding-top:15px;gap:10px}
+.stats span{color:#cadddf;font-size:13px}.stats b{display:block;font-size:28px;line-height:1.25;color:white}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;align-items:start}
+.group{margin-top:17px}.group h3{color:var(--teal)}
+.choice{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:8px;padding:13px 10px;margin:7px 0;border:1px solid var(--line);align-items:start;border-radius:9px;cursor:pointer}
+.choice:has(input:checked){border-color:#19887c;background:#f1fbf6}
+.choice input,dialog input{width:17px;height:17px;accent-color:var(--teal);margin:4px 0}
+.choice span{overflow-wrap:anywhere}.choice small{display:block}.qty{font-weight:650;color:var(--teal)}
+.warning{color:var(--amber);background:#fff6e9;border-radius:7px;padding:9px 12px;font-size:13px;margin:8px 0}
+button,select,input{font:inherit}button,select,input[type=search],.upload{border-radius:8px;border:1px solid #becfd4;background:white;color:var(--ink);padding:8px 13px;cursor:pointer;max-width:100%}
+button:hover,.upload:hover{border-color:var(--teal)}button.primary{background:var(--teal);border-color:var(--teal);color:white}
+button:disabled{opacity:.5;cursor:default}
+.tools{justify-content:flex-start;margin:13px 0;font-size:14px}
+#search{min-width:140px;flex:1;cursor:text}
+.bill{display:grid;grid-template-columns:2fr repeat(3,1fr);gap:6px;padding:8px 0;border-bottom:1px solid #edf1f3;align-items:center;font-size:14px}
+.bill span:not(:first-child){text-align:right}.bill span:nth-child(3){color:var(--teal);font-weight:600}
+.summary{background:#eff7f5;padding:12px;border-radius:8px;margin:14px 0;color:#15584d;font-size:14px}
+#state{color:var(--teal);font-weight:650;font-size:14px}
+details{margin:9px 0}summary{cursor:pointer;color:var(--teal)}
+code{font:12px/1.5 Menlo,monospace;overflow-wrap:anywhere}
+.box{overflow:auto;max-height:510px;border:1px solid var(--line);border-radius:9px}
+table{border-spacing:0;width:100%;text-align:left;font-size:14px}
+th,td{padding:10px;vertical-align:top;min-width:95px;border-bottom:1px solid #e8eef0;overflow-wrap:anywhere}
+th{position:sticky;top:0;background:#e8f0f1;z-index:1;white-space:nowrap}
+td.wide{min-width:160px}tr:last-child td{border:0}td:first-child{font-weight:600;color:var(--teal)}tr.held td:first-child{color:var(--amber)}
+tr:hover{background:#f7fafb}a{color:var(--teal)}.ok{color:var(--teal);font-weight:600}.note{margin-top:6px}dialog{border:none;border-radius:15px;width:min(560px,94vw);padding:24px;color:var(--ink)}
+dialog::backdrop{background:#0e263894}
+.check{display:flex;gap:9px;align-items:start;margin:14px 0}.check input{flex-shrink:0}
+footer{font-size:13px;color:var(--grey);padding:0 5px}
+#review{scroll-margin-top:10px}
+@media(max-width:900px){.grid{display:block}.stats{grid-template-columns:repeat(2,1fr)}main{padding:12px}header,aside,section{padding:15px}.bill{font-size:13px}.tools{gap:7px}button,select,.upload{padding:7px 10px}.choice{grid-template-columns:20px minmax(0,1fr) auto}}
+</style></head>
+<body><main>
+<header><div class="flex"><small>GRAVITAS　 /　 M02　 /　 本机试点</small><span class="tag">仅隔离副本 · 无正式写入入口</span></div>
+<h1>迁移预览与映射确认</h1>
+<p>按来源选择历史会话。每种组合都已独立演练并回滚。确认只生成本地方案，不会调整正式项目、权限或文件。</p>
+<div class="stats" id="stats"></div></header>
+<div class="grid">
+<section><div class="flex"><h2>选择来源与目标</h2><button id="reset">清空选择</button></div>
+<p class="note">默认不选。每个来源独立确认，现有归属和待核会话不能勾选。在下方明细可按 ID 核对。</p>
+<div id="groups"></div>
+<a href="#review" id="inspect">查看所有待核记录 ↓</a>
+</section>
+<aside>
+<div class="flex"><h2>副本对账</h2><span id="state" role="status"></span></div>
+<p class="note" id="sub"></p>
+<div id="bill"></div>
+<div class="summary" id="impact"></div>
+<div class="note" id="binding"></div>
+<details><summary>查看本次组合的回滚证据</summary><div id="proof"></div></details>
+<div class="tools"><button class="primary" id="confirm" disabled>核对并确认映射</button><button id="save" disabled>导出确认单</button></div>
+<div class="tools"><button id="load">载入本机确认单</button><input type="file" id="file" hidden accept=".json"><button id="demo">预览全部候选</button></div>
+<p class="note">选择变更即撤销本页确认。未导出的选择在关闭或刷新后丢失。重新载入只恢复选择，须再次确认。</p>
+<p role="alert" id="error" style="color:#a52e26"></p>
+</aside></div>
+<section id="review"><div class="flex"><h2>会话明细</h2><span id="count" class="ok"></span></div>
+<div class="tools"><select id="source" aria-label="来源"><option value="">全部来源</option></select>
+<select id="stage" aria-label="状态"><option value="">全部状态</option><option selected>待核</option><option>保留</option><option>候选</option><option>已选</option></select>
+<input type="search" id="search" placeholder="搜索会话 ID、根会话或原因" aria-label="查找会话"></div>
+<div class="box"><table><thead><tr><th>状态</th><th>来源工作空间</th><th>目标项目</th><th>依据或阻断原因</th><th>会话 ID</th><th>根会话 ID</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="note">以会话链为单位核对。主文件未见、目录不唯一、父子归属不一致、未归档或来源冲突会阻断候选。保留项不重复迁移。标记“未见”仅代表标准路径没有同 ID 文件记录。</p></section>
+<footer><p>来源为 M01 只读快照。只在临时目录重建项目绑定与会话元数据索引，未复制消息、附件、密钥、项目文件或显式知识库清单。原会话的知识范围标记保持不变，新增归属的模拟知识范围为 none。没有验证正式应用加载、正文完整性或正式授权。</p>
+<details><summary>快照与方案指纹</summary><code id="hashes"></code></details></footer>
+<dialog id="dialog"><h2>确认所选映射</h2><p class="note">只确认下列副本方案。未选来源继续保留，旧数据不会删除。</p><div id="summary"></div>
+<label class="check" id="extra"><input type="checkbox" id="grant"><span id="notice"></span></label>
+<label class="check"><input type="checkbox" id="scope"><span>已核对来源和目标。只保存映射意向，不批准正式迁移或权限变更。</span></label>
+<div class="tools"><button id="cancel">返回修改</button><button class="primary" disabled id="accept">确认并导出 JSON</button></div></dialog>
+</main>
+<script type="application/json" id="snapshot">"__SNAPSHOT__"</script>
+<script>__BUNDLE__</script>
+</body></html>
