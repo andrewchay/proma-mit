@@ -1132,7 +1132,7 @@ async function checkRoomVerdicts(dir,restart) {
       const reviewId=startRoomRound(r,'审核','reviewer','qa',[source])
       const review=r.rounds.at(-1)
       review.edit={draftId,version:1,paragraphId:'p'}
-      Object.assign(review.replies[0],{state:'done',message:'审核结论：不通过。',citations:['src'],approvesEdit:true,dissent:false})
+      Object.assign(review.replies[0],{state:'done',message:'审核结论：不通过（引用错误）',citations:['src'],approvesEdit:true,dissent:false})
       r.reports.push({artifactId:'artifact',baseVersion:1,version:2,at:1,paragraphs:[{id:'p',agent:'analyst',roundId:draftId,reviewId}]})
     })
   }

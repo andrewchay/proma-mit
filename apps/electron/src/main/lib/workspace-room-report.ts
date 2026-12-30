@@ -3,7 +3,7 @@ import {recheckTargets} from '@gravitas/shared'
 import { correctedEvidence } from './workspace-room-correction'
 import { randomUUID } from 'node:crypto'
 import type { RoomAgent, RoomAsk, RoomCommand, RoomEdit, RoomEvidence, RoomParagraph, RoomRound, WorkspaceSession } from '@gravitas/shared'
-import { reviewBlocksDelivery } from './workspace-room-policy'
+import { approvedRoomReview, priorDissent, roomReviewStatus } from '@gravitas/shared'
 import { sealed, logRoom, latestGuidance, roomDigest } from './workspace-room'
 
 function paragraph(room: WorkspaceSession, edit: RoomEdit) {
@@ -28,10 +28,8 @@ export function paragraphReferences(room: WorkspaceSession, part: RoomParagraph,
   const check = review?.replies[0]
   const linked = review?.edit?.draftId === part.roundId && review.edit.paragraphId === part.id
   // 旧报告的复核不完整时仍允许用户发起返工，不能直接导出。
-  if (forExport && (!linked ||
-      check?.state !== 'done' || check.verificationGap || check.agent === part.agent || !check.approvesEdit || check.dissent ||
-      check.verdictConflict || reviewBlocksDelivery(check.message) || priorDissent(room, part.roundId) ||
-      citations.some(id => !check.citations.includes(id)))) {
+  if (forExport && (!approvedRoomReview(room, review, part.roundId, part.id) ||
+      !check || citations.some(id => !check.citations.includes(id)))) {
     throw new Error('复核意见缺失或存在未决问题，请重新改写并复核该段')
   }
   return linked && check ? [...new Set([...citations, ...check.citations])] : citations
@@ -41,10 +39,6 @@ function openChange(room: WorkspaceSession, draftId?: string) {
   const change = room.changes.find(c => c.draftId === draftId)
   if (!change || change.reviewDecisions.some(d => d.actor === 'user')) throw new Error('改稿已处理或失效')
   return change
-}
-
-export function priorDissent(room: WorkspaceSession, draftId: string) {
-  return room.rounds.some(r => r.edit?.draftId === draftId && r.replies[0]?.state === 'done' && r.replies[0]?.dissent)
 }
 
 export function recordEdit(room: WorkspaceSession) {
@@ -68,7 +62,7 @@ export function recordEdit(room: WorkspaceSession) {
       reply.verdictConflict = true
       reply.dissent = true
     }
-    reply.approvesEdit = !!reply.approvesEdit && !reply.dissent && change.evidenceRefs.every(id => reply.citations.includes(id))
+    reply.approvesEdit = roomReviewStatus(reply) === 'approved' && change.evidenceRefs.every(id => reply.citations.includes(id))
     change.reviewDecisions.push({actor:reply.agent,at:Date.now(),reviewId:round.id,decision:reply.approvesEdit ? 'approved' : 'rejected'})
   }
 }
@@ -260,8 +254,7 @@ export function updateReport(room: WorkspaceSession, cmd: Extract<RoomCommand, {
     if(issue) throw Error(issue)
     // 旧版本可能已将有保留的答复保存为通过，采用时也要检查。
     if (check.verificationGap) throw Error('反例待核实，请补充只读依据再复核')
-    if (!check.approvesEdit || priorDissent(room, edit.draftId) || check.verdictConflict || reviewBlocksDelivery(check.message) || check.agent === proposed.reply.agent ||
-        proposed.reply.citations.some(id => !check.citations.includes(id))) throw new Error('尚未通过独立复核或引用不全')
+    if (!approvedRoomReview(room, review, edit.draftId, old.id)) throw new Error('尚未通过独立复核或引用不全')
     openChange(room, edit.draftId).reviewDecisions.push({actor:'user',decision:'accepted',at:Date.now(),reviewId:review.id})
     parts = parts.map(p => p.id === old.id ? {
       id:p.id, agent:proposed.reply.agent, roundId:proposed.round.id, reviewId:review.id,

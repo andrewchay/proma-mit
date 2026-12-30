@@ -619,3 +619,22 @@ test('旧批准与正文冲突时阻止 Owner 和本机分镜转交，保留原�
   expect(f.read().reports).toEqual(before.reports)
   expect(f.messages()).toHaveLength(0)
 })
+
+test('重开后否决、附条件和空泛批准均不能转交，准确引用材料限制不被误拦',async()=>{
+  const f=fixture()
+  f.goal()
+  for(const message of ['审核结论：不通过（引用错误）','候选稿需要补充证据后才能通过','复核未通过，仍缺来源。','**通过**','审核结论：通过']){
+    f.store.change(f.id,f.read().revision,r=>{r.rounds[1]!.replies[0]!.message=message})
+    const store=new WorkspaceRoomStore(root)
+    for(const destination of ['owner','storyboard'] as const){
+      await expect(transferRoomReport(store,f.scope,'s',{kind:'transfer',destination,artifactId:'report',
+        version:2,revision:f.read().revision},()=>{})).rejects.toThrow('未决问题')
+    }
+    expect(store.read(f.id).rounds[1]!.replies[0]!.message).toBe(message)
+    expect(f.messages()).toHaveLength(0)
+  }
+  f.store.change(f.id,f.read().revision,r=>{
+    r.rounds[1]!.replies[0]!.message='草稿正确保留“材料不足，仍需核实”的限制，引用与原文相符。'
+  })
+  expect((await f.move('owner'))?.token).toBeTruthy()
+})

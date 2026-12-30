@@ -2,7 +2,7 @@ import {RoomGuidancePanel} from './RoomGuidancePanel'
 import {RoomReviewCard,verificationNotice,openRoomDrafts} from './RoomReviewCard'
 import { ThreadEntries, useSharedThread } from '../agent/ProjectThread'
 import {ParagraphVersions} from './ParagraphVersions'
-import {recheckTargets} from '@gravitas/shared'
+import {approvedRoomReview,recheckTargets} from '@gravitas/shared'
 import {Feedback} from './Feedback'
 import {roomFeedback} from './work-check'
 import { outdatedReportRefs, isRestrictedAdapter, workbenchAdapters, type WorkspaceSession } from '@gravitas/shared'
@@ -523,13 +523,15 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
           const sections = version.paragraphs.map((p, i) => {
             const writer = room.rounds.find(r => r.id === p.roundId)
             const response = writer?.replies.find(m => m.agent === p.agent)
-            const review = p.reviewId ? room.rounds.find(r => r.id === p.reviewId)?.replies[0] : undefined
+            const reviewRound = p.reviewId ? room.rounds.find(r => r.id === p.reviewId) : undefined
+            const review = reviewRound?.replies[0]
             const ids = new Set([...(response?.citations ?? []), ...(review?.citations ?? [])])
             const refs = [...ids].map(id => room.evidence.find(s => s.id === id))
-            const stale = !response || (p.reviewId && !review?.approvesEdit) || refs.some(s => !s || room.outdated.includes(s.id))
-            const text = (stale ? '【引用换版，待复核】' : '') + (response?.message ?? '') + '\n' +
+            const blocked = !!p.reviewId && !approvedRoomReview(room,reviewRound,p.roundId,p.id)
+            const stale = !response || blocked || refs.some(s => !s || room.outdated.includes(s.id))
+            const text = (blocked ? '【复核未通过】' : stale ? '【引用换版，待复核】' : '') + (response?.message ?? '') + '\n' +
               refs.map(s => s && s.title + ' · ' + s.location + ' · ' + s.version.slice(0, 10)).join('，')
-            return {text,stale,block:<div key={p.id} className="mt-2 space-y-1 border-t pt-2">
+            return {text,stale,blocked,block:<div key={p.id} className="mt-2 space-y-1 border-t pt-2">
               <p className="text-muted-foreground">第 {i + 1} 段 · {writer?.userEditOf ? '用户编辑' : labels[p.agent]}{p.reviewId && !stale && ' · 已交叉复核'}</p>
               <p className="whitespace-pre-wrap break-words">{text}</p>
               {current && !stale && response?.message && <ParagraphVersions key={version.version+'-'+p.id}
@@ -547,7 +549,7 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
                   onClick={()=>void act({kind:'recheckFile',artifactId:version.artifactId,version:version.version,
                     paragraphId:p.id,revision:room.revision,channelId:channelId??'',modelId:modelId??''})}>
                   选择新版文件并预览双人核对</button>}
-              {current && stale && <p>请同时选择本段全部换版原件 · {[...new Set(refs.filter(e=>e?.adapter==='file'&&room.outdated.includes(e.id)).map(e=>e?.title))].join('、')}</p>}
+              {current && stale && !blocked && <p>请同时选择本段全部换版原件 · {[...new Set(refs.filter(e=>e?.adapter==='file'&&room.outdated.includes(e.id)).map(e=>e?.title))].join('、')}</p>}
               {current && pendingRecheck?.recheck?.paragraphId===p.id && <div aria-label="换版核对预览" className="space-y-2 rounded-lg bg-muted p-2">
                 <strong>第 {i+1} 段 · 独立核对 · 2 次模型调用，可能产生费用</strong>
                 {!!pendingRecheck.recheck.relatedParagraphs?.length&&<p>另有 {pendingRecheck.recheck.relatedParagraphs.length} 段引用完全一致，可共用这次核对，改写与采用仍逐段确认。</p>}
@@ -575,7 +577,7 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
               .then(() => setError('报告已复制'), () => setError('无法访问剪贴板，请手动复制'))}>复制报告</button>
             <button className={btn} title={room.paused?"恢复协同后再核对原件并导出":undefined} disabled={room.paused || busy || !report.artifactId || sections.some(s=>s.stale)} onClick={()=>void act({kind:'exportReport',artifactId:report.artifactId,
               version:version.version,revision:room.revision})}>导出 HTML 报告</button>
-            <p className="text-muted-foreground">{sections.some(s=>s.stale)?'引用已变化，请用新版资料改写并复核后再导出。':'仅包含报告正文、复核状态和来源版本。'}</p>
+            <p className="text-muted-foreground">{sections.some(s=>s.blocked)?'有段落未通过复核，请重新改写并送审。':sections.some(s=>s.stale)?'引用已变化，请用新版资料改写并复核后再导出。':'仅包含报告正文、复核状态和来源版本。'}</p>
             {feedback && feedback.id===report.artifactId && <p role="status">{feedback.text}</p>}
           </div> : <details key={version.version}><summary>查看第 {version.version} 版</summary>{sections.map(s => s.block)}</details>
         })}
@@ -683,7 +685,7 @@ export function WorkspaceRoomPanel({ compose, embedded, invitation = 0, workspac
                 }}>请另一位成员复核</button>}</> :
               m.verificationGap ? <span>待核实 · {verificationNotice(m.verificationGap)}</span> :
               room.rounds.findLast(r=>r.edit?.draftId===round.edit!.draftId)?.id!==round.id ? <span>已有后续复核</span> :
-              m.approvesEdit && !m.dissent ?
+              approvedRoomReview(room,round,round.edit.draftId,round.edit.paragraphId) ?
                 <button className={btn} disabled={busy || running || room.paused || !!manual || room.operations.some(op=>op.state==='unknown'||op.state==='dispatched')}
                   onClick={() => void act({kind:'adopt',revision:room.revision,reviewId:round.id})}>采用修订</button> :
                 <><span>未通过独立复核</span>

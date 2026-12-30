@@ -53,39 +53,7 @@ export function ratioChecks(text: string) {
   return checks.length ? checks : undefined
 }
 
-/** 仅对明确的否决句保守降级。保留原文与冲突提示，绝不据文字推断同意。 */
-export function explicitRejection(message: string) {
-  const verdict = message.normalize('NFKC').replace(/[ *_`\t]/g, '')
-  return /(?:^|[。！!\n])(?:判断|结论|复核意见|审核意见|审核结论|复核结论|核对结果|评审结论):(?:不通过|不予通过|否决|拒绝|(?:不能|不应|不宜|不可|不建议|不同意|拒绝|反对)(?:直接)?(?:使用|写入|采纳|采用|通过|批准|发布|接受))(?:[。！!,;\n]|$)/u.test(verdict)
-}
-
-/** 独立判断只有明确认可后又保留核实条件，才降级为冲突。单纯说明原文的限制不降级。 */
-export function conditionalAcceptance(message: string) {
-  const text = message.normalize('NFKC').replace(/[\s*_`]/g, '')
-  return /(?:正确|无误|一致|达标|合格|可通过|可采纳|同意采用)[。,;!](?:但|但是|然而|不过|仍|尚)(?:仍|还|尚)?(?:需|须|需要|有待|必须)(?:进一步|重新)?(?:确认|核实|核对|澄清|修正|更正|纠正|复算)/u.test(text)
-}
-
-// 仅检查声称通过的复核。报告本身可以要求补证，复核员对候选稿仍有保留则不能放行。
-export function unresolvedReview(message: string) {
-  const text = message.replace(/[\s*_`]/g, '')
-  // 否定词只修饰紧随其后的问题，不能用“无计算错误”抵消下一句的“结论错误”。
-  const defect = /(?:草稿|候选稿?|本稿|该稿|此稿|稿件)[^。！？]{0,180}(?<!无|没有|不存在|已修正|已纠正)(?:表述错误|结论错误|计算有误|计算错误|仍有遗漏|无法通过|应予拒绝)/u
-  if (defect.test(text)) return true
-  return /(?:但|但是|然而|不过|依据|草稿|候选稿|本稿|该稿|此稿|稿件|[，。；：]|^)(?:仍|还|尚)?(?:需|须|需要|有待|必须|待)(?:进一步|重新)?(?:确认|核实|核对|澄清|修正|更正|纠正|复算)/u.test(text)
-}
-
-/** 明显照抄示例或仅表示同意不能作为通过依据。 */
-export function unsupportedReview(message: string) {
-  return /^(?:(?:复核|核对|审核|检查)(?:结果|意见)?|通过|同意|批准|可以|可用|采用|采纳|草稿|改稿|无误|正确|无异议|没问题|全部|确认|已|修订|内容|[，。！、:：,!])+$/u.test(
-    message.replace(/\s/g, ''),
-  )
-}
-
-/** 历史复核也必须重新核对正文，旧版的布尔批准不能单独放行。 */
-export function reviewBlocksDelivery(message: string | undefined) {
-  return !message?.trim() || unsupportedReview(message) || explicitRejection(message)
-    || conditionalAcceptance(message) || unresolvedReview(message)
-}
+export { explicitRejection, conditionalAcceptance, unresolvedReview, unsupportedReview } from '@gravitas/shared'
 
 export function responseGuidance(edit: RoomEdit | undefined, numeric: boolean, grouped: boolean) {
   if (edit?.draftId && !numeric) return '先按原始证据独立复算，列出实际算式和结果，再逐项对照 draft。即使决策相同，错值、漏项、未决的口径或仅有修改建议均须拒绝。请勿替草稿补齐后批准。只写一段，先列关键算式，再给判据和结论，不复述整篇草稿或重复列举，限 200 字。'

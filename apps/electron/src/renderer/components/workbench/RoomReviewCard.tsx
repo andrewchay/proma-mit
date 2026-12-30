@@ -1,3 +1,4 @@
+import { approvedRoomReview } from '@gravitas/shared'
 import type {RoomCommand,RoomVerificationGap,WorkspaceSession} from '@gravitas/shared'
 
 const permissions:Record<RoomVerificationGap['need'],string>={
@@ -43,7 +44,7 @@ export function RoomReviewCard({room,open,panel,disabled,act,locate}:Props) {
     const rejected=reviews.some(r=>r.replies[0]?.dissent)
     const state=outdated?'引用失效':latest&&latest.guidanceRevision!==revision?'口径已变，需复核':rejected?'不符合':!reply?'未检查':reply.state==='working'?'核对中':
       reply.state!=='done'?'检查中断':gap?.need==='human'?'待人工裁定':gap?'待核实':
-        reply.approvesEdit?'复核通过':'证据不足'
+        approvedRoomReview(room,latest,change.draftId,change.changeSet.paragraphId)?'复核通过':'证据不足'
     const position=report.paragraphs.findIndex(p=>p.id===change.changeSet.paragraphId)+1
     return {change,latest,reply,ids,state,position,gap,attempts,count:reviews.length}
   })

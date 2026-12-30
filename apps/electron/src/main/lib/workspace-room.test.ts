@@ -119,7 +119,7 @@ test('原稿资料换版后只有引用同一位置新版的修订可重新验�
   recordEdit(room)
   const reviewId=beginRound(room,'复核','reviewer','mock',[next])
   room.rounds[2]!.edit={...edit,draftId}
-  Object.assign(room.rounds[2]!.replies[0]!,{state:'done',citations:[next.id],message:'核对一致',approvesEdit:true})
+  Object.assign(room.rounds[2]!.replies[0]!,{state:'done',citations:[next.id],message:'核对原表与改稿均为 60/75',approvesEdit:true})
   recordEdit(room)
   updateReport(room,{kind:'adopt',revision:0,reviewId})
   expect(room.reports[1]!.paragraphs[0]!.roundId).toBe(draftId)
@@ -354,6 +354,9 @@ test('仅复述模板的批准不会通过，正文明确否决时保留原句�
   }
   expect(await review('核对结果')).toMatchObject({state:'failed',failure:'unsupported'})
   expect(await review('同意采用。')).toMatchObject({state:'failed',failure:'unsupported'})
+  for (const text of ['**通过**','审核结论：通过','## 复核意见：同意。','核对一致']) {
+    expect(await review(text)).toMatchObject({state:'failed',failure:'unsupported'})
+  }
   const reservation = '草稿公式逻辑正确，但需确认‘超出部分’是否包含在‘已回款’中。'
   expect(await review(reservation)).toMatchObject({state:'done',message:reservation,verdictConflict:true,dissent:true,approvesEdit:false})
   const legacy = store.read(id)
@@ -366,6 +369,12 @@ test('仅复述模板的批准不会通过，正文明确否决时保留原句�
   expect(()=>renderRoomReport(legacy,oldReport.artifactId,oldReport.version)).toThrow('未决问题')
   for (const message of ['核对结果：不通过。','审核结论：不同意采用。','同意采用。','通过。依据待核实。']) {
     prior.replies[0]!.message = message
+    expect(()=>renderRoomReport(legacy,oldReport.artifactId,oldReport.version)).toThrow('未决问题')
+  }
+  for (const message of ['审核结论：不通过（引用错误）','候选稿需要补充证据后才能通过','复核未通过，仍缺来源。',
+    '拒绝采纳，证据不足。','**审核结论：不通过**：引用错误','草稿与原文一致，但需要补证后才能采纳。']) {
+    expect(await review(message)).toMatchObject({state:'done',verdictConflict:true,dissent:true,approvesEdit:false})
+    prior.replies[0]!.message=message
     expect(()=>renderRoomReport(legacy,oldReport.artifactId,oldReport.version)).toThrow('未决问题')
   }
   const veto = '两期基数缺失。\n判断：不能直接使用。'
