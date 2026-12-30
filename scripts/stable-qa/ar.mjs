@@ -871,9 +871,11 @@ async function checkReviewBinding(restart) {
   if (!restart) {
     mkdirSync(assetDirectory(path),{recursive:true})
     writeFileSync(path,'QA synthetic bytes')
+    for (const index of [0,1]) writeFileSync(videoVersions.shotPath(assetId,index),'shot-'+index)
   }
   const sha256=await videoVersions.fileDigest(path)
-  const video={assetId,sha256,sourceHash:'story',shotHashes:['first','second']}
+  const shotHashes=await Promise.all([0,1].map(index=>videoVersions.fileDigest(videoVersions.shotPath(assetId,index))))
+  const video={assetId,sha256,sourceHash:'story',shotHashes}
   const version={...video,id,draftId:'draft',revisedShotIndex:0}
   const current={video,fingerprint:'frozen'}
   const check=()=>videoVersions.getEditorialVideoOwnerAcceptance(topicId,assetId,sha256,current)

@@ -3,15 +3,10 @@ import { constants } from 'node:fs'
 import { open, writeFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { promisify } from 'node:util'
-import { editorialVideoPath, fileDigest, type EditorialNarration } from './editorial-video-versions'
+import { fileDigest, type EditorialNarration } from './editorial-video-versions'
 
 const run = promisify(execFile)
 const maxAudioBytes = 32 * 1024 * 1024
-
-export function editorialNarrationPath(narration: EditorialNarration): string {
-  if (!['wav', 'mp3', 'm4a'].includes(narration.format)) throw new Error('配音格式无效')
-  return editorialVideoPath(narration.assetId).replace(/\.mp4$/, '-narration.' + narration.format)
-}
 
 /** 只读取用户在系统文件选择器中明确选中的普通文件。 */
 export async function snapshotNarration(source: string, target: string, assetId: string): Promise<EditorialNarration> {
@@ -36,20 +31,33 @@ export async function snapshotNarration(source: string, target: string, assetId:
   }
 }
 
+// 只检测本机快照的首个目标流，避免将容器总时长或封面图误作音频长度。
+async function streamSeconds(path: string, format: string, stream: 'a:0' | 'v:0'): Promise<number> {
+  const { stdout } = await run('ffprobe', [
+    '-v', 'error', '-protocol_whitelist', 'file', '-f', format, '-select_streams', stream,
+    '-show_entries', 'stream=duration', '-of', 'default=noprint_wrappers=1:nokey=1', path,
+  ], { timeout: 10000 })
+  const seconds = Number(stdout.trim())
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('配音或画面时长未知')
+  return seconds
+}
+
 export async function renderEditorialNarration(
   video: string, audio: string, format: EditorialNarration['format'], output: string,
 ): Promise<void> {
+  const audioFormat = format === 'm4a' ? 'mov' : format
+  const [duration, voiceDuration] = await Promise.all([
+    streamSeconds(video, 'mov', 'v:0'), streamSeconds(audio, audioFormat, 'a:0'),
+  ]).catch(() => { throw new Error('无法读取配音或画面时长，请确认文件可播放且本机 FFprobe 可用') })
+  // 与分镜时间轴一致，允许编码起止误差 0.1 秒。短配音沿用补静音。
+  if (voiceDuration - duration > 0.1) {
+    throw new Error('配音超过画面时长（' + voiceDuration.toFixed(2) + ' 秒 / ' + duration.toFixed(2) + ' 秒），请先裁剪配音，原版已保留')
+  }
   try {
-    const { stdout } = await run('ffprobe', [
-      '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-select_streams', 'v:0',
-      '-show_entries', 'stream=duration', '-of', 'default=noprint_wrappers=1:nokey=1', video,
-    ], { timeout: 10000 })
-    const duration = Number(stdout.trim())
-    if (!Number.isFinite(duration) || duration <= 0) throw new Error('成片时长未知')
     await run('ffmpeg', [
       '-nostdin', '-loglevel', 'error', '-xerror',
       '-protocol_whitelist', 'file', '-f', 'mov', '-i', video,
-      '-protocol_whitelist', 'file', '-f', format === 'm4a' ? 'mov' : format, '-i', audio,
+      '-protocol_whitelist', 'file', '-f', audioFormat, '-i', audio,
       '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-af', 'apad',
       '-t', String(duration), '-movflags', '+faststart', output,
     ], { timeout: 60_000 })

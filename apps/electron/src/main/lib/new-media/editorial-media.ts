@@ -19,10 +19,10 @@ import type { readEditorialFirstFrame } from './editorial-first-frame'
 import { assertStoryboardEvidence, createEditorialTopic, editorialHash, getEditorialTopicView, requireEditorialVersion } from './editorial-topics'
 import type { EditorialStoryboardRecord } from './editorial-topics'
 import {
-  assertVideoBase, editorialVideoPath, fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId,
+  assertVideoBase, editorialVideoPath, editorialNarrationPath, shotPath, fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId,
   type EditorialVideoRecord, type EditorialVideoVersionRecord,
 } from './editorial-video-versions'
-import { editorialNarrationPath, renderEditorialNarration, snapshotNarration } from './editorial-narration'
+import { renderEditorialNarration, snapshotNarration } from './editorial-narration'
 import { parseStoryboard } from './editorial-storyboard'
 import { requireRichText } from './new-media-ipc-validation'
 import { editorialSeedanceReceiptId, SEEDANCE_RECONCILIATION_REQUIRED, SEEDANCE_SOURCE_CHANGED } from './editorial-seedance-dispatch'
@@ -169,10 +169,6 @@ async function burnEditorialCaptions(input: string, output: string, storyboard: 
     '-filter_complex', filter.join(';'), '-map', '[' + previous + ']', '-map', '0:a?',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', output,
   ], { timeout: 5 * 60_000 })
-}
-
-function shotPath(assetId: string, index: number): string {
-  return editorialVideoPath(assetId).replace(/\.mp4$/, '-shot-' + (index + 1) + '.mp4')
 }
 
 async function snapshotReusableShots(

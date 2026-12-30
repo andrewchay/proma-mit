@@ -49,13 +49,12 @@ const { createEditorialTopic, getEditorialTopicView } = await import('./editoria
 const { generateEditorialVideo, saveEditorialStoryboard, requireEditorialVideoPath, replaceEditorialVideoNarration } = await import('./editorial-media')
 const { saveDouyinDraft } = await import('./douyin-operations')
 const { closeNewMediaDb, putNewMediaRecord, deleteNewMediaRecord } = await import('./new-media-sqlite-store')
-const { editorialNarrationPath } = await import('./editorial-narration')
 const { decideEditorialVideoOwnerReview, getEditorialVideoOwnerReviews, prepareEditorialVideoOwnerReview } = await import('./editorial-video-owner-review')
 const projectStore = await import('../project-sqlite-store')
 const ownerManagement = await import('../project-owner-management-store')
 const { saveProjectOwnerGoalDraft } = await import('../project-owner-goal-service')
 const { prepareOwnerMessageFiles, readOwnerMessageFileOriginal, withOwnerImportedFiles } = await import('../project-owner-message-files')
-const { fileDigest, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId } = await import('./editorial-video-versions')
+const { fileDigest, editorialNarrationPath, getEditorialVideoVersion, VIDEO_VERSION_KIND, videoVersionId } = await import('./editorial-video-versions')
 
 const originalConfig = process.env.PROMA_TEST_CONFIG_DIR
 let temporaryRoot: string
@@ -222,6 +221,9 @@ testWithVideoTools('单镜重做归档旧版、保留其余镜头和音轨，重
   await expect(prepareEditorialVideoOwnerReview(second.reference, firstId, projectId)).rejects.toThrow('已修改或损坏')
   const secondPath = await requireEditorialVideoPath(second.reference)
   await appendFile(secondPath.replace(/\.mp4$/, '-shot-2.mp4'), '变更')
+  await expect(prepareEditorialVideoOwnerReview(second.reference, secondId, projectId)).rejects.toThrow('镜头 2 原片')
+  expect((await current(topic.id)).copy.videoOwnerAcceptance).toBeUndefined()
+  expect((await current(topic.id)).copy.videoVersions?.find(v => v.assetId === secondId)?.ownerAcceptance).toBeDefined()
   const requestsBeforeTamper = generations.length
   await expect(generateEditorialVideo(second.reference, 'seedance', { index: 0 })).rejects.toThrow('原镜头素材已修改')
   expect(generations).toHaveLength(requestsBeforeTamper)
@@ -239,6 +241,10 @@ testWithVideoTools('本地配音保留原画面、生成新版本并在单镜重
 
   await expect(replaceEditorialVideoNarration(base.reference, oldPath)).rejects.toThrow('请选择')
   expect((await current(topic.id)).copy.videoAssetId).toBe(previous?.assetId)
+  const long = join(temporaryRoot, '超长配音.wav')
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=600:duration=25', long])
+  await expect(replaceEditorialVideoNarration(base.reference, long)).rejects.toThrow('配音超过画面时长')
+  expect((await current(topic.id)).copy.videoAssetId).toBe(previous?.assetId)
   await replaceEditorialVideoNarration(base.reference, audio)
   await expect(replaceEditorialVideoNarration(base.reference, audio)).rejects.toThrow('成稿版本已更新')
   const named = await current(topic.id)
@@ -249,6 +255,12 @@ testWithVideoTools('本地配音保留原画面、生成新版本并在单镜重
   const packet = await prepareEditorialVideoOwnerReview(named.reference, version.assetId, project.projectId)
   const message = await sendOwnerReview(project, packet)
   const request = { ...message, assetId: version.assetId, verdict: 'changes-requested' as const, note: '调整首镜字幕' }
+  const voicePath = editorialNarrationPath(narration)
+  const originalVoice = await readFile(voicePath)
+  await appendFile(voicePath, '改动')
+  await expect(decideEditorialVideoOwnerReview(request)).rejects.toThrow('配音原件')
+  expect((await getEditorialVideoOwnerReviews(message))[0]?.current).toBe(false)
+  await writeFile(voicePath, originalVoice)
   expect(await decideEditorialVideoOwnerReview(request)).toMatchObject({ ...request, sha256: version.sha256 })
   expect(version).toMatchObject({ parentAssetId: previous?.assetId, rawShotAssetId: previous?.assetId, hasAudio: true })
   expect(narration.sha256).toBe(await fileDigest(audio))

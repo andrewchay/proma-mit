@@ -14,7 +14,7 @@ import { getProject } from '../project-sqlite-store'
 import { withDirectorDraftLock } from './director-draft-lock'
 import { assertStoryboardEvidence, editorialHash, getEditorialTopicView } from './editorial-topics'
 import {
-  videoReviewDigest, fileDigest, getEditorialVideoOwnerAcceptance, getEditorialVideoVersion, VIDEO_OWNER_ACCEPTANCE_KIND, videoVersionId,
+  verifyVideoSources, videoReviewDigest, fileDigest, getEditorialVideoOwnerAcceptance, getEditorialVideoVersion, VIDEO_OWNER_ACCEPTANCE_KIND, videoVersionId,
 } from './editorial-video-versions'
 import { getNewMediaRecord, putNewMediaRecord } from './new-media-sqlite-store'
 
@@ -46,9 +46,7 @@ export async function prepareEditorialVideoOwnerReview(
   requireReviewProject(projectId)
   const { path, video } = await requireVerifiedEditorialVideo(input, assetId)
   const version = await getEditorialVideoVersion(input.topicId, assetId)
-  if (version && (version.assetId !== assetId || version.sha256 !== video.sha256 || version.sourceHash !== video.sourceHash)) {
-    throw new Error('成片版本与审阅记录不一致')
-  }
+  await verifyVideoSources(video, version)
   if (version?.shotEvidence || version?.storyboard?.shots.some(shot => shot.evidenceDigest)) {
     if (!version.storyboard || editorialHash(version.storyboard) !== version.sourceHash) throw new Error('成片与分镜来源版本不一致')
     assertStoryboardEvidence(version.storyboard, version.shotEvidence)
@@ -84,7 +82,10 @@ export async function prepareEditorialVideoOwnerReview(
       '- 音轨：' + (info.hasAudio ? '有' : '无'),
       ...(version?.parentAssetId ? ['- 上一版：`' + version.parentAssetId + '`'] : []),
       ...(version?.revisedShotIndex !== undefined ? ['- 返工镜头：' + (version.revisedShotIndex + 1)] : []),
-      ...(version?.narration ? ['- 本地配音 SHA-256（版本记录）：`' + version.narration.sha256 + '`'] : []),
+      ...(version?.narration ? [
+        '- 本地配音 SHA-256（版本记录）：`' + version.narration.sha256 + '`',
+        '- 已核对配音原件 ' + version.narration.format.toUpperCase() + ' · 来源版本 `' + version.narration.assetId + '`',
+      ] : []),
       '', '## 版本记录的原始镜头摘要', '',
       ...(shots.length ? ['| 镜头 | SHA-256 | 与上一版对照 |', '|---:|---|---|', ...shots] : ['该版本没有可核对的镜头摘要。']),
       ...(version?.shotEvidence ?? []).map((item, i) =>
@@ -138,8 +139,10 @@ export async function getEditorialVideoOwnerReviews(input: EditorialVideoOwnerRe
     let current = false
     if (reference && copy?.videoAssetId === assetId && handoff.reviewDigest) {
       const verified = await requireVerifiedEditorialVideo(reference, assetId).catch(() => undefined)
-      current = !!verified && verified.video.sha256 === sha256 && handoff.reviewDigest ===
-        videoReviewDigest(reference.fingerprint, verified.video, await getEditorialVideoVersion(topicId, assetId))
+      const version = await getEditorialVideoVersion(topicId, assetId)
+      if (verified && verified.video.sha256 === sha256 && handoff.reviewDigest === videoReviewDigest(reference.fingerprint, verified.video, version)) {
+        current = await verifyVideoSources(verified.video, version).then(() => true, () => false)
+      }
     }
     views.set(assetId, {
       assetId, sha256, reference, current, decided: Boolean(acceptance),
@@ -168,7 +171,9 @@ export async function decideEditorialVideoOwnerReview(input: EditorialVideoOwner
     const { video } = await requireVerifiedEditorialVideo(reference, assetId)
     if (video.sha256 !== sha256) throw new Error('当前成片与已发送的审阅证据不一致')
 
-    const reviewDigest = videoReviewDigest(reference.fingerprint, video, await getEditorialVideoVersion(topicId, assetId))
+    const version = await getEditorialVideoVersion(topicId, assetId)
+    await verifyVideoSources(video, version)
+    const reviewDigest = videoReviewDigest(reference.fingerprint, video, version)
     if (match.handoff.reviewDigest !== reviewDigest) throw new Error('成稿或镜头证据已变化，请重新发送审阅附件')
     const note = input.note?.trim() || undefined
     if (input.verdict === 'changes-requested' && !note) throw new Error('请填写需要返工的内容')

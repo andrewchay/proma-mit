@@ -70,6 +70,7 @@ export async function getEditorialVideoOwnerAcceptance(topicId: string, assetId:
   if (result && current) {
     const version = await getEditorialVideoVersion(topicId, assetId)
     if (record?.reviewDigest !== videoReviewDigest(current.fingerprint, current.video, version)) return undefined
+    try { await verifyVideoSources(current.video, version) } catch { return undefined }
     if (await fileDigest(editorialVideoPath(assetId)).catch(() => undefined) !== sha256) return undefined
   }
   return result?.topicId === topicId && result.assetId === assetId && result.sha256 === sha256 ? result : undefined
@@ -92,6 +93,34 @@ export async function listEditorialVideoVersions(topicId: string): Promise<Edito
 export function editorialVideoPath(assetId: string): string {
   if (!/^[a-f0-9-]{36}$/.test(assetId)) throw new Error('成片标识无效')
   return join(getNewMediaDir(), 'editorial-assets', assetId + '.mp4')
+}
+
+export function editorialNarrationPath(narration: EditorialNarration): string {
+  if (!['wav', 'mp3', 'm4a'].includes(narration.format)) throw new Error('配音格式无效')
+  return editorialVideoPath(narration.assetId).replace(/\.mp4$/, '-narration.' + narration.format)
+}
+
+export function shotPath(assetId: string, index: number): string {
+  return editorialVideoPath(assetId).replace(/\.mp4$/, '-shot-' + (index + 1) + '.mp4')
+}
+
+/** 新版按登记的原始文件核对。没有来源摘要的历史导入不推断来源。 */
+export async function verifyVideoSources(video: EditorialVideoRecord, version?: EditorialVideoVersionRecord): Promise<void> {
+  if (version && (version.assetId !== video.assetId || version.sha256 !== video.sha256
+    || version.sourceHash !== video.sourceHash || version.rawShotAssetId !== video.rawShotAssetId
+    || JSON.stringify(version.shotHashes) !== JSON.stringify(video.shotHashes))) {
+    throw new Error('成片版本与审阅记录不一致')
+  }
+  const source = video.rawShotAssetId ?? video.assetId
+  for (const [index, hash] of (video.shotHashes ?? []).entries()) {
+    if (!hash || await fileDigest(shotPath(source, index)).catch(() => undefined) !== hash) {
+      throw new Error('镜头 ' + (index + 1) + ' 原片缺失或已变更，请还原来源后再验收')
+    }
+  }
+  const audio = version?.narration
+  if (audio && (!audio.sha256 || await fileDigest(editorialNarrationPath(audio)).catch(() => undefined) !== audio.sha256)) {
+    throw new Error('配音原件缺失或已变更，请还原原件或重新配音')
+  }
 }
 
 export async function fileDigest(path: string): Promise<string> {

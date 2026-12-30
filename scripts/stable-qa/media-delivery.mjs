@@ -14,7 +14,7 @@ import { resolveSelectedVideoEngine, SEEDANCE_DEFAULT_MODEL } from '../../apps/e
 import { getSeedanceBudgetStatus, saveSeedanceBudgetPolicy } from '../../apps/electron/src/main/lib/new-media/editorial-seedance-budget'
 import { createEditorialVideoSample, saveEditorialStoryboard, generateEditorialVideo, replaceEditorialVideoNarration, requireVerifiedEditorialVideo } from '../../apps/electron/src/main/lib/new-media/editorial-media'
 import { getEditorialTopicView } from '../../apps/electron/src/main/lib/new-media/editorial-topics'
-import { getEditorialVideoVersion } from '../../apps/electron/src/main/lib/new-media/editorial-video-versions'
+import { getEditorialVideoVersion, editorialNarrationPath, shotPath } from '../../apps/electron/src/main/lib/new-media/editorial-video-versions'
 import { readEditorialFirstFrame } from '../../apps/electron/src/main/lib/new-media/editorial-first-frame'
 import { decideEditorialVideoOwnerReview, prepareEditorialVideoOwnerReview } from '../../apps/electron/src/main/lib/new-media/editorial-video-owner-review'
 import { createProject } from '../../apps/electron/src/main/lib/project-sqlite-store'
@@ -131,6 +131,10 @@ export async function checkMedia(dir,restart) {
     assert.deepEqual(one.video.shotHashes.map((sha,i)=>sha===two.video.shotHashes[i]),[true,false,true])
     const wav=dir+'/tone.wav'
     ff('-f','lavfi','-i','sine=frequency=400:duration=2',wav)
+    const over=dir+'/over.wav'
+    ff('-f','lavfi','-i','sine=frequency=600:duration=17',over)
+    await assert.rejects(replaceEditorialVideoNarration(revised.ref,over),/配音超过画面时长/)
+    assert.equal((await current(topicId)).copy.videoAssetId,second)
     await replaceEditorialVideoNarration(revised.ref,wav)
     const final=await current(topicId)
     const third=final.copy.videoAssetId
@@ -138,7 +142,21 @@ export async function checkMedia(dir,restart) {
     assert(manifest.hasAudio)
     assert.equal(manifest.narration.sha256,createHash('sha256').update(readFileSync(wav)).digest('hex'))
     const decision=await send(projectId,final.ref,third)
+    const voice=editorialNarrationPath(manifest.narration)
+    const audioBytes=readFileSync(voice)
+    writeFileSync(voice,'changed')
+    await assert.rejects(decideEditorialVideoOwnerReview(decision),/配音原件/)
+    writeFileSync(voice,audioBytes)
     await decideEditorialVideoOwnerReview(decision)
+    const shot=shotPath(second,1)
+    const original=readFileSync(shot)
+    writeFileSync(shot,'changed')
+    const altered=await current(topicId)
+    assert.equal(altered.copy.videoOwnerAcceptance,undefined)
+    assert.equal(altered.copy.videoVersions.find(v=>v.assetId===third).ownerAcceptance.verdict,'approved')
+    await assert.rejects(prepareEditorialVideoOwnerReview(final.ref,third,projectId),/镜头 2 原片/)
+    writeFileSync(shot,original)
+    assert.equal((await current(topicId)).copy.videoOwnerAcceptance.verdict,'approved')
     const sampleTopic=await createEditorialVideoSample()
     const single=await current(sampleTopic.id)
     const image=dir+'/frame.png'
@@ -155,7 +173,7 @@ export async function checkMedia(dir,restart) {
     assert.throws(()=>resolveSelectedVideoEngine(choice))
     writeFileSync(file,JSON.stringify({topicId,ids:[first,second,third],decision,channelId:channel.id,frames}))
     return ['catalog-two-models','model-budget-isolation','agent-three-shots','agent-middle-only','owner-old-rejected',
-      'audio-source-digest','owner-current-approved','first-frame-bytes','old-channel-refused']
+      'audio-source-digest','overlong-audio-blocked','tampered-audio-rejected','tampered-shot-historical-only','restored-source-verified','owner-current-approved','first-frame-bytes','old-channel-refused']
   } finally {
     globalThis.fetch=prior
     revokeRuntimeSessionIdentity(ctx.boundSession)
