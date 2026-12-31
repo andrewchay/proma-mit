@@ -1,6 +1,6 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { Archive, ChevronRight, Folder, MessageSquare, Plus, Search, Settings2, StickyNote, Wrench, X } from 'lucide-react'
+import { ArrowLeft, Archive, ChevronRight, Folder, MessageSquare, Plus, Search, Settings2, StickyNote, Wrench, X } from 'lucide-react'
 import { enterStudioAtom, homePageAtom, resumeProjectSessionAtom, sessionToolsOpenAtom } from '@/atoms/active-view'
 import { agentSessionsAtom, agentWorkspacesAtom, agentRunningSessionIdsAtom } from '@/atoms/agent-atoms'
 import { conversationsAtom } from '@/atoms/chat-atoms'
@@ -27,7 +27,6 @@ const recent = (a: { updatedAt: number }, b: { updatedAt: number }) => b.updated
 
 /** 抽屉只读取标题和归属。完整内容由目标工作台核验后加载。 */
 export function StudioSessions({ width, mac, newChat, chat, agent, note, manage, search }: Props) {
-  const close = useSetAtom(sessionToolsOpenAtom)
   const enter = useSetAtom(enterStudioAtom)
   const resume = useSetAtom(resumeProjectSessionAtom)
   const module = useSetAtom(studioModuleAtom)
@@ -66,12 +65,7 @@ export function StudioSessions({ width, mac, newChat, chat, agent, note, manage,
   const standalone = rows.filter(s => !s.projectId && (matches(s.title) || matches(spaceNames.get(s.workspaceId ?? '') ?? '')))
   const personal = chats.filter(c => !c.archived && !drafts.has(c.id) && matches(c.title)).sort(recent)
   const limit = term ? Infinity : 6
-  return <aside aria-label="会话与项目" className="gv-shell shadow-xl" style={{ width: Math.min(width ?? 320, window.innerWidth), minWidth: 'min(300px, 100vw)' }}>
-    <div className={'titlebar-drag-region shrink-0 ' + (mac ? 'h-10' : 'h-3')}/>
-    <div className="flex items-center gap-2 px-4 pb-3">
-      <span className="gv-tile"><Folder size={17}/></span><strong className="flex-1">会话与工具</strong>
-      <button className="gv-button" aria-label="收起会话与工具" onClick={() => close(false)}><X size={16}/></button>
-    </div>
+  return <StudioDrawer width={width} mac={mac}>
     <div className="flex items-center gap-2 px-3">
       <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-[var(--gv-bg)] px-3 py-2">
         <Search size={15}/><input className="min-w-0 flex-1 text-sm outline-none" aria-label="筛选项目与会话" placeholder="搜索项目或会话"
@@ -112,5 +106,26 @@ export function StudioSessions({ width, mac, newChat, chat, agent, note, manage,
       <button className={rowStyle} aria-label="设置与账户入口" onClick={() => home('prefs')}><Settings2 size={15}/>设置与账户</button>
       <button className={rowStyle + ' col-span-2'} onClick={() => manage(false)}><Wrench size={15}/>工作空间与会话管理</button>
     </footer>
+  </StudioDrawer>
+}
+
+interface DrawerProps {
+  width?: number
+  mac: boolean
+  back?: () => void
+  children: ReactNode
+}
+
+export function StudioDrawer({ width, mac, back, children }: DrawerProps) {
+  const close = useSetAtom(sessionToolsOpenAtom)
+  return <aside aria-label={back ? '工作空间与会话管理' : '会话与项目'} className="gv-shell shadow-xl" style={{ width: width ?? 320, maxWidth: '100vw', minWidth: 'min(300px, 100vw)' }}>
+    <div className={'titlebar-drag-region shrink-0 ' + (mac ? 'h-10' : 'h-3')}/>
+    <div className="flex items-center gap-2 px-4 pb-3">
+      {back ? <button className="gv-button" title="返回会话与项目" aria-label="返回会话与项目" onClick={back}><ArrowLeft size={17}/></button>
+        : <span className="gv-tile"><Folder size={17}/></span>}
+      <strong className="min-w-0 flex-1 truncate">{back ? '工作空间与会话管理' : '会话与工具'}</strong>
+      <button className="gv-button" aria-label="收起会话与工具" onClick={() => close(false)}><X size={16}/></button>
+    </div>
+    {children}
   </aside>
 }

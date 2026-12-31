@@ -9,20 +9,19 @@
  */
 
 import * as React from 'react'
-import { useAtom, useSetAtom, useAtomValue, useStore } from 'jotai'
+import { atom, useAtom, useSetAtom, useAtomValue, useStore } from 'jotai'
 import { cleanupRetiredAgentSession } from '@/lib/retired-agent-session'
 import { toast } from 'sonner'
-import { Star, StarOff, Settings, Plus, Trash2, Pencil, ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen, ArrowRightLeft, Search, Archive, ArchiveRestore, ArrowLeft, Hammer, Bot, MessageSquare, MoreHorizontal, Workflow, FolderOpen, FolderPlus, Users, Megaphone, Globe2, Zap, Radio, FlaskConical, ShieldAlert, CircleHelp, StickyNote, LayoutDashboard } from 'lucide-react'
+import { Star, StarOff, Settings, Plus, Trash2, Pencil, ChevronDown, ChevronRight, PanelLeftOpen, ArrowRightLeft, Search, Archive, ArchiveRestore, ArrowLeft, Hammer, Bot, MessageSquare, MoreHorizontal, Workflow, FolderOpen, FolderPlus, Users, Megaphone, Globe2, Zap, Radio, FlaskConical, ShieldAlert, CircleHelp, StickyNote, LayoutDashboard } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
-import { ModeSwitcher } from './ModeSwitcher'
 import { SearchDialog } from './SearchDialog'
 import { UserAvatar } from '@/components/chat/UserAvatar'
 import { ownerConversationNavigationAtom, ownerConversationNoticesAtom } from '@/atoms/project-owner-management-atoms'
 import { activeViewAtom, homePageAtom, sessionManagementAtom, sessionToolsOpenAtom, resumeProjectSessionAtom } from '@/atoms/active-view'
-import { StudioSessions } from '../workbench/StudioSessions'
+import { StudioDrawer, StudioSessions } from '../workbench/StudioSessions'
 import { studioModuleAtom } from '../workbench/StudioDomains'
-import { isProjectConversation } from '../../../types/project-archive'
+import { projectSessionTarget } from '../projects/project-sessions'
 import { visibleCoreWorkModulesAtom, visibleExtendedWorkModulesAtom } from '@/atoms/work-module-registry'
 import { CORE_WORK_MODULES } from '@/atoms/work-module-registry'
 import { enabledDevModulesAtom, isViewVisible } from '@/atoms/dev-gate'
@@ -168,7 +167,7 @@ function SidebarWindowDragStrip({ height }: { height: number }): React.ReactElem
   )
 }
 
-export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): React.ReactElement {
+export function LeftSidebar({ width }: LeftSidebarProps): React.ReactElement {
   const store = useStore()
   const [activeView, setActiveView] = useAtom(activeViewAtom)
   const ownerNotices = useAtomValue(ownerConversationNoticesAtom)
@@ -190,7 +189,8 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
   const setDraftSessionIds = useSetAtom(draftSessionIdsAtom)
 
   /** 待删除对话 ID，非空时显示确认弹窗 */
-  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useAtom(React.useMemo(() => atom<{ id: string; mode: AppMode } | null>(null), []))
+  const pendingDeleteId = pendingDelete?.id ?? null
   /** 待删除项目（工作区）ID，非空时显示确认弹窗 */
   const [pendingDeleteWorkspaceId, setPendingDeleteWorkspaceId] = React.useState<string | null>(null)
   /** 待迁移会话 ID，非空时显示迁移对话框 */
@@ -205,7 +205,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
   /** 工作模块区域高度（px，可拖分隔条调整） */
   const [workModuleHeight, setWorkModuleHeight] = React.useState(190)
   /** 工作模块是否折叠（收到底部只剩分隔条） */
-  const [workModuleCollapsed, setWorkModuleCollapsed] = React.useState(false)
+  const [workModuleCollapsed, setWorkModuleCollapsed] = React.useState(true)
   /** 拖动分隔条时记录起始位置，避免 drag 抖动 */
   const workModuleDragRef = React.useRef<{ startY: number; startHeight: number } | null>(null)
 
@@ -252,7 +252,9 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
   const [userProfile, setUserProfile] = useAtom(userProfileAtom)
   const selectedModel = useAtomValue(selectedModelAtom)
   const streamingIds = useAtomValue(streamingConversationIdsAtom)
-  const mode = useAtomValue(appModeAtom)
+  const appMode = useAtomValue(appModeAtom)
+  // 只切换抽屉里的管理列表，不让主区自动打开另一条会话。
+  const [tab, setTab] = useAtom(React.useMemo(() => atom<AppMode | 'workflow'>('agent'), []))
   const isMac = React.useMemo(() => detectIsMac(), [])
   const hasUpdate = useAtomValue(hasUpdateAtom)
   const hasEnvironmentIssues = useAtomValue(hasEnvironmentIssuesAtom)
@@ -301,6 +303,8 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
   const setCurrentConversationId = useSetAtom(currentConversationIdAtom)
   const toolsOpen = useAtomValue(sessionToolsOpenAtom)
   const [management, manage] = useAtom(sessionManagementAtom)
+  const workflowList = management && tab === 'workflow' && workflowVisible
+  const mode = management && tab !== 'workflow' ? tab : appMode
   const resumeProject = useSetAtom(resumeProjectSessionAtom)
   const showModule = useSetAtom(studioModuleAtom)
   const [sidebarCollapsed, setSidebarCollapsed] = useAtom(sidebarCollapsedAtom)
@@ -378,7 +382,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
 
   /** 星标对话列表（仅活跃模式显示，排除 draft） */
   const pinnedConversations = React.useMemo(
-    () => viewMode === 'active' ? conversations.filter((c) => c.pinned && !draftSessionIds.has(c.id)) : [],
+    () => viewMode === 'active' ? conversations.filter((c) => c.pinned && !c.archived && !draftSessionIds.has(c.id)) : [],
     [conversations, viewMode, draftSessionIds]
   )
 
@@ -400,14 +404,14 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
 
   /** 已归档对话数量 */
   const archivedConversationCount = React.useMemo(
-    () => conversations.filter((c) => c.archived).length,
-    [conversations]
+    () => conversations.filter(c => c.archived && !draftSessionIds.has(c.id)).length,
+    [conversations, draftSessionIds]
   )
 
   /** 已归档 Agent 会话数量（当前工作区） */
   const archivedAgentSessionCount = React.useMemo(
-    () => agentSessions.filter((s) => s.archived && (!currentWorkspaceId || s.workspaceId === currentWorkspaceId)).length,
-    [agentSessions, currentWorkspaceId]
+    () => agentSessions.filter(s => s.archived && s.workspaceId === currentWorkspaceId && !draftSessionIds.has(s.id)).length,
+    [agentSessions, currentWorkspaceId, draftSessionIds]
   )
 
   // 初始加载对话列表 + 用户档案 + Agent 会话
@@ -482,8 +486,8 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
 
   /** 请求删除对话（弹出确认框） */
   const handleRequestDelete = React.useCallback((id: string): void => {
-    setPendingDeleteId(id)
-  }, [])
+    setPendingDelete({ id, mode })
+  }, [mode, setPendingDelete])
 
   /**
    * 会话被删除/归档/迁出时，若它正占据主区则清空指针回到欢迎页。
@@ -567,7 +571,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
       return next
     })
 
-    if (mode === 'agent') {
+    if (pendingDelete?.mode === 'agent') {
       // Agent 模式：删除 Agent 会话
       try {
         await window.electronAPI.deleteAgentSession(pendingDeleteId)
@@ -579,7 +583,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
         // 即使后端报错，也从本地列表移除（可能是会话已不存在）
         setAgentSessions((prev) => prev.filter((s) => s.id !== pendingDeleteId))
       } finally {
-        setPendingDeleteId(null)
+        setPendingDelete(null)
       }
       return
     }
@@ -594,7 +598,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
       // 即使后端报错，也从本地列表移除（可能是对话已不存在）
       setConversations((prev) => prev.filter((c) => c.id !== pendingDeleteId))
     } finally {
-      setPendingDeleteId(null)
+      setPendingDelete(null)
     }
   }
 
@@ -636,11 +640,10 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
   }
 
   const resumeBound = React.useCallback((session?: AgentSessionMeta) => {
-    if (!session?.projectId || !session.workspaceId || session.archived || !isProjectConversation(session, {
-      projectId: session.projectId, workspaceId: session.workspaceId,
-    })) return false
+    const target = projectSessionTarget(session, session?.workspaceId ?? null)
+    if (!target) return false
     showModule(null)
-    resumeProject({ projectId: session.projectId, workspaceId: session.workspaceId, sessionId: session.id })
+    resumeProject(target)
     return true
   }, [resumeProject, showModule])
 
@@ -900,7 +903,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
     setPendingDeleteWorkspaceId(id)
   }, [])
 
-  /** 确认删除项目 */
+  /** 确认删除工作空间 */
   const handleConfirmDeleteWorkspace = async (): Promise<void> => {
     if (!pendingDeleteWorkspaceId) return
 
@@ -1087,7 +1090,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
   const deleteDialog = (
     <AlertDialog
       open={pendingDeleteId !== null}
-      onOpenChange={(open) => { if (!open) setPendingDeleteId(null) }}
+      onOpenChange={(open) => { if (!open) setPendingDelete(null) }}
     >
       <AlertDialogContent
         onKeyDown={(e) => {
@@ -1131,9 +1134,9 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
         }}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>确认删除项目</AlertDialogTitle>
+          <AlertDialogTitle>确认删除工作空间</AlertDialogTitle>
           <AlertDialogDescription>
-            删除后工作区配置将被移除，但本地目录文件会保留。确定要删除这个项目吗？
+            删除后工作区配置将被移除，但本地目录文件会保留。确定要删除这个工作空间吗？
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -1165,7 +1168,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
     <StudioSessions width={width} mac={isMac} newChat={handleNewConversation} chat={handleSelectConversation}
       agent={handleSelectAgentSession} note={handleOpenScratchPad} search={() => setSearchDialogOpen(true)}
       manage={archive => {
-        setSidebarCollapsed(false)
+        setTab(archive ? appMode : 'agent')
         setViewMode(archive ? 'archived' : 'active')
         manage(true)
       }}/>
@@ -1176,7 +1179,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
   </>
 
   // ===== 折叠状态：精简图标视图 =====
-  if (sidebarCollapsed) {
+  if (sidebarCollapsed && !management) {
     return (
       <div
         className="relative h-full flex flex-col items-center bg-background rounded-2xl shadow-xl transition-[width] duration-300 px-2"
@@ -1422,23 +1425,23 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
         role="separator"
         aria-orientation="horizontal"
         onMouseDown={handleWorkModuleResizeStart}
-        className="group/resize relative flex items-center justify-center h-[7px] cursor-row-resize select-none titlebar-no-drag"
+        className="group/resize relative flex items-center justify-center h-7 cursor-row-resize select-none titlebar-no-drag"
       >
         <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-border/50 group-hover/resize:bg-primary/40 transition-colors" />
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); handleToggleWorkModule() }}
-          className="relative z-10 flex items-center justify-center size-4 rounded-full bg-background border border-border/60 text-foreground/35 hover:text-foreground/70 hover:border-primary/40 transition-colors shadow-sm"
+          className="relative z-10 flex items-center justify-center gap-1 h-6 px-2 text-xs rounded-full bg-background border border-border/60 text-foreground/35 hover:text-foreground/70 hover:border-primary/40 transition-colors shadow-sm"
           title={workModuleCollapsed ? '展开工作模块' : '收起到底部'}
         >
-          <ChevronDown size={10} className={cn('transition-transform duration-150', workModuleCollapsed && 'rotate-180')} />
+          工作模块<ChevronDown size={10} className={cn('transition-transform duration-150', workModuleCollapsed && 'rotate-180')} />
         </button>
       </div>
 
       {/* 工作模块内容：折叠时高度 0 隐藏，拖动时按高度撑开 */}
       <div
         className="overflow-hidden"
-        style={{ height: workModuleCollapsed ? 0 : Math.max(workModuleHeight, 64) }}
+        hidden={workModuleCollapsed} style={{ height: Math.max(workModuleHeight, 64), maxHeight: '35vh', overflowY: 'auto' }}
       >
         <div className="px-2 pt-1 pb-1">
           <div className="px-2 py-1 text-[11px] font-medium text-foreground/40 select-none">
@@ -1533,80 +1536,29 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
     </div>
   )
 
-  // ===== 展开状态：完整侧边栏 =====
+  // 管理页与会话列表共享同一个抽屉外框及导航，保留原有操作与确认弹窗。
+  const archivedCount = mode === 'agent' ? archivedAgentSessionCount : archivedConversationCount
   return (
-    <div
-      className={cn(
-        'relative h-full flex flex-col bg-background rounded-l-2xl rounded-r-none shadow-xl',
-        resizing ? '' : 'transition-[width] duration-300'
-      )}
-      style={{ width: width ?? 260, minWidth: 180, flexShrink: 0 }}
-    >
-      <SidebarWindowDragStrip
-        height={isMac ? SIDEBAR_DRAG_STRIP_HEIGHT.expandedMac : SIDEBAR_DRAG_STRIP_HEIGHT.expanded}
-      />
-
-      {/* macOS 需要避开左上角红绿灯；边栏覆盖全局标题栏拖拽层，因此留白自身也要可拖拽。 */}
-      <div className={cn('w-full flex-shrink-0 titlebar-drag-region', isMac ? 'h-[30px]' : 'h-1')} />
-
-      {management && <button className="gv-button self-start mx-3 text-[var(--gv-green)]" onClick={() => manage(false)}>返回会话与项目</button>}
-      {/* 模式切换器 + 折叠按钮 */}
-      <div className="titlebar-drag-region flex items-start gap-1.5 px-3">
-        <div className="flex-1 min-w-0">
-          <ModeSwitcher />
-        </div>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              onClick={() => setSidebarCollapsed(true)}
-              className="mt-2 size-10 flex-shrink-0 flex items-center justify-center rounded-[10px] bg-muted text-foreground/40 hover:bg-foreground/[0.08] hover:text-foreground/60 transition-colors titlebar-no-drag"
-            >
-              <PanelLeftClose size={14} />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="right">收起侧边栏 ({navigator.platform.includes('Mac') ? '⌘B' : 'Ctrl+B'})</TooltipContent>
-        </Tooltip>
-      </div>
-
-      {/* 工作模块已移至侧边栏底部项目列表下方 */}
-
-      {/* 新对话/新会话按钮 + 搜索按钮 */}
-      <div className="px-3 pt-2 flex items-center gap-1.5">
-        <button
-          onClick={mode === 'agent' ? handleNewAgentSession : handleNewConversation}
-          className="flex-1 flex items-center gap-2 px-3 py-2 rounded-[10px] text-[13px] font-medium text-foreground/70 bg-primary/5 hover:bg-primary/10 transition-colors duration-100 titlebar-no-drag border border-dashed border-[hsl(var(--dashed-border))] hover:border-[hsl(var(--dashed-border-hover))]"
-        >
-          <Plus size={14} />
-          <span>{mode === 'agent' ? '新会话' : '新对话'}</span>
+    <StudioDrawer width={width} mac={isMac} back={() => manage(false)}>
+      <nav className="gv-tabs shrink-0" aria-label="管理范围">
+        <button className="gv-button" aria-pressed={tab === 'agent'} onClick={() => setTab('agent')}>工作空间</button>
+        <button className="gv-button" aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>个人对话</button>
+        {workflowVisible && <button className="gv-button" aria-pressed={workflowList} onClick={() => setTab('workflow')}>工作流</button>}
+      </nav>
+      {!workflowList && <div className="flex shrink-0 flex-wrap items-center gap-1 p-3">
+        <button className="gv-button gv-primary" style={{ width: 'auto', padding: '7px 10px' }}
+          onClick={mode === 'agent' ? handleNewAgentSession : handleNewConversation}>
+          <Plus size={15}/>{mode === 'agent' ? '新会话' : '新对话'}
         </button>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              onClick={() => setSearchDialogOpen(true)}
-              className="flex-shrink-0 size-[36px] flex items-center justify-center rounded-[10px] text-foreground/40 bg-primary/5 hover:bg-primary/10 hover:text-foreground/60 transition-colors duration-100 titlebar-no-drag border border-dashed border-[hsl(var(--dashed-border))] hover:border-[hsl(var(--dashed-border-hover))]"
-            >
-              <Search size={14} />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">搜索 (⌘F)</TooltipContent>
-        </Tooltip>
-      </div>
-
-      <div className="px-3 pt-2">
-        <button
-          type="button"
-          aria-current={activeView === 'workbench' ? 'page' : undefined}
-          onClick={() => setActiveView('workbench')}
-          className={cn('flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium titlebar-no-drag',
-            activeView === 'workbench' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted')}
-        >
-          <LayoutDashboard size={16} />
-          首页
+        <button className="gv-button gv-outline" aria-pressed={viewMode === 'archived'}
+          onClick={() => setViewMode(viewMode === 'active' ? 'archived' : 'active')}>
+          {viewMode === 'active' ? <><Archive size={14}/>已归档 ({archivedCount})</> : <><ArrowLeft size={14}/>返回活跃</>}
         </button>
-      </div>
+        <button className="gv-button ml-auto" aria-label="全文搜索" onClick={() => setSearchDialogOpen(true)}><Search size={15}/></button>
+      </div>}
 
       {/* Chat 模式：星标对话独立区块（常驻展示，不依赖折叠） */}
-      {mode === 'chat' && (
+      {!workflowList && mode === 'chat' && viewMode === 'active' && (
         <div className="px-3 pt-3 pb-1">
           <div className="rounded-xl bg-foreground/[0.03] border border-primary/10 overflow-hidden">
             <div className="px-3 py-1.5 flex items-center gap-1.5">
@@ -1640,10 +1592,11 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
       )}
 
       {/* Workflow 模式：侧边栏显示工作流列表（模板 / 我的 Workflow / 运行历史），底部工作模块常驻 */}
-      {activeView === 'workflow' ? (
+      {workflowList ? (
         <div className="flex-1 flex flex-col min-h-0">
           {/* 外层必须是 flex 容器：WorkflowSidebarList 靠 flex-1 + overflow-hidden 约束高度，
               否则工作模块拉高后列表内容会溢出并叠加到底部工作模块上 */}
+          <button className="gv-button gv-outline mx-3 mt-2" onClick={() => setActiveView('workflow')}>打开工作流</button>
           <div className="flex flex-col px-3 pt-3 pb-2 flex-1 min-h-0 overflow-hidden">
             <WorkflowSidebarList />
           </div>
@@ -1655,7 +1608,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
           <>
             {/* 标题 + 新建项目 */}
               <div className="px-3 pt-2 pb-1 flex items-center justify-between flex-shrink-0">
-                <span className="text-[11px] font-medium text-foreground/40 select-none">进行中的工作空间</span>
+                <span className="text-[11px] font-medium text-foreground/40 select-none">工作空间与历史会话</span>
                 <div className="flex items-center gap-0.5">
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -1679,12 +1632,12 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                       <button
                         onClick={handleStartCreateProject}
                         className="p-1 rounded hover:bg-foreground/[0.06] text-foreground/35 hover:text-foreground/60 transition-colors titlebar-no-drag"
-                        title="新建项目"
+                        title="新建工作空间"
                       >
                         <Plus size={13} />
                       </button>
                     </TooltipTrigger>
-                    <TooltipContent side="bottom">新建项目</TooltipContent>
+                    <TooltipContent side="bottom">新建工作空间</TooltipContent>
                   </Tooltip>
                 </div>
               </div>
@@ -1700,7 +1653,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                       onChange={(e) => setNewProjectName(e.target.value)}
                       onKeyDown={handleCreateProjectKeyDown}
                       onBlur={() => { setCreatingProject(false); setNewProjectName('') }}
-                      placeholder="项目名称..."
+                      placeholder="工作空间名称"
                       className="flex-1 min-w-0 bg-transparent text-[13px] text-foreground border-b border-primary/50 outline-none px-0.5"
                       maxLength={50}
                     />
@@ -1712,7 +1665,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
               <div className="flex-1 overflow-y-auto px-2 pb-3 scrollbar-none min-h-0">
                 {projectList.length === 0 ? (
                   <div className="px-2 py-3 text-[11px] text-foreground/30 text-center select-none">
-                    暂无项目，点击上方 + 新建
+                    暂无工作空间，点击上方 + 新建
                   </div>
                 ) : (
                   <div className="flex flex-col">
@@ -1727,11 +1680,18 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                       const visibleRoots = expanded ? wsTreeItems : wsTreeItems.slice(0, 5)
                       const hasMore = rootCount > 5
                       return (
-                        <div key={ws.id}>
+                        <div key={ws.id} className="mb-2 rounded-lg bg-[var(--gv-bg)] p-1" data-managed-workspace={ws.id}>
                           {/* 项目行（无边框，扁平树） */}
                           <div
                             role="button"
                             tabIndex={0}
+                            aria-expanded={expanded}
+                            onKeyDown={event => {
+                              if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                                event.preventDefault()
+                                event.currentTarget.click()
+                              }
+                            }}
                             onClick={() => {
                               if (!isCurrent) {
                                 setCurrentAgentWorkspaceId(ws.id)
@@ -1740,10 +1700,10 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                               toggleProjectExpanded(ws.id)
                             }}
                             className={cn(
-                              'group flex items-center gap-1.5 pl-1 pr-2 py-[6px] rounded-md cursor-pointer titlebar-no-drag transition-colors',
+                              'group flex items-center gap-1.5 p-2 rounded-lg cursor-pointer titlebar-no-drag transition-colors',
                               isCurrent
-                                ? 'bg-foreground/[0.07]'
-                                : 'hover:bg-foreground/[0.04]'
+                                ? 'bg-[var(--gv-mint)] text-[var(--gv-green)]'
+                                : 'hover:bg-[var(--gv-hover)]'
                             )}
                           >
                             {/* 文件夹图标 */}
@@ -1761,7 +1721,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                             )}
 
                             {/* 右侧操作区（hover 时展开） */}
-                            <div className="flex-shrink-0 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <div className="flex-shrink-0 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                               {/* 项目内新会话按钮 */}
                               <button
                                 onClick={(e) => {
@@ -1771,7 +1731,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                                   void handleNewAgentSessionInWorkspace(ws.id)
                                 }}
                                 className="p-1 rounded hover:bg-foreground/[0.08] text-foreground/30 hover:text-foreground/60 transition-colors titlebar-no-drag"
-                                title="在该项目新建会话"
+                                title="在此工作空间新建会话"
                               >
                                 <Plus size={13} />
                               </button>
@@ -1784,7 +1744,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                                     handleRequestDeleteWorkspace(ws.id)
                                   }}
                                   className="p-1 rounded hover:bg-destructive/10 text-foreground/30 hover:text-destructive transition-colors titlebar-no-drag"
-                                  title="删除项目"
+                                  title="删除工作空间"
                                 >
                                   <Trash2 size={12} />
                                 </button>
@@ -1894,6 +1854,9 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
             </div>
           )}
 
+          {viewMode === 'archived' && !archivedCount && <p className="px-6 py-3 text-sm text-[var(--gv-muted)]">
+            {mode === 'agent' ? '当前工作空间没有已归档会话' : '没有已归档的个人对话'}
+          </p>}
           {/* Chat 模式 / 归档视图：单列表布局 */}
           <div className="flex-1 overflow-y-auto px-3 pt-2 pb-3 scrollbar-none">
             {mode === 'chat' ? (
@@ -1956,81 +1919,16 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
         </>
       )}
 
-      {/* 已归档入口 / 返回活跃对话 */}
-      <div className="px-3 pb-1">
-        {viewMode === 'active' ? (
-          <>
-            {mode === 'chat' && archivedConversationCount > 0 && (
-              <button
-                onClick={() => setViewMode('archived')}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-[10px] text-[12px] text-foreground/40 hover:bg-foreground/[0.04] hover:text-foreground/60 transition-colors titlebar-no-drag"
-              >
-                <Archive size={13} className="text-foreground/30" />
-                <span>已归档 ({archivedConversationCount})</span>
-              </button>
-            )}
-            {mode === 'agent' && archivedAgentSessionCount > 0 && (
-              <button
-                onClick={() => setViewMode('archived')}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-[10px] text-[12px] text-foreground/40 hover:bg-foreground/[0.04] hover:text-foreground/60 transition-colors titlebar-no-drag"
-              >
-                <Archive size={13} className="text-foreground/30" />
-                <span>已归档 ({archivedAgentSessionCount})</span>
-              </button>
-            )}
-          </>
-        ) : (
-          <button
-            onClick={() => setViewMode('active')}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-[10px] text-[12px] text-foreground/60 bg-foreground/[0.04] hover:bg-foreground/[0.07] hover:text-foreground/80 transition-colors titlebar-no-drag"
-          >
-            <ArrowLeft size={13} className="text-foreground/50" />
-            <span>返回活跃{mode === 'agent' ? '会话' : '对话'}</span>
-          </button>
-        )}
-      </div>
-
-      {/* 底部：便签入口 + 用户资料 + 设置入口 */}
-      <div className="px-3 pb-3 space-y-1">
-        <button
-          type="button"
-          onClick={() => handleOpenScratchPad()}
-          className={cn(
-            'w-full flex items-center gap-3 px-3 py-2 rounded-[10px] transition-colors titlebar-no-drag',
-            scratchPadOpen
-              ? 'bg-foreground/[0.07] text-foreground'
-              : 'text-foreground/70 hover:bg-foreground/[0.04] hover:text-foreground'
-          )}
-        >
-          <StickyNote size={16} className="flex-shrink-0 text-foreground/50" />
-          <span className="flex-1 text-sm truncate text-left">便签</span>
-        </button>
-        <button
-          aria-label="设置与账户入口"
-          onClick={() => landing('prefs')}
-          className={cn(
-            'w-full flex items-center gap-3 px-3 py-2 rounded-[10px] transition-colors titlebar-no-drag',
-            activeView === 'settings'
-              ? 'bg-foreground/[0.07] text-foreground'
-              : 'text-foreground/70 hover:bg-foreground/[0.04] hover:text-foreground'
-          )}
-        >
-          <UserAvatar avatar={userProfile.avatar} size={28} />
-          <span className="flex-1 text-sm truncate text-left">{userProfile.userName}</span>
-          <div className="relative flex-shrink-0 text-foreground/40">
-            <Settings size={16} />
-            {(hasUpdate || hasEnvironmentIssues) && (
-              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-red-500" />
-            )}
-          </div>
-        </button>
-      </div>
-
+      <footer className="flex shrink-0 items-center justify-between gap-1 border-t p-3">
+        <button className="gv-button" onClick={() => landing(null)}><LayoutDashboard size={15}/>首页</button>
+        <button className="gv-button" aria-pressed={scratchPadOpen} onClick={handleOpenScratchPad}><StickyNote size={15}/>便签</button>
+        <button className="gv-button" aria-label="设置与账户入口" onClick={() => landing('prefs')}><Settings size={15}/>设置</button>
+      </footer>
       {deleteDialog}
       {deleteWorkspaceDialog}
       {moveDialog}
       <SearchDialog />
-    </div>
+    </StudioDrawer>
   )
 }
 

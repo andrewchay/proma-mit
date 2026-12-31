@@ -83,6 +83,17 @@ export async function checkDesktop(win, dir) {
     assert.equal(await run('getComputedStyle('+sel('新建个人对话')+').backgroundColor'),'rgb(23, 106, 78)')
     if(i===0){
       await click('工作空间与会话管理')
+      const manager = 'document.querySelector("aside.gv-shell[aria-label=工作空间与会话管理]")'
+      await ready('workspace management',manager+'?.querySelector("[data-managed-workspace]")')
+      assert(await run(manager+'.scrollWidth<='+manager+'.clientWidth'))
+      await click('个人对话')
+      await ready('personal management',manager+'?.querySelector("nav button:nth-child(2)[aria-pressed=true]")')
+      await click('工作空间')
+      await ready('workspace management again',manager+'?.querySelector("[data-managed-workspace]")')
+      await click('返回会话与项目')
+      await click('已归档')
+      await ready('archive management',manager+' && '+button('返回活跃'))
+      await click('返回活跃')
       await click('返回会话与项目')
       await ready('management return',jump)
     }
