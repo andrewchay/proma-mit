@@ -75,6 +75,21 @@ export async function checkDesktop(win, dir) {
   assert.equal(samples.length,projects.length)
   for(const [i,{project,id}] of samples.entries()){
     await click('Gravitas 首页')
+    await click('会话与工具')
+    const drawer=sel('会话与项目')
+    const jump='document.querySelector('+q('[data-session-project="'+project+'"] [data-resume-session="'+id+'"]')+')'
+    await ready('project shortcut '+i,jump)
+    assert(await run(drawer+'.scrollWidth<='+drawer+'.clientWidth && '+sel('筛选项目与会话')+'.offsetWidth>60'))
+    assert.equal(await run('getComputedStyle('+sel('新建个人对话')+').backgroundColor'),'rgb(23, 106, 78)')
+    if(i===0){
+      await click('工作空间与会话管理')
+      await click('返回会话与项目')
+      await ready('management return',jump)
+    }
+    await run(jump+'.click()')
+    const thread='document.querySelector('+q('[data-studio-session="'+id+'"]')+')'
+    await ready('direct project '+i,sel('项目工作台')+' && !'+drawer+' && '+thread+'?.querySelector("[data-message-role=assistant]")')
+    await click('Gravitas 首页')
     await click('全部项目')
     const card='document.querySelector('+q('section[data-project-id="'+project+'"]')+')'
     await ready('project '+i,card)
@@ -112,7 +127,7 @@ export async function checkDesktop(win, dir) {
     log({restart,opened:i+1})
   }
   assert.equal(await run('window.electronAPI.proactive.listSchedules().then(r=>r.length)'),0)
-  log({version:app.getVersion(),hash,restart,works:await run('window.electronAPI.listGoals().then(r=>r.length)'),projects:projects.length,rows:rows.length,children:rows.filter(r=>r.parent).length,pass:true})
+  log({version:app.getVersion(),hash,restart,drawerProjects:samples.length,works:await run('window.electronAPI.listGoals().then(r=>r.length)'),projects:projects.length,rows:rows.length,children:rows.filter(r=>r.parent).length,pass:true})
   writeFileSync(dir+(restart?'/second-pass':'/first-pass'),hash)
   if(!restart)app.relaunch()
 }

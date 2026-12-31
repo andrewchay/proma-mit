@@ -21,7 +21,14 @@ export type ActiveView = 'conversations' | 'project-studio' | 'workbench' | 'set
 const viewAtom = atom<ActiveView>('conversations')
 type HomePage = 'projects' | 'talk' | 'catalog' | 'health' | 'prefs' | 'ledger' | null
 const pageAtom = atom<HomePage>(null)
-export const sessionToolsOpenAtom = atom(false)
+const drawerOpenAtom = atom(false)
+export const sessionManagementAtom = atom(false)
+export const sessionToolsOpenAtom = atom(get => get(drawerOpenAtom), (_get, set, open: boolean) => {
+  set(sessionManagementAtom, false)
+  set(drawerOpenAtom, open)
+})
+type StudioSession = { projectId: string; workspaceId: string; sessionId: string }
+export const studioSessionAtom = atom<StudioSession | null>(null)
 export const projectQuestionAtom = atom<{ projectId: string; text: string } | null>(null)
 
 // 二级模块只保留最近的主入口。返回时复用正常导航，避免历史页直接打开旧会话。
@@ -37,6 +44,7 @@ export const activeViewAtom = atom(
     else if (from === 'project-studio' || from === 'conversations') set(originAtom, { view: from })
     set(sessionToolsOpenAtom, false)
     set(projectQuestionAtom, null)
+    set(studioSessionAtom, null)
     set(pageAtom, null)
     set(viewAtom, view)
   },
@@ -58,6 +66,12 @@ export const enterStudioAtom = atom(null, (_get, set, id: string, start: StudioS
   set(studioProjectIdAtom, id)
   set(activeViewAtom, 'project-studio')
   if (question?.trim()) set(projectQuestionAtom, { projectId: id, text: question })
+})
+
+// 仅传递定位信息，项目工作台重新核验绑定及会话后再打开。
+export const resumeProjectSessionAtom = atom(null, (_get, set, target: StudioSession) => {
+  set(enterStudioAtom, target.projectId)
+  set(studioSessionAtom, target)
 })
 
 const backLabels = {

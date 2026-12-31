@@ -1,7 +1,7 @@
 import { StudioWork } from './StudioWork'
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
-import { homePageAtom, projectQuestionAtom } from '@/atoms/active-view'
+import { homePageAtom, studioSessionAtom, projectQuestionAtom } from '@/atoms/active-view'
 import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
 import { StudioMigration } from './StudioMigration'
 import { StudioPreferences } from './StudioPreferences'
@@ -11,7 +11,7 @@ import { StudioModels } from './StudioModels'
 import { StudioPeople } from './StudioPeople'
 import { HomeRail } from './StudioHome'
 import { boardData, DocumentPage, filename, StudioBoard, TabIcon } from './StudioBoard'
-import { StudioBar } from './StudioFrame'
+import { SessionToolsButton, StudioBar } from './StudioFrame'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, type PrimitiveAtom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { RoomEntry, StudioPassage } from '@gravitas/shared'
@@ -140,6 +140,15 @@ function Studio({ projectId }: { projectId: string }) {
     setTab('工作分析')
     setPage(next)
   }
+  const intent = useAtomValue(studioSessionAtom)
+  useEffect(() => {
+    if (!scope || intent?.projectId !== projectId) return
+    const matches = scope.entries.filter(row => row.workspaceId === intent.workspaceId)
+    if (matches.length === 1) select(keyOf(matches[0]!))
+    setPage('overview')
+    showTeam(false)
+    toggle(false)
+  }, [scope, intent, projectId, select, setPage, showTeam, toggle])
   const members = () => { go(entry ? 'room' : 'bindings'); showTeam(!!entry) }
   const showDocument = (id: string) => { choose(id); go('document') }
   const configure = (tab: 'apps'|'channels'|'health'|'profile') => {
@@ -153,7 +162,7 @@ function Studio({ projectId }: { projectId: string }) {
     {scope && <StudioModule projectId={projectId}/>}
     <div className={showModule && scope ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
     <StudioBar project={lab ? undefined : scope?.project.title ?? '项目工作台'} title={lab && !config ? 'Agent 内观' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'}
-      menu={()=>toggle(!menu)} home={() => setView('workbench')} refresh={() => void refresh()}/>
+      menu={()=>toggle(!menu)} home={() => setView('workbench')} refresh={() => void refresh()}><SessionToolsButton/></StudioBar>
     {!scope ? <div className="p-8 text-sm" role="status">{error || '正在确认项目与绑定…'}
       {error && <button className={action} onClick={() => void refresh()}>重试</button>}</div> :
       <div className={lab ? 'gv-home gv-lab' : 'gv-work'}>
@@ -327,6 +336,19 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
   }
   const hint = scope.entries.length ? '请先选择执行环境。' : '先为当前项目绑定执行环境，再开始协同。'
   const [draft, edit] = useAtom(useMemo(() => atom(''), []))
+  const [intent, clearIntent] = useAtom(studioSessionAtom)
+  useEffect(() => {
+    if (!intent || intent.projectId !== projectId || busy || store.get(studioSessionAtom) !== intent) return
+    const matches = scope.entries.filter(row => row.workspaceId === intent.workspaceId)
+    if (matches.length !== 1) {
+      clearIntent(null)
+      setError('工作空间绑定或身份不唯一，请选择环境并从会话历史打开。')
+      return
+    }
+    if (!entry || entry.workspaceId !== intent.workspaceId || team || page !== 'overview') return
+    clearIntent(null)
+    void open(intent.sessionId)
+  })
   const [question, consume] = useAtom(projectQuestionAtom)
   useEffect(() => {
     if (!entry || question?.projectId !== projectId || draft) return

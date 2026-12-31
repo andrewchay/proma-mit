@@ -19,7 +19,10 @@ import { ModeSwitcher } from './ModeSwitcher'
 import { SearchDialog } from './SearchDialog'
 import { UserAvatar } from '@/components/chat/UserAvatar'
 import { ownerConversationNavigationAtom, ownerConversationNoticesAtom } from '@/atoms/project-owner-management-atoms'
-import { activeViewAtom, homePageAtom } from '@/atoms/active-view'
+import { activeViewAtom, homePageAtom, sessionManagementAtom, sessionToolsOpenAtom, resumeProjectSessionAtom } from '@/atoms/active-view'
+import { StudioSessions } from '../workbench/StudioSessions'
+import { studioModuleAtom } from '../workbench/StudioDomains'
+import { isProjectConversation } from '../../../types/project-archive'
 import { visibleCoreWorkModulesAtom, visibleExtendedWorkModulesAtom } from '@/atoms/work-module-registry'
 import { CORE_WORK_MODULES } from '@/atoms/work-module-registry'
 import { enabledDevModulesAtom, isViewVisible } from '@/atoms/dev-gate'
@@ -296,6 +299,10 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
 
   // 主区只渲染一个会话；删除/归档当前会话时清空指针即可
   const setCurrentConversationId = useSetAtom(currentConversationIdAtom)
+  const toolsOpen = useAtomValue(sessionToolsOpenAtom)
+  const [management, manage] = useAtom(sessionManagementAtom)
+  const resumeProject = useSetAtom(resumeProjectSessionAtom)
+  const showModule = useSetAtom(studioModuleAtom)
   const [sidebarCollapsed, setSidebarCollapsed] = useAtom(sidebarCollapsedAtom)
   const [scratchPadOpen, setScratchPadOpen] = useAtom(scratchPadOpenAtom)
   const { openSession, openSessionPreview, openSessionPermanent } = useOpenSession()
@@ -628,9 +635,19 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
     }
   }
 
+  const resumeBound = React.useCallback((session?: AgentSessionMeta) => {
+    if (!session?.projectId || !session.workspaceId || session.archived || !isProjectConversation(session, {
+      projectId: session.projectId, workspaceId: session.workspaceId,
+    })) return false
+    showModule(null)
+    resumeProject({ projectId: session.projectId, workspaceId: session.workspaceId, sessionId: session.id })
+    return true
+  }, [resumeProject, showModule])
+
   /** 选择 Agent 会话（单击 → 临时预览标签，VS Code 风格） */
   const handleSelectAgentSession = React.useCallback((id: string, title: string): void => {
     const session = agentSessions.find((s) => s.id === id)
+    if (resumeBound(session)) return
     // 新项目管理视图：点击项目下的会话时同步切换当前工作区
     if (session?.workspaceId && session.workspaceId !== currentWorkspaceId) {
       setCurrentAgentWorkspaceId(session.workspaceId)
@@ -645,11 +662,12 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
       next.delete(id)
       return next
     })
-  }, [openSessionPreview, setActiveView, setUnviewedCompleted, agentSessions, currentWorkspaceId, setCurrentAgentWorkspaceId])
+  }, [resumeBound, openSessionPreview, setActiveView, setUnviewedCompleted, agentSessions, currentWorkspaceId, setCurrentAgentWorkspaceId])
 
   /** 双击 Agent 会话 → 常驻标签 */
   const handlePermanentAgentSession = React.useCallback((id: string, title: string): void => {
     const session = agentSessions.find((s) => s.id === id)
+    if (resumeBound(session)) return
     if (session?.workspaceId && session.workspaceId !== currentWorkspaceId) {
       setCurrentAgentWorkspaceId(session.workspaceId)
       window.electronAPI.updateSettings({ agentWorkspaceId: session.workspaceId }).catch(console.error)
@@ -662,7 +680,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
       next.delete(id)
       return next
     })
-  }, [openSessionPermanent, setActiveView, setUnviewedCompleted, agentSessions, currentWorkspaceId, setCurrentAgentWorkspaceId])
+  }, [resumeBound, openSessionPermanent, setActiveView, setUnviewedCompleted, agentSessions, currentWorkspaceId, setCurrentAgentWorkspaceId])
 
   /** 重命名 Agent 会话标题 */
   const handleAgentRename = async (id: string, newTitle: string): Promise<void> => {
@@ -1143,6 +1161,20 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
     />
   )
 
+  if (toolsOpen && !management) return <>
+    <StudioSessions width={width} mac={isMac} newChat={handleNewConversation} chat={handleSelectConversation}
+      agent={handleSelectAgentSession} note={handleOpenScratchPad} search={() => setSearchDialogOpen(true)}
+      manage={archive => {
+        setSidebarCollapsed(false)
+        setViewMode(archive ? 'archived' : 'active')
+        manage(true)
+      }}/>
+    {deleteDialog}
+    {deleteWorkspaceDialog}
+    {moveDialog}
+    <SearchDialog/>
+  </>
+
   // ===== 折叠状态：精简图标视图 =====
   if (sidebarCollapsed) {
     return (
@@ -1517,6 +1549,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
       {/* macOS 需要避开左上角红绿灯；边栏覆盖全局标题栏拖拽层，因此留白自身也要可拖拽。 */}
       <div className={cn('w-full flex-shrink-0 titlebar-drag-region', isMac ? 'h-[30px]' : 'h-1')} />
 
+      {management && <button className="gv-button self-start mx-3 text-[var(--gv-green)]" onClick={() => manage(false)}>返回会话与项目</button>}
       {/* 模式切换器 + 折叠按钮 */}
       <div className="titlebar-drag-region flex items-start gap-1.5 px-3">
         <div className="flex-1 min-w-0">

@@ -4,7 +4,7 @@ import { StudioMigration } from './StudioMigration'
 import { StudioPreferences } from './StudioPreferences'
 import { StudioHealth } from './StudioHealth'
 import { StudioCatalog } from './StudioCatalog'
-import { StudioBar } from './StudioFrame'
+import { SessionToolsButton, StudioBar } from './StudioFrame'
 import { HomeRail, Ribbon, Week } from './StudioHome'
 import { useCreateSession } from '../../hooks/useCreateSession'
 import { Bot, ChartLine, Focus, History, LayoutGrid, Plus } from 'lucide-react'
@@ -275,7 +275,7 @@ export function WorkbenchView(): React.ReactElement {
   useEffect(() => { toggle(false) }, [hub, toggle])
   const home = () => {setHub(null);close()}
   return <div className="gv-shell relative">
-    <StudioBar title={hub ? homeTitles[hub] : '首页'} menu={() => toggle(!menu)} home={hub?home:refresh} refresh={refresh}/>
+    <StudioBar title={hub ? homeTitles[hub] : '首页'} menu={() => toggle(!menu)} home={hub?home:refresh} refresh={refresh}>{!hub && <SessionToolsButton/>}</StudioBar>
     <div className="gv-home">
       {menu && <button aria-label="关闭导航" className="gv-veil" onClick={close}/>}
       <HomeRail home={home} hub={setHub} current={hub ?? undefined} open={menu} close={close} projects={projects.map(row=>row.project)} knowledge={knowledge}/>
