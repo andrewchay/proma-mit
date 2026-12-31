@@ -1,3 +1,4 @@
+import { displayConversationTitle } from '../../../types/conversation-title'
 import type { AgentSessionMeta, ConversationMeta, NewMediaControlledAction, OwnerWorkbenchDecision, ProactiveApproval, WorkspaceFileEvent } from '@gravitas/shared'
 import type { PreviewFile } from '../../atoms/preview-atoms'
 import { PLATFORM_LABEL } from '../new-media/labels'
@@ -115,11 +116,11 @@ export function recentWorkbenchItems(
   const chats = conversations.filter(session => !session.archived && !draftIds.has(session.id))
   const recentConversations = [
     ...agents.map(session => ({
-      id: `agent:${session.id}`, title: session.title, at: session.updatedAt, source: '智能体',
+      id: `agent:${session.id}`, title: displayConversationTitle(session.title), at: session.updatedAt, source: '智能体',
       category: 'conversation' as const, target: { kind: 'session' as const, mode: 'agent' as const, sessionId: session.id },
     })),
     ...chats.map(session => ({
-      id: `chat:${session.id}`, title: session.title, at: session.updatedAt, source: '聊天',
+      id: `chat:${session.id}`, title: displayConversationTitle(session.title), at: session.updatedAt, source: '聊天',
       category: 'conversation' as const, target: { kind: 'session' as const, mode: 'chat' as const, sessionId: session.id },
     })),
   ].sort((a, b) => b.at - a.at).slice(0, 8)
@@ -143,16 +144,16 @@ export function recentWorkbenchItems(
       ? { kind: 'file', sessionId: session.id, filePath: path }
       // 旧事件的相对路径可能已随会话迁移而改变，只回到来源会话。
       : { kind: 'session', mode: 'agent', sessionId: session.id }
-    files.push({ id: key, title, source: session.title, at: event.at, category: 'file', target,
+    files.push({ id: key, title, source: displayConversationTitle(session.title), at: event.at, category: 'file', target,
       detail: target.kind === 'session' ? '原记录缺少可核对的绝对路径' : '打开当前文件' })
-    fileActivity.push({ id: key, title: `${event.action === 'write' ? '写入' : '编辑'} ${title}`, source: session.title, at: event.at, target })
+    fileActivity.push({ id: key, title: `${event.action === 'write' ? '写入' : '编辑'} ${title}`, source: displayConversationTitle(session.title), at: event.at, target })
   }
   for (const [sessionId, preview] of previews) {
     const session = visibleAgents.get(sessionId)
     if (!session || !preview?.previewOnly || !absoluteLocalPath(preview.filePath)) continue
     const key = JSON.stringify([sessionId, preview.filePath])
     if (seen.has(key)) continue
-    files.push({ id: key, title: fileName(preview.filePath), source: session.title, category: 'file', detail: '该会话中的文件预览',
+    files.push({ id: key, title: fileName(preview.filePath), source: displayConversationTitle(session.title), category: 'file', detail: '该会话中的文件预览',
       target: { kind: 'file', sessionId, filePath: preview.filePath } })
   }
   return { conversations: recentConversations, files: files.slice(0, 8), fileActivity: fileActivity.slice(0, 5) }

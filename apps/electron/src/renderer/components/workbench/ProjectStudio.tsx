@@ -1,3 +1,4 @@
+import { displayConversationTitle } from '../../../types/conversation-title'
 import { draftSessionIdsAtom } from '@/atoms/draft-session-atoms'
 import { StudioWork } from './StudioWork'
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
@@ -480,12 +481,12 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
         {entry && available.length > 0 && <select className="min-w-0 flex-1 rounded-md bg-muted p-2 text-xs"
           aria-label="项目会话" disabled={busy} value={chat?.id ?? ''} onChange={e => void open(e.target.value)}>
           <option disabled value="">选择已有对话</option>
-          {available.map(row => <option key={row.id} value={row.id}>{row.title} · {running.has(row.id) ? '执行中' : new Date(row.updatedAt).toLocaleString()}</option>)}
+          {available.map(row => <option key={row.id} value={row.id}>{displayConversationTitle(row.title)} · {running.has(row.id) ? '执行中' : new Date(row.updatedAt).toLocaleString()}</option>)}
         </select>}
         {archived.length > 0 && <select className="min-w-0 flex-1 rounded-md bg-muted p-2 text-xs"
           aria-label="已归档对话" disabled={busy} value={archiveId} onChange={e => chooseArchive(e.target.value)}>
           <option value="">已归档（{archived.length}）</option>
-          {archived.map(row => <option key={row.id} value={row.id}>{row.title} · {new Date(row.updatedAt).toLocaleString()}</option>)}
+          {archived.map(row => <option key={row.id} value={row.id}>{displayConversationTitle(row.title)} · {new Date(row.updatedAt).toLocaleString()}</option>)}
         </select>}
         {!entry && <span>{hint}</span>}
       </div>}

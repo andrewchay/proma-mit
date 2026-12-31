@@ -1,3 +1,4 @@
+import { displayConversationTitle } from '../../../types/conversation-title'
 import { useEffect, useRef } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
@@ -28,7 +29,7 @@ function RecentChats() {
     {recent.map(chat => <button key={chat.id} className="gv-row w-full text-left hover:bg-muted/40"
       onClick={() => openSession('chat', chat.id, chat.title)}>
       <span className="gv-tile"><MessageSquare size={16}/></span>
-      <span className="min-w-0 flex-1 truncate" title={chat.title}>{chat.title}</span>
+      <span className="min-w-0 flex-1 truncate" title={displayConversationTitle(chat.title)}>{displayConversationTitle(chat.title)}</span>
       <small>{new Date(chat.updatedAt).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}</small>
     </button>)}
   </section>

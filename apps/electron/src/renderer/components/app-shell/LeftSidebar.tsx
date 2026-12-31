@@ -8,6 +8,7 @@
  * - 对话列表（新对话按钮 + 右键菜单 + 按 updatedAt 降序排列）
  */
 
+import { displayConversationTitle } from '../../../types/conversation-title'
 import * as React from 'react'
 import { atom, useAtom, useSetAtom, useAtomValue, useStore } from 'jotai'
 import { cleanupRetiredAgentSession } from '@/lib/retired-agent-session'
@@ -1032,9 +1033,9 @@ export function LeftSidebar({ width }: LeftSidebarProps): React.ReactElement {
         .slice(0, 5)
         .map((conversation) => ({
           id: conversation.id,
-          title: conversation.title,
+          title: displayConversationTitle(conversation.title),
           type: 'chat' as const,
-          initial: getRailInitial(conversation.title),
+          initial: getRailInitial(displayConversationTitle(conversation.title)),
           active: conversation.id === activeSessionId,
           status: streamingIds.has(conversation.id) ? 'running' as const : 'idle' as const,
           pinned: !!conversation.pinned,
@@ -1066,9 +1067,9 @@ export function LeftSidebar({ width }: LeftSidebarProps): React.ReactElement {
       .slice(0, 5)
       .map((session) => ({
         id: session.id,
-        title: session.title,
+        title: displayConversationTitle(session.title),
         type: 'agent' as const,
-        initial: getRailInitial(session.title),
+        initial: getRailInitial(displayConversationTitle(session.title)),
         active: session.id === activeSessionId,
         status: agentIndicatorMap.get(session.id) ?? (unviewedCompletedSessionIds.has(session.id) ? 'completed' as const : 'idle' as const),
         pinned: !!session.pinned,
@@ -2082,7 +2083,7 @@ const ConversationItem = React.memo(function ConversationItem({
                 {showPinIcon && (
                   <Star size={11} className="flex-shrink-0 text-amber-500 fill-current" />
                 )}
-                <span className="truncate">{conversation.title}</span>
+                <span className="truncate">{displayConversationTitle(conversation.title)}</span>
               </div>
             )}
           </div>
@@ -2307,7 +2308,7 @@ const AgentSessionItem = React.memo(function AgentSessionItem({
                 'truncate text-[13px] leading-5 flex items-center gap-1.5',
                 active ? 'text-foreground' : 'text-foreground/80'
               )}>
-                <span className="truncate">{session.title}</span>
+                <span className="truncate">{displayConversationTitle(session.title)}</span>
                 {/* 星标按钮：直接点击切换，已星标=实心琥珀 ⭐，未星标=弱化空星 */}
                 <button
                   type="button"

@@ -5,6 +5,7 @@
  * 参照 ChatHeader 的编辑模式。
  */
 
+import { displayConversationTitle } from '../../../types/conversation-title'
 import * as React from 'react'
 import { SessionHeader } from '../tabs/SessionFrame'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
@@ -148,8 +149,8 @@ export function AgentHeader({ sessionId }: AgentHeaderProps): React.ReactElement
       ) : (
         <>
           <div className="flex items-center gap-1.5 flex-1 min-w-0">
-            <span className="truncate text-sm font-medium text-foreground" title={session.title}>
-              {session.title}
+            <span className="truncate text-sm font-medium text-foreground" title={displayConversationTitle(session.title)}>
+              {displayConversationTitle(session.title)}
             </span>
             <button
               type="button"

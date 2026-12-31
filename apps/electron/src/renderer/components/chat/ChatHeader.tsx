@@ -4,6 +4,7 @@
  * 显示对话标题（可点击编辑）+ 星标按钮 + 并排模式切换按钮。
  */
 
+import { displayConversationTitle } from '../../../types/conversation-title'
 import * as React from 'react'
 import { SessionHeader } from '../tabs/SessionFrame'
 import { useSetAtom } from 'jotai'
@@ -97,8 +98,8 @@ export function ChatHeader({ conversation }: ChatHeaderProps): React.ReactElemen
         </div>
       ) : (
         <div className="flex items-center gap-1.5 flex-1 min-w-0">
-          <span className="truncate text-sm font-medium text-foreground" title={conversation.title}>
-            {conversation.title}
+          <span className="truncate text-sm font-medium text-foreground" title={displayConversationTitle(conversation.title)}>
+            {displayConversationTitle(conversation.title)}
           </span>
           <button
             type="button"

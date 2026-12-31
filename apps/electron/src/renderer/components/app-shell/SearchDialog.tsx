@@ -15,6 +15,7 @@
  * - 否则（首次搜索、修改了查询词等） → 触发搜索
  */
 
+import { displayConversationTitle } from '../../../types/conversation-title'
 import * as React from 'react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Search, X, MessageSquare, Bot, Archive, Loader2 } from 'lucide-react'
@@ -408,7 +409,7 @@ export function SearchDialog(): React.ReactElement {
                     <Bot size={14} className="flex-shrink-0 text-blue-500/70" />
                   )}
                   <span className="flex-1 min-w-0 truncate text-[13px] text-foreground/80">
-                    <HighlightText text={result.title} query={committedQuery} />
+                    <HighlightText text={displayConversationTitle(result.title)} query={committedQuery} />
                   </span>
                   {result.type === 'agent' && (() => {
                     const wsName = getAgentWorkspaceName(result.id)
@@ -456,7 +457,7 @@ export function SearchDialog(): React.ReactElement {
                         <Bot size={14} className="flex-shrink-0 text-blue-500/70" />
                       )}
                       <span className="flex-1 min-w-0 truncate text-[13px] text-foreground/80">
-                        {result.title}
+                        {displayConversationTitle(result.title)}
                       </span>
                       {result.type === 'agent' && (() => {
                         const wsName = getAgentWorkspaceName(result.id)

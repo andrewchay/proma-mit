@@ -1,3 +1,4 @@
+import { displayConversationTitle } from '../../../types/conversation-title'
 import { recentSessionFirst } from '../projects/project-sessions'
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
@@ -83,21 +84,21 @@ export function StudioSessions({ width, mac, newChat, chat, agent, note, manage,
           <Folder size={15} className="text-[var(--gv-green)]"/><span className="min-w-0 flex-1 truncate">{project.title}</span><ChevronRight size={14}/>
         </button>
         {project.items.slice(0, term ? undefined : 1).map(s => <button key={s.id} data-resume-session={s.id}
-          className={rowStyle + ' bg-[var(--gv-bg)]'} title={s.title}
+          className={rowStyle + ' bg-[var(--gv-bg)]'} title={displayConversationTitle(s.title)}
           onClick={() => { module(null); resume({ projectId: project.id, workspaceId: s.workspaceId!, sessionId: s.id }) }}>
           <span className="shrink-0 text-xs text-[var(--gv-green)]">{running.has(s.id) ? '执行中' : '继续'}</span>
-          <span className="truncate">{s.title}</span>
+          <span className="truncate">{displayConversationTitle(s.title)}</span>
         </button>)}
       </section>)}
       {!groups.length && projects && <p className="px-2 text-sm">没有匹配的项目</p>}
       <button className={rowStyle} onClick={() => home('projects')}>全部项目与新建<ChevronRight size={14}/></button>
       {!!standalone.length && <h3 className={heading}>独立工作空间会话</h3>}
       {standalone.slice(0, limit).map(s => <button key={s.id} className={rowStyle} onClick={() => agent(s.id, s.title)}>
-        <span className="truncate">{spaceNames.get(s.workspaceId ?? '') ?? '独立会话'} · {s.title}</span>
+        <span className="truncate">{spaceNames.get(s.workspaceId ?? '') ?? '独立会话'} · {displayConversationTitle(s.title)}</span>
       </button>)}
       {!!personal.length && <h3 className={heading}>个人对话</h3>}
       {personal.slice(0, limit).map(c => <button key={c.id} className={rowStyle} onClick={() => chat(c.id, c.title)}>
-        <MessageSquare size={14}/><span className="truncate">{c.title}</span>
+        <MessageSquare size={14}/><span className="truncate">{displayConversationTitle(c.title)}</span>
       </button>)}
     </div>
     <footer className="grid shrink-0 grid-cols-2 gap-1 border-t p-3">

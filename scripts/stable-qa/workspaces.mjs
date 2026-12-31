@@ -79,6 +79,8 @@ export async function checkDesktop(win, dir) {
     const drawer=sel('会话与项目')
     const jump='document.querySelector('+q('[data-session-project="'+project+'"] [data-resume-session="'+id+'"]')+')'
     await ready('project shortcut '+i,jump)
+    const displayedTitle=await run(jump+'.title')
+    assert(displayedTitle && Array.from(displayedTitle).length<=80 && !/DEFER_TITLE|根据下面一轮对话生成一个简洁/.test(displayedTitle))
     assert(await run(drawer+'.scrollWidth<='+drawer+'.clientWidth && '+sel('筛选项目与会话')+'.offsetWidth>60'))
     assert.equal(await run('getComputedStyle('+sel('新建个人对话')+').backgroundColor'),'rgb(23, 106, 78)')
     if(i===0){
@@ -104,6 +106,7 @@ export async function checkDesktop(win, dir) {
     const bar='document.querySelector(".gv-bar")'
     await ready('project conversation '+i,sel('返回项目工作台')+' && '+bar+'?.innerText.includes('+q('QA Project '+(projects.indexOf(project)+1))+') && document.querySelector(".gv-session [data-message-role=assistant]")')
     assert.equal(await run(bar+'.innerText.includes("个人空间")'),false)
+    assert(await run('Array.from(document.querySelectorAll(".gv-session-head [title]")).some(el=>el.title==='+q(displayedTitle)+')'))
     await click('返回项目工作台')
     await ready('same project thread '+i,thread+'?.querySelector("[data-message-role=assistant]")')
     await click('Gravitas 首页')

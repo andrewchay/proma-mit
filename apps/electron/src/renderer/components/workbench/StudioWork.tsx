@@ -1,3 +1,4 @@
+import { displayConversationTitle } from '../../../types/conversation-title'
 import { useEffect, useMemo } from 'react'
 import { atom, useAtom } from 'jotai'
 import type { AgentSessionMeta, Goal } from '@gravitas/shared'
@@ -81,7 +82,7 @@ export function StudioWork({ projectId, workspaceId, sessions, resume, settings,
           <section aria-label="继续项目会话" className="grid min-w-0 gap-2 rounded-lg bg-[var(--gv-bg)] p-3">
             {latest && <div className="min-w-0" data-latest-session={latest.id}>
               <h3 className="text-sm text-muted-foreground">最近会话 · 共 {sessions.length} 条可继续</h3>
-              <p className="truncate font-medium">{latest.title}</p>
+              <p className="truncate font-medium">{displayConversationTitle(latest.title)}</p>
             </div>}
             <div className="flex flex-wrap gap-2">
               {latest && <Button disabled={saving || busy} onClick={() => leave(() => resume(latest.id))}>继续上次会话<ArrowRight/></Button>}
@@ -109,7 +110,7 @@ export function StudioWork({ projectId, workspaceId, sessions, resume, settings,
               onChange={event => choose(event.target.value)}>
               {invalidSource && <option disabled value={source}>来源已变化，请重新选择</option>}
               <option value="">独立新建</option>
-              {choices.map(row => <option key={row.id} value={row.id}>将会话转为工作 · {row.title}</option>)}
+              {choices.map(row => <option key={row.id} value={row.id}>将会话转为工作 · {displayConversationTitle(row.title)}</option>)}
             </select>
             <input className="rounded-lg border bg-background p-2 text-sm" aria-label="工作目标" placeholder="希望完成什么？"
               maxLength={500} value={objective} disabled={saving} onChange={event => edit(event.target.value)}/>
