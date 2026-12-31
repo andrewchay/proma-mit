@@ -37,7 +37,7 @@ function buildModelOptions(channels: Channel[], filterChannelId?: string, filter
   for (const channel of channels) {
     if (!channel.enabled) continue
     if (filterChannelId && channel.id !== filterChannelId) continue
-    if (filterChannelIds && filterChannelIds.length > 0 && !filterChannelIds.includes(channel.id)) continue
+    if (filterChannelIds && !filterChannelIds.includes(channel.id)) continue
 
     for (const model of channel.models) {
       if (!model.enabled) continue
@@ -71,6 +71,7 @@ function groupByChannel(options: ModelOption[]): Map<string, ModelOption[]> {
 
 /** ModelSelector 可选属性 */
 interface ModelSelectorProps {
+  disabled?: boolean
   /** 仅显示此渠道的模型 */
   filterChannelId?: string
   /** 仅显示这些渠道的模型（多渠道过滤） */
@@ -83,6 +84,7 @@ interface ModelSelectorProps {
 
 
 export function ModelSelector({
+  disabled,
   filterChannelId,
   filterChannelIds,
   externalSelectedModel,
@@ -169,10 +171,11 @@ export function ModelSelector({
   // 保持上次有效的模型信息，避免渠道未加载时闪烁"选择模型"
   const stableModelInfoRef = React.useRef(currentModelInfo)
   if (currentModelInfo) stableModelInfoRef.current = currentModelInfo
-  const displayModelInfo = currentModelInfo ?? stableModelInfoRef.current
+  const displayModelInfo = channelsLoaded ? currentModelInfo : stableModelInfoRef.current
 
   /** 选择模型并持久化到当前对话 */
   const handleSelect = (option: ModelOption): void => {
+    if (disabled) return
     if (onModelSelect) {
       onModelSelect(option)
       setOpen(false)
@@ -230,6 +233,9 @@ export function ModelSelector({
       {/* 触发按钮 */}
       <button
         type="button"
+        aria-label="切换模型"
+        title={displayModelInfo ? `切换模型 · ${displayModelInfo.channelName} · ${displayModelInfo.modelName}` : '选择模型'}
+        disabled={disabled}
         onClick={() => setOpen(true)}
         className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
       >

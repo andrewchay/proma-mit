@@ -7,7 +7,8 @@ import { getConfigDir } from '../../apps/electron/src/main/lib/config-paths'
 import { getProjectDb } from '../../apps/electron/src/main/lib/project-sqlite-store'
 import { bindWorkspaceToProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
 import { getAgentSessionMeta, getAgentSessionTranscriptSDKMessages } from '../../apps/electron/src/main/lib/agent-session-manager'
-import { updateSettings } from '../../apps/electron/src/main/lib/settings-service'
+import { createChannel, listChannels } from '../../apps/electron/src/main/lib/channel-manager'
+import { getSettings, updateSettings } from '../../apps/electron/src/main/lib/settings-service'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 export async function checkDesktop(win, dir) {
@@ -59,6 +60,28 @@ export async function checkDesktop(win, dir) {
     }
   }
   updateSettings({onboardingCompleted:true,tutorialBannerDismissed:true,themeMode:'light',agentWorkspaceId:rows[0].workspace})
+  // 两个离线渠道，仅验证模型选择与会话归属，不发送消息。
+  const longName='QA-B-长名称模型-012345678901234567890123456789'
+  function fixture(name) {
+    if(restart)return listChannels().find(c=>c.name===name).id
+    return createChannel({name,provider:'openai',baseUrl:'http://127.0.0.1:1/v1',apiKey:'qa-only',enabled:true,
+      models:[{id:name,name,enabled:true},{id:'qa-off',name:'qa-off',enabled:false}]}).id
+  }
+  const first=fixture('QA-A'), second=fixture(longName)
+  if(!restart)updateSettings({agentRuntime:'pi',agentChannelIds:[first],agentChannelId:first,agentModelId:'QA-A'})
+  const trigger='[...document.querySelectorAll("[aria-label=切换模型]")].find(b=>b.offsetWidth && b.closest(".gv-chat,.gv-session"))'
+  async function visibleModel(name){
+    await ready('当前对话模型 '+name,trigger+'?.textContent.trim()==='+q(name))
+    await wait(300)
+    assert(await run('(()=>{const el='+trigger+';const r=el.getBoundingClientRect();return r.width>54 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()'))
+  }
+  async function switchModel(name){
+    await run(trigger+'.click()')
+    await ready('选择模型',button(name))
+    assert(!await run('document.querySelector("[role=dialog]").innerText.includes("qa-off")'))
+    await click(name)
+    await visibleModel(name)
+  }
   const loaded=new Promise(resolve=>web.once('did-finish-load',resolve))
   web.reload()
   await loaded
@@ -102,13 +125,32 @@ export async function checkDesktop(win, dir) {
     await run(jump+'.click()')
     const thread='document.querySelector('+q('[data-studio-session="'+id+'"]')+')'
     await ready('direct project '+i,sel('项目工作台')+' && !'+drawer+' && '+thread+'?.querySelector("[data-message-role=assistant]")')
+    if(i===0){
+      win.setContentSize(1120,820)
+      await wait(350)
+      await visibleModel(restart?longName:'QA-A')
+      if(!restart)await switchModel(longName)
+      const item=getAgentSessionMeta(id)
+      assert.equal(item.channelId,second)
+      assert.equal(item.modelId,longName)
+      for(const [projectId,modelId] of [['wrong','QA-A'],[project,'qa-off'],[project,longName]]){
+        const args=[id,{projectId,workspaceId:item.workspaceId},{channelId:first,modelId}]
+        assert(await run('window.electronAPI.updateProjectSessionModel(...'+q(args)+').then(()=>false,()=>true)'))
+      }
+      assert.equal(getAgentSessionMeta(id).channelId,second)
+      win.setContentSize(1440,820)
+      await wait(300)
+    }
+    if(i===1)await visibleModel('QA-A')
     await click('完整对话')
     const bar='document.querySelector(".gv-bar")'
     await ready('project conversation '+i,sel('返回项目工作台')+' && '+bar+'?.innerText.includes('+q('QA Project '+(projects.indexOf(project)+1))+') && document.querySelector(".gv-session [data-message-role=assistant]")')
     assert.equal(await run(bar+'.innerText.includes("个人空间")'),false)
     assert(await run('Array.from(document.querySelectorAll(".gv-session-head [title]")).some(el=>el.title==='+q(displayedTitle)+')'))
+    if(i===0)await visibleModel(longName)
     await click('返回项目工作台')
     await ready('same project thread '+i,thread+'?.querySelector("[data-message-role=assistant]")')
+    if(i===0)await visibleModel(longName)
     await click('Gravitas 首页')
     await click('全部项目')
     const card='document.querySelector('+q('section[data-project-id="'+project+'"]')+')'
@@ -149,8 +191,35 @@ export async function checkDesktop(win, dir) {
     await ready('open '+i,active+'?.querySelector("[data-message-role=user]") && '+active+'.querySelector("[data-message-role=assistant]")')
     log({restart,opened:i+1})
   }
+  if(restart){
+    await click('Gravitas 首页')
+    await click('全部项目')
+    const project=samples[0].project
+    const card='document.querySelector('+q('section[data-project-id="'+project+'"]')+')'
+    await ready('draft project',card)
+    await run('[...'+card+'.querySelectorAll("button")].find(b=>b.textContent.trim()==="继续工作").click()')
+    await ready('draft',sel('起草项目问题'))
+    await visibleModel('QA-A')
+    await switchModel(longName)
+    await run('(()=>{const el='+sel('起草项目问题')+';Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,"QA 草稿");el.dispatchEvent(new Event("input",{bubbles:true}))})()')
+    await click('带入新对话')
+    await ready('draft session','document.querySelector("[data-studio-session] [data-input-mode=agent]")')
+    await visibleModel(longName)
+    const id=await run('document.querySelector("[data-studio-session]").dataset.studioSession')
+    assert(!rows.some(r=>r.id===id))
+    assert.equal(getAgentSessionMeta(id).channelId,second)
+    assert.equal(getAgentSessionMeta(id).modelId,longName)
+    await switchModel('QA-A')
+    assert.equal(getAgentSessionMeta(id).channelId,first)
+    assert.equal(getAgentSessionMeta(id).modelId,'QA-A')
+    assert.equal(getAgentSessionTranscriptSDKMessages(id).length,0)
+    assert.equal(getAgentSessionMeta(samples[0].id).channelId,second)
+  }
+  assert.equal(getSettings().agentChannelId,first)
+  assert.equal(getSettings().agentModelId,'QA-A')
+  assert.deepEqual(getSettings().agentChannelIds,[first])
   assert.equal(await run('window.electronAPI.proactive.listSchedules().then(r=>r.length)'),0)
-  log({version:app.getVersion(),hash,restart,drawerProjects:samples.length,works:await run('window.electronAPI.listGoals().then(r=>r.length)'),projects:projects.length,rows:rows.length,children:rows.filter(r=>r.parent).length,pass:true})
+  log({version:app.getVersion(),hash,restart,projectModel:true,draftModel:restart,drawerProjects:samples.length,works:await run('window.electronAPI.listGoals().then(r=>r.length)'),projects:projects.length,rows:rows.length,children:rows.filter(r=>r.parent).length,pass:true})
   writeFileSync(dir+(restart?'/second-pass':'/first-pass'),hash)
   if(!restart)app.relaunch()
 }

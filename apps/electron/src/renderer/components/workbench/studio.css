@@ -449,3 +449,7 @@ body:has(.gv-session-head) [data-sonner-toaster][data-y-position=top] { top:144p
 }
 .gv-question:focus { outline:2px solid var(--gv-green); outline-offset:1px }
 .gv-config .gv-question + .gv-actions { margin-top:20px }
+
+/* 为窄栏的发送和更多工具留出空间，长模型名在悬停时完整显示。 */
+.gv-chat button[aria-label="切换模型"] { min-width:0; max-width:138px; color:var(--gv-green) }
+.gv-chat button[aria-label="切换模型"] :is(img,svg) { flex-shrink:0 }

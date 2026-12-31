@@ -25,3 +25,11 @@ export function isAgentRuntimeChannelUsable(
   if (!channelId) return false
   return getAgentRuntimeChannelIds(channels, claudeRuntimeChannelIds, runtime).includes(channelId)
 }
+
+export type ModelChoice = { channelId: string; modelId: string }
+
+/** 不能用另一个渠道的同名模型，也不能用同渠道的已停用模型。 */
+export function hasEnabledModel(channels: Channel[], allowed: string[], choice: ModelChoice): boolean {
+  return allowed.includes(choice.channelId) && channels.some(c => c.id === choice.channelId && c.enabled
+    && c.models.some(m => m.id === choice.modelId && m.enabled))
+}

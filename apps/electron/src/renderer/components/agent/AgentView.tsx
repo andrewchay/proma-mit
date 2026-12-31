@@ -115,7 +115,8 @@ import type { AgentGoal, AgentRuntime, AgentSendInput, AgentPendingFile, FileAtt
 import { resolveGoalVerificationStatus } from '../../lib/goal-verification-status'
 import { DEFAULT_AGENT_RUNTIME, MAX_ATTACHMENT_SIZE, resolveKimiRequiredThinkingProfile } from '@gravitas/shared'
 import { fileToBase64, formatFileNames, getFileParentPath } from '@/lib/file-utils'
-import { getAgentRuntimeChannelIds, isAgentRuntimeChannelUsable } from '@/lib/agent-runtime-channels'
+import { projectSessionTarget } from '../projects/project-sessions'
+import { getAgentRuntimeChannelIds, hasEnabledModel, isAgentRuntimeChannelUsable } from '../../../types/agent-runtime-channels'
 import { formatAgentRuntimeDisplayLabel } from '@/lib/agent-runtime-display'
 
 /** 稳定的空 SDKMessage 数组引用，避免 ?? [] 每次创建新引用 */
@@ -534,8 +535,17 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
   const setSessionModelMap = useSetAtom(agentSessionModelMapAtom)
   const [defaultChannelId, setDefaultChannelId] = useAtom(agentChannelIdAtom)
   const [defaultModelId, setDefaultModelId] = useAtom(agentModelIdAtom)
-  const agentChannelId = sessionChannelMap.get(sessionId) ?? defaultChannelId
-  const agentModelId = sessionModelMap.get(sessionId) ?? defaultModelId
+  const sessions = useAtomValue(agentSessionsAtom)
+  const sessionMeta = React.useMemo(
+    () => sessions.find((s) => s.id === sessionId) ?? null,
+    [sessions, sessionId],
+  )
+  const sessionAgentRuntime = sessionMeta?.agentRuntime ?? DEFAULT_AGENT_RUNTIME
+  const projectTarget = React.useMemo(() => projectSessionTarget(sessionMeta ?? undefined, sessionMeta?.workspaceId ?? null), [sessionMeta])
+  // 只恢复完整的渠道、模型配对，避免把历史渠道与全局默认模型拼接。
+  const saved = projectTarget && sessionMeta?.channelId && sessionMeta.modelId ? sessionMeta : null
+  const agentChannelId = saved?.channelId ?? sessionChannelMap.get(sessionId) ?? defaultChannelId
+  const agentModelId = saved?.modelId ?? sessionModelMap.get(sessionId) ?? defaultModelId
   const requiredThinkingProfile = resolveKimiRequiredThinkingProfile(agentModelId ?? undefined)
   const agentChannelIds = useAtomValue(agentChannelIdsAtom)
   const setAgentChannelIds = useSetAtom(agentChannelIdsAtom)
@@ -554,12 +564,6 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
   const setSettingsTab = useSetAtom(settingsTabAtom)
   const setDraftSessionIds = useSetAtom(draftSessionIdsAtom)
   const globalWorkspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
-  const sessions = useAtomValue(agentSessionsAtom)
-  const sessionMeta = React.useMemo(
-    () => sessions.find((s) => s.id === sessionId) ?? null,
-    [sessions, sessionId],
-  )
-  const sessionAgentRuntime = sessionMeta?.agentRuntime ?? DEFAULT_AGENT_RUNTIME
   // 从会话元数据派生 workspaceId：会话数据已加载时以自身为准，未加载时回退全局 atom
   const currentWorkspaceId = React.useMemo(() => {
     if (!sessionMeta) return globalWorkspaceId // 数据未加载，回退全局
@@ -605,28 +609,28 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
     }
   }, [activeGoal, gatePending, gateRepo, gateVerifierId, refreshGoals])
 
-  // 已有会话首次打开时，从全局默认值初始化 per-session map。
+  // 已有会话首次打开时，从会话保存的配对或全局默认值初始化 per-session map。
   // setter 内的 `prev.has(sessionId)` 守卫保证幂等，外层不再订阅 Map atom，
   // 避免 setter 写入 → atom 引用变化 → effect 重跑的自循环（React #185）。
   React.useEffect(() => {
     if (!sessionId) return
-    if (defaultChannelId) {
+    if (agentChannelId) {
       setSessionChannelMap((prev) => {
         if (prev.has(sessionId)) return prev
         const map = new Map(prev)
-        map.set(sessionId, defaultChannelId)
+        map.set(sessionId, agentChannelId)
         return map
       })
     }
-    if (defaultModelId) {
+    if (agentModelId) {
       setSessionModelMap((prev) => {
         if (prev.has(sessionId)) return prev
         const map = new Map(prev)
-        map.set(sessionId, defaultModelId)
+        map.set(sessionId, agentModelId)
         return map
       })
     }
-  }, [sessionId, defaultChannelId, defaultModelId, setSessionChannelMap, setSessionModelMap])
+  }, [sessionId, agentChannelId, agentModelId, setSessionChannelMap, setSessionModelMap])
 
   const contextStatus: AgentContextStatus = {
     isCompacting: streamState?.isCompacting ?? false,
@@ -801,8 +805,10 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
     [globalChannels, agentChannelIds, sessionAgentRuntime],
   )
   const selectedChannelUsable = React.useMemo(
-    () => isAgentRuntimeChannelUsable(globalChannels, agentChannelId, agentChannelIds, sessionAgentRuntime),
-    [globalChannels, agentChannelId, agentChannelIds, sessionAgentRuntime],
+    () => projectTarget && agentChannelId && agentModelId
+      ? hasEnabledModel(globalChannels, runtimeChannelIds, { channelId: agentChannelId, modelId: agentModelId })
+      : isAgentRuntimeChannelUsable(globalChannels, agentChannelId, agentChannelIds, sessionAgentRuntime),
+    [projectTarget, globalChannels, agentChannelId, agentModelId, runtimeChannelIds, agentChannelIds, sessionAgentRuntime],
   )
   // 当前选中渠道对象（用于 ContextUsageBadge 的订阅额度查询）
   const currentChannel = React.useMemo(
@@ -833,14 +839,14 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
     })
     // 全局默认值 + 持久化 IPC 也加幂等：firstModel 与当前 defaultModelId 相同时跳过，
     // 避免每次 agentChannelId / globalChannels 变化都重复写盘和触发 agentModelIdAtom 更新。
-    if (defaultModelId !== firstModel.id) {
+    if (!projectTarget && defaultModelId !== firstModel.id) {
       setDefaultModelId(firstModel.id)
       window.electronAPI.updateSettings({
         agentChannelId,
         agentModelId: firstModel.id,
       }).catch(console.error)
     }
-  }, [agentChannelId, agentModelId, runtimeChannelIds, globalChannels, sessionId, setSessionModelMap, setDefaultModelId, defaultModelId])
+  }, [agentChannelId, agentModelId, runtimeChannelIds, globalChannels, sessionId, setSessionModelMap, setDefaultModelId, defaultModelId, projectTarget])
 
   // 获取当前 session 的工作路径（文件浏览器需要）
   React.useEffect(() => {
@@ -1464,7 +1470,22 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
   }, [sessionId, addFilesAsAttachments, setAttachedDirsMap])
 
   /** ModelSelector 选择回调 */
-  const handleModelSelect = React.useCallback((option: ModelOption): void => {
+  const handleModelSelect = React.useCallback(async (option: ModelOption): Promise<void> => {
+    if (projectTarget) {
+      try {
+        const updated = await window.electronAPI.updateProjectSessionModel(sessionId, projectTarget, {
+          channelId: option.channelId, modelId: option.modelId,
+        })
+        setAgentSessions(prev => prev.map(item => item.id === sessionId ? updated : item))
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : '切换模型失败，请重新打开项目')
+        return
+      }
+    } else if (verifyProject) {
+      toast.error('项目会话归属已变化，请重新打开项目')
+      return
+    }
+
     // 更新当前会话的 per-session 配置
     setSessionChannelMap((prev) => {
       const map = new Map(prev)
@@ -1476,6 +1497,8 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
       map.set(sessionId, option.modelId)
       return map
     })
+
+    if (projectTarget) return
 
     // 自动将选中的渠道加入 Agent 可用渠道白名单
     const updatedChannelIds = agentChannelIds.includes(option.channelId)
@@ -1495,7 +1518,7 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
       agentModelId: option.modelId,
       agentChannelIds: updatedChannelIds,
     }).catch(console.error)
-  }, [sessionId, setSessionChannelMap, setSessionModelMap, setDefaultChannelId, setDefaultModelId, agentChannelIds, setAgentChannelIds])
+  }, [sessionId, projectTarget, verifyProject, setAgentSessions, setSessionChannelMap, setSessionModelMap, setDefaultChannelId, setDefaultModelId, agentChannelIds, setAgentChannelIds])
 
   const handleAgentRuntimeChange = React.useCallback(async (runtime: AgentRuntime): Promise<void> => {
     if (runtime === sessionAgentRuntime) {
@@ -1547,7 +1570,7 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
     const text = inputContent.trim()
     // 如果输入为空但有建议，使用建议内容；overrideText 用于点击指定建议条目时直接发送该条
     const effectiveText = overrideText ?? text ?? suggestion ?? ''
-    if ((!effectiveText && pendingFiles.length === 0) || !agentChannelId || !hasAvailableModel) return
+    if ((!effectiveText && pendingFiles.length === 0) || !agentChannelId || !selectedChannelUsable || !hasAvailableModel) return
 
     if (reference && !confirmedId) {
       toast.info('请在输入框上方预览并确认本轮引用')
@@ -1936,7 +1959,7 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
         return map
       })
     }).finally(() => { void refreshGoals() })
-  }, [reference, verifyProject, inputContent, pendingFiles, attachedDirs, attachedFileDirectories, sessionId, agentChannelId, agentModelId, sessionAgentRuntime, currentWorkspaceId, workspaces, streaming, suggestion, hasAvailableModel, store, setStreamingStates, setPendingFiles, setAgentStreamErrors, setPromptSuggestions, setInputContent, permissionMode, setInputHtmlContent, persistedSDKMessages, setEditingUserMessage, // 取消 draft 标记，让会话出现在侧边栏
+  }, [reference, verifyProject, inputContent, pendingFiles, attachedDirs, attachedFileDirectories, sessionId, agentChannelId, agentModelId, sessionAgentRuntime, currentWorkspaceId, workspaces, streaming, suggestion, selectedChannelUsable, hasAvailableModel, store, setStreamingStates, setPendingFiles, setAgentStreamErrors, setPromptSuggestions, setInputContent, permissionMode, setInputHtmlContent, persistedSDKMessages, setEditingUserMessage, // 取消 draft 标记，让会话出现在侧边栏
     setDraftSessionIds, refreshGoals])
 
   /** 停止生成 */
@@ -2317,6 +2340,7 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
       key: 'model',
       node: (
         <ModelSelector
+          disabled={!!projectTarget && streaming}
           filterChannelIds={runtimeChannelIds}
           externalSelectedModel={externalSelectedModel}
           onModelSelect={handleModelSelect}
@@ -2403,6 +2427,7 @@ function InteractiveAgentView({ sessionId, verifyProject, reference, projectWelc
       ),
     },
   ], [
+    projectTarget,
     runtimeChannelIds,
     externalSelectedModel,
     handleModelSelect,

@@ -895,6 +895,9 @@ export interface ElectronAPI {
   /** 更新 Agent 会话当前 Project（必须通过工作空间绑定授权；清空 projectId 则关闭项目范围） */
   updateAgentSessionProject: (input: import('@gravitas/shared').UpdateAgentSessionProjectInput) => Promise<AgentSessionMeta>
 
+  /** 切换普通项目对话的渠道与模型，不修改全局设置。 */
+  updateProjectSessionModel: (id: string, scope: import('../types/project-archive').ProjectArchiveScope, choice: import('../types/agent-runtime-channels').ModelChoice) => Promise<AgentSessionMeta>
+
   /** 更新 Agent 会话 Runtime */
   updateSessionAgentRuntime: (sessionId: string, runtime: AgentRuntime) => Promise<AgentSessionMeta>
 
@@ -3726,6 +3729,8 @@ const electronAPI: ElectronAPI = {
   updateAgentSessionProject: (input) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.UPDATE_SESSION_PROJECT, input)
   },
+
+  updateProjectSessionModel: (id, scope, choice) => ipcRenderer.invoke(AGENT_IPC_CHANNELS.UPDATE_PROJECT_MODEL, id, scope, choice),
 
   updateSessionAgentRuntime: (sessionId: string, runtime: AgentRuntime) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.UPDATE_SESSION_AGENT_RUNTIME, sessionId, runtime)

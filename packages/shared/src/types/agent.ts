@@ -2145,6 +2145,7 @@ export const AGENT_IPC_CHANNELS = {
   /** 更新会话当前 Project（同时切换项目知识范围；必须已通过工作空间绑定授权） */
   UPDATE_SESSION_PROJECT: 'agent:update-session-project',
   /** 更新会话 Agent Runtime */
+  UPDATE_PROJECT_MODEL: 'agent:update-project-model',
   UPDATE_SESSION_AGENT_RUNTIME: 'agent:update-session-agent-runtime',
   /** 删除会话 */
   DELETE_SESSION: 'agent:delete-session',

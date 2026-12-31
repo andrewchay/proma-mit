@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { Channel } from '@gravitas/shared'
-import { getAgentRuntimeChannelIds, isAgentRuntimeChannelUsable } from './agent-runtime-channels'
+import { getAgentRuntimeChannelIds, isAgentRuntimeChannelUsable, hasEnabledModel } from '../../types/agent-runtime-channels'
 
 function channel(id: string, provider: Channel['provider'], enabled = true, modelEnabled = true): Channel {
   return {
@@ -66,4 +66,18 @@ describe('agent runtime channel filtering', () => {
     expect(isAgentRuntimeChannelUsable(channels, 'openai', [], 'ai-sdk')).toBe(true)
     expect(isAgentRuntimeChannelUsable(channels, 'google', [], 'ai-sdk')).toBe(true)
   })
+})
+
+test('切换项目模型必须同时匹配可用渠道和启用的模型，空白名单不放行', () => {
+  const a = channel('a', 'anthropic')
+  const b = channel('b', 'anthropic')
+  a.models.push({ id: 'paused', name: '暂停', enabled: false })
+  const channels = [a, b]
+  const allowed = getAgentRuntimeChannelIds(channels, ['a'], 'claude')
+  const choice = { channelId: 'a', modelId: 'a-model' }
+  expect(hasEnabledModel(channels, allowed, choice)).toBe(true)
+  expect(hasEnabledModel(channels, [], choice)).toBe(false)
+  expect(hasEnabledModel(channels, allowed, { ...choice, modelId: 'paused' })).toBe(false)
+  expect(hasEnabledModel(channels, allowed, { ...choice, modelId: 'b-model' })).toBe(false)
+  expect(hasEnabledModel(channels, allowed, { channelId: 'b', modelId: 'b-model' })).toBe(false)
 })

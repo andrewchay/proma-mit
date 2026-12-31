@@ -12,6 +12,8 @@ import { createDockIcon } from './lib/dock-icon'
 import { generatePairingCode } from './lib/companion-auth'
 import { getCompanionStatus } from './lib/companion-server'
 import { isWindowFrame, requireMainFrame } from './lib/main-frame'
+import { getAgentRuntimeChannelIds, hasEnabledModel, type ModelChoice } from '../types/agent-runtime-channels'
+import { DEFAULT_AGENT_RUNTIME } from '@gravitas/shared'
 import { isProjectConversation, type ProjectArchiveScope } from '../types/project-archive'
 import { mainFrameHandler } from './lib/main-frame-ipc'
 import { ipcMain, nativeTheme, shell, dialog, BrowserWindow, app } from 'electron'
@@ -1910,6 +1912,26 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   )
 
   // 更新 Agent 会话 Runtime
+  ipcMain.handle(
+    AGENT_IPC_CHANNELS.UPDATE_PROJECT_MODEL,
+    async (event, id: string, scope: ProjectArchiveScope, choice: ModelChoice): Promise<AgentSessionMeta> => {
+      requireMainFrame(event)
+      const { assertNoOwnerBusinessSession } = await import('./lib/project-owner-task-evidence')
+      requireMainFrame(event)
+      const current = getAgentSessionMeta(id)
+      if (!current || current.archived || !scope || !isProjectConversation(current, scope)
+        || !hasProjectWorkspaceBinding(scope.projectId, scope.workspaceId)) {
+        throw new Error('项目会话不可用或授权已变化，请重新打开项目')
+      }
+      assertNoOwnerBusinessSession(id)
+      if (isAgentSessionActive(id)) throw new Error('请等本轮运行结束后再切换模型')
+      const channels = listChannels()
+      const allowed = getAgentRuntimeChannelIds(channels, getSettings().agentChannelIds ?? [], current.agentRuntime ?? DEFAULT_AGENT_RUNTIME)
+      if (!choice || !hasEnabledModel(channels, allowed, choice)) throw new Error('模型已停用或与当前运行环境不兼容，请重新选择')
+      return updateAgentSessionMeta(id, { channelId: choice.channelId, modelId: choice.modelId })
+    }
+  )
+
   ipcMain.handle(
     AGENT_IPC_CHANNELS.UPDATE_SESSION_AGENT_RUNTIME,
     async (_, sessionId: string, runtime: AgentRuntime): Promise<AgentSessionMeta> => {

@@ -4,7 +4,11 @@ import { StudioWork } from './StudioWork'
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { homePageAtom, studioSessionAtom, projectQuestionAtom } from '@/atoms/active-view'
-import { agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
+import { ModelSelector } from '../chat/ModelSelector'
+import { channelsAtom, channelsLoadedAtom } from '@/atoms/chat-atoms'
+import { DEFAULT_AGENT_RUNTIME, isRetiredAgentRuntime, type AgentRuntime } from '@gravitas/shared'
+import { getAgentRuntimeChannelIds, type ModelChoice } from '../../../types/agent-runtime-channels'
+import { agentChannelIdAtom, agentChannelIdsAtom, agentModelIdAtom, agentSessionDraftsAtom } from '@/atoms/agent-atoms'
 import { StudioMigration } from './StudioMigration'
 import { StudioPreferences } from './StudioPreferences'
 import { StudioHealth } from './StudioHealth'
@@ -249,6 +253,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
   const [busy, setBusy] = useAtom(useMemo(() => atom(false), []))
   const store = useStore()
   const { createAgent } = useCreateSession()
+  const [draftModel, selectDraftModel] = useAtom(useMemo(() => atom<ModelChoice | null>(null), []))
   const { openSession } = useOpenSession()
   const lifetime = useRef(0)
   const opening = useRef(false)
@@ -316,8 +321,12 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
         showHistory(false)
         pin(id)
       } else {
-        const created = await createAgent({ projectId, workspaceId: entry.workspaceId, destination: 'project-studio', shouldOpen: () => live() && (!source || pendingSource.current === source) })
+        const created = await createAgent({
+          projectId, workspaceId: entry.workspaceId, projectModel: draftModel ?? undefined,
+          destination: 'project-studio', shouldOpen: () => live() && (!source || pendingSource.current === source),
+        })
         if (created && live()) {
+          selectDraftModel(null)
           if (draft.trim()) {
             store.set(agentSessionDraftsAtom, old => new Map(old).set(created, draft))
             edit('')
@@ -360,7 +369,6 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
     consume(null)
   }, [entry, question, projectId, draft, edit, consume])
   const [roomHost, setRoomHost] = useAtom(useMemo(() => atom<HTMLDivElement|null>(null), []))
-  const model = useAtomValue(agentModelIdAtom)
   const jumpTab=useSetAtom(insightTab)
   const context = page === 'document' && doc ? filename(doc) : page==='overview' ? '项目看板' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'
   const canQuote = (page==='overview' && !scope.board.taskError) || (page==='document' && !!doc)
@@ -513,14 +521,41 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
             <div className="flex items-center gap-1">
               <button className="gv-button" onClick={()=>setPage('room')}><Plus size={17}/>资料</button>
               <button className="gv-button" onClick={members}>@ 成员</button>
-              <button className="gv-button min-w-0 text-emerald-700 dark:text-emerald-300" onClick={()=>configure('channels')}><span className="truncate">{model || '模型'}</span></button>
+              <DraftModel choice={draftModel} disabled={busy || !entry} select={selectDraftModel} configure={()=>configure('channels')}/>
               <button className="gv-button gv-send ml-auto" title="在新对话中编辑，确认后再发送" aria-label="带入新对话" disabled={busy || !entry || !draft.trim()} onClick={()=>void open()}><ArrowUp size={18}/></button>
             </div>
           </div>
-          <div className="gv-day" role="status">草稿会带入新对话，确认后再发送</div>
+          <div className="gv-day" role="status">{draftModel ? '所选模型仅用于新对话，继续历史会话沿用原模型' : '草稿会带入新对话，确认后再发送'}</div>
         </div>
       </>}
       </div>
     </aside>
   </div></ProjectThread>
+}
+
+function DraftModel({ choice, select, disabled, configure }: {
+  choice: ModelChoice | null; select: (choice: ModelChoice) => void; disabled: boolean; configure: () => void
+}) {
+  const channels = useAtomValue(channelsAtom)
+  const loaded = useAtomValue(channelsLoadedAtom)
+  const channelId = useAtomValue(agentChannelIdAtom)
+  const modelId = useAtomValue(agentModelIdAtom)
+  const ids = useAtomValue(agentChannelIdsAtom)
+  const settingsOpen = useAtomValue(settingsOpenAtom)
+  const [runtime, setRuntime] = useAtom(useMemo(() => atom<AgentRuntime | null>(null), []))
+  useEffect(() => {
+    if (settingsOpen) return
+    let live = true
+    void window.electronAPI.getSettings().then(({ agentRuntime }) => {
+      if (live) setRuntime(agentRuntime && !isRetiredAgentRuntime(agentRuntime) ? agentRuntime : DEFAULT_AGENT_RUNTIME)
+    }).catch(() => { if (live) setRuntime(null) })
+    return () => { live = false }
+  }, [settingsOpen, setRuntime])
+  const allowed = useMemo(() => runtime ? getAgentRuntimeChannelIds(channels, ids, runtime) : [], [channels, ids, runtime])
+  if (!runtime || !loaded || !allowed.length) {
+    return <button className="gv-button gv-link" onClick={configure}>配置模型</button>
+  }
+  return <ModelSelector disabled={disabled} filterChannelIds={allowed}
+    externalSelectedModel={choice ?? (channelId && modelId ? { channelId, modelId } : null)}
+    onModelSelect={option => select({ channelId: option.channelId, modelId: option.modelId })}/>
 }

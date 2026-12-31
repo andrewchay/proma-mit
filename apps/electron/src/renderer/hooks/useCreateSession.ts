@@ -30,6 +30,7 @@ interface CreateAgentOptions extends CreateSessionOptions {
   destination?: 'project-studio'
   workspaceId?: string
   projectId?: string
+  projectModel?: import('../../types/agent-runtime-channels').ModelChoice
 }
 
 interface CreateSessionActions {
@@ -84,7 +85,7 @@ export function useCreateSession(): CreateSessionActions {
 
   const createAgent = async (options?: CreateAgentOptions): Promise<string | undefined> => {
     try {
-      // modelId 不显式传，由 IPC 处理器 / createAgentSession 内部兜底到全局默认模型
+      // 显式选择须等项目绑定完成后再由主进程校验。失败时删除临时会话，保留原草稿。
       let meta = await window.electronAPI.createAgentSession(
         undefined,
         agentChannelId || undefined,
@@ -93,6 +94,11 @@ export function useCreateSession(): CreateSessionActions {
       try {
         if (options?.projectId) {
           meta = await window.electronAPI.updateAgentSessionProject({ sessionId: meta.id, projectId: options.projectId })
+          if (options.projectModel && options.workspaceId) {
+            meta = await window.electronAPI.updateProjectSessionModel(meta.id, {
+              projectId: options.projectId, workspaceId: options.workspaceId,
+            }, options.projectModel)
+          }
         }
       } catch (error) {
         await window.electronAPI.deleteAgentSession(meta.id)

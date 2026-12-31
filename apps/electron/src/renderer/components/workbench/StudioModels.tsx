@@ -3,7 +3,7 @@ import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { DEFAULT_AGENT_RUNTIME, getAgentProviderProtocol, type RoomEntry } from '@gravitas/shared'
 import { agentChannelIdAtom, agentModelIdAtom } from '@/atoms/agent-atoms'
 import { settingsTabAtom, settingsOpenAtom, type SettingsTab } from '@/atoms/settings-tab'
-import { getAgentRuntimeChannelIds } from '@/lib/agent-runtime-channels'
+import { getAgentRuntimeChannelIds } from '../../../types/agent-runtime-channels'
 import { formatWorkbenchUsd as usd } from '../projects/project-owner-workbench-model'
 import { ConfigPage, ConfigRow } from './StudioConfig'
 
