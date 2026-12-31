@@ -9,15 +9,14 @@
  */
 
 import type * as React from 'react'
-import { useAtomValue, useSetAtom } from 'jotai'
-import { ArrowLeft, Bot } from 'lucide-react'
-import { activeViewAtom } from '@/atoms/active-view'
+import { ModuleBackButton } from '@/components/app-shell/ModuleBackButton'
+import { useAtomValue } from 'jotai'
+import { Bot } from 'lucide-react'
 import { agentWorkspacesAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { AgentSettings } from './AgentSettings'
 
 export function WorkspaceConfigView(): React.ReactElement {
-  const setActiveView = useSetAtom(activeViewAtom)
   const workspaces = useAtomValue(agentWorkspacesAtom)
   const currentWorkspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
   const currentWorkspace = workspaces.find((w) => w.id === currentWorkspaceId)
@@ -25,13 +24,7 @@ export function WorkspaceConfigView(): React.ReactElement {
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border/50 flex-shrink-0 titlebar-no-drag">
-        <button
-          onClick={() => setActiveView('conversations')}
-          className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-[13px] text-foreground/55 hover:bg-foreground/[0.06] hover:text-foreground/85 transition-colors"
-        >
-          <ArrowLeft size={15} />
-          返回对话
-        </button>
+        <ModuleBackButton />
         <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground/75">
           <Bot size={15} className="text-foreground/45" />
           工作空间配置

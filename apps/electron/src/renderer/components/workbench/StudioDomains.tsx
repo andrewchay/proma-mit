@@ -1,14 +1,15 @@
-import {ConfigPage} from './StudioConfig'
+import { StudioBar } from './StudioFrame'
+import { ConfigPage } from './StudioConfig'
 import { Suspense, useEffect, useMemo, useRef } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { StudioDomain } from '@gravitas/shared'
 import { ArrowLeft, Pin } from 'lucide-react'
-import { activeViewAtom, studioProjectIdAtom } from '@/atoms/active-view'
+import { activeViewAtom, homePageAtom, studioProjectIdAtom } from '@/atoms/active-view'
 import { enabledDevModulesAtom, isViewVisible } from '@/atoms/dev-gate'
 import { activeCapabilitiesAtom, enabledCapabilitiesAtom } from '@/atoms/marketing-atoms'
 import { settingsOpenAtom, settingsTabAtom } from '@/atoms/settings-tab'
 import { selectCanUseCapability, subscriptionStateAtom } from '@/atoms/subscription-atoms'
-import { EXTENDED_WORK_MODULES, WORK_MODULE_VIEWS } from '@/atoms/work-module-registry'
+import { EXTENDED_WORK_MODULES, WORK_MODULE_REGISTRY, WORK_MODULE_VIEWS } from '@/atoms/work-module-registry'
 
 const revisionAtom = atom(0)
 export const studioModuleAtom = atom<{ projectId: string; view: StudioDomain | 'calendar' | 'knowledge' } | null>(null)
@@ -16,6 +17,7 @@ const button = 'rounded-lg bg-muted px-3 py-2 text-xs font-medium hover:bg-muted
 const hint = 'text-xs leading-5 text-muted-foreground'
 
 export function StudioModule({ projectId }: { projectId: string }) {
+  const home = useSetAtom(homePageAtom)
   const [target, open] = useAtom(studioModuleAtom)
   const modules = useAtomValue(enabledDevModulesAtom)
   const active = useAtomValue(activeCapabilitiesAtom)
@@ -24,11 +26,13 @@ export function StudioModule({ projectId }: { projectId: string }) {
   const { view } = target
   const Component = WORK_MODULE_VIEWS[view]
   const allowed = isViewVisible(view, modules) && (view === 'calendar' || view === 'knowledge' || active.includes(view))
-  return <section className="absolute inset-0 z-30 flex flex-col bg-background" aria-label="全局应用">
-    <header className="flex shrink-0 items-center gap-3 border-b py-2 pl-24">
-      <button className={button} onClick={() => open(null)}><ArrowLeft size={14} className="mr-1 inline"/>返回项目工作台</button>
-      <span className={hint}>全局视图 · 沿用原有资料范围与权限</span>
-    </header>
+  const title = view === 'calendar' ? '日程与自动化' : WORK_MODULE_REGISTRY.find(row => row.id === view)?.label ?? '全局应用'
+  return <section className="absolute inset-0 z-30 flex flex-col bg-content-area" aria-label="全局应用">
+    <StudioBar title={title} scopeLabel="全局视图 · 沿用原有资料范围与权限" home={() => home(null)}>
+      <button className="gv-button gv-outline" onClick={() => open(null)}>
+        <ArrowLeft size={15}/>返回项目工作台
+      </button>
+    </StudioBar>
     <div className="min-h-0 flex-1 overflow-auto">
       {allowed && Component ? <Suspense fallback={<p role="status">加载中…</p>}><Component/></Suspense> : <p role="alert">权限已变更，请返回项目检查。</p>}
     </div>

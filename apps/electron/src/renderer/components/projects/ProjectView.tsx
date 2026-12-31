@@ -19,6 +19,7 @@ import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@d
 import { CSS } from '@dnd-kit/utilities'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai"
 import { userProfileAtom } from "@/atoms/user-profile"
+import { ModuleBackButton } from "@/components/app-shell/ModuleBackButton"
 import { activeViewAtom, enterStudioAtom } from "@/atoms/active-view"
 import { appModeAtom } from "@/atoms/app-mode"
 import { agentSessionsAtom, currentAgentSessionIdAtom } from "@/atoms/agent-atoms"
@@ -554,9 +555,12 @@ export function ProjectView(): React.ReactElement {
   const refresh = () => { void loadProjects(); setRefreshVersion(version => version + 1) }
   const close = () => { navigateToOwner(null); setSelected(null) }
 
-  return <div className="flex h-full flex-col bg-background">
+  return <div className="flex h-full flex-col bg-content-area">
     <header className="flex items-center justify-between gap-3 border-b border-border/60 px-5 py-3">
-      <h1 className="text-xl font-semibold tracking-tight">项目 Owner</h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <ModuleBackButton />
+        <h1 className="text-base font-semibold tracking-tight">项目 Owner</h1>
+      </div>
       <div className="flex gap-2">
         <button type="button" onClick={() => setTeamOpen(true)} className="titlebar-no-drag rounded-md border px-3 py-1.5 text-xs hover:bg-muted">AI 员工团队</button>
         <button type="button" onClick={refresh} className="titlebar-no-drag rounded-md border px-3 py-1.5 text-xs hover:bg-muted">刷新</button>

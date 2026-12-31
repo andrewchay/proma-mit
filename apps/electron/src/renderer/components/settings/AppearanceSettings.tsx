@@ -19,8 +19,7 @@ import {
   themeModeAtom,
   themeStyleAtom,
   systemIsDarkAtom,
-  updateThemeMode,
-  updateThemeStyle,
+  updateTheme,
   applyThemeToDOM,
 } from '@/atoms/theme'
 import {
@@ -246,28 +245,17 @@ export function AppearanceSettings(): React.ReactElement {
   const systemIsDark = useAtomValue(systemIsDarkAtom)
   const [markdownFontSize, setMarkdownFontSize] = useAtom(markdownFontSizeAtom)
 
-  /** 切换主题模式 */
-  const handleThemeChange = React.useCallback((value: string) => {
-    const mode = value as ThemeMode
+  const chooseTheme = React.useCallback((mode: ThemeMode, style: ThemeStyle) => {
     setThemeMode(mode)
-    updateThemeMode(mode)
-    // 切换回普通模式时，重置特殊风格
-    if (mode !== 'special') {
-      setThemeStyle('default')
-      updateThemeStyle('default')
-      applyThemeToDOM(mode, 'default', systemIsDark)
-    }
+    setThemeStyle(style)
+    applyThemeToDOM(mode, style, systemIsDark)
+    void updateTheme(mode, style).catch(() => toast.error('主题保存失败，重启后将恢复原设置'))
   }, [setThemeMode, setThemeStyle, systemIsDark])
 
-  /** 选择特殊风格 */
-  const handleStyleSelect = React.useCallback((style: ThemeStyle) => {
-    // 同时切换到特殊风格模式
-    setThemeMode('special')
-    setThemeStyle(style)
-    updateThemeMode('special')
-    updateThemeStyle(style)
-    applyThemeToDOM('special', style, systemIsDark)
-  }, [setThemeMode, setThemeStyle, systemIsDark])
+  const handleThemeChange = (value: string) => {
+    const mode = value as ThemeMode
+    chooseTheme(mode, mode === 'special' ? (themeStyle === 'default' ? 'ocean-light' : themeStyle) : 'default')
+  }
 
   /** 切换 Markdown 字号 */
   const handleMarkdownFontSizeChange = React.useCallback((value: string) => {
@@ -286,7 +274,7 @@ export function AppearanceSettings(): React.ReactElement {
           {/* 主题模式 - 最上面 */}
           <SettingsSegmentedControl
             label="主题模式"
-            description="选择应用的配色方案"
+            description="浅色使用 Gravitas 2.0 原型绿，其他配色在主窗口同步切换"
             value={themeMode}
             onValueChange={handleThemeChange}
             options={THEME_OPTIONS}
@@ -310,7 +298,7 @@ export function AppearanceSettings(): React.ReactElement {
                       key={style.id}
                       style={style}
                       isSelected={themeMode === 'special' && themeStyle === style.id}
-                      onSelect={() => handleStyleSelect(style.id)}
+                      onSelect={() => chooseTheme('special', style.id)}
                     />
                   ))}
                 </div>

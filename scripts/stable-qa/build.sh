@@ -8,6 +8,9 @@ check=check
 if [ "$prototype" = '--ar' ] || [ "$prototype" = '--media' ]; then
   check=ar
   prototype=../../scripts/stable-qa/ar.mjs
+elif [ "$prototype" = '--continuity' ]; then
+  check=continuity
+  prototype=../../scripts/stable-qa/continuity.mjs
 elif [ "$prototype" = '--m04' ]; then
   check=native-m04
   prototype=../../scripts/stable-qa/native-m04.mjs
@@ -25,7 +28,7 @@ if [ "$1" = --media ]; then touch "$qa/media"; fi
 if [ -f src/renderer/components/workbench/ProjectStudio.tsx ]; then touch "$qa/studio"; fi
 # 仅在打包期间使用临时主进程，普通启动不得进入验收流程。
 restore_main() {
-  rm -f "$entry"
+  rm -f "$entry" "${entry%.ts}-profile.ts"
   if [ -f "$qa/previous-main.cjs" ]; then
     mv -f "$qa/previous-main.cjs" dist/main.cjs
   elif [ -f "$qa/no-previous-main" ]; then
@@ -56,7 +59,7 @@ start='  // Create main window (will be shown when ready)\n  createWindow()'
 assert s.count(key)==1 and s.count(start)==1
 s=s.replace(key,key+"""
 if (!app.isPackaged) throw Error('仅限隔离包')
-process.env.PROMA_TEST_CONFIG_DIR='__RUN__/profile/owner-config'
+if(process.env.PROMA_TEST_CONFIG_DIR!=='__RUN__/profile/owner-config') throw Error('预绑定失败')
 process.env.PROMA_ALLOW_MULTI_INSTANCE='1'
 """).replace(start,start+"""
   if (packagedTestConfigDir !== '__RUN__/profile/owner-config') throw Error('隔离配置无效')
@@ -74,6 +77,10 @@ if Path(d,'media').exists():
   override='  allowMultipleInstancesForTest,\n)'
   assert s.count(override)==1
   s=s.replace(override,'  true,\n)').replace("process.env.PROMA_ALLOW_MULTI_INSTANCE='1'", "process.env.PROMA_ALLOW_MULTI_INSTANCE='0'")
+# 在任何业务模块初始化前绑定隔离配置，避免初始化服务提前访问正式索引。
+profile=Path(entry).with_name(Path(entry).stem+'-profile.ts')
+profile.write_text("process.env.PROMA_TEST_CONFIG_DIR="+repr(d+'/profile/owner-config')+"\n")
+s="import './"+profile.stem+"'\n"+s
 Path(entry).write_text(s.replace('__RUN__',d).replace('/stable-qa/check.mjs','/stable-qa/'+check+'.mjs'))
 PY
 build=$(bun -e 'console.log(require("./package.json").scripts["build:main"].replace("src/main/index.ts",process.argv[1]))' "$entry")

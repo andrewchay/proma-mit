@@ -19,7 +19,7 @@ import { ModeSwitcher } from './ModeSwitcher'
 import { SearchDialog } from './SearchDialog'
 import { UserAvatar } from '@/components/chat/UserAvatar'
 import { ownerConversationNavigationAtom, ownerConversationNoticesAtom } from '@/atoms/project-owner-management-atoms'
-import { activeViewAtom } from '@/atoms/active-view'
+import { activeViewAtom, homePageAtom } from '@/atoms/active-view'
 import { visibleCoreWorkModulesAtom, visibleExtendedWorkModulesAtom } from '@/atoms/work-module-registry'
 import { CORE_WORK_MODULES } from '@/atoms/work-module-registry'
 import { enabledDevModulesAtom, isViewVisible } from '@/atoms/dev-gate'
@@ -169,6 +169,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
   const store = useStore()
   const [activeView, setActiveView] = useAtom(activeViewAtom)
   const ownerNotices = useAtomValue(ownerConversationNoticesAtom)
+  const landing = useSetAtom(homePageAtom)
   const navigateToOwner = useSetAtom(ownerConversationNavigationAtom)
   // 订阅门控（领域包）与开发门禁（dev-gate）叠加：两者都放行才显示。
   const enabledDevModules = useAtomValue(enabledDevModulesAtom)
@@ -1358,7 +1359,7 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
               <button
                 type="button"
                 aria-label="打开设置"
-                onClick={() => setActiveView('settings')}
+                onClick={() => landing('prefs')}
                 className={cn(
                   'relative size-10 flex items-center justify-center rounded-[12px] transition-colors titlebar-no-drag hover:bg-foreground/5',
                   activeView === 'settings' && 'bg-foreground/[0.08] text-foreground'
@@ -1418,7 +1419,11 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
                 <button
                   key={id}
                   onClick={() => {
-                    if (id === 'projects' && activeView !== 'projects') navigateToOwner(null)
+                    if (id === 'projects') {
+                      navigateToOwner(null)
+                      landing('projects')
+                      return
+                    }
                     setActiveView(id)
                   }}
                   className={cn(
@@ -1968,7 +1973,8 @@ export function LeftSidebar({ width, resizing = false }: LeftSidebarProps): Reac
           <span className="flex-1 text-sm truncate text-left">便签</span>
         </button>
         <button
-          onClick={() => setActiveView('settings')}
+          aria-label="设置与账户入口"
+          onClick={() => landing('prefs')}
           className={cn(
             'w-full flex items-center gap-3 px-3 py-2 rounded-[10px] transition-colors titlebar-no-drag',
             activeView === 'settings'

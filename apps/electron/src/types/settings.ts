@@ -206,6 +206,8 @@ export interface AppSettings {
   themeMode: ThemeMode
   /** 特殊风格主题 */
   themeStyle?: ThemeStyle
+  /** 已在 2.0 外观页明确选择主题。旧配置保留原风格供重新选择。 */
+  studioThemeSelected?: boolean
   /** Agent 默认渠道 ID（仅限 Anthropic 渠道） — 当前选中的渠道 */
   agentChannelId?: string
   /** Agent 默认模型 ID */

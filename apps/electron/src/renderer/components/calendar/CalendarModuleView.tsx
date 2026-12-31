@@ -10,6 +10,7 @@
 
 import * as React from 'react'
 import { CalendarDays, RefreshCw } from 'lucide-react'
+import { ModuleBackButton } from '@/components/app-shell/ModuleBackButton'
 import { cn } from '@/lib/utils'
 import { ScheduleView } from './ScheduleView'
 import { CalendarView } from './CalendarSyncView'
@@ -21,8 +22,9 @@ export function CalendarModuleView(): React.ReactElement {
 
   return (
     <div className="flex flex-col h-full">
-      {/* 顶栏：返回对话 + 子视图切换 */}
+      {/* 顶栏：返回来源页和切换日程视图 */}
       <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border/50 flex-shrink-0">
+        <ModuleBackButton />
         <div className="flex items-center gap-2 text-[13px] font-medium text-foreground/75">
           <CalendarDays size={15} className="text-foreground/45" />
           日程管家

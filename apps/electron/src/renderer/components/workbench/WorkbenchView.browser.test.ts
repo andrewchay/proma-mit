@@ -644,8 +644,13 @@ browserTest('主窗口会话和项目沿用原型配色，特殊主题与独立�
   const original = await colors('', false)
   expect(await colors('', true)).toEqual(['rgb(250, 251, 249)', 'rgb(23, 106, 78)'])
   expect(await colors('dark', true)).toEqual(['rgb(19, 29, 24)', 'rgb(130, 217, 174)'])
-  for (const theme of ['theme-ocean-light', 'dark theme-forest-dark']) {
-    expect(await colors(theme, true)).toEqual(await colors(theme, false))
+  for (const theme of ['theme-peach', 'theme-ocean-light', 'dark theme-forest-dark']) {
+    const originalTheme = await colors(theme, false)
+    expect(await colors(theme, true)).toEqual(originalTheme)
+    expect(await page.locator('.gv-shell').evaluate(el => {
+      el.style.backgroundColor = 'var(--gv-canvas)'
+      return getComputedStyle(el).backgroundColor
+    })).toBe(originalTheme[0]!)
   }
   expect(await colors('', false)).toEqual(original)
 })

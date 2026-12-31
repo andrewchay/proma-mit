@@ -36,7 +36,8 @@
   --border: 147.3 14.7% 29.4%;
 }
 
-.gv-shell {
+/* 抽屉和挂载到 body 的弹层也使用主窗口变量。 */
+body:has(.gv-host), .gv-shell {
   --gv-fg: #202c28;
   --gv-muted: #738079;
   --gv-line: #e5eae6;
@@ -47,6 +48,8 @@
   --gv-hover: #eaf0ec;
   --gv-mint: #dfede3;
   --gv-border: #dce4dd;
+}
+.gv-shell {
   --gv-global: clamp(200px,17vw,254px);
   --gv-rail: clamp(194px,16vw,240px);
   --gv-chat: clamp(345px,30vw,470px);
@@ -62,7 +65,7 @@
   flex-direction: column;
   overflow: hidden;
 }
-.dark .gv-shell {
+.dark body:has(.gv-host), .dark .gv-shell {
   --gv-fg:#e7f1ea;
   --gv-muted:#a5b5ac;
   --gv-line:#344339;
@@ -73,6 +76,24 @@
   --gv-hover:#263c31;
   --gv-mint:#294535;
   --gv-border:#40564a;
+}
+/* 明确选择特殊主题后，外框与内容使用同一组配色。 */
+:root[class*="theme-"] body:has(.gv-host),
+:root[class*="theme-"] .gv-shell {
+  --gv-fg: hsl(var(--foreground));
+  --gv-muted: hsl(var(--muted-foreground));
+  --gv-line: hsl(var(--border));
+  --gv-green: hsl(var(--accent-foreground));
+  --gv-bg: hsl(var(--background));
+  --gv-canvas: hsl(var(--content-area));
+  --gv-paper: hsl(var(--card));
+  --gv-hover: hsl(var(--muted));
+  --gv-mint: hsl(var(--accent));
+  --gv-border: hsl(var(--border));
+}
+:root[class*="theme-"] .gv-brand { color:var(--gv-green) }
+:root[class*="theme-"] .gv-shell .gv-button:is(.gv-primary,.gv-send) {
+  background:hsl(var(--primary)); color:hsl(var(--primary-foreground))
 }
 .gv-bar {
   height:51px; flex:none; display:flex; align-items:center; gap:13px; font-size:13px;

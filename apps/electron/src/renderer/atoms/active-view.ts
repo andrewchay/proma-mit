@@ -24,10 +24,17 @@ const pageAtom = atom<HomePage>(null)
 export const sessionToolsOpenAtom = atom(false)
 export const projectQuestionAtom = atom<{ projectId: string; text: string } | null>(null)
 
+// 二级模块只保留最近的主入口。返回时复用正常导航，避免历史页直接打开旧会话。
+type Origin = { view: 'workbench'; page: HomePage } | { view: 'project-studio' } | { view: 'conversations' }
+const originAtom = atom<Origin>({ view: 'workbench', page: null })
+
 // 一次导航同时清理临时界面状态。深链和快捷键也经过同一个入口。
 export const activeViewAtom = atom(
   get => get(viewAtom),
-  (_get, set, view: ActiveView) => {
+  (get, set, view: ActiveView) => {
+    const from = get(viewAtom)
+    if (from === 'workbench') set(originAtom, { view: from, page: get(pageAtom) })
+    else if (from === 'project-studio' || from === 'conversations') set(originAtom, { view: from })
     set(sessionToolsOpenAtom, false)
     set(projectQuestionAtom, null)
     set(pageAtom, null)
@@ -52,3 +59,22 @@ export const enterStudioAtom = atom(null, (_get, set, id: string, start: StudioS
   set(activeViewAtom, 'project-studio')
   if (question?.trim()) set(projectQuestionAtom, { projectId: id, text: question })
 })
+
+const backLabels = {
+  projects: '全部项目', talk: '对话列表', catalog: '应用与能力',
+  health: '系统健康', prefs: '设置与账户', ledger: '迁移台账',
+}
+export const moduleBackAtom = atom(
+  get => {
+    const origin = get(originAtom)
+    if (origin.view === 'project-studio') return '返回项目工作台'
+    if (origin.view === 'conversations') return '返回对话'
+    return origin.page ? '返回' + backLabels[origin.page] : '返回首页'
+  },
+  (get, set) => {
+    const origin = get(originAtom)
+    if (origin.view === 'workbench') set(homePageAtom, origin.page)
+    else if (origin.view === 'project-studio' && !get(studioProjectIdAtom)) set(homePageAtom, 'projects')
+    else set(activeViewAtom, origin.view)
+  },
+)

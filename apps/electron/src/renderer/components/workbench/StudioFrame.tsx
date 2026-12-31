@@ -12,6 +12,7 @@ export function SessionToolsButton() {
 }
 
 interface Props {
+  scopeLabel?: string
   project?: string
   title: string
   home: () => void
@@ -20,7 +21,7 @@ interface Props {
   children?: ReactNode
 }
 
-export function StudioBar({ project, title, home, refresh, menu, children }: Props) {
+export function StudioBar({ scopeLabel, project, title, home, refresh, menu, children }: Props) {
   const guide = useRef<HTMLDialogElement>(null)
   return <header className="gv-bar titlebar-drag-region">
     {menu && <button className="gv-button gv-menu" aria-label="导航菜单" onClick={menu}><Menu size={18}/></button>}
@@ -35,7 +36,7 @@ export function StudioBar({ project, title, home, refresh, menu, children }: Pro
     <strong className="shrink-0">{title}</strong>
     <div className="flex-1"/>
     {children}
-    <span className="gv-pill gv-optional">{project ? '当前项目' : '个人空间'}</span>
+    <span className="gv-pill gv-optional">{scopeLabel ?? (project ? '当前项目' : '个人空间')}</span>
     <button className="gv-button gv-guide" onClick={() => guide.current?.showModal()}><BookOpen size={16}/>体验向导</button>
     {refresh && <button className="gv-button" aria-label="刷新当前页面" title="刷新当前页面" onClick={refresh}><History size={17}/></button>}
     <dialog ref={guide} className="gv-dialog titlebar-no-drag">

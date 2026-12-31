@@ -11,10 +11,12 @@
  */
 
 import { atom } from 'jotai'
-import type { ThemeMode, ThemeStyle } from '../../types'
+import type { AppSettings, ThemeMode, ThemeStyle } from '../../types'
 
 /** localStorage 缓存键 */
-const THEME_CACHE_KEY = 'proma-theme-mode'
+const windowType = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('window')
+const standalone = ['quick-task', 'voice-dictation', 'detached-preview'].includes(windowType ?? '')
+const THEME_CACHE_KEY = standalone ? 'proma-theme-mode' : 'gravitas-studio-theme-mode'
 const THEME_STYLE_CACHE_KEY = 'proma-theme-style'
 
 /**
@@ -175,6 +177,12 @@ export function applyThemeToDOM(themeMode: ThemeMode, themeStyle: ThemeStyle = '
   }
 }
 
+/** 老版特殊配色只覆盖部分模块。首次进入统一主窗口时保留明暗偏好，不改写旧配置。 */
+export function studioTheme(settings: Pick<AppSettings, 'themeMode' | 'themeStyle' | 'studioThemeSelected'>): ThemeMode {
+  if (settings.themeMode !== 'special' || settings.studioThemeSelected) return settings.themeMode
+  return settings.themeStyle && !LIGHT_THEME_STYLES.includes(settings.themeStyle) ? 'dark' : 'light'
+}
+
 /**
  * 初始化主题系统
  *
@@ -188,8 +196,9 @@ export async function initializeTheme(
 ): Promise<() => void> {
   // 从主进程加载持久化设置
   const settings = await window.electronAPI.getSettings()
-  setThemeMode(settings.themeMode)
-  cacheThemeMode(settings.themeMode)
+  const mode = standalone ? settings.themeMode : studioTheme(settings)
+  setThemeMode(mode)
+  cacheThemeMode(mode)
 
   // 加载特殊风格
   if (setThemeStyle && settings.themeStyle) {
@@ -224,20 +233,9 @@ export async function initializeTheme(
   }
 }
 
-/**
- * 更新主题模式并持久化
- *
- * 同时更新 localStorage 缓存和主进程配置文件。
- */
-export async function updateThemeMode(mode: ThemeMode): Promise<void> {
-  cacheThemeMode(mode)
-  await window.electronAPI.updateSettings({ themeMode: mode })
-}
-
-/**
- * 更新特殊风格并持久化
- */
-export async function updateThemeStyle(style: ThemeStyle): Promise<void> {
+/** 风格和模式一次保存，避免跨窗口收到一半是旧配色的中间状态。 */
+export async function updateTheme(mode: ThemeMode, style: ThemeStyle): Promise<void> {
   cacheThemeStyle(style)
-  await window.electronAPI.updateSettings({ themeStyle: style })
+  cacheThemeMode(mode)
+  await window.electronAPI.updateSettings({ themeMode: mode, themeStyle: style, studioThemeSelected: true })
 }
