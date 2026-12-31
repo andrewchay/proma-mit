@@ -8,6 +8,9 @@ check=check
 if [ "$prototype" = '--ar' ] || [ "$prototype" = '--media' ]; then
   check=ar
   prototype=../../scripts/stable-qa/ar.mjs
+elif [ "$prototype" = '--workspaces' ]; then
+  check=workspaces
+  prototype=../../scripts/stable-qa/workspaces.mjs
 elif [ "$prototype" = '--continuity' ]; then
   check=continuity
   prototype=../../scripts/stable-qa/continuity.mjs
