@@ -79,6 +79,29 @@ export async function checkDesktop(win, dir) {
     const card='document.querySelector('+q('section[data-project-id="'+project+'"]')+')'
     await ready('project '+i,card)
     await run('[...'+card+'.querySelectorAll("button")].find(b=>b.textContent.trim()==="继续工作").click()')
+    await click('项目工作')
+    const count='document.querySelectorAll("[data-project-work]").length'
+    await ready('work list',sel('工作目标')+' && !document.querySelector("[role=alert]") && document.body.innerText.indexOf("正在读取…")<0')
+    if(i<2){
+      assert.equal(await run(count),restart?2:0)
+      if(!restart){
+        for(const convert of [false,true]){
+          if(convert)await pick('工作来源',id)
+          await run('(()=>{const el='+sel('工作目标')+';Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,'+q(convert?'复查历史':'独立目标')+');el.dispatchEvent(new Event("input",{bubbles:true}))})()')
+          await click(convert?'确认将会话转为工作':'确认新建工作')
+          await ready('detail','document.querySelector("[data-work-detail]")')
+          await click('返回工作列表')
+        }
+      }
+      assert.equal(await run(count),2)
+      const linked=await run('window.electronAPI.listGoals().then(items=>items.filter(item=>item.work?.projectId==='+q(project)+').map(item=>item.work.source.sessionId??null))')
+      assert.deepEqual(linked.sort(),[id,null].sort())
+      await click('继续来源会话')
+    }else{
+      assert.equal(await run(count),0)
+      await click('继续上次工作')
+    }
+    await ready('resume '+i,'document.querySelector('+q('[data-studio-session="'+id+'"]')+')?.querySelector("[data-message-role=user]")')
     await click('会话历史')
     await ready('scope',sel('项目会话'))
     const choices=await run('[...'+sel('项目会话')+'.options].map(o=>o.value).filter(Boolean)')
@@ -89,7 +112,7 @@ export async function checkDesktop(win, dir) {
     log({restart,opened:i+1})
   }
   assert.equal(await run('window.electronAPI.proactive.listSchedules().then(r=>r.length)'),0)
-  log({version:app.getVersion(),hash,restart,projects:projects.length,rows:rows.length,children:rows.filter(r=>r.parent).length,pass:true})
+  log({version:app.getVersion(),hash,restart,works:await run('window.electronAPI.listGoals().then(r=>r.length)'),projects:projects.length,rows:rows.length,children:rows.filter(r=>r.parent).length,pass:true})
   writeFileSync(dir+(restart?'/second-pass':'/first-pass'),hash)
   if(!restart)app.relaunch()
 }

@@ -4943,7 +4943,11 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     getSessionGoal: (sessionId: string) => import('@gravitas/shared').Goal | undefined
     listGoalSessions: (goalId: string) => Array<{ sessionId: string; title: string }>
   }
-  ipcMain.handle(GOAL_IPC_CHANNELS.WORK, (_, command: import('@gravitas/shared').WorkCommand) => goalSvc.applyWorkCommand(command))
+  ipcMain.handle(GOAL_IPC_CHANNELS.WORK, (event, command: import('@gravitas/shared').WorkCommand) => {
+    const { getMainWindow } = require('./main-window') as typeof import('./main-window')
+    if (event.sender !== getMainWindow()?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('请从主窗口确认工作')
+    return goalSvc.applyWorkCommand(command)
+  })
   ipcMain.handle(GOAL_IPC_CHANNELS.CREATE, async (_event, input: import('@gravitas/shared').GoalCreateInput): Promise<import('@gravitas/shared').Goal> => goalSvc.createGoal(input))
   ipcMain.handle(GOAL_IPC_CHANNELS.GET, async (_event, id: string): Promise<import('@gravitas/shared').Goal | null> => goalSvc.getGoal(id) ?? null)
   ipcMain.handle(GOAL_IPC_CHANNELS.LIST, async (_event, query: import('@gravitas/shared').GoalQuery = {}): Promise<import('@gravitas/shared').Goal[]> => goalSvc.listGoals(query))

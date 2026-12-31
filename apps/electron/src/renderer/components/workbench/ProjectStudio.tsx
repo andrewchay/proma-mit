@@ -1,3 +1,4 @@
+import { StudioWork } from './StudioWork'
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { homePageAtom, projectQuestionAtom } from '@/atoms/active-view'
@@ -389,6 +390,9 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
         <button className="gv-button" onClick={()=>setPage('overview')}>返回工作台</button> / {record}
       </div> : <div className="gv-tabs" aria-label="项目资料标签">
         <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>setPage('overview')}><TabIcon/>项目看板</button>
+        {entry && <StudioWork key={keyOf(entry)} projectId={projectId} workspaceId={entry.workspaceId} sessions={available}
+          busy={busy} resume={id => { showTeam(false); chooseArchive(''); void open(id) }} settings={() => setPage('bindings')}
+          history={() => { showTeam(false); chooseArchive(''); showHistory(true) }}/>}
         {scope.board.docs.map(item=><button className="gv-button" key={item.documentId} title={item.location} aria-pressed={page==='document' && item===doc} onClick={()=>showDocument(item.documentId)}>
           <TabIcon doc={item}/><span className="max-w-36 truncate">{filename(item).replace(/\.[^.]+$/,'')}</span></button>)}
         {isViewVisible('knowledge', modules) && !scope.board.docs.length &&

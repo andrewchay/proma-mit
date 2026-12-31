@@ -1,0 +1,115 @@
+import { useEffect, useMemo } from 'react'
+import { atom, useAtom } from 'jotai'
+import type { AgentSessionMeta, Goal } from '@gravitas/shared'
+import { BriefcaseBusiness, ArrowRight } from 'lucide-react'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { GoalDetail } from '../settings/GoalsSettings'
+
+interface WorkProps {
+  projectId: string
+  workspaceId: string
+  sessions: AgentSessionMeta[]
+  resume: (id: string) => void
+  settings: () => void
+  history: () => void
+  busy: boolean
+}
+
+function workPanel() {
+  return {
+    visible: atom(false), goals: atom<Goal[] | null>(null), selected: atom(''),
+    source: atom(''), error: atom(''), saving: atom(false), objective: atom(''),
+  }
+}
+
+export function StudioWork({ projectId, workspaceId, sessions, resume, settings, history, busy }: WorkProps) {
+  const panel = useMemo(workPanel, [])
+  const [visible, show] = useAtom(panel.visible)
+  const [goals, list] = useAtom(panel.goals)
+  const [selected, select] = useAtom(panel.selected)
+  const [source, choose] = useAtom(panel.source)
+  const [error, warn] = useAtom(panel.error)
+  const [saving, save] = useAtom(panel.saving)
+  const [objective, edit] = useAtom(panel.objective)
+  useEffect(() => {
+    if (!visible) return
+    let live = true
+    list(null)
+    warn('')
+    select('')
+    window.electronAPI.listGoals().then(rows => {
+      if (live) list(rows.filter(row => row.work?.projectId === projectId && (!row.workspaceId || row.workspaceId === workspaceId)))
+    }).catch(() => { if (live) warn('工作记录暂时不可用，请重新打开') })
+    return () => { live = false }
+  }, [visible, projectId, workspaceId, list, warn, select])
+
+  const detail = goals?.find(row => row.id === selected)
+  const active = goals?.filter(row => row.phase !== 'archived' && row.phase !== 'completed')
+  const origins = new Set(goals?.map(row => row.work?.source).map(ref => ref && 'sessionId' in ref ? ref.sessionId : undefined))
+  const choices = sessions.filter(row => !row.goalId && !origins.has(row.id))
+  const latest = sessions[0]
+  const leave = (action: () => void) => { show(false); action() }
+  const update = (goal: Goal) => list(old => [goal, ...(old ?? []).filter(item => item.id !== goal.id)])
+  async function create() {
+    if (!goals || saving || !objective.trim()) return
+    save(true)
+    warn('')
+    try {
+      const goal = await window.electronAPI.applyWorkCommand({
+        kind: 'project-work', projectId, workspaceId, sessionId: source || undefined, objective,
+      })
+      update(goal)
+      select(goal.id)
+      edit('')
+      choose('')
+    } catch (e) {
+      warn(e instanceof Error ? e.message : '工作登记失败')
+    } finally { save(false) }
+  }
+  return <>
+    <button className="gv-button" disabled={busy} onClick={() => show(true)}><BriefcaseBusiness size={15}/>项目工作</button>
+    <Dialog open={visible} onOpenChange={value => { if (!saving) show(value) }}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+        <DialogTitle>项目工作</DialogTitle>
+        <DialogDescription>继续会话会保留原有上下文。只有确认创建后才登记工作，不自动运行或授权。</DialogDescription>
+        {detail ? <div data-work-detail={detail.id}>
+          <Button variant="ghost" onClick={() => select('')}>返回工作列表</Button>
+          <GoalDetail key={detail.id} goal={detail} onChange={update}/>
+        </div> : <>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={!latest || busy} onClick={() => latest && leave(() => resume(latest.id))}>继续上次工作<ArrowRight/></Button>
+            <Button variant="outline" onClick={() => leave(history)}>历史会话</Button>
+            <Button variant="ghost" onClick={() => leave(settings)}>工作空间与工具配置</Button>
+          </div>
+          {latest && <div className="truncate text-sm text-muted-foreground">{latest.title}</div>}
+          <h3 className="font-medium">进行中的工作</h3>
+          {!goals ? !error && <p>正在读取…</p> : !active?.length && <p className="text-sm text-muted-foreground">暂无进行中的工作</p>}
+          {active?.map(goal => {
+            const ref = goal.work?.source
+            const id = ref && 'sessionId' in ref && ref.sessionId
+            return <div className="flex items-center gap-2" key={goal.id} data-project-work={goal.id}>
+              <button className="min-w-0 flex-1 truncate rounded-lg bg-muted p-3 text-left" onClick={() => select(goal.id)}>{goal.title}</button>
+              {id && <Button variant="outline" disabled={busy || !sessions.some(row => row.id === id)}
+                onClick={() => leave(() => resume(id))}>继续来源会话</Button>}
+            </div>
+          })}
+          <form className="grid gap-3 border-t pt-4" onSubmit={event => { event.preventDefault(); void create() }}>
+            <h3 className="font-medium">新建工作</h3>
+            <select aria-label="工作来源" className="w-full min-w-0 rounded-lg border bg-background p-2 text-sm" value={source} disabled={saving}
+              onChange={event => choose(event.target.value)}>
+              <option value="">独立新建</option>
+              {choices.map(row => <option key={row.id} value={row.id}>将会话转为工作 · {row.title}</option>)}
+            </select>
+            <input className="rounded-lg border bg-background p-2 text-sm" aria-label="工作目标" placeholder="希望完成什么？"
+              maxLength={500} value={objective} disabled={saving} onChange={event => edit(event.target.value)}/>
+            <Button disabled={!goals || saving || !objective.trim() || (!!source && !choices.some(row => row.id === source))}>
+              {source ? '确认将会话转为工作' : '确认新建工作'}
+            </Button>
+          </form>
+        </>}
+        {error && <div role="alert" className="text-sm text-destructive">{error}</div>}
+      </DialogContent>
+    </Dialog>
+  </>
+}

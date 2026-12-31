@@ -74,13 +74,14 @@ export interface GoalQuota {
 /** Goal 持久状态 */
 export type WorkCommand =
   | { kind: 'delegate'; conversationId: string; messageId: string; expectedText: string }
+  | { kind: 'project-work'; projectId: string; workspaceId: string; sessionId?: string; objective: string }
   | { kind: 'associate'; workId: string; revision: number; projectId: string | null }
 
 export interface Goal {
   /** 仅显式委托有 Work 身份。关联项目是组织关系，不授予执行权。 */
   work?: {
     workId: string
-    source: { conversationId: string; messageId: string }
+    source: { conversationId: string; messageId: string } | { projectId: string; workspaceId: string; sessionId?: string }
     projectId?: string
     revision: number
     goalRevision: number

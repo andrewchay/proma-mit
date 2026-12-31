@@ -19,6 +19,7 @@ import type {
   GoalUpdateInput,
   UpsertTodoInput,
 } from '@gravitas/shared'
+import { isProjectConversation } from '../../types/project-archive'
 import { getGoalPath, getGoalIndexPath, getGoalsDir } from './config-paths'
 
 /** 索引内最多保留的 Goal 摘要数 */
@@ -164,8 +165,53 @@ export function createGoal(input: GoalCreateInput): Goal {
   return goal
 }
 
-/** 只接受本机对话中用户明确选中的一条消息。单文件原子创建，不另写映射表。 */
+type WorkSource = NonNullable<Goal['work']>['source']
+
+/** 唯一权威是 Goal 文件。登记工作不触发执行，也不改来源会话的权限。 */
+function registerWork(id: string, objective: string, source: WorkSource): Goal {
+  const created = now()
+  const scope = 'projectId' in source ? source : undefined
+  const goal: Goal = {
+    id, title: objective.slice(0, 64), objective, scope: [], phase: 'active',
+    workspaceId: scope?.workspaceId, createdAt: created, updatedAt: created, gates: [], evidence: [],
+    work: { workId: id, source, projectId: scope?.projectId, revision: 1, goalRevision: 1,
+      criteriaVersion: 1, owner: 'owner', stopRule: 'user-review' },
+    todos: [{ id: randomUUID(), text: objective, class: 'agent_work', status: 'open', createdAt: created, updatedAt: created }],
+  }
+  writeGoal(goal)
+  rebuildIndex()
+  return goal
+}
+
+function projectWork(input: Extract<WorkCommand, { kind: 'project-work' }>): Goal {
+  const { projectId, workspaceId, sessionId } = input
+  const objective = typeof input.objective === 'string' && input.objective.trim()
+  if (!objective || objective.length > 500) throw new Error('请填写 1–500 字的工作目标')
+  const store = require('./project-sqlite-store') as typeof import('./project-sqlite-store')
+  const spaces = require('./agent-workspace-manager') as typeof import('./agent-workspace-manager')
+  const bindings = require('./project-workspace-bindings') as typeof import('./project-workspace-bindings')
+  const project = typeof projectId === 'string' && store.getProject(projectId)
+  if (!project || project.archivedAt || typeof workspaceId !== 'string' || !spaces.getAgentWorkspace(workspaceId)
+      || !bindings.hasProjectWorkspaceBinding(projectId, workspaceId)) throw new Error('项目或工作空间绑定已变化')
+  if (sessionId !== undefined) {
+    const sessions = require('./agent-session-manager') as typeof import('./agent-session-manager')
+    const row = typeof sessionId === 'string' && sessionId && sessions.getAgentSessionMeta(sessionId)
+    if (!row || row.archived || row.goalId || !isProjectConversation(row, input)) throw new Error('来源会话已关联工作或不可用')
+  }
+  // 转换同一会话时重用原工作，独立新建按范围和目标去重。
+  const key = ['project-work', projectId, workspaceId, sessionId ?? null, sessionId ? null : objective]
+  const id = 'work-' + createHash('sha256').update(JSON.stringify(key)).digest('hex').slice(0, 32)
+  if (!regularFileExists(getGoalPath(id))) return registerWork(id, objective, { projectId, workspaceId, sessionId })
+  const goal = readGoal(id)
+  const source = goal?.work?.source
+  if (!goal || goal.id !== id || goal.work?.workId !== id || goal.work.projectId !== projectId ||
+      !source || !('projectId' in source) || source.projectId !== projectId || source.workspaceId !== workspaceId ||
+      source.sessionId !== sessionId || goal.objective !== objective) throw new Error('该来源已有其他工作，请查看原工作')
+  return goal
+}
+
 export function applyWorkCommand(input: WorkCommand): Goal {
+  if (input.kind === 'project-work') return projectWork(input)
   if (input.kind === 'delegate') {
     const { conversationId, messageId, expectedText } = input
     const chat = require('./conversation-manager') as typeof import('./conversation-manager')
@@ -181,22 +227,11 @@ export function applyWorkCommand(input: WorkCommand): Goal {
     if (regularFileExists(getGoalPath(id))) {
       const existing = readGoal(id)
       const work = existing?.work
-      if (!existing || existing.id !== id || work?.workId !== id || work.source.conversationId !== conversationId ||
+      if (!existing || existing.id !== id || work?.workId !== id || !('conversationId' in work.source) || work.source.conversationId !== conversationId ||
           work.source.messageId !== messageId) throw new Error('委托记录冲突，请核对原件')
       return existing
     }
-    const created = now()
-    const objective = message.content.trim()
-    const goal: Goal = {
-      id, title: objective.slice(0, 64), objective, scope: [], phase: 'active',
-      createdAt: created, updatedAt: created, gates: [], evidence: [],
-      work: { workId: id, source: { conversationId, messageId }, revision: 1, goalRevision: 1,
-        criteriaVersion: 1, owner: 'owner', stopRule: 'user-review' },
-      todos: [{ id: randomUUID(), text: objective, class: 'agent_work', status: 'open', createdAt: created, updatedAt: created }],
-    }
-    writeGoal(goal)
-    rebuildIndex()
-    return goal
+    return registerWork(id, message.content.trim(), { conversationId, messageId })
   }
   if (input.kind !== 'associate') throw new Error('未知委托命令')
   const goal = readGoal(input.workId)
@@ -208,6 +243,7 @@ export function applyWorkCommand(input: WorkCommand): Goal {
     if (!project || project.archivedAt) throw new Error('项目不存在或已归档')
   }
   if ((goal.work.projectId ?? null) === input.projectId) return goal
+  if ('projectId' in goal.work.source) throw new Error('来源工作须保留原项目')
   goal.work.projectId = input.projectId ?? undefined
   goal.work.revision++
   goal.updatedAt = now()
