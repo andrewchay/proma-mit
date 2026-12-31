@@ -11,3 +11,10 @@ export function projectSessions(sessions: readonly AgentSessionMeta[], projectId
 export function latestWorkspaceSession(sessions: readonly AgentSessionMeta[], projectId: string, workspaceId: string) {
   return projectSessions(sessions, projectId, workspaceId)[0]
 }
+
+/** 仅用于定位。项目工作台在打开前仍须复查实时绑定及会话归属。 */
+export function projectSessionTarget(session: AgentSessionMeta | undefined, workspaceId: string | null) {
+  if (!session?.projectId || !workspaceId || session.archived) return null
+  const scope = { projectId: session.projectId, workspaceId }
+  return isProjectConversation(session, scope) ? { ...scope, sessionId: session.id } : null
+}

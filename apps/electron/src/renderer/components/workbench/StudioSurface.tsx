@@ -1,3 +1,4 @@
+import { projectConversationAtom } from '@/atoms/project-conversation'
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { activeViewAtom, homePageAtom, type ActiveView } from '@/atoms/active-view'
@@ -22,6 +23,8 @@ export function StudioSurface({ children }: { children: ReactNode }) {
   const view = resolveVisibleView(useAtomValue(activeViewAtom), modules)
   const page = useSetAtom(homePageAtom)
   const projects = useAtomValue(workbenchProjectsAtom)
+  const target = useAtomValue(projectConversationAtom)
+  const project = target ? projects.data.find(row => row.id === target.projectId)?.title || '项目对话' : undefined
   const refresh = useSetAtom(refreshWorkbenchProjectsAtom)
   const [menu, toggle] = useAtom(useMemo(() => atom(false), []))
   const title = titles[view] ?? WORK_MODULE_REGISTRY.find(row => row.id === view)?.label ?? '工作台'
@@ -32,10 +35,10 @@ export function StudioSurface({ children }: { children: ReactNode }) {
   }, [refresh])
   useEffect(() => { toggle(false) }, [view, toggle])
   return <div className="gv-shell relative">
-    <StudioBar title={title} home={home} menu={() => toggle(!menu)}><SessionToolsButton/></StudioBar>
+    <StudioBar project={project} title={target ? '完整对话' : title} home={home} menu={() => toggle(!menu)}><SessionToolsButton/></StudioBar>
     <div className="gv-home">
       {menu && <button aria-label="关闭导航" className="gv-veil" onClick={() => toggle(false)}/>}
-      <HomeRail current={currentPages[view] ?? view} home={home} hub={page} open={menu}
+      <HomeRail current={target ? 'projects' : currentPages[view] ?? view} home={home} hub={page} open={menu}
         close={() => toggle(false)} projects={projects.data} knowledge={isViewVisible('knowledge', modules)}/>
       <div className="flex min-h-0 min-w-0 overflow-hidden titlebar-no-drag">{children}</div>
     </div>

@@ -1,8 +1,9 @@
 import { createContext, useContext, type ReactNode } from 'react'
-import { useAtom, useSetAtom } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ArrowLeft, Bot, MessageSquare } from 'lucide-react'
 import { appModeAtom } from '@/atoms/app-mode'
-import { homePageAtom } from '@/atoms/active-view'
+import { projectConversationAtom } from '@/atoms/project-conversation'
+import { homePageAtom, resumeProjectSessionAtom } from '@/atoms/active-view'
 
 // 只装饰独立会话。项目工作台和活动页内嵌的 Agent 继续由宿主控制其导航。
 const Standalone = createContext(false)
@@ -17,8 +18,15 @@ export function SessionFrame({ children }: { children: ReactNode }) {
 function SessionModes() {
   const [mode, setMode] = useAtom(appModeAtom)
   const home = useSetAtom(homePageAtom)
+  const target = useAtomValue(projectConversationAtom)
+  const resume = useSetAtom(resumeProjectSessionAtom)
+  const label = target ? '返回项目工作台' : '返回对话列表'
+  function back() {
+    if (!target) return home('talk')
+    resume(target)
+  }
   return <nav className="gv-tabs" aria-label="会话模式">
-    <button className="gv-button" aria-label="返回对话列表" title="返回对话列表" onClick={() => home('talk')}>
+    <button className="gv-button" aria-label={label} title={label} onClick={back}>
       <ArrowLeft size={16}/>
     </button>
     <button className="gv-button" aria-pressed={mode === 'chat'} onClick={() => setMode('chat')}>

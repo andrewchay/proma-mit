@@ -89,6 +89,12 @@ export async function checkDesktop(win, dir) {
     await run(jump+'.click()')
     const thread='document.querySelector('+q('[data-studio-session="'+id+'"]')+')'
     await ready('direct project '+i,sel('项目工作台')+' && !'+drawer+' && '+thread+'?.querySelector("[data-message-role=assistant]")')
+    await click('完整对话')
+    const bar='document.querySelector(".gv-bar")'
+    await ready('project conversation '+i,sel('返回项目工作台')+' && '+bar+'?.innerText.includes('+q('QA Project '+(projects.indexOf(project)+1))+') && document.querySelector(".gv-session [data-message-role=assistant]")')
+    assert.equal(await run(bar+'.innerText.includes("个人空间")'),false)
+    await click('返回项目工作台')
+    await ready('same project thread '+i,thread+'?.querySelector("[data-message-role=assistant]")')
     await click('Gravitas 首页')
     await click('全部项目')
     const card='document.querySelector('+q('section[data-project-id="'+project+'"]')+')'

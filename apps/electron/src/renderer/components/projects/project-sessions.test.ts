@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { AgentSessionMeta } from '@gravitas/shared'
-import { latestWorkspaceSession, projectSessions } from './project-sessions'
+import { latestWorkspaceSession, projectSessions, projectSessionTarget } from './project-sessions'
 
 const a: AgentSessionMeta = { id: 'a', title: 'a', projectId: 'p', workspaceId: 'w', createdAt: 1, updatedAt: 4 }
 
@@ -30,4 +30,14 @@ test('归档预览单独列出同项目同空间普通会话，不能绕过委�
   expect(latestWorkspaceSession(rows, 'p', 'w')).toBe(a)
   expect(archived.archived).toBe(true)
   expect(projectSessions([{ ...archived, projectId: '' }], '', 'w', true)).toEqual([])
+})
+
+test('完整对话只按当前项目主会话返回，归档、委派、环境不匹配时不借用上个项目', () => {
+  expect(projectSessionTarget(a, 'w')).toEqual({ projectId: 'p', workspaceId: 'w', sessionId: 'a' })
+  expect(projectSessionTarget({ ...a, projectId: 'other' }, 'w')?.projectId).toBe('other')
+  expect(projectSessionTarget(a, 'elsewhere')).toBeNull()
+  expect(projectSessionTarget(undefined, 'w')).toBeNull()
+  for (const override of [{ archived: true }, { projectId: undefined }, { parentSessionId: 'root' }, { ownerReadOnly: true }]) {
+    expect(projectSessionTarget({ ...a, ...override }, 'w')).toBeNull()
+  }
 })
