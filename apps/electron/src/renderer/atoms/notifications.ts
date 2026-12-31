@@ -89,22 +89,14 @@ export async function initializeNotifications(
  * 更新通知开关并持久化
  */
 export async function updateNotificationsEnabled(enabled: boolean): Promise<void> {
-  try {
-    await window.electronAPI.updateSettings({ notificationsEnabled: enabled })
-  } catch (error) {
-    console.error('[通知] 更新设置失败:', error)
-  }
+  await window.electronAPI.updateSettings({ notificationsEnabled: enabled })
 }
 
 /**
  * 更新通知提示音开关并持久化
  */
 export async function updateNotificationSoundEnabled(enabled: boolean): Promise<void> {
-  try {
-    await window.electronAPI.updateSettings({ notificationSoundEnabled: enabled })
-  } catch (error) {
-    console.error('[通知] 更新提示音设置失败:', error)
-  }
+  await window.electronAPI.updateSettings({ notificationSoundEnabled: enabled })
 }
 
 /**
@@ -116,11 +108,7 @@ export async function updateNotificationSound(
   currentSounds: NotificationSoundSettings
 ): Promise<NotificationSoundSettings> {
   const newSounds: NotificationSoundSettings = { ...currentSounds, [type]: soundId }
-  try {
-    await window.electronAPI.updateSettings({ notificationSounds: newSounds })
-  } catch (error) {
-    console.error('[通知] 更新通知音设置失败:', error)
-  }
+  await window.electronAPI.updateSettings({ notificationSounds: newSounds })
   return newSounds
 }
 

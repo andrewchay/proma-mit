@@ -246,10 +246,11 @@ export function AppearanceSettings(): React.ReactElement {
   const [markdownFontSize, setMarkdownFontSize] = useAtom(markdownFontSizeAtom)
 
   const chooseTheme = React.useCallback((mode: ThemeMode, style: ThemeStyle) => {
-    setThemeMode(mode)
-    setThemeStyle(style)
-    applyThemeToDOM(mode, style, systemIsDark)
-    void updateTheme(mode, style).catch(() => toast.error('主题保存失败，重启后将恢复原设置'))
+    void updateTheme(mode, style).then(() => {
+      setThemeMode(mode)
+      setThemeStyle(style)
+      applyThemeToDOM(mode, style, systemIsDark)
+    }).catch(() => toast.error('主题保存失败，已保留原配色'))
   }, [setThemeMode, setThemeStyle, systemIsDark])
 
   const handleThemeChange = (value: string) => {
@@ -260,8 +261,8 @@ export function AppearanceSettings(): React.ReactElement {
   /** 切换 Markdown 字号 */
   const handleMarkdownFontSizeChange = React.useCallback((value: string) => {
     const size = value as MarkdownFontSize
-    setMarkdownFontSize(size)
-    updateMarkdownFontSize(size)
+    void updateMarkdownFontSize(size).then(() => setMarkdownFontSize(size))
+      .catch(() => toast.error('字号保存失败，已保留原字号'))
   }, [setMarkdownFontSize])
 
   return (
@@ -292,7 +293,7 @@ export function AppearanceSettings(): React.ReactElement {
                     从《千里江山图》《戴珍珠耳环的少女》、卡拉瓦乔的明暗法与《星月夜》提取光色。
                   </p>
                 )}
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(99px,1fr))] gap-3">
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,106px),1fr))] gap-3">
                   {SPECIAL_STYLES.filter((style) => style.variant === variant).map((style) => (
                     <StyleCard
                       key={style.id}
@@ -335,7 +336,7 @@ function AppIconPicker(): React.ReactElement {
   React.useEffect(() => {
     window.electronAPI.getSettings().then((settings) => {
       setActiveIcon(normalizeAppIconVariantId(settings.appIconVariant ?? 'default'))
-    })
+    }).catch(() => toast.error('无法读取当前应用图标'))
   }, [])
 
   const isWindows = React.useMemo(() => detectIsWindows(), [])
@@ -462,11 +463,12 @@ function StyleCard({
     <button
       type="button"
       onClick={onSelect}
+      data-theme-id={style.id}
       aria-label={`选择${style.name}主题`}
       aria-pressed={isSelected}
       className={cn(
         'relative rounded-lg overflow-hidden',
-        'w-full h-[183px]',
+        'w-full h-[116px]',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1',
         isSelected
           ? 'ring-2 ring-primary shadow-lg shadow-primary/20'

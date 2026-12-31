@@ -53,7 +53,7 @@ const pages = [
 type Page = typeof pages[number][0] | 'document'
 const globalPage = (page:Page) => ['ledger','prefs','health','catalog','people','models','agenda','knowledge','domains'].includes(page)
 const action = 'rounded-lg px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50'
-const primary = 'rounded-lg bg-[#19614f] px-3 py-2 text-xs font-medium text-white hover:bg-[#114a3d] disabled:opacity-50'
+const primary = 'rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50'
 const keyOf = (row: RoomEntry) => JSON.stringify([row.workspaceId, row.accountRef ?? 'default'])
 
 async function readScope(projectId: string) {

@@ -54,10 +54,6 @@ export async function initializeMarkdownFontSize(
  * 更新 Markdown 字号档位并持久化
  */
 export async function updateMarkdownFontSize(size: MarkdownFontSize): Promise<void> {
+  await window.electronAPI.updateSettings({ markdownFontSize: size })
   applyMarkdownFontSizeToDOM(size)
-  try {
-    await window.electronAPI.updateSettings({ markdownFontSize: size })
-  } catch (error) {
-    console.error('[Markdown字号] 持久化失败:', error)
-  }
 }

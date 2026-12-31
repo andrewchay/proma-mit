@@ -33,9 +33,5 @@ export async function initializeUiPreferences(
  * 更新悬浮置顶条开关并持久化
  */
 export async function updateStickyUserMessageEnabled(enabled: boolean): Promise<void> {
-  try {
-    await window.electronAPI.updateSettings({ stickyUserMessageEnabled: enabled })
-  } catch (error) {
-    console.error('[UI偏好] 更新悬浮置顶条设置失败:', error)
-  }
+  await window.electronAPI.updateSettings({ stickyUserMessageEnabled: enabled })
 }

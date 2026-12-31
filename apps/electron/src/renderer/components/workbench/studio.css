@@ -92,9 +92,20 @@ body:has(.gv-host), .gv-shell {
   --gv-border: hsl(var(--border));
 }
 :root[class*="theme-"] .gv-brand { color:var(--gv-green) }
-:root[class*="theme-"] .gv-shell .gv-button:is(.gv-primary,.gv-send) {
-  background:hsl(var(--primary)); color:hsl(var(--primary-foreground))
+/* 普通图标使用前景色；告警、状态、协作角色和外部品牌仍保留自身语义。 */
+:root[class*="theme-"] .gv-shell :is(.gv-blue,.gv-amber) {
+  background:var(--gv-mint); color:var(--gv-green)
 }
+:root[class*="theme-"] .gv-hero {
+  --gv-orbit-start:var(--gv-mint);
+  --gv-orbit-end:var(--gv-green);
+  background:linear-gradient(112deg,var(--gv-mint),var(--gv-bg));
+  color:var(--gv-fg)
+}
+:root[class*="theme-"] .gv-hero :is(.gv-over,p) { color:var(--gv-green) }
+:root[class*="theme-"] .gv-hero .gv-button:first-child { background:hsl(var(--primary)); color:hsl(var(--primary-foreground)) }
+:root[class*="theme-"] .gv-hero .gv-button:hover { box-shadow:inset 0 0 0 1px var(--gv-green) }
+.gv-rail .gv-button > svg,.gv-bar .gv-button > svg,.gv-preferences .gv-topic svg { color:var(--gv-green) }
 .gv-bar {
   height:51px; flex:none; display:flex; align-items:center; gap:13px; font-size:13px;
   border-bottom:1px solid var(--gv-line); background:var(--gv-canvas); padding:0 18px;
@@ -117,7 +128,7 @@ body:has(.gv-host), .gv-shell {
 .gv-button svg { flex-shrink:0 }
 .gv-button:hover { background:var(--gv-hover) }
 .gv-button:disabled { opacity:.44; cursor:default }
-.gv-button:focus-visible,.gv-brand:focus-visible { outline:2px solid #3aa982; outline-offset:1px }
+.gv-button:focus-visible,.gv-brand:focus-visible { outline:2px solid var(--gv-green); outline-offset:1px }
 .gv-button.gv-outline,.gv-guide { background:var(--gv-paper); border:1px solid var(--gv-border); box-shadow:0 1px 2px #152d2006 }
 .gv-button.gv-outline:hover,.gv-guide:hover { background:var(--gv-hover) }
 .gv-guide { gap:9px; padding:5px 10px }
@@ -221,7 +232,7 @@ body:has(.gv-host), .gv-shell {
 .gv-metrics button:first-child em { font-size:.65em; font-weight:600; color:inherit }
 .gv-metrics button:first-child small:last-child { color:var(--gv-green) }
 .gv-chart { width:100%; margin:12px 0 20px; fill:var(--gv-muted); color:var(--gv-green); font-size:13px }
-.gv-caption i { display:inline-block; width:7px; height:7px; background:#47a77a; margin-right:9px; border-radius:50% }
+.gv-caption i { display:inline-block; width:7px; height:7px; background:var(--gv-green); margin-right:9px; border-radius:50% }
 .gv-table { border-collapse:collapse; width:100%; font-size:13px }
 .gv-table td,.gv-table th { text-align:right; border-bottom:1px solid var(--gv-line); padding:10px 12px }
 .gv-table td:first-child,.gv-table th:first-child { text-align:left }
@@ -240,11 +251,11 @@ body:has(.gv-host), .gv-shell {
 .gv-log .gv-face { width:32px; height:32px }
 .gv-chat .gv-pill { color:var(--gv-green) }
 .gv-bottom { padding:5px 15px 13px; flex-shrink:0 }
-.gv-button.gv-primary,.gv-button.gv-send { background:#176a4e; color:white }
+.gv-button.gv-primary,.gv-button.gv-send { background:hsl(var(--primary)); color:hsl(var(--primary-foreground)) }
 .gv-primary { width:100%; justify-content:space-between; padding:11px 13px }
 .gv-compose { border:1px solid var(--gv-border); box-shadow:0 3px 10px #253b2c0c; border-radius:15px; padding:10px 10px 8px }
 .gv-compose textarea::placeholder { color:var(--gv-muted) }
-.gv-compose:focus-within { border-color:#70a88b; box-shadow:0 0 0 3px var(--gv-mint) }
+.gv-compose:focus-within { border-color:var(--gv-green); box-shadow:0 0 0 3px var(--gv-mint) }
 .gv-compose textarea { width:100%; resize:none; border:0; outline:none; padding:10px 2px; display:block; height:72px; background:transparent }
 .gv-compose .gv-button { padding:5px 6px; font-size:12px }
 .gv-compose .gv-send { width:32px; height:32px; border-radius:50%; flex-shrink:0 }
@@ -272,7 +283,7 @@ body:has(.gv-host), .gv-shell {
 :is(.gv-chat,.gv-session) [data-input-mode] > div.border-solid:not(.plan-mode-border):not(.border-dashed) {
   border:1px solid var(--gv-border); border-radius:15px; box-shadow:0 3px 10px #253b2c0c; background:var(--gv-paper)
 }
-:is(.gv-chat,.gv-session) [data-input-mode] > div.border-solid:not(.plan-mode-border):focus-within { border-color:#70a88b; box-shadow:0 0 0 3px var(--gv-mint) }
+:is(.gv-chat,.gv-session) [data-input-mode] > div.border-solid:not(.plan-mode-border):focus-within { border-color:var(--gv-green); box-shadow:0 0 0 3px var(--gv-mint) }
 /* 完整会话沿用工作台的标签、消息和输入区。弹出菜单不能由标签滚动区裁剪。 */
 .gv-session { background:var(--gv-paper); container-type:inline-size }
 .gv-session-head {
@@ -337,7 +348,7 @@ body:has(.gv-session-head) [data-sonner-toaster][data-y-position=top] { top:144p
 :is(.gv-collab,.gv-thread-slot) .gv-room-form { padding:12px; border-color:var(--gv-border) }
 :is(.gv-collab,.gv-thread-slot) .gv-room-form select,:is(.gv-collab,.gv-thread-slot) .gv-room-form textarea { background:var(--gv-bg); color:var(--gv-fg); border:1px solid var(--gv-border); border-radius:8px; min-width:0; font-size:13px }
 :is(.gv-collab,.gv-thread-slot) .gv-room-form textarea { min-height:68px; padding:9px }
-:is(.gv-collab,.gv-thread-slot) .gv-room-form button.bg-primary { flex:1; background:#176a4e; color:white; padding:8px 12px; border-radius:8px; font-size:13px }
+:is(.gv-collab,.gv-thread-slot) .gv-room-form button.bg-primary { flex:1; background:hsl(var(--primary)); color:hsl(var(--primary-foreground)); padding:8px 12px; border-radius:8px; font-size:13px }
 :is(.gv-collab,.gv-thread-slot) .gv-room-form pre { padding:10px; background:var(--gv-bg); border-radius:8px; line-height:1.75 }
 :is(.gv-collab,.gv-thread-slot) .gv-room-question { margin-left:auto; width:fit-content; max-width:94%; padding:9px 13px; font-size:14px; background:var(--gv-mint); border-radius:13px 13px 3px 13px }
 .gv-member-line { display:flex; gap:8px; align-items:center; font-size:13px }
@@ -347,7 +358,7 @@ body:has(.gv-session-head) [data-sonner-toaster][data-y-position=top] { top:144p
 :is(.gv-collab,.gv-thread-slot) .gv-room-answer { font-size:14px; line-height:1.85 }
 :is(.gv-collab,.gv-thread-slot) summary,:is(.gv-collab,.gv-thread-slot) button { cursor:pointer }
 :is(.gv-collab,.gv-thread-slot) button:disabled { cursor:default }
-.gv-desk [aria-label=工作台浏览器] button[aria-pressed=true] { color:white; background:#176a4e }
+.gv-desk [aria-label=工作台浏览器] button[aria-pressed=true] { color:hsl(var(--primary-foreground)); background:hsl(var(--primary)) }
 .gv-tabs .gv-button[aria-current=page] { border-color:var(--gv-green); color:var(--gv-green); font-weight:570; cursor:default }
 .gv-confirmation { scroll-margin-top:60px }
 .gv-blind { display:grid; gap:8px; font-size:12px }
@@ -414,7 +425,7 @@ body:has(.gv-session-head) [data-sonner-toaster][data-y-position=top] { top:144p
 .gv-record .gv-call { background:color-mix(in srgb,var(--gv-mint) 60%,var(--gv-paper)); border:1px solid var(--gv-border); border-radius:11px; padding:16px; margin:14px 0 }
 .gv-record .gv-call .gv-pill { color:var(--gv-green); background:var(--gv-mint) }
 .gv-record .gv-trail { padding:14px 0 14px 22px; border-left:1px solid var(--gv-border); position:relative; margin-left:7px }
-.gv-record .gv-trail::before { content:""; position:absolute; left:-5px; top:20px; width:8px; height:8px; border-radius:50%; background:#38835f; box-shadow:0 0 0 4px var(--gv-mint) }
+.gv-record .gv-trail::before { content:""; position:absolute; left:-5px; top:20px; width:8px; height:8px; border-radius:50%; background:var(--gv-green); box-shadow:0 0 0 4px var(--gv-mint) }
 .gv-record summary { cursor:pointer; color:var(--gv-green); font-size:12px }
 .gv-record .gv-sub { line-height:24px }
 
@@ -431,9 +442,7 @@ body:has(.gv-session-head) [data-sonner-toaster][data-y-position=top] { top:144p
 .gv-insight .gv-topic { display:flex; align-items:center; gap:7px; margin:14px 0; flex-wrap:wrap }
 .gv-insight .gv-topic .gv-button { border:1px solid var(--gv-line); background:var(--gv-paper); color:var(--gv-green); padding:5px 9px; font-size:12px }
 .gv-insight .gv-topic .gv-button:hover { background:var(--gv-hover) }
-.gv-insight .gv-topic .gv-button[aria-pressed=true] { background:#1c694f; color:white }
-
-.dark .gv-insight .gv-topic .gv-button[aria-pressed=true] { color:#14261c; background:#82bc9e }
+.gv-insight .gv-topic .gv-button[aria-pressed=true] { background:hsl(var(--primary)); color:hsl(var(--primary-foreground)) }
 @media(min-width:600px) and (max-width:735px) {
   .gv-bar:has(+ .gv-home) .gv-guide { display:inline-flex; font-size:11px }
 }

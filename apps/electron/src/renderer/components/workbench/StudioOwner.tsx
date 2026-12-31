@@ -193,7 +193,7 @@ function FollowUp({ data, open, busy, mutate, refresh, names, members }: StudioR
     </div>
     <details className="my-2"><summary>预算与授权</summary>
       {budget && <div>{budget.scope === 'execution' ? '执行' : '项目'}占额 {usd(budget.committedMicros)} / {usd(budget.limitMicros)}
-        <progress className="mt-2 block h-1.5 w-full accent-emerald-700" aria-label="预算占额" max={budget.limitMicros} value={budget.committedMicros}/></div>}
+        <progress className="mt-2 block h-1.5 w-full accent-[var(--gv-green)]" aria-label="预算占额" max={budget.limitMicros} value={budget.committedMicros}/></div>}
       {delegation && <p>{delegation.workspaceName} · {delegation.modelId} · 管理授权截止 {new Date(delegation.expiresAt).toLocaleString()}</p>}
       {usage && <p>Owner 模型 · 已结算 {usd(usage.settledMicros)} · 在途预留 {usd(usage.inFlightMicros)} · 剩余 {usd(usage.remainingMicros)}</p>}
     </details>

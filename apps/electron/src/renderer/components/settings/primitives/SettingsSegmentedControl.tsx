@@ -46,18 +46,19 @@ export function SettingsSegmentedControl({
           <div className={cn(DESCRIPTION_CLASS, 'mt-0.5')}>{description}</div>
         )}
       </div>
-      <div className="inline-flex rounded-lg bg-muted p-1 gap-0.5">
+      <div role="group" aria-label={label} className="inline-flex max-w-full flex-wrap rounded-lg bg-muted p-1 gap-0.5">
         {options.map((option) => (
           <button
             key={option.value}
             type="button"
+            aria-pressed={value === option.value}
             disabled={disabled}
             onClick={() => onValueChange(option.value)}
             className={cn(
               'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
               'disabled:cursor-not-allowed disabled:opacity-50',
               value === option.value
-                ? 'bg-background text-foreground shadow-sm'
+                ? 'bg-primary text-primary-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
             )}
           >

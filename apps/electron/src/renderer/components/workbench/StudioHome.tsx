@@ -85,9 +85,9 @@ export function HomeRail({ open, close, projects, knowledge, hub, home, current,
 
 export function Ribbon() {
   return <svg className="gv-rings" aria-hidden viewBox="0 0 350 280" fill="none">
-    <defs><linearGradient id="gv-orb" x1="0" x2="1" y1="1" y2="0"><stop stopColor="#68c49a" stopOpacity=".04"/><stop offset="1" stopColor="#c7f1c4" stopOpacity=".85"/></linearGradient></defs>
+    <defs><linearGradient id="gv-orb" x1="0" x2="1" y1="1" y2="0"><stop stopColor="var(--gv-orbit-start,#68c49a)" stopOpacity=".04"/><stop offset="1" stopColor="var(--gv-orbit-end,#c7f1c4)" stopOpacity=".85"/></linearGradient></defs>
     {Array.from({length:25},(_,i) => <ellipse key={i} cx="197" cy="140" rx={46+i*3.3} ry="131" transform={'rotate('+(75-i*3.6)+' 197 140)'} stroke="url(#gv-orb)" strokeWidth=".9"/>)}
-    <circle cx="197" cy="140" r="5" fill="#cdedbc"/><circle cx="310" cy="78" r="3" fill="#cdedbc"/>
+    <circle cx="197" cy="140" r="5" fill="var(--gv-orbit-end,#cdedbc)"/><circle cx="310" cy="78" r="3" fill="var(--gv-orbit-end,#cdedbc)"/>
   </svg>
 }
 

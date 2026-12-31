@@ -7,6 +7,7 @@
 
 import * as React from 'react'
 import { useAtom } from 'jotai'
+import { toast } from 'sonner'
 import { Camera, ImagePlus, Volume2 } from 'lucide-react'
 import Picker from '@emoji-mart/react'
 import data from '@emoji-mart/data'
@@ -64,32 +65,39 @@ export function GeneralSettings({ section = 'all' }: { section?: 'profile' | 'ge
   const [isEditingName, setIsEditingName] = React.useState(false)
   const [nameInput, setNameInput] = React.useState(userProfile.userName)
   const [showEmojiPicker, setShowEmojiPicker] = React.useState(false)
-  const [archiveAfterDays, setArchiveAfterDays] = React.useState<number>(7)
+  const [archiveAfterDays, setArchiveAfterDays] = React.useState<number | null>(null)
   const [directoryMembers, setDirectoryMembers] = React.useState<Array<{ memberId: string; displayName: string }>>([])
   const fileInputRef = React.useRef<HTMLInputElement>(null)
 
   // 加载成员目录（真人），供“我的成员身份”绑定选择
   React.useEffect(() => {
+    if (section !== 'profile' && section !== 'all') return
     window.electronAPI.paa.project.listMembers({ kind: 'human', activeOnly: true })
       .then((members) => setDirectoryMembers(members.map((m) => ({ memberId: m.memberId, displayName: m.displayName }))))
       .catch(() => setDirectoryMembers([]))
-  }, [])
+  }, [section])
 
-  // 加载归档天数设置
+  // 读取完成前避免将占位值误作实际归档周期。
   React.useEffect(() => {
-    window.electronAPI.getSettings().then((settings) => {
+    if (section !== 'general' && section !== 'all') return
+    void window.electronAPI.getSettings().then((settings) => {
       setArchiveAfterDays(settings.archiveAfterDays ?? 7)
-    }).catch(console.error)
-  }, [])
+    }).catch(() => toast.error('无法读取归档周期'))
+  }, [section])
+
+  function changeSound(type: NotificationSoundType, soundId: NotificationSoundId) {
+    void updateNotificationSound(type, soundId, notificationSounds).then(setNotificationSounds)
+      .catch(() => toast.error('音效保存失败，已保留原设置'))
+  }
 
   /** 更新归档天数 */
   const handleArchiveDaysChange = async (value: string): Promise<void> => {
     const days = parseInt(value, 10)
-    setArchiveAfterDays(days)
     try {
       await window.electronAPI.updateSettings({ archiveAfterDays: days })
-    } catch (error) {
-      console.error('[通用设置] 更新归档天数失败:', error)
+      setArchiveAfterDays(days)
+    } catch {
+      toast.error('归档周期保存失败，已保留原设置')
     }
   }
 
@@ -297,8 +305,8 @@ export function GeneralSettings({ section = 'all' }: { section?: 'profile' | 'ge
             description="Agent 完成任务或需要操作时发送通知"
             checked={notificationsEnabled}
             onCheckedChange={(checked) => {
-              setNotificationsEnabled(checked)
-              updateNotificationsEnabled(checked)
+              void updateNotificationsEnabled(checked).then(() => setNotificationsEnabled(checked))
+                .catch(() => toast.error('桌面通知保存失败，已保留原设置'))
             }}
           />
           <SettingsToggle
@@ -307,8 +315,8 @@ export function GeneralSettings({ section = 'all' }: { section?: 'profile' | 'ge
             checked={notificationSoundEnabled}
             disabled={!notificationsEnabled}
             onCheckedChange={(checked) => {
-              setNotificationSoundEnabled(checked)
-              updateNotificationSoundEnabled(checked)
+              void updateNotificationSoundEnabled(checked).then(() => setNotificationSoundEnabled(checked))
+                .catch(() => toast.error('通知提示音保存失败，已保留原设置'))
             }}
           />
           <SoundPicker
@@ -316,30 +324,21 @@ export function GeneralSettings({ section = 'all' }: { section?: 'profile' | 'ge
             type="taskComplete"
             sounds={notificationSounds}
             disabled={!notificationsEnabled || !notificationSoundEnabled}
-            onSoundChange={async (type, soundId) => {
-              const newSounds = await updateNotificationSound(type, soundId, notificationSounds)
-              setNotificationSounds(newSounds)
-            }}
+            onSoundChange={changeSound}
           />
           <SoundPicker
             label="权限审批音效"
             type="permissionRequest"
             sounds={notificationSounds}
             disabled={!notificationsEnabled || !notificationSoundEnabled}
-            onSoundChange={async (type, soundId) => {
-              const newSounds = await updateNotificationSound(type, soundId, notificationSounds)
-              setNotificationSounds(newSounds)
-            }}
+            onSoundChange={changeSound}
           />
           <SoundPicker
             label="计划审批音效"
             type="exitPlanMode"
             sounds={notificationSounds}
             disabled={!notificationsEnabled || !notificationSoundEnabled}
-            onSoundChange={async (type, soundId) => {
-              const newSounds = await updateNotificationSound(type, soundId, notificationSounds)
-              setNotificationSounds(newSounds)
-            }}
+            onSoundChange={changeSound}
           />
           </>}
           {section !== 'notifications' && <>
@@ -347,8 +346,8 @@ export function GeneralSettings({ section = 'all' }: { section?: 'profile' | 'ge
             label="自动归档"
             description="超过指定天数未更新的对话将自动归档（星标对话除外）"
           >
-            <Select value={String(archiveAfterDays)} onValueChange={handleArchiveDaysChange}>
-              <SelectTrigger className="w-[120px] h-8 text-[13px]">
+            <Select disabled={archiveAfterDays === null} value={archiveAfterDays === null ? '' : String(archiveAfterDays)} onValueChange={handleArchiveDaysChange}>
+              <SelectTrigger aria-label="自动归档" className="w-[120px] h-8 text-[13px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -365,8 +364,8 @@ export function GeneralSettings({ section = 'all' }: { section?: 'profile' | 'ge
             description="滚动浏览对话时，在顶部显示最近的用户消息摘要"
             checked={stickyUserMessageEnabled}
             onCheckedChange={(checked) => {
-              setStickyUserMessageEnabled(checked)
-              updateStickyUserMessageEnabled(checked)
+              void updateStickyUserMessageEnabled(checked).then(() => setStickyUserMessageEnabled(checked))
+                .catch(() => toast.error('消息置顶条保存失败，已保留原设置'))
             }}
           />
           </>}
@@ -398,7 +397,7 @@ function SoundPicker({ label, type, sounds, disabled, onSoundChange }: SoundPick
           onValueChange={(value) => onSoundChange(type, value as NotificationSoundId)}
           disabled={disabled}
         >
-          <SelectTrigger className="w-[130px] h-8 text-[13px]">
+          <SelectTrigger aria-label={label} className="w-[130px] h-8 text-[13px]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

@@ -709,7 +709,7 @@ function McpServerRow({ name, entry, onEdit, onDelete, onToggle, onConnect }: Mc
   return (
     <SettingsRow
       label={name}
-      icon={<Plug size={18} className="text-blue-500" />}
+      icon={<Plug size={18} className="text-[var(--gv-green)]" />}
       description={entry.type === 'stdio' ? entry.command : entry.url}
       className="group"
     >
@@ -869,14 +869,14 @@ function SkillCompactItem({ skill, displayName, selected, onSelect, onDelete, on
         !skill.enabled && 'opacity-50',
       )}
     >
-      <Sparkles size={14} className="text-amber-500 flex-shrink-0" />
+      <Sparkles size={14} className="text-[var(--gv-green)] flex-shrink-0" />
       <span className="text-sm truncate flex-1 min-w-0">{displayName}</span>
       <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
         {onUpdate && (
           <span
             role="button"
             onClick={(e) => { e.stopPropagation(); onUpdate() }}
-            className="p-1 rounded text-blue-500 hover:bg-blue-500/10 cursor-pointer"
+            className="p-1 rounded text-[var(--gv-green)] hover:bg-accent cursor-pointer"
           >
             <RefreshCw size={12} />
           </span>

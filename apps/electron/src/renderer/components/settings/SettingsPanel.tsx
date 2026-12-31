@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { atom, useAtom, useAtomValue } from 'jotai'
-import { Bell, Blocks, CreditCard, Gauge, HardDrive, Info, Palette, Search, ShieldCheck, User, X } from 'lucide-react'
+import { Search, X } from 'lucide-react'
+import { groupIcons } from './settings-groups'
 import { activeViewAtom, studioProjectIdAtom } from '@/atoms/active-view'
 import { agentWorkspacesAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { channelFormDirtyAtom, settingsCloseRequestedAtom, settingsTabAtom, studioSettingsScopeAtom } from '@/atoms/settings-tab'
@@ -12,8 +13,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { SettingsContent } from './SettingsContent'
 import { settingsWorkspaceId } from './settings-scope'
 
-const icons = [User, Palette, Bell, CreditCard, ShieldCheck, HardDrive, Info, Blocks, Gauge]
-const nav = 'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] text-muted-foreground hover:bg-muted aria-pressed:bg-emerald-700/10 aria-pressed:font-semibold aria-pressed:text-emerald-800 dark:aria-pressed:text-emerald-300'
+const nav = 'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] text-muted-foreground hover:bg-muted aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground'
 type Destination = SettingsTab | 'close'
 
 export function SettingsPanel({ onClose }: { onClose?: () => void }) {
@@ -70,11 +70,11 @@ export function SettingsPanel({ onClose }: { onClose?: () => void }) {
           {results.map(([target, section, label]) => <button key={target} className={nav} aria-pressed={target === id} onClick={() => navigate(target)}>
             <span>{label}<small className="block text-muted-foreground">{section}</small></span>
           </button>)}
-        </> : groups.map((name, index) => {
-          const Icon = icons[index]!
+        </> : groups.map(name => {
+          const Icon = groupIcons[name]
           return <div key={name} className={name === '应用与能力' ? 'mt-3 border-t pt-3' : ''}>
             <button className={nav} aria-pressed={group === name} onClick={() => navigate(directory.find(row => row[1] === name)![0])}>
-              <Icon size={15}/>{name}
+              <Icon size={15} className="text-[var(--gv-green)]"/>{name}
               {((name === '高级与关于' && update) || (name === '系统健康' && issues)) && <span className="size-2 rounded-full bg-red-500"/>}
             </button>
           </div>
@@ -86,7 +86,7 @@ export function SettingsPanel({ onClose }: { onClose?: () => void }) {
           <button onClick={() => navigate('health')}>检查连接状态</button>
         </div> : <div className="mb-5 flex flex-wrap gap-1">
           {directory.filter(row => row[1] === group).map(([target, , label]) =>
-            <button key={target} aria-pressed={target === id} className="rounded-lg px-3 py-2 text-xs hover:bg-muted aria-pressed:bg-[#19614f] aria-pressed:text-white"
+            <button key={target} aria-pressed={target === id} className="rounded-lg px-3 py-2 text-xs hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground"
               onClick={() => navigate(target)}>{label}</button>)}
         </div>}
         <SettingsContent workspace={workspace} id={id} open={navigate}/>

@@ -50,7 +50,7 @@ const PROVIDER_CONFIG: Record<string, { label: string; icon: React.ElementType; 
   google: { label: 'Google Calendar', icon: Cloud, color: 'text-blue-600' },
   apple: { label: 'Apple Calendar', icon: Apple, color: 'text-gray-800' },
   outlook: { label: 'Outlook', icon: Cloud, color: 'text-blue-500' },
-  local: { label: '本地日历', icon: HardDrive, color: 'text-green-600' },
+  local: { label: '本地日历', icon: HardDrive, color: 'text-[var(--gv-green)]' },
   other: { label: '其他', icon: CalendarDays, color: 'text-muted-foreground' },
 }
 

@@ -108,7 +108,7 @@ export function StudioModels({projectId,entry,people,owner,back}:{
           <button className={link} onClick={people}>调整</button></ConfigRow>
       })}
       <div className="gv-box"><h3>Owner 预算占额</h3>
-        {budget?<><progress className="w-full accent-emerald-700" max={budget.limitMicros || 1} value={budget.committedMicros}/>{usd(budget.committedMicros)} / {usd(budget.limitMicros)} · 含预留</>:data.owner?'尚无预算记录':'预算读取失败'}
+        {budget?<><progress className="w-full accent-[var(--gv-green)]" max={budget.limitMicros || 1} value={budget.committedMicros}/>{usd(budget.committedMicros)} / {usd(budget.limitMicros)} · 含预留</>:data.owner?'尚无预算记录':'预算读取失败'}
         <button className={link} onClick={owner}>查看授权</button>
       </div>
     </>)}

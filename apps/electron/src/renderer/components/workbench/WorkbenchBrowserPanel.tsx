@@ -513,7 +513,7 @@ function BrowserContent({ scope, onClose, chat, startRoom=false }: { chat?: Proj
         <button className="ml-3 underline" onClick={() => { setSnapshot(null); setExcerpt('') }}>移除引用</button>
       </p>
       {chat && session && <div className="flex flex-wrap items-center gap-2 p-2 text-xs">
-        <button className="rounded-lg bg-[#19614f] px-3 py-2 font-medium text-white disabled:opacity-50"
+        <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50"
           disabled={busy || chat.busy} onClick={() => chat.attach({ sessionId: session.sessionId, snapshotId: snapshot.snapshotId,
             version: snapshot.version, range: comparing ? '资料摘录' : excerpt ? '网页选区' : '当前页' })}>
           {chat.ready ? '引用到项目对话' : '新建对话并引用'}

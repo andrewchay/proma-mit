@@ -59,7 +59,7 @@ export function StudioWorkChart({ review, evidence }: { review: Review; evidence
       {rows.map(({ name, value, label, detail, source },i) => <div key={i}>
         <button className="gv-metric-row" aria-label={name + ' · ' + label + ' · 记录 ' + (i+1)} aria-expanded={selected === i} onClick={() => expand(selected === i ? null : i)}>
           <span className="truncate" title={name}>{name}</span>
-          <span className="gv-strip"><i style={{ width: (maximum && value != null ? 100 * value / maximum : 0) + '%', background: metric === 1 ? '#c99052' : '#3b9572' }}/></span>
+          <span className="gv-strip"><i style={{ width: (maximum && value != null ? 100 * value / maximum : 0) + '%', background: metric === 1 ? '#c99052' : 'var(--gv-green)' }}/></span>
           <span>{label}</span>
         </button>
         {selected === i && <p className="gv-caption">{name} · {detail}

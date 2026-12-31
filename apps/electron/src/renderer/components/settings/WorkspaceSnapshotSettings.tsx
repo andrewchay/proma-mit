@@ -238,7 +238,7 @@ function SnapshotCard({
         className="w-full flex items-center justify-between text-left"
       >
         <div className="flex items-center gap-2 text-sm">
-          {isAuto ? <Zap className="size-4 text-amber-500" /> : <Camera className="size-4 text-blue-500" />}
+          {isAuto ? <Zap className="size-4 text-amber-500" /> : <Camera className="size-4 text-[var(--gv-green)]" />}
           <span className="font-medium">{snapshot.description || '未命名快照'}</span>
           <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
             {snapshot.id.slice(0, 8)}…

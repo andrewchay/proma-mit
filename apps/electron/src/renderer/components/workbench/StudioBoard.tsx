@@ -77,7 +77,7 @@ export function StudioBoard({ data, description, tasks, ask }: {
       </div>
       <div className="flex justify-between"><b>近六个月趋势</b><span className="gv-caption"><i/>新增任务</span></div>
       <svg className="gv-chart" viewBox="0 0 674 250" role="img" aria-label={'现有任务按创建月份统计，'+months.map(m=>m.month+'月'+m.count+'项').join('，')}>
-        <defs><linearGradient id="gv-area" x2="0" y2="1"><stop stopColor="#24845c" stopOpacity=".22"/><stop offset="1" stopColor="#24845c" stopOpacity=".01"/></linearGradient></defs>
+        <defs><linearGradient id="gv-area" x2="0" y2="1"><stop stopColor="var(--gv-green)" stopOpacity=".22"/><stop offset="1" stopColor="var(--gv-green)" stopOpacity=".01"/></linearGradient></defs>
         {[0,1,2,3,4].map(i=><g key={i}><text x="4" y={214-i*42.5}>{ceiling*i/4}</text>
           <path d={'M46 '+(210-i*42.5)+'h580'} stroke="currentColor" opacity=".23" strokeDasharray="3 5"/></g>)}
         <path d={path+' L626 210 H46 Z'} fill="url(#gv-area)"/>

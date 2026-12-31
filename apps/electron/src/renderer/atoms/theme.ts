@@ -235,7 +235,7 @@ export async function initializeTheme(
 
 /** 风格和模式一次保存，避免跨窗口收到一半是旧配色的中间状态。 */
 export async function updateTheme(mode: ThemeMode, style: ThemeStyle): Promise<void> {
+  await window.electronAPI.updateSettings({ themeMode: mode, themeStyle: style, studioThemeSelected: true })
   cacheThemeStyle(style)
   cacheThemeMode(mode)
-  await window.electronAPI.updateSettings({ themeMode: mode, themeStyle: style, studioThemeSelected: true })
 }

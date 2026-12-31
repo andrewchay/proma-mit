@@ -15,8 +15,9 @@
 .gv-config .gv-actions { display:flex; gap:9px; align-items:center; flex-wrap:wrap; margin:14px 0 }
 .gv-config .gv-seg .gv-face { width:24px; height:24px }
 .gv-config .gv-switch { appearance:none; cursor:pointer; display:inline-flex; align-items:center; width:38px; height:22px; padding:3px; background:var(--gv-muted); border-radius:12px }
+.gv-config .gv-switch:checked::before { background:hsl(var(--primary-foreground)) }
 .gv-config .gv-switch::before { content:""; border-radius:50%; width:16px; height:16px; background:white; box-shadow:0 1px 3px #0002 }
-.gv-config .gv-switch:checked { background:#217856; justify-content:flex-end }
+.gv-config .gv-switch:checked { background:hsl(var(--primary)); justify-content:flex-end }
 .gv-config .gv-switch:disabled { opacity:.55; cursor:default }
 .gv-config .gv-call.gv-info { border:0; color:var(--gv-green) }
 .gv-config .gv-call.gv-warn { background:color-mix(in srgb,#f8ad41 14%,var(--gv-paper)); color:color-mix(in srgb,#c56218 62%,var(--gv-fg)); border-color:transparent }
@@ -43,3 +44,23 @@
 }
 .gv-migration::-webkit-scrollbar { width:5px; height:5px }
 .gv-migration::-webkit-scrollbar-thumb { background:#8294884a; border-radius:6px }
+
+.gv-preferences { display:grid; gap:17px; grid-template-columns:minmax(0,1fr) }
+.gv-preferences .gv-find { display:flex; align-items:center; gap:10px; color:var(--gv-muted); background:var(--gv-paper); border:1px solid var(--gv-border); border-radius:11px; padding:0 12px }
+.gv-preferences .gv-find:focus-within { outline:2px solid var(--gv-green); outline-offset:1px }
+.gv-preferences .gv-find input[type=search] { flex:1; border:0; padding-inline:0; outline:0; color:var(--gv-fg) }
+.gv-find input::-webkit-search-cancel-button { display:none }
+.gv-preferences .gv-topic { display:flex; gap:5px; flex-wrap:wrap }
+.gv-preferences .gv-topic .gv-button { padding:7px 9px; color:var(--gv-muted); font-size:13px }
+.gv-preferences .gv-topic .gv-button[aria-pressed=true] { color:var(--gv-green); background:var(--gv-mint); font-weight:600 }
+.gv-preferences .gv-quick { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:10px }
+.gv-quick button,.gv-option,.gv-detail-head { display:flex; align-items:center; gap:11px; text-align:left }
+.gv-quick button,.gv-option { min-width:0; cursor:pointer; padding:13px; background:var(--gv-paper); border:1px solid var(--gv-line); border-radius:12px }
+.gv-quick button:hover,.gv-option:hover { background:var(--gv-hover); color:var(--gv-green) }
+.gv-quick small,.gv-option small { display:block; font-size:12px; color:var(--gv-muted); margin-top:2px }
+.gv-option { width:100%; justify-content:space-between; padding:13px 6px; border:0; border-radius:6px }
+.gv-option+.gv-option { box-shadow:0 -1px var(--gv-line) }
+.gv-option svg,.gv-detail-head svg { flex:none; color:var(--gv-green) }
+.gv-detail-head { margin-bottom:16px; font-size:13px }
+.gv-preferences [data-settings-page] { min-width:0; color:hsl(var(--foreground)); line-height:1.5 }
+.gv-preferences .settings-card { border:1px solid var(--gv-line) }

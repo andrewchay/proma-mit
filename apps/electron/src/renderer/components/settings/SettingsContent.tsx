@@ -40,19 +40,19 @@ const catalog = [
 
 function Catalog({ workspace, open }: Omit<Props, 'id'>) {
   return <div className="space-y-5">
-    <section className="rounded-xl bg-emerald-700/10 p-4">
+    <section className="rounded-xl bg-accent/60 p-4">
       <h3 className="font-semibold">当前执行环境 · {workspace?.name ?? '未选择'}</h3>
       <p className="mt-1 text-xs leading-5 text-muted-foreground">{workspace
         ? 'Skill 和 MCP 配置会影响共用此环境的项目。启用工具不会自动授予操作权限。'
         : '请在项目工作台选择已绑定的执行环境，或在 Agent 模式下选择工作区。'}</p>
-      <button className="mt-3 rounded-lg bg-[#19614f] px-3 py-2 text-xs font-medium text-white" onClick={() => open('health')}>检查连接状态</button>
+      <button className="mt-3 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground" onClick={() => open('health')}>检查连接状态</button>
     </section>
     <StudioDomains/>
     {catalog.map(([group, ids]) => <section key={group}>
       <h3 className="mb-2 text-sm font-semibold">{group}</h3>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2">
         {ids.map(id => <button key={id} className="flex items-center justify-between rounded-xl bg-muted/50 p-3 text-left text-sm hover:bg-muted" onClick={() => open(id)}>
-          {directory.find(row => row[0] === id)?.[2]} <ArrowUpRight size={14} className="text-muted-foreground"/>
+          {directory.find(row => row[0] === id)?.[2]} <ArrowUpRight size={14} className="text-[var(--gv-green)]"/>
         </button>)}
       </div>
     </section>)}

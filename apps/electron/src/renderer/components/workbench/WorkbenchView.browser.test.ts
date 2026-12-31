@@ -207,7 +207,7 @@ beforeAll(async () => {
     entryPoints: [entry], outfile: join(dir, 'entry.js'), bundle: true, platform: 'browser', jsx: 'automatic',
     loader: { '.md': 'text', '.mp3': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl' },
     nodePaths: [join(root, 'node_modules'), join(root, 'apps/electron/node_modules')],
-    alias: { '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent',
+    alias: { '@/types': join(root, 'apps/electron/src/types'), '@': renderer }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent',
   })
   await Bun.$`${join(root, 'node_modules/.bin/tailwindcss')} -c tailwind.config.js -i src/renderer/styles/globals.css -o ${join(dir, 'app.css')}`.cwd(join(root, 'apps/electron')).quiet()
   browser = await chromium.launch({ headless: true, args: process.platform === 'darwin' ? ['--single-process', '--no-zygote'] : [] })
