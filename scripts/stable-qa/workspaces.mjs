@@ -114,6 +114,8 @@ export async function checkDesktop(win, dir) {
     await click('项目工作')
     const count='document.querySelectorAll("[data-project-work]").length'
     await ready('work list',sel('工作目标')+' && !document.querySelector("[role=alert]") && document.body.innerText.indexOf("正在读取…")<0')
+    const recent = 'document.querySelector("[data-latest-session]")'
+    assert.equal(await run(recent+'.dataset.latestSession'),id)
     if(i<2){
       assert.equal(await run(count),restart?2:0)
       if(!restart){
@@ -131,7 +133,8 @@ export async function checkDesktop(win, dir) {
       await click('继续来源会话')
     }else{
       assert.equal(await run(count),0)
-      await click('继续上次工作')
+      assert(await run('document.body.innerText.includes("无需新建工作")'))
+      await run('[...'+sel('继续项目会话')+'.querySelectorAll("button")].find(b=>b.textContent.trim()==="继续上次会话" && !b.disabled).click()')
     }
     await ready('resume '+i,'document.querySelector('+q('[data-studio-session="'+id+'"]')+')?.querySelector("[data-message-role=user]")')
     await click('会话历史')

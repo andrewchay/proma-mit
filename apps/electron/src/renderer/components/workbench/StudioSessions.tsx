@@ -1,3 +1,4 @@
+import { recentSessionFirst } from '../projects/project-sessions'
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ArrowLeft, Archive, ChevronRight, Folder, MessageSquare, Plus, Search, Settings2, StickyNote, Wrench, X } from 'lucide-react'
@@ -49,7 +50,7 @@ export function StudioSessions({ width, mac, newChat, chat, agent, note, manage,
   const matches = (text: string) => text.toLocaleLowerCase().includes(term)
   const spaceNames = new Map(spaces.map(space => [space.id, space.name]))
   const rows = sessions.filter(s => !s.archived && !drafts.has(s.id) && !s.parentSessionId && !s.sourceAutomationId &&
-    !s.sourceDelegationId && !s.ownerReadOnly && !s.ownerHandoff && !s.ownerPlanningProjectId).sort(recent)
+    !s.sourceDelegationId && !s.ownerReadOnly && !s.ownerHandoff && !s.ownerPlanningProjectId).sort(recentSessionFirst)
   const grouped = new Map<string, typeof rows>()
   for (const session of rows) {
     const { projectId, workspaceId } = session

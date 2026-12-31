@@ -1,3 +1,4 @@
+import { draftSessionIdsAtom } from '@/atoms/draft-session-atoms'
 import { StudioWork } from './StudioWork'
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
@@ -32,7 +33,7 @@ import { enabledDevModulesAtom, isViewVisible } from '@/atoms/dev-gate'
 import { StudioAgenda, StudioLibrary } from './StudioResources'
 import { StudioDomains, StudioModule, studioModuleAtom } from './StudioDomains'
 import { ProjectWorkspacesPanel } from '../projects/ProjectWorkspacesPanel'
-import { projectSessions } from '../projects/project-sessions'
+import { projectSessions, resumableSessions } from '../projects/project-sessions'
 import { type InsightTab, StudioInsights } from './StudioInsights'
 import { StudioOwner } from './StudioOwner'
 import { WorkbenchBrowserPanel } from './WorkbenchBrowserPanel'
@@ -251,6 +252,8 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
   const lifetime = useRef(0)
   const opening = useRef(false)
   const available = entry ? projectSessions(sessions, projectId, entry.workspaceId) : []
+  const drafts = useAtomValue(draftSessionIdsAtom)
+  const resumable = resumableSessions(available, drafts)
   const [history, showHistory] = useAtom(useMemo(() => atom(false), []))
   const archived = entry ? projectSessions(sessions, projectId, entry.workspaceId, true) : []
   const [archiveId, chooseArchive] = useAtom(useMemo(() => atom(''), []))
@@ -390,12 +393,12 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
   }
   const primaryAction = () => {
     if (!entry) setPage('bindings')
-    else if (available[0] && !draft.trim()) void open(available[0].id)
+    else if (resumable[0] && !draft.trim()) void open(resumable[0].id)
     else void open()
   }
   const config = globalPage(page)
   const record = page === 'owner' ? '项目 Owner' : page === 'tasks' ? '任务与成果' : page === 'insights' ? '项目分析' : ''
-  const primaryText = !entry ? '管理执行环境' : draft.trim() ? '带入新对话编辑' : available[0] ? '继续上次会话' : '开始提问'
+  const primaryText = !entry ? '管理执行环境' : draft.trim() ? '带入新对话编辑' : resumable[0] ? '继续上次会话' : '开始提问'
   const welcome = <div className="gv-log gv-scroll">
           <div className="gv-day truncate">今天　 ·　 {title}</div>
           <div className="mb-2 flex items-center gap-2 text-[13px]"><span className="gv-face"><Bot size={18}/></span>
@@ -412,7 +415,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
         <button className="gv-button" onClick={()=>setPage('overview')}>返回工作台</button> / {record}
       </div> : <div className="gv-tabs" aria-label="项目资料标签">
         <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>setPage('overview')}><TabIcon/>项目看板</button>
-        {entry && <StudioWork key={keyOf(entry)} projectId={projectId} workspaceId={entry.workspaceId} sessions={available}
+        {entry && <StudioWork key={keyOf(entry)} projectId={projectId} workspaceId={entry.workspaceId} sessions={resumable}
           busy={busy} resume={id => { showTeam(false); chooseArchive(''); void open(id) }} settings={() => setPage('bindings')}
           history={() => { showTeam(false); chooseArchive(''); showHistory(true) }}/>}
         {scope.board.docs.map(item=><button className="gv-button" key={item.documentId} title={item.location} aria-pressed={page==='document' && item===doc} onClick={()=>showDocument(item.documentId)}>

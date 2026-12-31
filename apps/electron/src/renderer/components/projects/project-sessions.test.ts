@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { AgentSessionMeta } from '@gravitas/shared'
-import { latestWorkspaceSession, projectSessions, projectSessionTarget } from './project-sessions'
+import { latestWorkspaceSession, projectSessions, projectSessionTarget, resumableSessions } from './project-sessions'
 
 const a: AgentSessionMeta = { id: 'a', title: 'a', projectId: 'p', workspaceId: 'w', createdAt: 1, updatedAt: 4 }
 
@@ -40,4 +40,12 @@ test('完整对话只按当前项目主会话返回，归档、委派、环境�
   for (const override of [{ archived: true }, { projectId: undefined }, { parentSessionId: 'root' }, { ownerReadOnly: true }]) {
     expect(projectSessionTarget({ ...a, ...override }, 'w')).toBeNull()
   }
+})
+
+test('续接入口跳过新建草稿，时间相同时按创建时间选择，只有草稿时不推断历史', () => {
+  const draft = { ...a, id: 'draft', updatedAt: 20 }
+  const newest = { ...a, id: 'newest', createdAt: 3 }
+  const drafts = new Set([draft.id])
+  expect(resumableSessions(projectSessions([draft, a, newest], 'p', 'w'), drafts)[0]).toBe(newest)
+  expect(resumableSessions(projectSessions([draft], 'p', 'w'), drafts)[0]).toBeUndefined()
 })
