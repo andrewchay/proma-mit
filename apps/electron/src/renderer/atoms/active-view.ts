@@ -27,7 +27,7 @@ export const sessionToolsOpenAtom = atom(get => get(drawerOpenAtom), (_get, set,
   set(sessionManagementAtom, false)
   set(drawerOpenAtom, open)
 })
-type StudioSession = { projectId: string; workspaceId: string; sessionId: string }
+type StudioSession = { projectId: string; workspaceId: string; sessionId: string; archived?: boolean }
 export const studioSessionAtom = atom<StudioSession | null>(null)
 export const projectQuestionAtom = atom<{ projectId: string; text: string } | null>(null)
 

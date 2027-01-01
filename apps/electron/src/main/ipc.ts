@@ -5030,7 +5030,11 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
   registerWorkModuleIpcHandlers()
 
   const studio = require('./lib/project-studio-service') as typeof import('./lib/project-studio-service')
-  ipcMain.handle(PROJECT_CHAIN_IPC.STUDIO_LIBRARY, (_, request) => {
+  handleMainFrame(PROJECT_CHAIN_IPC.STUDIO_MATERIALS, async (_, request) => {
+    const { studioMaterials } = await import('./lib/project-materials')
+    return studioMaterials(request, path => shell.showItemInFolder(path))
+  })
+  handleMainFrame(PROJECT_CHAIN_IPC.STUDIO_LIBRARY, (_, request) => {
     if (!isDevModuleEnabled('knowledge')) throw new Error('当前版本未开放知识库')
     return studio.studioLibrary(request)
   })

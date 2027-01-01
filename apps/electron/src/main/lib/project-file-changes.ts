@@ -31,7 +31,7 @@ function snapshotPath(workspaceId: string): string {
 }
 
 /** .gravitasignore 每行一个根目录相对路径；不支持通配符，避免与 Git 规则混淆。 */
-async function readIgnorePrefixes(root: string): Promise<string[]> {
+export async function readIgnorePrefixes(root: string): Promise<string[]> {
   const path = join(root, '.gravitasignore')
   try {
     const info = await lstat(path)

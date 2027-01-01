@@ -14,6 +14,7 @@ export interface StudioPassage {
 }
 export type StudioLibraryRequest = { projectId: string } & (
   | { kind: 'browse' }
+  | { kind: 'catalog' }
   | { kind: 'search'; query: string }
   | ({ kind: 'read' } & Pick<StudioPassage, 'documentId' | 'contentHash' | 'chunkIndex'>)
 )
@@ -54,4 +55,28 @@ export interface StudioSourceRef {
   snapshotId: string
   version: string
   range: string
+}
+
+/** 项目资料只返回展示用的相对位置，不接受渲染端拼接的磁盘路径。 */
+export interface StudioMaterial {
+  id: string
+  kind: 'session' | 'attachment' | 'shared' | 'local'
+  location: string
+  workspace: string
+  workspaceId: string
+  sessionId?: string
+  archived?: boolean
+  inLocalDirectory: boolean
+  confirmedWrite: boolean
+  modified: number
+  bytes: number
+}
+export type StudioMaterialsRequest = { projectId: string } & (
+  | { kind: 'list'; local?: boolean }
+  | { kind: 'preview' | 'reveal'; id: string }
+)
+export interface StudioMaterialsResult {
+  rows: StudioMaterial[]
+  notices: string[]
+  preview?: string
 }

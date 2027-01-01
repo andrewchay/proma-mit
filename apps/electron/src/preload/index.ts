@@ -2072,6 +2072,7 @@ export interface ElectronAPI {
     // --- 项目管理 ---
     project: {
       studioSource: (request: import('@gravitas/shared').StudioSourceRequest) => Promise<import('@gravitas/shared').StudioSourceRef>
+      studioMaterials: (request: import('@gravitas/shared').StudioMaterialsRequest) => Promise<import('@gravitas/shared').StudioMaterialsResult>
       studioLibrary: (request: import('@gravitas/shared').StudioLibraryRequest) => Promise<import('@gravitas/shared').StudioPassage[]>
       studioAgenda: (projectId: string) => Promise<import('@gravitas/shared').StudioDeadline[]>
       studioApps: (request: import('@gravitas/shared').StudioAppsRequest) => Promise<import('@gravitas/shared').StudioDomain[]>
@@ -5138,6 +5139,7 @@ const electronAPI: ElectronAPI = {
     project: {
       listProjects: (includeArchived) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_PROJECTS, includeArchived),
       studioSource: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_SOURCE, request),
+      studioMaterials: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_MATERIALS, request),
       studioLibrary: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_LIBRARY, request),
       studioAgenda: projectId => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_AGENDA, projectId),
       studioApps: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_APPS, request),

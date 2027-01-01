@@ -42,13 +42,13 @@ export async function studioLibrary(request: StudioLibraryRequest): Promise<Stud
     return undefined
   }
   // 导航只列索引元数据。点击后 read 仍需复验当前授权、原件和索引版本。
-  if (request.kind === 'browse') {
+  if (request.kind === 'browse' || request.kind === 'catalog') {
     const rows: StudioPassage[] = []
     for (const source of allowed) {
       for (const doc of knowledge.listDocumentsBySource(source.id)) {
         const path = location(doc)
         if (path) rows.push({ documentId: doc.id, contentHash: doc.contentHash, chunkIndex: 0, location: path, text: '' })
-        if (rows.length >= 12) return rows
+        if (rows.length >= (request.kind === 'browse' ? 12 : 2000)) return rows
       }
     }
     return rows

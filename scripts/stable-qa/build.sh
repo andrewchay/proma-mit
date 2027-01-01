@@ -11,6 +11,9 @@ if [ "$prototype" = '--ar' ] || [ "$prototype" = '--media' ]; then
 elif [ "$prototype" = '--workspaces' ]; then
   check=workspaces
   prototype=../../scripts/stable-qa/workspaces.mjs
+elif [ "$prototype" = '--materials' ]; then
+  check=materials
+  prototype=../../scripts/stable-qa/materials.mjs
 elif [ "$prototype" = '--comparison' ]; then
   check=comparison
   prototype=../../scripts/stable-qa/comparison.mjs

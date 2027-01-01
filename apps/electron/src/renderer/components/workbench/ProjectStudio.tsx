@@ -35,6 +35,7 @@ import { AgentView } from '../agent'
 import { PreviewPanel } from '../diff/PreviewPanel'
 import { SessionErrorBoundary } from '../tabs/SessionErrorBoundary'
 import { enabledDevModulesAtom, isViewVisible } from '@/atoms/dev-gate'
+import { StudioMaterials } from './StudioMaterials'
 import { StudioAgenda, StudioLibrary } from './StudioResources'
 import { StudioDomains, StudioModule, studioModuleAtom } from './StudioDomains'
 import { ProjectWorkspacesPanel } from '../projects/ProjectWorkspacesPanel'
@@ -48,7 +49,7 @@ const pages = [
   ['ledger','迁移台账',BookOpen], ['domains','领域应用',LayoutGrid], ['prefs','设置与账户',SlidersHorizontal], ['health','系统健康',Activity], ['catalog','应用与能力',LayoutGrid], ['models','模型与费用',Boxes], ['people','AI 员工',Bot], ['overview', '工作台', LayoutDashboard], ['room', '网页与协同', Globe],
   ['owner', '项目 Owner', CalendarClock], ['tasks', '任务与成果', ListChecks],
   ['insights', '项目分析', ChartNoAxesCombined],
-  ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '项目设置', Settings2],
+  ['materials', '项目资料', BookOpen], ['knowledge', '资料与知识库', BookOpen], ['agenda', '日程与自动化', CalendarDays], ['bindings', '项目设置', Settings2],
 ] as const
 type Page = typeof pages[number][0] | 'document'
 const globalPage = (page:Page) => ['ledger','prefs','health','catalog','people','models','agenda','knowledge','domains'].includes(page)
@@ -183,13 +184,14 @@ function Studio({ projectId }: { projectId: string }) {
           {nav('tasks','任务与成果',ListChecks)}
           {nav('insights','项目分析',ChartNoAxesCombined)}
           {nav('overview','工作台',PanelsTopLeft)}
+          {nav('materials','项目资料',BookOpen)}
           {nav('bindings','项目设置',SlidersHorizontal)}
           {(scope.entries.length>1 || (!entry && scope.entries.length>0)) && <select aria-label="当前执行环境" className="mx-2 rounded-md border bg-background p-1 text-xs"
             value={entry ? selection! : ''} onChange={e=>{select(e.target.value);go('overview')}}>
             <option disabled value="">选择执行环境</option>
             {scope.entries.map(row=><option key={keyOf(row)} value={keyOf(row)}>{row.workspace} · {row.accountRef ? '第二身份' : '默认身份'}</option>)}
           </select>}
-          <div className="gv-label flex items-center justify-between">项目资料
+          <div className="gv-label flex items-center justify-between">快捷访问
             {knowledge && !!scope.board.docs.length && <button title="浏览项目资料" aria-label="资料与知识库" onClick={()=>go('knowledge')}><BookOpen size={14}/></button>}
           </div>
           <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>go('overview')}><TabIcon/>项目看板</button>
@@ -360,7 +362,10 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
     }
     if (!entry || entry.workspaceId !== intent.workspaceId || team || page !== 'overview') return
     clearIntent(null)
-    void open(intent.sessionId)
+    if (intent.archived) {
+      showHistory(true)
+      chooseArchive(intent.sessionId)
+    } else void open(intent.sessionId)
   })
   const [question, consume] = useAtom(projectQuestionAtom)
   useEffect(() => {
@@ -429,8 +434,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
           history={() => { showTeam(false); chooseArchive(''); showHistory(true) }}/>}
         {scope.board.docs.map(item=><button className="gv-button" key={item.documentId} title={item.location} aria-pressed={page==='document' && item===doc} onClick={()=>showDocument(item.documentId)}>
           <TabIcon doc={item}/><span className="max-w-36 truncate">{filename(item).replace(/\.[^.]+$/,'')}</span></button>)}
-        {isViewVisible('knowledge', modules) && !scope.board.docs.length &&
-          <button className="gv-button" aria-pressed={page==='knowledge'} onClick={()=>setPage('knowledge')}><BookOpen size={15}/>项目资料</button>}
+        <button className="gv-button" aria-label="浏览项目资料" aria-pressed={page==='materials'} onClick={()=>setPage('materials')}><BookOpen size={15}/>项目资料</button>
         {page==='room' && <span className="gv-button" aria-current="page"><Globe size={15}/>网页与协同</span>}
         <button className="gv-button" aria-label="打开资料与网页" onClick={()=>setPage('room')}><Plus size={18}/></button>
       </div>}
@@ -463,6 +467,18 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
       </div>}
       {(page === 'owner' || page === 'tasks') && <StudioOwner agenda={()=>setPage('agenda')} title={title} names={scope.board.members} members={members} key={page} projectId={projectId} page={page} setPage={setPage}/>}
       {page === 'insights' && <StudioInsights tabAtom={insightTab} title={title} key={projectId} projectId={projectId} tasks={() => setPage('tasks')}/>}
+      {page === 'materials' && <StudioMaterials projectId={projectId} knowledge={isViewVisible('knowledge', modules)}
+        back={() => setPage('overview')} library={() => setPage('knowledge')} onSource={row => {
+          if (!row.sessionId || busy) return
+          if (draft.trim()) { setError('请先将草稿带入新对话，或清空草稿后再切换。'); return }
+          if (entry?.workspaceId !== row.workspaceId) {
+            clearIntent({ projectId, workspaceId: row.workspaceId, sessionId: row.sessionId, archived: row.archived })
+          } else if (row.archived) {
+            setPage('overview')
+            showHistory(true)
+            chooseArchive(row.sessionId)
+          } else void open(row.sessionId)
+        }}/>}
       {page === 'knowledge' && (isViewVisible('knowledge', modules)
         ? <StudioLibrary docs={scope.board.docs} failed={scope.board.libraryError} show={showDocument} back={()=>setPage(resume)} projectId={projectId} room={() => setPage('room')}/>
         : <button className="gv-button" onClick={()=>setPage(resume)}>资料不可用，返回工作台</button>)}
