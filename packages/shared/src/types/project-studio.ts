@@ -89,6 +89,7 @@ export type StudioMaterialsRequest = { projectId: string } & (
   | { kind: 'list'; local?: boolean }
   | { kind: 'history'; workspaceId: string }
   | { kind: 'work'; workspaceId: string; workId: string; verification?: StudioWorkVerification }
+  | { kind: 'observe-work'; workspaceId: string; workId: string }
   | { kind: 'preview' | 'reveal'; id: string }
 )
 export interface StudioHistoryCandidate {

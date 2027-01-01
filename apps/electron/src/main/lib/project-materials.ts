@@ -109,7 +109,7 @@ function mergeRelations(relations: StudioMaterialSource[]) {
   return [...bySession.values()]
 }
 
-type WorkMaterials = Extract<StudioMaterialsRequest, { kind: 'work' }>
+type WorkMaterials = Extract<StudioMaterialsRequest, { kind: 'work' | 'observe-work' }>
 
 async function list(projectId: string, local: boolean, historyWorkspaceId?: string, workRequest?: WorkMaterials): Promise<StudioMaterialsResult> {
   const scope = sources(projectId)
@@ -242,12 +242,15 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
     }
   }
   const key = JSON.stringify([projectId,local])
-  listings.delete(key)
-  if (listings.size >= 4) listings.delete(listings.keys().next().value!)
-  listings.set(key, targets)
+  if (workRequest?.kind !== 'observe-work') {
+    listings.delete(key)
+    if (listings.size >= 4) listings.delete(listings.keys().next().value!)
+    listings.set(key, targets)
+  }
   const rows = [...files.values()].sort((a,b) => b.modified - a.modified || a.location.localeCompare(b.location))
   if (workRequest) {
-    const { workspaceId, workId, verification } = workRequest
+    const { workspaceId, workId } = workRequest
+    const verification = workRequest.kind === 'work' ? workRequest.verification : undefined
     const ids = historyWorkSessions(workRequest,workId)
     const workRows = rows.flatMap(row => {
       const sources = row.sources?.filter(source => source.workspaceId === workspaceId && ids.has(source.sessionId))
@@ -274,7 +277,8 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
     const taskGroups = listTasks(projectId,{ includeSubTasks:true }).filter(task => taskIds.has(task.id))
       .map(task => groups.get(task.status))
     const { work, evidence } = historyWorkObservationInput(workRequest,workId)
-    return { rows:workRows, notices:[...notices], observation:observeWork(work,workRows,taskGroups,evidence,Date.now()) }
+    return { rows:workRequest.kind === 'observe-work' ? [] : workRows, notices:[...notices],
+      observation:observeWork(work,workRows,taskGroups,evidence,Date.now()) }
   }
   return { rows, notices: [...notices] }
 }
@@ -296,7 +300,7 @@ export async function studioMaterials(request: StudioMaterialsRequest, reveal: (
     if (typeof request.workspaceId !== 'string' || !request.workspaceId) throw Error('请先选择执行环境')
     return list(projectId, false, request.workspaceId)
   }
-  if (kind === 'work') {
+  if (kind === 'work' || kind === 'observe-work') {
     historyWorkSessions(request, request.workId)
     return list(projectId, false, undefined, request)
   }

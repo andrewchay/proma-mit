@@ -498,7 +498,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
           },
         }}/> : <p>{hint}</p>}
       </div>}
-      {(page === 'owner' || page === 'tasks') && <StudioOwner agenda={()=>setPage('agenda')} title={title} names={scope.board.members} members={members} key={page} projectId={projectId} page={page} setPage={setPage}/>}
+      {(page === 'owner' || page === 'tasks') && <StudioOwner agenda={()=>setPage('agenda')} title={title} names={scope.board.members} members={members} key={page} projectId={projectId} workspaceId={entry?.workspaceId} page={page} setPage={setPage}/>}
       {page === 'insights' && <StudioInsights tabAtom={insightTab} title={title} key={projectId} projectId={projectId} tasks={() => setPage('tasks')}/>}
       {page === 'materials' && <StudioMaterials projectId={projectId} knowledge={isViewVisible('knowledge', modules)}
         back={() => setPage('overview')} library={() => setPage('knowledge')} onSource={row => {

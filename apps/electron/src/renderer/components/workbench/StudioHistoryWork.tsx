@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterial, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult, StudioWorkSourceTarget, StudioWorkVerification } from '@gravitas/shared'
+import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterial, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult, StudioWorkSourceTarget, StudioWorkVerification, StudioWorkObservation } from '@gravitas/shared'
 import { Button } from '@/components/ui/button'
 import { displayConversationTitle } from '../../../types/conversation-title'
 
@@ -331,22 +331,7 @@ function WorkObservation({ result, disabled, refresh }: {
         void refresh().catch(() => setError('无法更新观察，请检查项目绑定。'))
       }}>更新观察</Button>
     </div>
-    <p>状态 {workPhase[observation.workStatus]} · {observation.sourceCount} 条可用来源 · {observation.fileCount} 份可用资料</p>
-    <p>以关联执行记录核对的任务 · 已完成 {observation.taskCounts.completed}/{observation.taskCounts.total}
-      {observation.taskCounts.unknown ? ' · 状态未知 ' + observation.taskCounts.unknown : ''}</p>
-    {observation.goals.map(goal => <div key={goal.id}>
-      <p className="font-medium">{goal.title} {goal.available ? '· 修订 ' + goal.revision : '· 目标待核对'}</p>
-      {!goal.criteria.length && <p className="text-muted-foreground">当前没有可核验的验收标准</p>}
-      {goal.criteria.map((row,index) => <p key={index}>
-        {row.text} · <span>{criterionState[row.state]}</span>
-        {row.evidence && <span className="block text-muted-foreground">
-          {row.evidence.location} · {new Date(row.evidence.checkedAt).toLocaleString()} · {row.evidence.note}
-        </span>}
-      </p>)}
-    </div>)}
-    {!!observation.issue && <p>待解决问题　{observation.issue}</p>}
-    <p aria-label="只读检查建议" className="rounded bg-muted p-2">{observation.suggestion.text}</p>
-    <p className="text-xs text-muted-foreground">核对时间 {new Date(observation.observedAt).toLocaleString()}</p>
+    <WorkObservationFacts observation={observation}/>
     {!!candidates.length && <details>
       <summary>记录人工核验</summary>
       <div className="grid gap-2 pt-2">
@@ -371,4 +356,25 @@ function WorkObservation({ result, disabled, refresh }: {
     </details>}
     {error && <p role="alert" className="text-destructive">{error}</p>}
   </section>
+}
+
+export function WorkObservationFacts({ observation }: { observation: StudioWorkObservation }) {
+  return <>
+    <p>状态 {workPhase[observation.workStatus]} · {observation.sourceCount} 条可用来源 · {observation.fileCount} 份可用资料</p>
+    <p>以关联执行记录核对的任务 · 已完成 {observation.taskCounts.completed}/{observation.taskCounts.total}
+      {observation.taskCounts.unknown ? ' · 状态未知 ' + observation.taskCounts.unknown : ''}</p>
+    {observation.goals.map(goal => <div key={goal.id}>
+      <p className="font-medium">{goal.title} {goal.available ? '· 修订 ' + goal.revision : '· 目标待核对'}</p>
+      {!goal.criteria.length && <p className="text-muted-foreground">当前没有可核验的验收标准</p>}
+      {goal.criteria.map((row,index) => <p key={index}>
+        {row.text} · <span>{criterionState[row.state]}</span>
+        {row.evidence && <span className="block text-muted-foreground">
+          {row.evidence.location} · {new Date(row.evidence.checkedAt).toLocaleString()} · {row.evidence.note}
+        </span>}
+      </p>)}
+    </div>)}
+    {!!observation.issue && <p>待解决问题　{observation.issue}</p>}
+    <p aria-label="只读检查建议" className="rounded bg-muted p-2">{observation.suggestion.text}</p>
+    <p className="text-xs text-muted-foreground">核对时间 {new Date(observation.observedAt).toLocaleString()}</p>
+  </>
 }

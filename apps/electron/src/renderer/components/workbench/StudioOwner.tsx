@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { atom, useAtom, useSetAtom } from 'jotai'
-import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot } from '@gravitas/shared'
-import { activeViewAtom } from '@/atoms/active-view'
+import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot, StudioHistoricalWork, StudioWorkObservation } from '@gravitas/shared'
+import { activeViewAtom, resumeStudioWorkAtom } from '@/atoms/active-view'
 import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
 import { formatWorkbenchUsd as usd } from '../projects/project-owner-workbench-model'
@@ -10,6 +10,7 @@ import { useOwnerWorkbench } from '../projects/use-owner-workbench'
 import { readWorkbenchProjects } from './workbench-model'
 import { ownerGate } from './studio-owner-model'
 import { StudioTasks } from './StudioTasks'
+import { WorkObservationFacts } from './StudioHistoryWork'
 
 const link = 'gv-button gv-link'
 const primary = 'gv-button gv-primary'
@@ -46,10 +47,11 @@ interface Members {
   members: () => void
 }
 
-export function StudioOwner({ projectId, page, setPage, title, names, members, agenda }: Members & {
+export function StudioOwner({ projectId, workspaceId, page, setPage, title, names, members, agenda }: Members & {
   agenda: () => void
   title: string
   projectId: string
+  workspaceId?: string
   page: 'owner' | 'tasks'
   setPage: (page: 'owner' | 'tasks') => void
 }) {
@@ -111,6 +113,8 @@ export function StudioOwner({ projectId, page, setPage, title, names, members, a
       <h1 className="gv-heading">任务与成果</h1>
     </>}
     {action.error && <p role="alert" className="text-destructive">{action.error}</p>}
+    {page === 'owner' && workspaceId && <OwnerWorkReview key={JSON.stringify([projectId,workspaceId])}
+      projectId={projectId} workspaceId={workspaceId}/>}
 
     {error ? <p role="alert">项目记录读取失败 · {error} <button className={link} onClick={() => update(n => n + 1)}>重试</button></p>
       : !data ? <p role="status">正在核对项目记录…</p> : <>
@@ -121,6 +125,78 @@ export function StudioOwner({ projectId, page, setPage, title, names, members, a
     {page === 'tasks' && <button className={link} onClick={agenda}>日程与自动化 →</button>}
     {actions}
   </article>
+}
+
+function OwnerWorkReview({ projectId, workspaceId }: { projectId: string; workspaceId: string }) {
+  const api = window.electronAPI.paa.project
+  const resume = useSetAtom(resumeStudioWorkAtom)
+  const [directoryRequest, loadDirectory] = useState(0)
+  const [works, setWorks] = useState<StudioHistoricalWork[]>()
+  const [selection, select] = useState('')
+  const [request, inspect] = useState<{ id: string }>()
+  const [observation, setObservation] = useState<StudioWorkObservation>()
+  const [error, setError] = useState('')
+  const selected = works?.find(work=>work.id===selection)
+  const source = selected?.sources.find(row=>row.available && !row.archived) ?? selected?.sources.find(row=>row.available)
+  useEffect(() => {
+    if (!directoryRequest) return
+    let active = true
+    api.studioHistoryWork({ kind:'list', projectId, workspaceId }).then(data => {
+      if (!active) return
+      setWorks(data.works)
+      select(previous => data.works.some(work=>work.id===previous) ? previous : data.works.length===1 ? data.works[0]!.id : '')
+    }).catch(() => { if (active) setError('无法读取当前执行环境中的 Work，请核对绑定后重试。') })
+    return () => { active = false }
+  }, [api, directoryRequest, projectId, workspaceId])
+
+  useEffect(() => {
+    if (!request) return
+    let active = true
+    api.studioMaterials({ kind:'observe-work', projectId, workspaceId, workId:request.id }).then(result => {
+      if (!active) return
+      if (!result.observation) { setError('当前工作还没有可读取的观察结果。'); return }
+      setObservation(result.observation)
+    }).catch(() => { if (active) setError('当前 Work 或资料不可用，请刷新后核对。') })
+    return () => { active = false }
+  }, [api, request, projectId, workspaceId])
+
+  return <section className="gv-call my-3 grid gap-2" aria-label="Owner 工作观察">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2>工作观察</h2>
+      <button className={link} disabled={!!directoryRequest && !works && !error} onClick={() => {
+        setError('')
+        setWorks(undefined)
+        inspect(undefined)
+        setObservation(undefined)
+        loadDirectory(value=>value+1)
+      }}>{works ? '刷新观察清单' : '查看可观察的 Work'}</button>
+    </div>
+    {works && (works.length ? <div className="flex flex-wrap items-center gap-2">
+      <select aria-label="选择观察的 Work" className="gv-pill" value={selection} onChange={event => {
+        select(event.target.value)
+        inspect(undefined)
+        setObservation(undefined)
+        setError('')
+      }}>
+        <option value="">选择工作</option>
+        {works.map(work=><option key={work.id} value={work.id}>{work.title}</option>)}
+      </select>
+      <button className={link} disabled={!selected || (!!request && !observation && !error)} onClick={() => {
+        setError('')
+        setObservation(undefined)
+        inspect({ id:selection })
+      }}>核对所选工作</button>
+    </div> : <p>当前执行环境没有已登记的历史 Work。</p>)}
+    {error && <p role="alert">{error}</p>}
+    {!observation && request && !error && <p role="status">正在核对来源与目标…</p>}
+    {observation && selected && <div data-owner-observed-work={selected.id} className="grid gap-1">
+      <h3 className="font-medium">{selected.title}</h3>
+      <WorkObservationFacts observation={observation}/>
+      {source && <button className={link} onClick={() => resume({
+        projectId, workspaceId, workId:selected.id, sessionId:source.sessionId, archived:source.archived,
+      })}>查看观察来源 Work</button>}
+    </div>}
+  </section>
 }
 
 function FollowUp({ data, open, busy, mutate, refresh, names, members }: StudioRecordProps & Members & { refresh: () => void }) {

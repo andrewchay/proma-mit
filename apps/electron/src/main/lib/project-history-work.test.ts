@@ -150,6 +150,13 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   const saved = await studioMaterials({ ...args, verification },()=>{})
   expect(saved.observation?.goals[0]?.criteria[0]).toMatchObject({ state:'supported', evidence:{ note:verification.note } })
   expect(saved.observation?.suggestion.kind).toBe('issue')
+  const retained = (await fetch()).rows.find(row=>row.location==='proof.md')!
+  const beforeObservation = getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId)
+  const current = await studioMaterials({ ...args, kind:'observe-work' },()=>{})
+  expect(current.rows).toEqual([])
+  expect(current.observation?.goals).toEqual(saved.observation?.goals)
+  expect(getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId)).toEqual(beforeObservation)
+  expect((await studioMaterials({ kind:'preview',projectId,id:retained.id },()=>{})).preview).toBe('合成付款样本')
   expect((await studioMaterials({ ...args, verification },()=>{})).observation?.goals).toEqual(saved.observation?.goals)
   writeFileSync(file,'替换后的原件')
   expect((await fetch()).observation?.goals[0]?.criteria[0]).toMatchObject({ state:'stale' })

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { getProjectDb } from '../../apps/electron/src/main/lib/project-sqlite-store'
 
 // B2 主路径已打开同一 Work，只在此处验证人工记录和只读判断。
 export async function checkB2Observation(restart,{ run,ready,click }) {
@@ -29,4 +31,36 @@ export async function checkB2Observation(restart,{ run,ready,click }) {
   assert.equal(await run(panel+'?.querySelector("[role=alert]")?.innerText ?? ""'),'')
   assert(await run(panel+'?.innerText.includes("核对待解决问题是否已处理")'))
   assert(await run(panel+'?.innerText.includes("合成资料复算余额为零")'))
+}
+
+export async function checkOwnerObservation(win,dir,restart,{ run,ready,click }) {
+  const { projectId, workspaceId }=JSON.parse(readFileSync(dir+'/b2-work.json','utf8'))
+  const id=readFileSync(dir+'/b2-work-id','utf8')
+  const signature=()=>[
+    getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=? AND workspace_id=?').get(projectId,workspaceId),
+    getProjectDb().prepare('SELECT id,status FROM agent_executions WHERE project_id=? ORDER BY id').all(projectId),
+  ]
+  const before=signature()
+  const web=win.webContents
+  web.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+  web.sendInputEvent({type:'keyUp',keyCode:'Escape'})
+  await ready('!document.querySelector("[role=dialog]")','关闭工作详情')
+  await click('项目 Owner')
+  const panel='document.querySelector('+JSON.stringify('[aria-label="Owner 工作观察"]')+')'
+  await ready(panel,'Owner 观察入口')
+  await click('查看可观察的 Work',panel)
+  await ready(panel+'?.querySelector("select")?.value==='+JSON.stringify(id),'Owner 定位 B2 Work')
+  await click('核对所选工作',panel)
+  const entry='document.querySelector('+JSON.stringify('[data-owner-observed-work="'+id+'"]')+')'
+  await ready(entry+'?.innerText.includes("已完成 1/1")','Owner 任务来源')
+  if (restart) {
+    assert(await run(entry+'.innerText.includes("依据或目标已变化")'))
+    assert(await run(entry+'.innerText.includes("复核变化或未满足的验收项")'))
+  } else {
+    assert(await run(entry+'.innerText.includes("已有支持证据")'))
+    assert(await run(entry+'.innerText.includes("核对待解决问题是否已处理")'))
+  }
+  await click('查看观察来源 Work',panel)
+  await ready('document.querySelector('+JSON.stringify('[data-historical-work="'+id+'"]')+')','从 Owner 返回同一 Work')
+  assert.deepEqual(signature(),before)
 }
