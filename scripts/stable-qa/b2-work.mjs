@@ -17,6 +17,11 @@ const prompt = 'B2 续研样例。发票 1000，贷项 100，两次实收 600 �
 const answer = 'B2 合成复算，余额 0。'
 const modelId = 'gpt-4o-mini'
 
+function fill(run, target, value) {
+  return run('(()=>{const field='+target+';Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),"value").set.call(field,'+
+    JSON.stringify(value)+');field.dispatchEvent(new Event("input",{bubbles:true}))})()')
+}
+
 function fixture(dir) {
   const folder = dir + '/b2-study'
   mkdirSync(folder)
@@ -111,25 +116,31 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
     await click('查找历史候选')
     await ready(row(scope.primary),'B2 拒绝后剩余候选')
     await run(row(scope.primary)+'.click()')
-    await run(row(scope.prior)+'.click()')
     const name='[...document.querySelectorAll("label")].find(label=>label.textContent.trim()==="工作名称")?.querySelector("input")'
-    const fill=(target,value)=>run('(()=>{const field='+target+';Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),"value").set.call(field,'+
-      JSON.stringify(value)+');field.dispatchEvent(new Event("input",{bubbles:true}))})()')
     await ready(name,'工作名称')
-    await fill(name,title)
+    await fill(run,name,title)
     await click('确认历史工作')
     await ready(detail+'?.innerText.includes('+JSON.stringify(title)+')','已确认 B2 Work')
-    const candidate=await call('list')
-    const work=candidate.works[0]
-    assert.equal(candidate.works.length,1)
-    assert.equal(work.sources.length,2)
-    assert.deepEqual(candidate.rejected,[scope.unrelated])
+    const confirmed=await call('list')
+    const work=confirmed.works[0]
+    assert.equal(confirmed.works.length,1)
+    assert.deepEqual(work.sources.map(source=>source.sessionId),[scope.primary])
+    assert.deepEqual(confirmed.rejected,[scope.unrelated])
+    await click('查找历史候选')
+    await ready(row(scope.prior)+' && !'+row(scope.prior)+'.disabled','可关联前期归档')
+    await run(row(scope.prior)+'.click()')
+    await click('关联到当前工作')
+    await ready(detail+'?.innerText.includes("B2 前期归档")','已在原 B2 Work 关联归档')
+    const linked=await call('list')
+    assert.equal(linked.works.length,1)
+    assert.equal(linked.works[0].id,work.id)
+    assert.deepEqual(new Set(linked.works[0].sources.map(source=>source.sessionId)),new Set([scope.primary,scope.prior]))
     const repeat=await call('confirm',{title,sessionIds:[scope.primary,scope.prior],requestId:randomUUID()})
     assert.equal(repeat.focusedWorkId,work.id)
     const goal='[...'+detail+'.querySelectorAll("label")].find(label=>label.textContent.includes("项目目标"))?.querySelector("input")'
     await ready(goal,'B2 目标')
     await run(goal+'.click()')
-    await fill(detail+'.querySelector("textarea")',issue)
+    await fill(run,detail+'.querySelector("textarea")',issue)
     await click('保存目标与问题')
     await ready(detail+'?.innerText.includes("复核 B2 分期到账与贷项冲抵")','已保存 B2 目标')
     saveProjectOwnerGoalDraft(scope.projectId,1,{...scope.input,objective:'完成 B2 合成回款复算'},undefined,{recordManagementMessage:false})
@@ -170,4 +181,44 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
   const elapsedMs=Date.now()-began
   const rehearsal=restart?reopenB2Rehearsal(dir,scope):finishB2Rehearsal(dir,scope)
   return { elapsedMs, originalResponses:1, recovered:restart, mode:'local-synthetic', rehearsal }
+}
+
+// 重开后的回跳、对账及 Owner 观察均已结束，最后演练显式拆分。
+export async function checkB2Split(dir, { run, ready, click }) {
+  const { projectId, workspaceId, primary, prior, unrelated }=JSON.parse(readFileSync(dir+'/b2-work.json','utf8'))
+  const originalId=readFileSync(dir+'/b2-work-id','utf8')
+  const list=()=>run('window.electronAPI.paa.project.studioHistoryWork('+JSON.stringify({
+    projectId,workspaceId,kind:'list',
+  })+')')
+  const before=await list()
+  const original=before.works.find(work=>work.id===originalId)
+  assert.equal(before.works.length,1)
+  assert.equal(original.sources.length,2)
+  const checkbox='document.querySelector('+JSON.stringify('[aria-label="拆分 B2 前期归档"]')+')'
+  await ready(checkbox+' && !'+checkbox+'.disabled','可单独拆分前期归档')
+  await run(checkbox+'.click()')
+  const field='[...document.querySelectorAll("label")].find(label=>label.textContent.startsWith("拆分后的工作名称"))?.querySelector("input")'
+  const title='B2 前期资料复核'
+  await ready(field,'拆分后的工作名称')
+  await fill(run,field,title)
+  await ready('[...document.querySelectorAll("button")].some(button=>button.textContent.trim()==="确认拆分"&&!button.disabled)','拆分表单可提交')
+  await click('确认拆分')
+  const detail='document.querySelector("[data-historical-work]")'
+  await ready(detail+'?.querySelector("h3")?.textContent==='+JSON.stringify(title),'拆分后的 Work 已打开')
+  const after=await list()
+  const retained=after.works.find(work=>work.id===originalId)
+  const split=after.works.find(work=>work.id!==originalId)
+  assert.equal(after.works.length,2)
+  assert.deepEqual(retained.sources.map(source=>source.sessionId),[primary])
+  assert.deepEqual(retained.goals,original.goals)
+  assert.equal(retained.issue,original.issue)
+  assert.deepEqual(split.sources.map(source=>source.sessionId),[prior])
+  assert.deepEqual(split.goals,[])
+  assert.deepEqual(after.rejected,[unrelated])
+  assert.equal(await run(detail+'.getAttribute("data-historical-work")'),split.id)
+  await click('查看归档来源',detail)
+  await ready('document.querySelector("[aria-label=归档预览]")?.innerText.includes("B2 前期隔离记录")','拆分后同一归档仍可打开')
+  await click('返回来源工作')
+  await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(split.id),'归档回到拆分后的 Work')
+  assert.deepEqual(listAgentExecutionsByProject(projectId).filter(row=>row.pilotCommandId || row.ownerCommandId),[])
 }
