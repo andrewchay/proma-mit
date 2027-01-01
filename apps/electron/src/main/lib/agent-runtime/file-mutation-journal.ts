@@ -142,13 +142,20 @@ async function readEvents(): Promise<FileMutationEvent[]> {
   })
 }
 
+export async function listConfirmedSessionWriteReceipts(sessionEndTimes: ReadonlyMap<string, number | undefined>) {
+  return (await readEvents()).flatMap(event => {
+    if (event.type !== 'settled' || event.status !== 'ok' || !sessionEndTimes.has(event.sessionId)
+      || !event.postHash || !/^[\da-f]{64}$/.test(event.postHash)) return []
+    const recordedAt = Date.parse(event.createdAt)
+    const end = sessionEndTimes.get(event.sessionId)
+    if (!Number.isFinite(recordedAt) || (end !== undefined && recordedAt > end)) return []
+    return [{ sessionId: event.sessionId, path: event.path, digest: event.postHash, recordedAt }]
+  })
+}
+
 export async function listConfirmedSessionWrites(sessionEndTimes: ReadonlyMap<string, number | undefined>): Promise<Map<string, string[]>> {
   const pathsBySession = new Map<string, Set<string>>()
-  for (const event of (await readEvents()).reverse()) {
-    if (event.type !== 'settled' || event.status !== 'ok' || !sessionEndTimes.has(event.sessionId)
-      || !event.postHash || !/^[\da-f]{64}$/.test(event.postHash)) continue
-    const end = sessionEndTimes.get(event.sessionId)
-    if (end !== undefined && Date.parse(event.createdAt) > end) continue
+  for (const event of (await listConfirmedSessionWriteReceipts(sessionEndTimes)).reverse()) {
     const paths = pathsBySession.get(event.sessionId) ?? new Set<string>()
     paths.add(event.path)
     pathsBySession.set(event.sessionId, paths)

@@ -13,7 +13,9 @@ const pageSize = 40
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
 export function StudioMaterials({ projectId, knowledge, onSource, library, back }: {
-  projectId: string; knowledge: boolean; onSource: (row: StudioMaterial) => void; library: () => void; back: () => void
+  projectId: string; knowledge: boolean
+  onSource: (row: Pick<StudioMaterial, 'workspaceId' | 'sessionId' | 'archived'>) => void
+  library: () => void; back: () => void
 }) {
   const [tab, select] = useAtom(useMemo(() => atom<Tab>('all'), []))
   const [query, edit] = useAtom(useMemo(() => atom(''), []))
@@ -111,6 +113,7 @@ export function StudioMaterials({ projectId, knowledge, onSource, library, back 
       const id = 'id' in row ? row.id : row.documentId
       const name = row.location.split('/').pop()!.trim()
       const expanded = detail?.id === id
+      const origins = file?.sources ?? []
       return <section key={id} data-material={id} className="border-b border-border/60 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="gv-tile">{file ? <FileText size={16}/> : <BookOpen size={16}/>}</span>
@@ -122,9 +125,28 @@ export function StudioMaterials({ projectId, knowledge, onSource, library, back 
               : '知识库'}</div>
             {row.location !== name && <div className="truncate text-xs text-muted-foreground" title={row.location}>{row.location}</div>}
           </div>
-          {file?.sessionId && <button className="gv-button gv-link" onClick={() => onSource(file)}><History size={14}/>{file.archived ? '查看归档' : '来源会话'}</button>}
+          {origins.length === 1 && <button className="gv-button gv-link" onClick={() => onSource(origins[0]!)}><History size={14}/>{origins[0]!.archived ? '查看归档' : '来源会话'}</button>}
           {file && <button className="gv-button gv-outline" title="在文件夹中显示原件" onClick={() => void inspect(file,true)}><FolderOpen size={14}/>定位</button>}
         </div>
+        {(origins.length > 1 || origins.some(origin => origin.versions.length || origin.tasks.length)) &&
+          <details className="mt-2 text-xs">
+            <summary className="cursor-pointer">来源与关联任务 · {origins.length} 条会话</summary>
+            <ul className="space-y-2 py-2">
+              {origins.map(origin => <li key={origin.sessionId}>
+                <button className="gv-button gv-link" onClick={() => onSource(origin)}>
+                  {origin.sessionTitle}{origin.archived && '（归档）'}
+                </button>
+                <span>{[origin.attached && '附件', origin.inSessionDirectory && '会话文件',
+                  origin.versions.length > 0 && `${origin.versions.length} 个历史写入版本`].filter(Boolean).join(' · ')}</span>
+                {origin.tasks.length > 0 && <p>会话关联任务　{origin.tasks.map(task => task.title).join('、')}</p>}
+                {origin.versions.length > 0 && <ul aria-label="历史写入版本">
+                  {[...origin.versions].sort((a, b) => b.recordedAt - a.recordedAt).map(version =>
+                    <li key={version.digest}><time>{date.format(version.recordedAt)}</time> · <code title={version.digest}>{version.digest.slice(0, 12)}</code></li>)}
+                </ul>}
+              </li>)}
+            </ul>
+            {file?.confirmedWrite && <p className="text-muted-foreground">历史版本用于核对写入记录。文件预览显示当前原件。</p>}
+          </details>}
         {expanded && <div className="mt-2 rounded-lg bg-muted/60 p-3 text-xs">
           <p className="break-all">{row.location}{file && ' · ' + file.bytes.toLocaleString() + ' 字节'}</p>
           {detail.message && <p role="status">{detail.message}</p>}

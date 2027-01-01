@@ -33,7 +33,11 @@ export async function checkNavigation(win, dir, restart, label, readReview) {
     await run(button + '.click()')
     await wait(180)
   }
-  const boxes = selectors => run('(' + JSON.stringify(selectors) + ').map(s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})')
+  const boxes = selectors => run('(' + JSON.stringify(selectors) + ').map(selector => {' +
+    'const rectangles = [...document.querySelectorAll(selector)].map(node => node.getBoundingClientRect());' +
+    'const visible = rectangles.find(rect => rect.width > 0 && rect.height > 0);' +
+    'if (!visible) throw Error("未显示的布局区域 " + selector);' +
+    'return [visible.x, visible.y, visible.width, visible.height].map(Math.round)})')
   const scrollbar = () => run('(()=>{const m=document.querySelector("main.gv-scroll");return m.offsetWidth-m.clientWidth})()')
   const measure = async name => {
     await shot(name)

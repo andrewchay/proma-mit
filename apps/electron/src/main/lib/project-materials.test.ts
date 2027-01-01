@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { initProjectDb, closeProjectDb, createProject } from './project-sqlite-store'
+import { initProjectDb, closeProjectDb, createProject, createTask, createAgentExecution } from './project-sqlite-store'
 import { bindWorkspaceToProject, unbindWorkspaceFromProject } from './project-workspace-bindings'
 import { studioMaterials } from './project-materials'
 
@@ -75,6 +75,36 @@ test('同名归档、附件、共享文件、写入记录，隔离其他项目�
   let revealed = ''
   await studioMaterials({projectId,kind:'reveal',id:active.id},p=>{revealed=p})
   expect(revealed).toBe(join(base,session,'one.md'))
+})
+
+test('同一路径保留多会话多版本，执行关系不串项目，预览读取当前原件', async () => {
+  const journal = join(config,'file-mutations.jsonl')
+  const original = readFileSync(journal,'utf8')
+  const task = createTask(projectId,{ title:'核对交付', description:'', workspaceId })
+  const mismatch = createTask(projectId,{ title:'其他工作环境', description:'', workspaceId:randomUUID() })
+  const foreignTask = createTask(other,{ title:'其他项目的任务', description:'', workspaceId })
+  for (const [taskId, sessionId] of [[task.id, session], [task.id, session], [mismatch.id, session], [foreignTask.id, archived]] as const) {
+    createAgentExecution({ id:randomUUID(), projectId, entityType:'task', entityId:taskId,
+      agentId:'qa', sessionId, prompt:'', status:'completed' })
+  }
+  function event(sessionId: string, digest: string, day: number) {
+    return { type:'settled', id:randomUUID(), sessionId, path:join(root,'output.md'), postHash:digest.repeat(64),
+      status:'ok', tool:'write', bootId:'qa', createdAt:`2026-12-${day}T00:00:00Z` }
+  }
+  file(journal, [original, ...[event(session,'a',28), event(session,'b',29), event(archived,'b',30),
+    event(foreign,'f',30)].map(entry => JSON.stringify(entry))].join('\n'))
+  try {
+    const output = (await list()).rows.find(row => row.location === 'output.md')!
+    expect(output.sessionId).toBeUndefined()
+    expect(output.sources?.map(origin => origin.sessionId).sort()).toEqual([session, archived].sort())
+    const active = output.sources!.find(origin => origin.sessionId === session)!
+    expect(active.versions.map(version => version.digest[0]).sort()).toEqual(['a','b'])
+    expect(active.tasks).toEqual([{ id:task.id, title:task.title }])
+    expect(output.sources!.find(origin => origin.sessionId === archived)).toMatchObject({ archived:true, tasks:[] })
+    expect((await preview(output.id)).preview).toBe('local')
+    const attachment = (await list()).rows.find(row => row.location === 'attachment.md')!
+    expect(attachment.sources).toMatchObject([{ sessionId:session, attached:true, tasks:[{ id:task.id }] }])
+  } finally { file(journal, original) }
 })
 
 test('读取前核对新忽略规则、原件替换、归属和解绑', async () => {

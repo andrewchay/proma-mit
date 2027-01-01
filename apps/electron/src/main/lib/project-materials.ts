@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { constants, existsSync, type Stats } from 'node:fs'
 import * as native from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { StudioMaterial, StudioMaterialsRequest, StudioMaterialsResult } from '@gravitas/shared'
+import type { StudioMaterial, StudioMaterialSource, StudioMaterialsRequest, StudioMaterialsResult } from '@gravitas/shared'
 import { isProjectConversation } from '../../types/project-archive'
 import { getConfigDir } from './config-paths'
-import { getProject } from './project-sqlite-store'
+import { getProject, listAgentExecutionsByProject, listTasks } from './project-sqlite-store'
 import { listProjectWorkspaceBindings } from './project-workspace-bindings'
 import { listAgentSessions } from './agent-session-manager'
 import { getAgentWorkspace, getWorkspaceAttachedFiles, getWorkspaceAttachedDirectories } from './agent-workspace-manager'
-import { listConfirmedSessionWrites } from './agent-runtime/file-mutation-journal'
+import { listConfirmedSessionWriteReceipts } from './agent-runtime/file-mutation-journal'
 import { readIgnorePrefixes } from './project-file-changes'
 
 const fs: typeof native = process.versions.electron ? require('original-fs').promises : native
@@ -25,9 +25,9 @@ const inside = (root: string, path: string) => {
 }
 const stamp = (s: Stats) => [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs].join(':')
 type Source = Pick<StudioMaterial, 'workspaceId' | 'workspace' | 'sessionId' | 'archived' | 'kind'> & {
-  root: string; file?: string; binding: number; managed: boolean; writers?: string[]
+  root: string; file?: string; binding: number; managed: boolean; writers?: string[]; sessionTitle?: string
 }
-type Target = { source: Source; owner?: Source; path: string; version: string }
+type Target = { source: Source; owners: Source[]; path: string; version: string }
 // 只保留本次列表的临时定位信息；句柄不是授权，每次操作都重新核对。
 const listings = new Map<string, Map<string, Target>>()
 
@@ -44,20 +44,22 @@ function sources(projectId: string) {
     const common = { workspaceId, workspace: w.name, binding: binding.createdAt }
     const external = (path: string) => typeof path === 'string' && isAbsolute(path) &&
       !inside(getConfigDir(), path) && resolve(path) !== resolve(getConfigDir())
-    function attachments(files: string[] = [], dirs: string[] = [], sessionId?: string, archived?: boolean) {
-      const meta = { ...common, sessionId, archived, managed: false, kind: 'attachment' as const }
+    function attachments(files: string[] = [], dirs: string[] = [], session?: Source) {
+      const { sessionId, archived, sessionTitle } = session ?? {}
+      const meta = { ...common, sessionId, archived, sessionTitle, managed: false, kind: 'attachment' as const }
       for (const file of files.filter(external)) roots.push({ ...meta, root: dirname(file), file })
       for (const root of dirs.filter(external)) roots.push({ ...meta, root })
     }
     for (const session of sessions) {
       if (!isProjectConversation(session, { projectId, workspaceId }) || !safeName(session.id) ||
           !/^[a-f0-9-]{36}$/i.test(session.id)) continue
-      roots.push({ ...common, sessionId: session.id, archived: !!session.archived,
+      const source: Source = { ...common, sessionId: session.id, archived: !!session.archived, sessionTitle: session.title,
         kind: 'session', root: join(base, session.id), managed: true,
         writers: [session.id, ...sessions.filter(child => child.parentSessionId === session.id && child.sourceDelegationId
           && child.workspaceId === workspaceId && child.projectId === projectId && (!child.collaborationRunId || child.collaborationProjectId === projectId)
-          && !child.ownerReadOnly && !child.ownerHandoff && !child.sourceAutomationId).map(child => child.id)] })
-      attachments(session.attachedFiles, session.attachedDirectories, session.id, !!session.archived)
+          && !child.ownerReadOnly && !child.ownerHandoff && !child.sourceAutomationId).map(child => child.id)] }
+      roots.push(source)
+      attachments(session.attachedFiles, session.attachedDirectories, source)
     }
     roots.push({ ...common, kind: 'shared', root: join(base, 'workspace-files'), managed: true })
     if (existsSync(join(base, 'config.json'))) attachments(getWorkspaceAttachedFiles(w.slug), getWorkspaceAttachedDirectories(w.slug))
@@ -84,14 +86,61 @@ function permitted(root: string, path: string, ignored: string[]) {
   return parts.every(safeName) && !ignored.some(p => p === name || name.startsWith(p + '/'))
 }
 
+function mergeRelations(relations: StudioMaterialSource[]) {
+  const bySession = new Map<string, StudioMaterialSource>()
+  for (const relation of relations) {
+    const prior = bySession.get(relation.sessionId)
+    if (!prior) {
+      bySession.set(relation.sessionId, { ...relation })
+      continue
+    }
+    prior.attached ||= relation.attached
+    prior.inSessionDirectory ||= relation.inSessionDirectory
+    const versions = new Map(prior.versions.map(entry => [entry.digest, entry]))
+    for (const entry of relation.versions) {
+      if ((versions.get(entry.digest)?.recordedAt ?? -Infinity) < entry.recordedAt) versions.set(entry.digest, entry)
+    }
+    prior.versions = [...versions.values()]
+  }
+  return [...bySession.values()]
+}
+
 async function list(projectId: string, local: boolean): Promise<StudioMaterialsResult> {
   const scope = sources(projectId)
-  const sessions = new Map(scope.flatMap(s => (s.writers ?? []).map(id => [id, undefined] as const)))
-  const notices = new Set<string>()
-  const writes = await listConfirmedSessionWrites(sessions).catch(() => {
-    notices.add('写入记录暂不可用，仍可浏览会话目录和本地目录。')
-    return new Map<string, string[]>()
+  const writerSessions = new Map(scope.flatMap(s => (s.writers ?? []).map(id => [id, s] as const)))
+  const tasks = new Map(listTasks(projectId, { includeSubTasks: true }).map(task => [task.id, task]))
+  const tasksBySession = new Map<string, Map<string, { id: string; title: string }>>()
+  for (const execution of listAgentExecutionsByProject(projectId)) {
+    const source = writerSessions.get(execution.sessionId)
+    const task = execution.entityType === 'task' ? tasks.get(execution.entityId) : undefined
+    if (!source?.sessionId || !task || (task.workspaceId && task.workspaceId !== source.workspaceId)) continue
+    const links = tasksBySession.get(source.sessionId) ?? new Map()
+    links.set(task.id, { id: task.id, title: task.title })
+    tasksBySession.set(source.sessionId, links)
+  }
+  const relation = (origin: Source, versions: StudioMaterialSource['versions'] = []): StudioMaterialSource => ({
+    sessionId: origin.sessionId!, workspaceId: origin.workspaceId, sessionTitle: origin.sessionTitle || '历史会话',
+    archived: !!origin.archived, attached: origin.kind === 'attachment',
+    inSessionDirectory: origin.kind === 'session' && !versions.length, versions,
+    tasks: [...(tasksBySession.get(origin.sessionId!)?.values() ?? [])],
   })
+  const notices = new Set<string>()
+  const receipts = await listConfirmedSessionWriteReceipts(new Map([...writerSessions.keys()].map(id => [id, undefined]))).catch(() => {
+    notices.add('写入记录暂不可用，仍可浏览会话目录和本地目录。')
+    return []
+  })
+  const writesByWorkspace = new Map<string, typeof receipts>()
+  const writesByOwner = new Map<Source, typeof receipts>()
+  for (const receipt of receipts) {
+    const owner = writerSessions.get(receipt.sessionId)!
+    const { workspaceId } = owner
+    const writes = writesByWorkspace.get(workspaceId) ?? []
+    writes.push(receipt)
+    writesByWorkspace.set(workspaceId, writes)
+    const ownWrites = writesByOwner.get(owner) ?? []
+    ownWrites.push(receipt)
+    writesByOwner.set(owner, ownWrites)
+  }
   const targets = new Map<string, Target>()
   const files = new Map<string, StudioMaterial>()
   let visited = 0
@@ -101,34 +150,44 @@ async function list(projectId: string, local: boolean): Promise<StudioMaterialsR
     try {
       const root = await realRoot(source)
       const ignored = await readIgnorePrefixes(root)
-      const { kind, workspace, workspaceId, sessionId, archived } = source
-      const written = new Map<string, Source>()
-      if (kind === 'local' || kind === 'session') {
-        for (const owner of kind === 'session' ? [source] : scope.filter(s => s.workspaceId === workspaceId && s.kind === 'session')) {
-          for (const path of (owner.writers ?? []).flatMap(id => writes.get(id) ?? [])) {
-            if (isAbsolute(path) && inside(source.root, path)) {
-              const full = join(root, relative(source.root, path))
-              if (!written.has(full)) written.set(full, owner)
-            }
-          }
-        }
+      const { kind, workspace, workspaceId, sessionId } = source
+      const written = new Map<string, Map<Source, Map<string, StudioMaterialSource['versions'][number]>>>()
+      const relevantWrites = kind === 'local' ? writesByWorkspace.get(workspaceId) : writesByOwner.get(source)
+      for (const { sessionId: writer, path, digest, recordedAt } of relevantWrites ?? []) {
+        const owner = writerSessions.get(writer)!
+        if (!isAbsolute(path) || !inside(source.root, path)) continue
+        const full = join(root, relative(source.root, path))
+        const owners = written.get(full) ?? new Map()
+        const versions = owners.get(owner) ?? new Map()
+        if ((versions.get(digest)?.recordedAt ?? -Infinity) < recordedAt) versions.set(digest, { digest, recordedAt })
+        owners.set(owner, versions)
+        written.set(full, owners)
       }
       async function add(path: string) {
         if (!permitted(root, path, ignored)) return
         const info = await fs.lstat(path)
         if (!info.isFile() || info.nlink !== 1 || await fs.realpath(path) !== path) return
-        const owner = written.get(path)
+        const writes = written.get(path)
         const existing = files.get(path)
-        if (existing && (!owner || existing.confirmedWrite)) return
+        const attachment = kind === 'session' && /^clipboard-\d{8}-\d{6}\./.test(basename(path))
+        const origins = [...(sessionId ? [relation(attachment ? { ...source, kind: 'attachment' } : source)] : []),
+          ...[...(writes ?? [])].map(([owner, versions]) => relation(owner, [...versions.values()]))]
+        const relations = mergeRelations([...(existing?.sources ?? []), ...origins])
+        const unique = relations.length === 1 ? relations[0] : undefined
+        const association = { sessionId: unique?.sessionId, archived: unique?.archived, sources: relations }
+        if (existing && (!writes || existing.confirmedWrite)) {
+          Object.assign(existing, association)
+          return
+        }
         const id = randomUUID()
         const row: StudioMaterial = {
           id, workspace, workspaceId, location: relative(root, path).split(sep).join('/'),
-          kind: owner ? 'session' : kind === 'session' && /^clipboard-\d{8}-\d{6}\./.test(basename(path)) ? 'attachment' : kind,
-          sessionId: owner?.sessionId ?? sessionId, archived: owner?.archived ?? archived,
-          inLocalDirectory: kind === 'local', confirmedWrite: !!owner, bytes: info.size, modified: info.mtimeMs,
+          kind: writes ? 'session' : attachment ? 'attachment' : kind,
+          ...association, inLocalDirectory: kind === 'local', confirmedWrite: !!writes, bytes: info.size, modified: info.mtimeMs,
         }
         files.set(path, row)
-        targets.set(id, { source, owner, path, version: stamp(info) })
+        if (existing) targets.delete(existing.id)
+        targets.set(id, { source, owners: [...(writes?.keys() ?? [])], path, version: stamp(info) })
       }
       async function visit(dir: string, depth: number) {
         if (depth > 24) { notices.add('部分目录层级过深，未展开。'); return }
@@ -168,14 +227,14 @@ export async function studioMaterials(request: StudioMaterialsRequest, reveal: (
   const target = listings.get(JSON.stringify([projectId,false]))?.get(request.id)
     ?? listings.get(JSON.stringify([projectId,true]))?.get(request.id)
   if (!target) throw Error(expired)
-  const { source, owner, path, version } = target
+  const { source, owners, path, version } = target
   const recheck = async () => {
     const root = await realRoot(source)
     if (!permitted(root, path, await readIgnorePrefixes(root)) || await fs.realpath(path) !== path) throw Error(expired)
     const info = await fs.lstat(path)
     const allowed = new Set(sources(projectId).map(s => JSON.stringify(s)))
     if (!info.isFile() || info.nlink !== 1 || stamp(info) !== version ||
-        !allowed.has(JSON.stringify(source)) || (owner && !allowed.has(JSON.stringify(owner)))) throw Error(expired)
+        !allowed.has(JSON.stringify(source)) || owners.some(owner => !allowed.has(JSON.stringify(owner)))) throw Error(expired)
   }
   try {
     await recheck()

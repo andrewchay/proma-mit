@@ -58,6 +58,18 @@ export interface StudioSourceRef {
 }
 
 /** 项目资料只返回展示用的相对位置，不接受渲染端拼接的磁盘路径。 */
+export interface StudioMaterialSource {
+  workspaceId: string
+  sessionId: string
+  sessionTitle: string
+  archived: boolean
+  attached: boolean
+  inSessionDirectory: boolean
+  /** 每个摘要保留最后一次写入时间。记录用于回看来源，预览仍读取当前原件。 */
+  versions: { digest: string; recordedAt: number }[]
+  tasks: { id: string; title: string }[]
+}
+
 export interface StudioMaterial {
   id: string
   kind: 'session' | 'attachment' | 'shared' | 'local'
@@ -68,6 +80,7 @@ export interface StudioMaterial {
   archived?: boolean
   inLocalDirectory: boolean
   confirmedWrite: boolean
+  sources?: StudioMaterialSource[]
   modified: number
   bytes: number
 }
