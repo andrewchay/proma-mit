@@ -1,7 +1,7 @@
 import { projectConversationAtom } from '@/atoms/project-conversation'
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { activeViewAtom, homePageAtom, type ActiveView } from '@/atoms/active-view'
+import { activeViewAtom, homePageAtom, resumeProjectSessionAtom, type ActiveView } from '@/atoms/active-view'
 import { enabledDevModulesAtom, isViewVisible, resolveVisibleView } from '@/atoms/dev-gate'
 import { WORK_MODULE_REGISTRY } from '@/atoms/work-module-registry'
 import { SessionToolsButton, StudioBar } from './StudioFrame'
@@ -24,7 +24,11 @@ export function StudioSurface({ children }: { children: ReactNode }) {
   const page = useSetAtom(homePageAtom)
   const projects = useAtomValue(workbenchProjectsAtom)
   const target = useAtomValue(projectConversationAtom)
-  const project = target ? projects.data.find(row => row.id === target.projectId)?.title || '项目对话' : undefined
+  const resume = useSetAtom(resumeProjectSessionAtom)
+  const project = target ? {
+    name: projects.data.find(row => row.id === target.projectId)?.title || '项目对话',
+    open: () => resume(target),
+  } : undefined
   const refresh = useSetAtom(refreshWorkbenchProjectsAtom)
   const [menu, toggle] = useAtom(useMemo(() => atom(false), []))
   const title = titles[view] ?? WORK_MODULE_REGISTRY.find(row => row.id === view)?.label ?? '工作台'

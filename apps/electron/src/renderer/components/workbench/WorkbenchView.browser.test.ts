@@ -33,6 +33,8 @@ beforeAll(async () => {
     import { createRoot } from 'react-dom/client'
     import { Provider, createStore, useAtomValue } from 'jotai'
     import { ModeSwitcher } from '${renderer}/components/app-shell/ModeSwitcher'
+    import { StudioSurface } from '${renderer}/components/workbench/StudioSurface'
+    import { homePageAtom, studioSessionAtom } from '${renderer}/atoms/active-view'
     import { WorkbenchView } from '${renderer}/components/workbench/WorkbenchView'
     import { NewMediaModuleView } from '${renderer}/components/new-media/NewMediaModuleView'
     import { activeViewAtom, studioProjectIdAtom, studioStartAtom } from '${renderer}/atoms/active-view'
@@ -183,6 +185,15 @@ beforeAll(async () => {
     store.set(agentModelIdAtom,'model-a')
     store.set(conversationsAtom,[{id:'chat-1',title:'原聊天',updatedAt:250,createdAt:1}])
     window.fixture = {
+      conversation:()=>{
+        projects[0].title = projects[1].title
+        store.set(ownerConversationNavigationAtom,{projectId:'p0',at:1})
+        store.set(agentSessionsAtom,[{id:'agent-project',title:'报告会话',projectId:'p1',workspaceId:'ws',updatedAt:300,createdAt:1}])
+        store.set(currentAgentSessionIdAtom,'agent-project')
+        store.set(appModeAtom,'agent')
+        store.set(activeViewAtom,'conversations')
+      },
+      location:()=>({page:store.get(homePageAtom),session:store.get(studioSessionAtom)}),
       history:()=>{
         store.set(draftSessionIdsAtom,new Set(['unsent']))
         store.set(conversationsAtom,[
@@ -199,6 +210,8 @@ beforeAll(async () => {
     }
     function App() {
       const view=useAtomValue(activeViewAtom)
+      const session=useAtomValue(currentAgentSessionIdAtom)
+      if(view==='conversations' && session==='agent-project') return <StudioSurface>对话内容</StudioSurface>
       return <><ModeSwitcher/><button type="button" onClick={window.fixture.workbench}>打开工作台</button>
         {view==='workbench' ? <WorkbenchView/> : view==='new-media' ? <NewMediaModuleView/> : <p>当前视图：{view}</p>}</>
     }
@@ -756,3 +769,19 @@ browserTest('浏览记录按需打开空白会话，清空只传会话编号，�
   expect(await page.getByText('暂无记录').count()).toBe(0)
   expect(await page.evaluate<number>('window.libraryCalls.length')).toBe(2)
 },20000)
+
+browserTest('完整对话顶部可按原会话返回同名项目，窄窗仍可直接进入全部项目', async () => {
+  await renderWorkbenchFixture(2, 800)
+  await page.evaluate('window.fixture.conversation()')
+  const header = page.locator('.gv-bar')
+  await header.getByRole('button', { name: '项目 1', exact: true }).click({ timeout: 3000 })
+  expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ view: 'project-studio', project: 'p1', start: 'overview' })
+  expect(await page.evaluate('window.fixture.location()')).toMatchObject({
+    session: { projectId: 'p1', workspaceId: 'ws', sessionId: 'agent-project' },
+  })
+  await page.evaluate('window.fixture.conversation()')
+  await header.getByRole('button', { name: '项目', exact: true }).press('Enter')
+  await page.locator('section[data-project-id="p1"]').waitFor()
+  expect(await page.evaluate('window.fixture.location()')).toMatchObject({ page: 'projects', session: null })
+  expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ view: 'workbench', owner: null })
+}, 15000)

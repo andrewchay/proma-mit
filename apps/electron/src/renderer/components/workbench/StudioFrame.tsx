@@ -1,6 +1,7 @@
 import { useRef, type ReactNode } from 'react'
 import { useSetAtom } from 'jotai'
-import { sessionToolsOpenAtom } from '@/atoms/active-view'
+import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
+import { homePageAtom, sessionToolsOpenAtom } from '@/atoms/active-view'
 import { PanelLeft, BookOpen, History, Menu, X } from 'lucide-react'
 import './studio.css'
 
@@ -11,9 +12,18 @@ export function SessionToolsButton() {
   </button>
 }
 
+export function useOpenProjects() {
+  const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
+  const home = useSetAtom(homePageAtom)
+  return () => {
+    navigateOwner(null)
+    home('projects')
+  }
+}
+
 interface Props {
   scopeLabel?: string
-  project?: string
+  project?: { name?: string; open: () => void }
   title: string
   home: () => void
   refresh?: () => void
@@ -22,6 +32,7 @@ interface Props {
 }
 
 export function StudioBar({ scopeLabel, project, title, home, refresh, menu, children }: Props) {
+  const openProjects = useOpenProjects()
   const guide = useRef<HTMLDialogElement>(null)
   return <header className="gv-bar titlebar-drag-region">
     {menu && <button className="gv-button gv-menu" aria-label="导航菜单" onClick={menu}><Menu size={18}/></button>}
@@ -32,8 +43,17 @@ export function StudioBar({ scopeLabel, project, title, home, refresh, menu, chi
       </svg><strong>Gravitas</strong><span>2.0</span>
     </button>
     <span className="gv-divider"/>
-    {project && <><span className="gv-optional">项目　/</span><b className="truncate">{project}</b><span>/</span></>}
-    <strong className="shrink-0">{title}</strong>
+    {project ? <nav className="gv-crumbs" aria-label="项目路径">
+      <button type="button" className="gv-button" title="全部项目" onClick={openProjects}>项目</button>
+      {project.name && <>
+        <span aria-hidden>/</span>
+        <button type="button" className="gv-button gv-project-link" title={project.name} onClick={project.open}>
+          <b className="truncate">{project.name}</b>
+        </button>
+      </>}
+      <span aria-hidden>/</span>
+      <strong className="shrink-0" aria-current="page">{title}</strong>
+    </nav> : <strong className="shrink-0">{title}</strong>}
     <div className="flex-1"/>
     {children}
     <span className="gv-pill gv-optional">{scopeLabel ?? (project ? '当前项目' : '个人空间')}</span>

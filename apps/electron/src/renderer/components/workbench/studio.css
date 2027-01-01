@@ -127,6 +127,11 @@ body:has(.gv-host), .gv-shell {
 }
 .gv-button svg { flex-shrink:0 }
 .gv-button:hover { background:var(--gv-hover) }
+.gv-crumbs { display:flex; align-items:center; gap:6px; min-width:0 }
+.gv-crumbs > span,.gv-crumbs > button:first-child { color:var(--gv-muted) }
+.gv-crumbs .gv-button { padding:6px; flex-shrink:0 }
+.gv-crumbs .gv-project-link { flex-shrink:1; min-width:0; max-width:32vw }
+.gv-crumbs .gv-button:hover,.gv-crumbs .gv-button:focus-visible { color:var(--gv-green); background:var(--gv-mint) }
 .gv-button:disabled { opacity:.44; cursor:default }
 .gv-button:focus-visible,.gv-brand:focus-visible { outline:2px solid var(--gv-green); outline-offset:1px }
 .gv-button.gv-outline,.gv-guide { background:var(--gv-paper); border:1px solid var(--gv-border); box-shadow:0 1px 2px #152d2006 }
@@ -155,6 +160,7 @@ body:has(.gv-host), .gv-shell {
 }
 @media(max-width:970px) {
   .gv-bar { gap:8px }
+  .gv-bar:has(.gv-crumbs) .gv-guide { display:none }
   .gv-optional { display:none }
   .gv-menu { display:flex }
   .gv-rail { display:none }

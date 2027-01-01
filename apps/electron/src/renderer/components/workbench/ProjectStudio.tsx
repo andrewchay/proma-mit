@@ -3,7 +3,7 @@ import { draftSessionIdsAtom } from '@/atoms/draft-session-atoms'
 import { StudioWork } from './StudioWork'
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
-import { homePageAtom, studioSessionAtom, projectQuestionAtom } from '@/atoms/active-view'
+import { studioSessionAtom, projectQuestionAtom } from '@/atoms/active-view'
 import { ModelSelector } from '../chat/ModelSelector'
 import { channelsAtom, channelsLoadedAtom } from '@/atoms/chat-atoms'
 import { DEFAULT_AGENT_RUNTIME, isRetiredAgentRuntime, type AgentRuntime } from '@gravitas/shared'
@@ -17,7 +17,7 @@ import { StudioModels } from './StudioModels'
 import { StudioPeople } from './StudioPeople'
 import { HomeRail } from './StudioHome'
 import { boardData, DocumentPage, filename, StudioBoard, TabIcon } from './StudioBoard'
-import { SessionToolsButton, StudioBar } from './StudioFrame'
+import { SessionToolsButton, StudioBar, useOpenProjects } from './StudioFrame'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, type PrimitiveAtom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import type { RoomEntry, StudioPassage } from '@gravitas/shared'
@@ -86,7 +86,7 @@ function Studio({ projectId }: { projectId: string }) {
   const showModule = target?.projectId === projectId
   const navigateOwner = useSetAtom(ownerConversationNavigationAtom)
   const start = useAtomValue(studioStartAtom)
-  const openHome = useSetAtom(homePageAtom)
+  const openProjects = useOpenProjects()
   const [page, setPage] = useAtom(useMemo(() => atom<Page>(start), [start]))
   const insightTab = useMemo(() => atom<InsightTab>('工作分析'), [])
   const [tab, setTab] = useAtom(insightTab)
@@ -168,7 +168,8 @@ function Studio({ projectId }: { projectId: string }) {
   return <main aria-label="项目工作台" className="gv-shell relative">
     {scope && <StudioModule projectId={projectId}/>}
     <div className={showModule && scope ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
-    <StudioBar project={lab ? undefined : scope?.project.title ?? '项目工作台'} title={lab && !config ? 'Agent 内观' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'}
+    <StudioBar project={lab ? undefined : { name: scope?.project.title, open: () => go('overview') }}
+      title={lab && !config ? 'Agent 内观' : page === 'document' ? '文档预览' : pages.find(p=>p[0]===page)?.[1] ?? '工作台'}
       menu={()=>toggle(!menu)} home={() => setView('workbench')} refresh={() => void refresh()}><SessionToolsButton/></StudioBar>
     {!scope ? <div className="p-8 text-sm" role="status">{error || '正在确认项目与绑定…'}
       {error && <button className={action} onClick={() => void refresh()}>重试</button>}</div> :
@@ -176,7 +177,7 @@ function Studio({ projectId }: { projectId: string }) {
         {menu && <button className="gv-veil" aria-label="关闭导航" onClick={()=>toggle(false)}/>}
         {lab ? <HomeRail resources={go} hub={go} current={config?page:undefined} onPeople={()=>go('people')} open={menu} close={() => toggle(false)} projects={[scope.project]} knowledge={knowledge} returnToProject={() => go(resume)}/> :
         <nav aria-label="项目内容" className={'gv-rail gv-local'+(menu?' gv-open':'')}>
-          <button className="gv-button gv-caption" onClick={()=>{navigateOwner(null);openHome('projects')}}><ArrowLeft size={16}/>返回全部项目</button>
+          <button className="gv-button gv-caption" onClick={openProjects}><ArrowLeft size={16}/>返回全部项目</button>
           <button className="gv-button gv-caption" onClick={()=>setView('workbench')}><PanelsTopLeft size={16}/>首页</button>
           <div className="gv-identity"><span className="gv-tile"><ChartLine size={19}/></span>
             <div className="min-w-0"><b className="block truncate">{scope.project.title}</b><small>当前项目</small></div></div>
