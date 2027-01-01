@@ -158,9 +158,12 @@ export async function checkDesktop(win, dir) {
   checks.push('history-relations-source-versions-task-attachment')
   await checkHistoryCandidates(history)
   checks.push('history-candidates-review-no-automatic-work')
+  const { checkB2Work } = await import('./b2-work.mjs')
+  const b2 = await checkB2Work(win, dir, restart, history)
+  checks.push('b2-independent-work-identity-continuation-reopen')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
-  appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation})+'\n')
+  appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation,b2})+'\n')
   appendFileSync(dir+'/status','PASS\n')
   // 仅同一隔离包重开一次。events.jsonl 已落盘，第二次或失败时不再重启。
   if (!restart) app.relaunch()

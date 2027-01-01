@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { createAgentSession, updateAgentSessionMeta } from '../../apps/electron/src/main/lib/agent-session-manager'
+import { createAgentWorkspace } from '../../apps/electron/src/main/lib/agent-workspace-manager'
+import { createChannel } from '../../apps/electron/src/main/lib/channel-manager'
+import { getConfigDir } from '../../apps/electron/src/main/lib/config-paths'
+import { saveProjectOwnerGoalDraft } from '../../apps/electron/src/main/lib/project-owner-goal-service'
+import { createProject, listAgentExecutionsByProject } from '../../apps/electron/src/main/lib/project-sqlite-store'
+import { bindWorkspaceToProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
+
+const fileName = 'B2 合成回款依据.csv'
+const prompt = 'B2 续研样例。发票 1000，贷项 100，两次实收 600 和 300。请核对余额。'
+const answer = 'B2 合成复算，余额 0。'
+const modelId = 'gpt-4o-mini'
+
+function fixture(dir) {
+  const folder = dir + '/b2-study'
+  mkdirSync(folder)
+  const root = realpathSync(folder)
+  const projectId = createProject({ title:'Atlas Ledger B2 隔离试点', description:'' }).id
+  const workspaceId = createAgentWorkspace('B2 隔离环境',root).id
+  assert(bindWorkspaceToProject(projectId,workspaceId))
+  const [primary, prior, unrelated] = ['B2 研究来源','B2 前期归档','待拒绝样本'].map(title =>
+    createAgentSession(title,undefined,workspaceId,undefined,'ai-sdk').id)
+  for (const sessionId of [primary,prior,unrelated]) updateAgentSessionMeta(sessionId,{ projectId })
+  updateAgentSessionMeta(prior,{ archived:true })
+  const input = { objective:'复核 B2 分期到账与贷项冲抵', constraints:[], acceptanceCriteria:['保存可追溯的余额复算'] }
+  saveProjectOwnerGoalDraft(projectId,0,input,undefined,{ recordManagementMessage:false })
+  const file = root+'/'+fileName
+  writeFileSync(file,'invoice,credit,payment_1,payment_2\n1000,100,600,300\n')
+  appendFileSync(getConfigDir()+'/file-mutations.jsonl',JSON.stringify({ type:'settled', id:randomUUID(),sessionId:primary,
+    tool:'write',status:'ok',path:file,postHash:'b'.repeat(64),createdAt:new Date().toISOString(),bootId:'B2' })+'\n')
+  const result={ projectId, workspaceId, primary, prior, unrelated, input }
+  writeFileSync(dir+'/b2-work.json',JSON.stringify(result))
+  return result
+}
+
+async function research(payload, root, run, ready) {
+  const requests = []
+  const server = createServer(async (req,res) => {
+    let raw=''
+    for await (const chunk of req) raw += chunk
+    requests.push(raw)
+    const meta={id:'chatcmpl-b2',created:1767225600,model:modelId,object:'chat.completion.chunk',
+      usage:{prompt_tokens:16,completion_tokens:8,total_tokens:24}}
+    res.writeHead(200,{'Content-Type':'text/event-stream'})
+    for (const [delta,finish_reason] of [[{role:'assistant',content:answer},null],[{},'stop']]) {
+      res.write('data: '+JSON.stringify({...meta,choices:[{index:0,delta,finish_reason}]})+'\n\n')
+    }
+    res.end('data: [DONE]\n\n')
+  })
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  try {
+    const channel=createChannel({name:'B2 本机合成',provider:'openai',apiKey:'qa-only',enabled:true,
+      baseUrl:'http://127.0.0.1:'+server.address().port+'/v1',models:[{id:modelId,name:'B2 本机合成',enabled:true}]})
+    const send={sessionId:payload.primary,workspaceId:payload.workspaceId,channelId:channel.id,modelId,agentRuntime:'ai-sdk',
+      userMessage:prompt,disableTools:true,startedAt:Date.now()}
+    await run('window.electronAPI.sendAgentMessage('+JSON.stringify(send)+')')
+    await ready('window.electronAPI.getAgentSessionTranscript('+JSON.stringify(payload.primary)+').then(rows=>JSON.stringify(rows).includes('+JSON.stringify(answer)+'))','合成复算回执')
+    assert.equal(requests.length,1)
+    assert(requests[0].includes(prompt))
+    writeFileSync(root+'/b2-model-requests','1')
+  } finally { server.close() }
+}
+
+export async function checkB2Work(win, dir, restart, { run, ready, click }) {
+  const scope=restart?JSON.parse(readFileSync(dir+'/b2-work.json','utf8')):fixture(dir)
+  const web=win.webContents
+  if (!restart) {
+    const loaded = new Promise(resolve => web.once('did-finish-load',resolve))
+    web.reload()
+    await loaded
+  } else {
+    web.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+    web.sendInputEvent({type:'keyUp',keyCode:'Escape'})
+  }
+  const call = (kind, props={}) => run('window.electronAPI.paa.project.studioHistoryWork('+JSON.stringify({
+    projectId:scope.projectId,workspaceId:scope.workspaceId,kind,...props,
+  })+')')
+  const card = 'document.querySelector('+JSON.stringify('section[data-project-id="'+scope.projectId+'"]')+')'
+  await click('Gravitas 首页')
+  await click('全部项目')
+  await ready(card,'B2 项目')
+  const began=Date.now()
+  await click('继续工作',card)
+  await click('项目工作')
+  const detail='document.querySelector("[data-historical-work]")'
+  const title='B2 回款复算'
+  const issue='复核第二笔回款的证明'
+  if (!restart) {
+    await click('查找历史候选')
+    const row=id=>'document.querySelector('+JSON.stringify('[data-history-candidate="'+id+'"] input')+')'
+    await ready(row(scope.primary),'B2 主候选')
+    await run(row(scope.unrelated)+'.click()')
+    await click('拒绝所选候选')
+    await click('查找历史候选')
+    await ready(row(scope.primary),'B2 拒绝后剩余候选')
+    await run(row(scope.primary)+'.click()')
+    await run(row(scope.prior)+'.click()')
+    const name='[...document.querySelectorAll("label")].find(label=>label.textContent.trim()==="工作名称")?.querySelector("input")'
+    const fill=(target,value)=>run('(()=>{const field='+target+';Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),"value").set.call(field,'+
+      JSON.stringify(value)+');field.dispatchEvent(new Event("input",{bubbles:true}))})()')
+    await ready(name,'工作名称')
+    await fill(name,title)
+    await click('确认历史工作')
+    await ready(detail+'?.innerText.includes('+JSON.stringify(title)+')','已确认 B2 Work')
+    const candidate=await call('list')
+    const work=candidate.works[0]
+    assert.equal(candidate.works.length,1)
+    assert.equal(work.sources.length,2)
+    assert.deepEqual(candidate.rejected,[scope.unrelated])
+    const repeat=await call('confirm',{title,sessionIds:[scope.primary,scope.prior],requestId:randomUUID()})
+    assert.equal(repeat.focusedWorkId,work.id)
+    const goal='[...'+detail+'.querySelectorAll("label")].find(label=>label.textContent.includes("项目目标"))?.querySelector("input")'
+    await ready(goal,'B2 目标')
+    await run(goal+'.click()')
+    await fill(detail+'.querySelector("textarea")',issue)
+    await click('保存目标与问题')
+    await ready(detail+'?.innerText.includes("复核 B2 分期到账与贷项冲抵")','已保存 B2 目标')
+    saveProjectOwnerGoalDraft(scope.projectId,1,{...scope.input,objective:'完成 B2 合成回款复算'},undefined,{recordManagementMessage:false})
+    await click('继续来源会话',detail)
+    await ready('document.querySelector('+JSON.stringify('[data-studio-session="'+scope.primary+'"]')+')','继续 B2 来源')
+    await research(scope,dir,run,ready)
+    writeFileSync(dir+'/b2-work-id',work.id)
+  } else {
+    const workId=readFileSync(dir+'/b2-work-id','utf8')
+    await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(workId),'重开同一 B2 Work')
+    assert(await run(detail+'.querySelector("textarea").value==='+JSON.stringify(issue)))
+    assert(await run(detail+'.innerText.includes("完成 B2 合成回款复算")'))
+    await ready(detail+'?.innerText.includes('+JSON.stringify(fileName)+')','重开 B2 成果')
+    await click(fileName,detail)
+    await ready(detail+'?.querySelector("pre")?.textContent.includes("1000,100,600,300")','已重开原件')
+    await click('继续来源会话',detail)
+    await ready('window.electronAPI.getAgentSessionTranscript('+JSON.stringify(scope.primary)+').then(rows=>JSON.stringify(rows).includes('+JSON.stringify(answer)+'))','重开研究回执')
+    assert.equal(readFileSync(dir+'/b2-model-requests','utf8'),'1')
+  }
+  assert.deepEqual(listAgentExecutionsByProject(scope.projectId),[])
+  assert(existsSync(dir+'/b2-work-id'))
+  return { elapsedMs:Date.now()-began, originalResponses:1, recovered:restart, mode:'local-synthetic' }
+}

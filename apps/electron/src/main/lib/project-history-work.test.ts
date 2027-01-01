@@ -1,0 +1,77 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createAgentSession, updateAgentSessionMeta } from './agent-session-manager'
+import { createAgentWorkspace } from './agent-workspace-manager'
+import { applyWorkCommand, listGoals } from './goal-service'
+import { studioHistoryWork, historyWorkSessions } from './project-history-work'
+import { saveProjectOwnerGoalDraft } from './project-owner-goal-service'
+import { closeProjectDb, createProject, initProjectDb, listAgentExecutionsByProject } from './project-sqlite-store'
+import { bindWorkspaceToProject, unbindWorkspaceFromProject } from './project-workspace-bindings'
+
+const dir = mkdtempSync(join(tmpdir(),'history-work-'))
+const original = process.env.PROMA_TEST_CONFIG_DIR
+beforeAll(async () => {
+  process.env.PROMA_TEST_CONFIG_DIR = dir
+  await initProjectDb()
+})
+afterAll(() => {
+  closeProjectDb()
+  if (original === undefined) delete process.env.PROMA_TEST_CONFIG_DIR
+  else process.env.PROMA_TEST_CONFIG_DIR = original
+  rmSync(dir,{ recursive:true, force:true })
+})
+
+test('B2 的确认重放、目标换版、多来源、拆分与重开保留独立身份', async () => {
+  const projectId = createProject({ title:'隔离 B2', description:'' }).id
+  const workspaceId = createAgentWorkspace('隔离 B2').id
+  const scope = { projectId, workspaceId }
+  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
+  const sources = ['B2 原会话','B2 归档','后续研究','未采用'].map((title,index) => {
+    const session = createAgentSession(title,undefined,workspaceId)
+    updateAgentSessionMeta(session.id,{ projectId, archived:index===1 })
+    return session.id
+  })
+  const otherProjectId = createProject({ title:'其他项目', description:'' }).id
+  const foreign = createAgentSession('同名 B2',undefined,workspaceId)
+  updateAgentSessionMeta(foreign.id,{ projectId:otherProjectId })
+  const goal = applyWorkCommand({ ...scope, kind:'project-work', objective:'核对 B2 证明' })
+  const goalSnapshot = listGoals()
+  const projectGoal = { objective:'复核到账差额', constraints:[], acceptanceCriteria:['保留付款和贷项的原始依据'] }
+  saveProjectOwnerGoalDraft(projectId,0,projectGoal,undefined,{ recordManagementMessage:false })
+  const select = { ...scope, kind:'confirm' as const, title:'B2', sessionIds:sources.slice(0,2), requestId:randomUUID() }
+  expect(() => studioHistoryWork({ ...select, sessionIds:[foreign.id] })).toThrow()
+  const created = studioHistoryWork(select)
+  const id = created.focusedWorkId!
+  expect(id).not.toBe(goal.id)
+  expect(studioHistoryWork(select)).toEqual(created)
+  expect(studioHistoryWork({ ...select, requestId:randomUUID() }).works).toHaveLength(1)
+  expect(() => studioHistoryWork({ ...select, title:'其他工作' })).toThrow()
+  expect(created.works[0]?.sources.map(row=>row.sessionId).sort()).toEqual(sources.slice(0,2).sort())
+  const link = studioHistoryWork({ ...scope, kind:'link', workId:id, revision:1, requestId:randomUUID(), sessionIds:[sources[2]!] })
+  expect(link.works[0]?.sources).toHaveLength(3)
+  const reject = studioHistoryWork({ ...scope, kind:'reject', requestId:randomUUID(), sessionIds:[sources[3]!] })
+  expect(reject.rejected).toEqual([sources[3]!])
+  const saved = studioHistoryWork({ ...scope, kind:'review', workId:id, revision:2, requestId:randomUUID(),
+    issue:'核对分期到账', goalIds:[goal.id,'project-goal:'+projectId] })
+  expect(saved.works[0]?.goals).toHaveLength(2)
+  const split = studioHistoryWork({ ...scope, kind:'split', workId:id, revision:3, title:'后续研究', requestId:randomUUID(), sessionIds:[sources[2]!] })
+  expect(split.works).toHaveLength(2)
+  expect(split.works.find(row=>row.id === id)?.sources).toHaveLength(2)
+  expect(split.works[0]?.goals).toEqual([])
+  saveProjectOwnerGoalDraft(projectId,1,{ ...projectGoal, objective:'复核最终到账差额' },undefined,{ recordManagementMessage:false })
+  updateAgentSessionMeta(sources[0]!,{ modelId:'replacement-model' })
+  closeProjectDb()
+  await initProjectDb()
+  const reopened = studioHistoryWork({ ...scope, kind:'list' })
+  const work = reopened.works.find(row=>row.id === id)!
+  expect(work.issue).toBe('核对分期到账')
+  expect(work.goals.find(row=>row.id === 'project-goal:'+projectId)?.revision).toBe(2)
+  expect(historyWorkSessions(scope,id)).toEqual(new Set(sources.slice(0,2)))
+  expect(listGoals()).toEqual(goalSnapshot)
+  expect(listAgentExecutionsByProject(projectId)).toEqual([])
+  unbindWorkspaceFromProject(projectId,workspaceId)
+  expect(() => studioHistoryWork(select)).toThrow()
+})

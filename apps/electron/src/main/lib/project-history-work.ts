@@ -1,0 +1,188 @@
+import { randomUUID } from 'node:crypto'
+import type { StudioHistoricalWork, StudioWorkRequest, StudioWorkResult } from '@gravitas/shared'
+import { isProjectConversation } from '../../types/project-archive'
+import { listAgentSessions } from './agent-session-manager'
+import { listGoals } from './goal-service'
+import { getProject, getProjectDb } from './project-sqlite-store'
+import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
+import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
+
+type Scope = Pick<StudioWorkRequest, 'projectId' | 'workspaceId'>
+type Work = Pick<StudioHistoricalWork, 'id' | 'title' | 'issue' | 'revision' | 'status'> & {
+  sessionIds: string[]
+  goalIds: string[]
+}
+type Registry = {
+  works: Work[]
+  rejected: string[]
+  receipts: { id: string; command: string; workId?: string }[]
+}
+
+function registry(scope: Scope): Registry {
+  const row = getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=? AND workspace_id=?')
+    .get(scope.projectId, scope.workspaceId) as { payload: string } | undefined
+  return row ? JSON.parse(row.payload) as Registry : { works: [], rejected: [], receipts: [] }
+}
+
+function assertScope(scope: Scope) {
+  const project = typeof scope.projectId === 'string' && getProject(scope.projectId)
+  if (!project || project.archivedAt || typeof scope.workspaceId !== 'string'
+    || !hasProjectWorkspaceBinding(scope.projectId, scope.workspaceId)) throw Error('项目与工作空间绑定已变化')
+}
+
+function scopedSessions(scope: Scope) {
+  return new Map(listAgentSessions().filter(row => isProjectConversation(row, scope)).map(row => [row.id, row]))
+}
+
+function goalView(scope: Scope) {
+  const all = listGoals()
+  const legacy = new Set(all.flatMap(goal => {
+    const source = goal.work?.source
+    return source && 'sessionId' in source && source.sessionId ? [source.sessionId] : []
+  }))
+  const project = all.filter(goal => goal.work?.projectId === scope.projectId
+    && (!goal.workspaceId || goal.workspaceId === scope.workspaceId))
+  const available = new Map<string, StudioHistoricalWork['goals'][number]>(project.map(goal => [goal.id, {
+    id: goal.id, title: goal.title, revision: goal.work!.goalRevision, available: true, objective: goal.objective,
+  }]))
+  const draft = getProjectOwnerGoalDraft(scope.projectId)
+  if (draft) {
+    const id = 'project-goal:' + scope.projectId
+    available.set(id, { id, title: '项目目标', revision: draft.revision, available: true,
+      objective: draft.goal.objective, criteria: draft.goal.acceptanceCriteria })
+  }
+  return { legacy, available }
+}
+
+function identifiers(input: unknown, allowEmpty = false): string[] {
+  if (!Array.isArray(input) || input.length > 100 || (!allowEmpty && !input.length)
+    || input.some(id => typeof id !== 'string' || !id || id.length > 128)) throw Error('请选择有效的来源或目标')
+  return [...new Set<string>(input)].sort()
+}
+
+function titleOf(title: unknown) {
+  if (typeof title !== 'string' || !title.trim() || title.trim().length > 120) throw Error('请输入 1–120 字的工作名称')
+  return title.trim()
+}
+
+export function registeredHistorySessions(scope: Scope) {
+  const state = registry(scope)
+  return {
+    linked: new Set(state.works.flatMap(work => work.sessionIds)),
+    rejected: new Set(state.rejected),
+  }
+}
+
+export function historyWorkSessions(scope: Scope, workId: string) {
+  assertScope(scope)
+  const item = registry(scope).works.find(work => work.id === workId)
+  if (!item) throw Error('工作已移动或不可用')
+  return new Set(item.sessionIds)
+}
+
+export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult {
+  assertScope(request)
+  const context = scopedSessions(request)
+  const goals = goalView(request)
+  let snapshot!: Registry
+  let focusedWorkId: string | undefined
+  if (request.kind === 'list') snapshot = registry(request)
+  else {
+    if (typeof request.requestId !== 'string' || !/^[a-z0-9-]{16,80}$/i.test(request.requestId)) throw Error('操作标识无效')
+    const database = getProjectDb()
+    database.transaction(() => {
+      assertScope(request)
+      snapshot = registry(request)
+      const { requestId, ...operation } = request
+      const command = JSON.stringify(operation)
+      const receipt = snapshot.receipts.find(row => row.id === requestId)
+      if (receipt) {
+        if (receipt.command !== command) throw Error('操作已用于不同的内容，请重新确认')
+        focusedWorkId = receipt.workId
+        return
+      }
+      const confirmable = (id: string) => {
+        const current = context.get(id)
+        if (!current || current.goalId || goals.legacy.has(id)) throw Error('来源会话已关联旧工作、移除或转移')
+      }
+      const insert = (title: string, sessionIds: string[]) => {
+        const record: Work = { id: 'work-' + randomUUID(), title, sessionIds, goalIds: [], issue: '', revision: 1, status:'active' }
+        snapshot.works.unshift(record)
+        return record.id
+      }
+      const unused = (id: string) => {
+        confirmable(id)
+        if (snapshot.works.some(work => work.sessionIds.includes(id))) throw Error('来源已登记，请打开原工作')
+      }
+      switch (request.kind) {
+        case 'confirm': {
+          const ids = identifiers(request.sessionIds)
+          const title = titleOf(request.title)
+          ids.forEach(confirmable)
+          const existing = snapshot.works.find(work => work.title === title
+            && work.sessionIds.length === ids.length && ids.every(id => work.sessionIds.includes(id)))
+          if (!existing) ids.forEach(unused)
+          focusedWorkId = existing?.id ?? insert(title, ids)
+          snapshot.rejected = snapshot.rejected.filter(id => !ids.includes(id))
+          break
+        }
+        case 'reject': {
+          const ids = identifiers(request.sessionIds)
+          ids.forEach(unused)
+          snapshot.rejected = [...new Set([...snapshot.rejected, ...ids])]
+          break
+        }
+        case 'link':
+        case 'split':
+        case 'review': {
+          const work = snapshot.works.find(row => row.id === request.workId)
+          if (!work || work.revision !== request.revision) throw Error('工作已变化，请重新核对')
+          focusedWorkId = work.id
+          if (request.kind === 'link') {
+            const ids = identifiers(request.sessionIds).filter(id => !work.sessionIds.includes(id))
+            ids.forEach(unused)
+            work.sessionIds = [...work.sessionIds, ...ids]
+            snapshot.rejected = snapshot.rejected.filter(id => !ids.includes(id))
+          } else if (request.kind === 'split') {
+            const ids = identifiers(request.sessionIds)
+            if (ids.length >= work.sessionIds.length || ids.some(id => !work.sessionIds.includes(id))) {
+              throw Error('拆分至少保留一条原来源')
+            }
+            ids.forEach(confirmable)
+            const title = titleOf(request.title)
+            work.sessionIds = work.sessionIds.filter(id => !ids.includes(id))
+            focusedWorkId = insert(title, ids)
+          } else {
+            const goalIds = identifiers(request.goalIds, true)
+            if (goalIds.some(id => !goals.available.has(id) && !work.goalIds.includes(id))) throw Error('目标不在本项目范围内')
+            if (typeof request.issue !== 'string' || request.issue.length > 2000) throw Error('请填写 2000 字以内的待解决问题')
+            if (request.status !== undefined) {
+              if (!['active','paused','archived'].includes(request.status)) throw Error('工作状态无效')
+              work.status = request.status
+            }
+            work.goalIds = goalIds
+            work.issue = request.issue.trim()
+          }
+          work.revision++
+          break
+        }
+        default: throw Error('未知的历史工作操作')
+      }
+      snapshot.receipts.push({ id: requestId, command, workId: focusedWorkId })
+      database.prepare(`INSERT INTO project_history_work(project_id,workspace_id,payload) VALUES (?,?,?)
+        ON CONFLICT(project_id,workspace_id) DO UPDATE SET payload=excluded.payload`)
+        .run(request.projectId, request.workspaceId, JSON.stringify(snapshot))
+    }, 'immediate')()
+  }
+  return {
+    works: snapshot.works.map(work => ({
+      id: work.id, title: work.title, revision: work.revision, issue: work.issue, status:work.status,
+      sources: work.sessionIds.map(sessionId => {
+        const row = context.get(sessionId)
+        return { sessionId, title: row?.title ?? '来源待核对', archived: !!row?.archived, available: !!row }
+      }),
+      goals: work.goalIds.map(id => goals.available.get(id) ?? { id, revision: 0, title: '目标待核对', available: false }),
+    })),
+    goals: [...goals.available.values()], rejected: snapshot.rejected, focusedWorkId,
+  }
+}

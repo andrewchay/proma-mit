@@ -79,7 +79,7 @@ export async function checkHistoryRelations(win, dir, restart) {
 
   async function ready(expression, label) {
     for (let attempt = 0; attempt < 80; attempt++) {
-      if (await run('Boolean(' + expression + ')')) return
+      if (await run('Promise.resolve(' + expression + ').then(Boolean)')) return
       await new Promise(resolve => setTimeout(resolve, 120))
     }
     throw Error('历史关系 QA 未找到 ' + label)

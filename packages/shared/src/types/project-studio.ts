@@ -87,6 +87,7 @@ export interface StudioMaterial {
 export type StudioMaterialsRequest = { projectId: string } & (
   | { kind: 'list'; local?: boolean }
   | { kind: 'history'; workspaceId: string }
+  | { kind: 'work'; workspaceId: string; workId: string }
   | { kind: 'preview' | 'reveal'; id: string }
 )
 export interface StudioHistoryCandidate {
@@ -104,5 +105,35 @@ export interface StudioMaterialsResult {
   rows: StudioMaterial[]
   notices: string[]
   preview?: string
-  history?: { sessions: StudioHistoryCandidate[]; registeredCount: number }
+  history?: { sessions: StudioHistoryCandidate[]; registeredCount: number; rejectedCount?: number }
+}
+
+export interface StudioHistoricalWork {
+  id: string
+  title: string
+  revision: number
+  status: 'active' | 'paused' | 'archived'
+  issue: string
+  sources: { sessionId: string; title: string; archived: boolean; available: boolean }[]
+  goals: { id: string; title: string; revision: number; available: boolean; objective?: string; criteria?: string[] }[]
+}
+
+type StudioWorkMutation = { requestId: string } & (
+  | { kind: 'confirm'; title: string; sessionIds: string[] }
+  | { kind: 'reject'; sessionIds: string[] }
+  | { kind: 'link'; workId: string; revision: number; sessionIds: string[] }
+  | { kind: 'split'; workId: string; revision: number; title: string; sessionIds: string[] }
+  | { kind: 'review'; workId: string; revision: number; issue: string; goalIds: string[]; status?: StudioHistoricalWork['status'] }
+)
+
+export type StudioWorkRequest = { projectId: string; workspaceId: string } & (
+  | { kind: 'list' }
+  | StudioWorkMutation
+)
+
+export interface StudioWorkResult {
+  works: StudioHistoricalWork[]
+  goals: StudioHistoricalWork['goals']
+  rejected: string[]
+  focusedWorkId?: string
 }

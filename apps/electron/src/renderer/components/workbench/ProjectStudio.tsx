@@ -432,6 +432,18 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
         <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>setPage('overview')}><TabIcon/>项目看板</button>
         {entry && <StudioWork key={keyOf(entry)} projectId={projectId} workspaceId={entry.workspaceId} sessions={resumable}
           busy={busy} resume={id => { showTeam(false); chooseArchive(''); void open(id) }} settings={() => setPage('bindings')}
+          reviewSource={(id, readOnly) => {
+            if (draft.trim()) { setError('请先保留或清空当前草稿，再打开来源会话。'); return }
+            showTeam(false)
+            if (readOnly) {
+              setPage('overview')
+              showHistory(true)
+              chooseArchive(id)
+            } else {
+              chooseArchive('')
+              void open(id)
+            }
+          }}
           history={() => { showTeam(false); chooseArchive(''); showHistory(true) }}/>}
         {scope.board.docs.map(item=><button className="gv-button" key={item.documentId} title={item.location} aria-pressed={page==='document' && item===doc} onClick={()=>showDocument(item.documentId)}>
           <TabIcon doc={item}/><span className="max-w-36 truncate">{filename(item).replace(/\.[^.]+$/,'')}</span></button>)}

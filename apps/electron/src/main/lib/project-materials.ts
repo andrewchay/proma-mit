@@ -13,6 +13,7 @@ import { listConfirmedSessionWriteReceipts } from './agent-runtime/file-mutation
 import { readIgnorePrefixes } from './project-file-changes'
 import { listGoals } from './goal-service'
 import { projectHistoryCandidates } from './project-history-candidates'
+import { historyWorkSessions, registeredHistorySessions } from './project-history-work'
 
 const fs: typeof native = process.versions.electron ? require('original-fs').promises : native
 const excluded = new Set(['node_modules', 'dist', 'build', '__pycache__', 'venv', 'coverage'])
@@ -227,9 +228,14 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
     const scopeIds = new Set(scope.filter(source => source.kind === 'session' && source.workspaceId === historyWorkspaceId).map(source => source.sessionId))
     const historyScope = { projectId, workspaceId: historyWorkspaceId }
     const eligible = listAgentSessions().filter(session => scopeIds.has(session.id) && isProjectConversation(session, historyScope))
+    const history = projectHistoryCandidates(historyScope, eligible, listGoals(), tasksBySession, files.values(), incompleteScan)
+    const registered = registeredHistorySessions(historyScope)
+    const linkedCount = history.sessions.filter(row => registered.linked.has(row.sessionId)).length
+    const rejectedCount = history.sessions.filter(row => registered.rejected.has(row.sessionId)).length
     return {
       rows: [], notices: [...notices],
-      history: projectHistoryCandidates(historyScope, eligible, listGoals(), tasksBySession, files.values(), incompleteScan),
+      history: { sessions: history.sessions.filter(row => !registered.linked.has(row.sessionId) && !registered.rejected.has(row.sessionId)),
+        registeredCount: history.registeredCount + linkedCount, rejectedCount },
     }
   }
   const key = JSON.stringify([projectId,local])
@@ -245,6 +251,16 @@ export async function studioMaterials(request: StudioMaterialsRequest, reveal: (
   if (kind === 'history') {
     if (typeof request.workspaceId !== 'string' || !request.workspaceId) throw Error('请先选择执行环境')
     return list(projectId, false, request.workspaceId)
+  }
+  if (kind === 'work') {
+    historyWorkSessions(request, request.workId)
+    const result = await list(projectId, false)
+    const ids = historyWorkSessions(request, request.workId)
+    const rows = result.rows.flatMap(row => {
+      const sources = row.sources?.filter(source => source.workspaceId === request.workspaceId && ids.has(source.sessionId))
+      return sources?.length ? [{ ...row, sources }] : []
+    })
+    return { ...result, rows }
   }
   if (kind !== 'preview' && kind !== 'reveal') throw Error('未知资料操作')
   const target = listings.get(JSON.stringify([projectId,false]))?.get(request.id)

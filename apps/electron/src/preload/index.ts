@@ -2073,6 +2073,7 @@ export interface ElectronAPI {
     project: {
       studioSource: (request: import('@gravitas/shared').StudioSourceRequest) => Promise<import('@gravitas/shared').StudioSourceRef>
       studioMaterials: (request: import('@gravitas/shared').StudioMaterialsRequest) => Promise<import('@gravitas/shared').StudioMaterialsResult>
+      studioHistoryWork: (request: import('@gravitas/shared').StudioWorkRequest) => Promise<import('@gravitas/shared').StudioWorkResult>
       studioLibrary: (request: import('@gravitas/shared').StudioLibraryRequest) => Promise<import('@gravitas/shared').StudioPassage[]>
       studioAgenda: (projectId: string) => Promise<import('@gravitas/shared').StudioDeadline[]>
       studioApps: (request: import('@gravitas/shared').StudioAppsRequest) => Promise<import('@gravitas/shared').StudioDomain[]>
@@ -5140,6 +5141,7 @@ const electronAPI: ElectronAPI = {
       listProjects: (includeArchived) => ipcRenderer.invoke(PROJECT_IPC_CHANNELS.LIST_PROJECTS, includeArchived),
       studioSource: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_SOURCE, request),
       studioMaterials: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_MATERIALS, request),
+      studioHistoryWork: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_HISTORY_WORK, request),
       studioLibrary: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_LIBRARY, request),
       studioAgenda: projectId => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_AGENDA, projectId),
       studioApps: request => ipcRenderer.invoke(PROJECT_CHAIN_IPC.STUDIO_APPS, request),

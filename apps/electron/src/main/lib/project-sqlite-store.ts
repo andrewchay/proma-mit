@@ -1924,6 +1924,12 @@ function migrate(database: SqliteCompat): void {
       PRIMARY KEY (project_id, workspace_id)
     );
     CREATE INDEX IF NOT EXISTS idx_pwb_workspace ON project_workspace_bindings(workspace_id);
+    CREATE TABLE IF NOT EXISTS project_history_work (
+      project_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      PRIMARY KEY (project_id, workspace_id)
+    );
     CREATE TABLE IF NOT EXISTS project_file_change_observations (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -2361,6 +2367,7 @@ export function deleteProject(id: string): boolean {
   if (!existing) return false
   const tx = database.transaction(() => {
     database.prepare('DELETE FROM project_app_pins WHERE project_id = ?').run(id)
+    database.prepare('DELETE FROM project_history_work WHERE project_id = ?').run(id)
     database.prepare('DELETE FROM project_insight_events WHERE project_id = ?').run(id)
     // 级联删除项目下所有数据
     const tasks = database.prepare(`SELECT id FROM tasks WHERE project_id = ?`).all(id) as Array<{ id: string }>
