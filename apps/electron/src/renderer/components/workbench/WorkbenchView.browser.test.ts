@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { chromium, type Browser, type Page } from '@playwright/test'
 import type { AgentSendInput } from '@gravitas/shared'
@@ -219,12 +220,15 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+let fixtureIndex = 0
 async function renderWorkbenchFixture(count: number, width: number, reschedule = false, capability = false) {
-  await page.goto('about:blank')
+  // 每个样例使用独立页面。让 Chromium 直接加载同一份构建产物，避免逐次通过 Playwright 传送整个工作台脚本。
+  const html = join(dir, `workbench-${++fixtureIndex}.html`)
+  writeFileSync(html, `<meta charset="utf-8"><link rel="stylesheet" href="./app.css"><div id="root"></div>
+    <script>window.projectCount=${count};window.rescheduleFixture=${reschedule};window.capabilityFixture=${capability}</script>
+    <script src="./entry.js"></script>`)
   await page.setViewportSize({ width, height: 850 })
-  await page.setContent(`<div id="root"></div><script>window.projectCount=${count};window.rescheduleFixture=${reschedule};window.capabilityFixture=${capability}</script>`)
-  await page.addStyleTag({ path: join(dir, 'app.css') })
-  await page.addScriptTag({ path: join(dir, 'entry.js') })
+  await page.goto(pathToFileURL(html).href)
 }
 
 for (const count of [1, 10, 30]) {
