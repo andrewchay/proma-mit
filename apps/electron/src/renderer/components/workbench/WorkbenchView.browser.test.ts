@@ -131,7 +131,7 @@ beforeAll(async () => {
         },
         read: async (_, request) => {
           const file = request.kind === 'file'
-          return { label:file?'报告.csv':'网页',kind:request.kind,snapshot:{snapshotId:file?'doc':'web',version:'1234',capturedAt:100,missingReasons:[]},rows:[{location:'第 1 行',text:file?'收入 15 元':'收入 10 元'}] }
+          return { label:file?'报告.csv':'网页',kind:request.kind,snapshot:{snapshotId:file?'doc':'web',version:'1234',capturedAt:100,missingReasons:[]},rows:[{location:'第 1 行',text:file?'收入 15 元':'收入 10 元'}, {location:'第 11 行',text:'差额 HKD 700.00'}, {location:'第 12 行',text:'差额 HKD 0.00'}] }
         },
         fileQuestions: async (_, key, turn) => key === 'doc' ? [{ sessionId:'linked', turnId:'asked', currentRow:0,
           excerpts:turn === 'asked' ? ['原答复 [2]'] : undefined, at:1000, citation:2, row:0, comparison:'initial', state:'changed' }] : [{ sessionId:'linked', turnId:'asked', currentRow:0, at:1000,
@@ -437,6 +437,36 @@ browserTest('G47 单独保存证据不打开整页提问，换版后必须重新
   await click('读取当前页')
   await submit.waitFor()
   expect(await page.getByText(/页面已换版/).count()).toBe(0)
+}, 20000)
+
+browserTest('G49 搜索与已选原文不一致时阻断旧引用，明确选择后按新位置核对', async () => {
+  await renderWorkbenchFixture(1, 1280)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  for (const label of ['打开工作台', '浏览网页', '启用浏览', '读取当前页', '资料对照', '加入页面摘录']) await click(label)
+  const panel = page.getByRole('complementary', { name: '资料对照' })
+  const check = panel.getByRole('button', { name: '本机核对已选资料（1）' })
+  const search = panel.getByLabel('查找 网页')
+  await panel.getByLabel('比较数值 网页').selectOption('0')
+  await check.click()
+  await panel.getByText(/核对结果/).waitFor()
+  await search.fill('700.00')
+  expect(await check.isDisabled()).toBe(true)
+  expect(await panel.getByText('引用到提问').count()).toBe(0)
+  await click('选用第 11 行')
+  expect(await panel.getByLabel('比较数值 网页').inputValue()).toBe('')
+  await check.click()
+  await panel.getByText(/核对结果/).waitFor()
+  expect(await panel.locator('pre').textContent()).toContain('"row":1')
+  await search.fill('未命中')
+  expect(await check.isDisabled()).toBe(true)
+  expect(await panel.getByText('引用到提问').count()).toBe(0)
+  await search.fill('差额')
+  expect(await check.isEnabled()).toBe(true)
+  await search.fill('收入')
+  expect(await check.isDisabled()).toBe(true)
+  await click('清除查找')
+  expect(await check.isEnabled()).toBe(true)
+  expect(await panel.getByLabel('原文位置 网页').inputValue()).toBe('1')
 }, 20000)
 
 browserTest('G49 分栏勾选网页与文件，预览后移除一份立即撤掉原提问', async () => {

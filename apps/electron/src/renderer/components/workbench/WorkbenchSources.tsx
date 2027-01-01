@@ -6,7 +6,7 @@ import * as React from 'react'
 import { atom, useAtom } from 'jotai'
 import { workbenchNumbers, type Snapshot, type WorkbenchComparison, type WorkbenchFileQuestion, type WorkbenchLibrary, type WorkbenchLibraryAction, type WorkbenchPick, type WorkbenchReading, type WorkbenchResource } from '@gravitas/shared'
 
-interface Selection extends WorkbenchPick { document: WorkbenchReading; included: boolean }
+interface Selection extends WorkbenchPick { document: WorkbenchReading; included: boolean; search?: string }
 const selectStyle = 'w-full min-w-0 rounded-md bg-background px-2 py-1.5 ring-1 ring-border/60'
 
 function useLocal<T>(initial: T) {
@@ -14,15 +14,26 @@ function useLocal<T>(initial: T) {
   return useAtom(React.useMemo(() => atom<T>(saved.current), []))
 }
 
+function matchesSource(row: WorkbenchReading['rows'][number], search: string) {
+  if (!search.trim()) return true
+  return (row.location + ' ' + row.text).toLowerCase().includes(search.trim().toLowerCase())
+}
+
+function needsSelection(item: Selection) {
+  return !matchesSource(item.document.rows[item.row]!, item.search ?? '')
+}
+
 function SourceCard({ item, onChange, remove, verify, inspect, questions, children }: {
   questions: () => void; children?: React.ReactNode
   item: Selection; onChange: (item: Selection) => void; remove: () => void; verify: () => void; inspect: () => void
 }) {
   const { document: doc, row, numberIndex } = item
-  const [search, setSearch] = useLocal('')
+  const paused = needsSelection(item)
+  const search = item.search ?? ''
+  const chooseRow = (index: number) => onChange({ ...item, row: index, numberIndex: undefined, search: '' })
   const current = doc.rows[row]!
   const numbers = workbenchNumbers(current.text, current.locator?.kind === 'csv')
-  const matches = doc.rows.map((r, i) => ({ ...r, i })).filter(r => (r.location + ' ' + r.text).toLowerCase().includes(search.toLowerCase()))
+  const matches = doc.rows.map((r, i) => ({ ...r, i })).filter(r => matchesSource(r, search))
   const shown = matches.slice(0, 100)
   const currentShown = shown.some(r => r.i === row)
   return <article id={'source-' + item.snapshotId} tabIndex={-1} className="space-y-2 rounded-xl bg-card p-3 shadow-sm focus:ring-2 focus:ring-primary">
@@ -45,20 +56,31 @@ function SourceCard({ item, onChange, remove, verify, inspect, questions, childr
     </div>}
     {doc.snapshot.missingReasons.length > 0 && <p className="text-amber-700 dark:text-amber-400">{doc.snapshot.missingReasons.join('，')}</p>}
     {doc.rows.length > 1 && <>
-      <input className={selectStyle} type="search" aria-label={'查找 ' + doc.label} placeholder="查找原文、页码或单元格" value={search} onChange={e => setSearch(e.target.value)} />
-      <select className={selectStyle} aria-label={'原文位置 ' + doc.label} value={row} onChange={e => onChange({ ...item, row: Number(e.target.value), numberIndex: undefined })}>
-        {!currentShown && <option value={row}>当前 · {current.location}</option>}
+      <input className={selectStyle} type="search" aria-label={'查找 ' + doc.label} placeholder="查找原文、页码或单元格" value={search} onChange={e => onChange({ ...item, search: e.target.value })} />
+      <select className={selectStyle} aria-label={'原文位置 ' + doc.label} value={paused ? '' : row} onChange={e => chooseRow(Number(e.target.value))}>
+        {paused ? <option disabled value="">请选择匹配的原文</option> : !currentShown && <option value={row}>当前 · {current.location}</option>}
         {shown.map(r => <option key={r.i} value={r.i}>{r.location} · {r.text.slice(0, 48)}</option>)}
       </select>
-      {matches.length === 0 && <p>没有匹配项，仍引用原位置</p>}
+      {search.trim() && <div className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <span role="status">{matches.length ? `找到 ${matches.length} 条` : '没有匹配项'}{paused && '，原引用已暂停'}</span>
+          <button type="button" className="shrink-0 text-primary" onClick={() => onChange({ ...item, search: '' })}>清除查找</button>
+        </div>
+        {paused && shown.slice(0, 3).map(r => <button key={r.i} type="button" aria-label={'选用' + r.location}
+          className="block w-full truncate rounded-md bg-primary/10 px-2 py-1.5 text-left text-primary" onClick={() => chooseRow(r.i)}>
+          {r.location} · {r.text}
+        </button>)}
+      </div>}
       {matches.length > 100 && <p>显示前 100 条，可继续缩小搜索范围</p>}
     </>}
-    <p className="text-muted-foreground">{current.location}</p>
-    <blockquote className="max-h-32 overflow-auto whitespace-pre-wrap break-words border-l-2 border-primary/40 pl-2 leading-5">{current.text}</blockquote>
-    {numbers.length > 0 && <select aria-label={'比较数值 ' + doc.label} className={selectStyle} value={numberIndex ?? ''} onChange={e => onChange({ ...item, numberIndex: e.target.value === '' ? undefined : Number(e.target.value) })}>
-      <option value="">只引用原文</option>
-      {numbers.map(({ raw, metric }, i) => <option key={i} value={i}>比较 {raw}{metric.denominator ? ' ≈ ' + Number(metric.value.toFixed(3)) + '%' : ''}</option>)}
-    </select>}
+    {paused ? <p className="text-muted-foreground">清除查找可恢复{current.location}</p> : <>
+      <p className="text-muted-foreground">{current.location}</p>
+      <blockquote className="max-h-32 overflow-auto whitespace-pre-wrap break-words border-l-2 border-primary/40 pl-2 leading-5">{current.text}</blockquote>
+      {numbers.length > 0 && <select aria-label={'比较数值 ' + doc.label} className={selectStyle} value={numberIndex ?? ''} onChange={e => onChange({ ...item, numberIndex: e.target.value === '' ? undefined : Number(e.target.value) })}>
+        <option value="">只引用原文</option>
+        {numbers.map(({ raw, metric }, i) => <option key={i} value={i}>比较 {raw}{metric.denominator ? ' ≈ ' + Number(metric.value.toFixed(3)) + '%' : ''}</option>)}
+      </select>}
+    </>}
   </article>
 }
 
@@ -92,8 +114,9 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
   const [server, setServer] = useLocal('')
   const [resource, setResource] = useLocal('')
   const selected = items.filter(item => item.included)
+  const awaitingSelection = selected.some(needsSelection)
   const picks = selected.map(({ snapshotId, row, numberIndex }) => ({ snapshotId, row, numberIndex }))
-  const canCorrect = basis && basis.picks.length === picks.length &&
+  const canCorrect = !awaitingSelection && basis && basis.picks.length === picks.length &&
     picks.every((pick, i) => pick.snapshotId === basis.picks[i]!.snapshotId) &&
     picks.some((pick, i) => pick.row !== basis.picks[i]!.row || pick.numberIndex !== basis.picks[i]!.numberIndex)
   const run = async (task: () => Promise<void>) => {
@@ -105,6 +128,7 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
     finally { setPending(false) }
   }
   const compare = async (corrects?: string) => {
+    if (awaitingSelection) throw new Error('请先选用匹配的原文或清除查找')
     setResult(null)
     invalidate()
     const next = await api.compare(sessionId, picks, corrects)
@@ -170,7 +194,7 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
         </form>}
         {data.history.map(item => <p key={item.snapshotId} className="break-all text-muted-foreground">历史 · {item.label} · {item.version.slice(0, 10)} · {new Date(item.capturedAt).toLocaleTimeString()}</p>)}
       </div>}
-      <PageWatch id={sessionId} targets={selected.filter(item => item.document.kind === 'webpage' && item.document.snapshot.coverage === 'complete')
+      <PageWatch id={sessionId} targets={selected.filter(item => !needsSelection(item) && item.document.kind === 'webpage' && item.document.snapshot.coverage === 'complete')
         .map(item => ({ snapshotId: item.snapshotId, row: item.row, label: item.document.rows[item.row]!.text.slice(0, 80) }))} />
       {servers && <div className="space-y-2 rounded-lg bg-card p-2">
         {servers.length === 0 ? <p>当前工作区没有启用的 MCP 服务。</p> : <>
@@ -227,7 +251,12 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
           throw error
         })
         if (verified) setNotice(verified.label + ' 与原版一致')
-      })} onChange={next => replace(items.map(other => other === item ? next : other))} remove={() => void run(async () => {
+      })} onChange={next => {
+        const updated = items.map(other => other === item ? next : other)
+        const onlyFiltering = next.search !== item.search && next.row === item.row && next.numberIndex === item.numberIndex
+        if (onlyFiltering && (!next.included || !needsSelection(next))) setItems(updated)
+        else replace(updated)
+      }} remove={() => void run(async () => {
         invalidate(item.snapshotId)
         setResult(null)
         await api.remove(sessionId, item.snapshotId)
@@ -268,7 +297,7 @@ export function WorkbenchSources({ sessionId, snapshot, busy, onUse, invalidate,
           </div>)}
         </div>}
       </SourceCard>)}
-      {items.length > 0 && <button className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-40" disabled={!selected.length} onClick={() => void run(() => compare())}>本机核对已选资料（{selected.length}）</button>}
+      {items.length > 0 && <button className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-40" disabled={awaitingSelection || !selected.length} onClick={() => void run(() => compare())}>本机核对已选资料（{selected.length}）</button>}
       {canCorrect && <div className="space-y-1">
         <button className="text-primary" onClick={() => void run(() => compare(basis.id))}>修正上次引用并重新核对</button>
         <p>替换上次预览，仅在本机记录版本和位置。要保留原预览，请另做一次本机核对。</p>

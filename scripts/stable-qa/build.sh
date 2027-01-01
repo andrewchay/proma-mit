@@ -11,6 +11,9 @@ if [ "$prototype" = '--ar' ] || [ "$prototype" = '--media' ]; then
 elif [ "$prototype" = '--workspaces' ]; then
   check=workspaces
   prototype=../../scripts/stable-qa/workspaces.mjs
+elif [ "$prototype" = '--comparison' ]; then
+  check=comparison
+  prototype=../../scripts/stable-qa/comparison.mjs
 elif [ "$prototype" = '--preferences' ]; then
   check=preferences
   prototype=../../scripts/stable-qa/preferences.mjs

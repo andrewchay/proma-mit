@@ -436,6 +436,23 @@ test('Given 不同来源的同一数值 When 比较两份资料 Then 保留各�
   readings.get('b')!.reading.rows[0]!.text = '¥2万'
   expect(compare().difference).toBeUndefined()
   expect(compare().warnings).toContain('指标单位或口径不一致')
+  readings.get('a')!.reading.rows[0]!.text = '差额 HKD 700.00'
+  readings.get('b')!.reading.rows[0]!.text = '差额 HKD 0.00'
+  expect(compare().difference).toBe('[2] − [1] = -700 HKD')
+  expect(compare().text).toContain('选定数值 HKD 700.00')
+  for (const text of ['0.01 港元', 'HK$0.01', '0.01 HKD', '港币 0.01']) {
+    readings.get('b')!.reading.rows[0]!.text = text
+    expect(compare().difference).toBe('[2] − [1] = -699.99 HKD')
+  }
+  for (const text of ['USD 700', '$700', '700', 'HKD 700 USD', '700 元', 'AHKD 700']) {
+    readings.get('b')!.reading.rows[0]!.text = text
+    expect(compare().difference).toBeUndefined()
+  }
+  expect(workbenchNumbers('-HKD 1,000.01')[0]?.metric.value).toBe(-1000.01)
+  expect(workbenchNumbers('HKD -0.01')[0]?.metric.value).toBe(-0.01)
+  expect(workbenchNumbers('HKD,700', true)[0]?.metric.unit).toBe('未标单位')
+  expect(workbenchNumbers('HKD 1/2')).toHaveLength(0)
+  expect(workbenchNumbers('HKD 700 USD 10').map(n => n.metric.unit)).toEqual(['HKD', 'USD'])
   readings.get('b')!.reading.snapshot.capturedAt = Date.now() - 601000
   expect(compare).toThrow('过期')
 })
