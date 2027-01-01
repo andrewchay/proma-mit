@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { StudioHistoricalWork, StudioWorkRequest, StudioWorkResult } from '@gravitas/shared'
+import type { StudioHistoricalWork, StudioWorkRequest, StudioWorkResult, StudioWorkVerification } from '@gravitas/shared'
 import { isProjectConversation } from '../../types/project-archive'
 import { listAgentSessions } from './agent-session-manager'
 import { listGoals } from './goal-service'
 import { getProject, getProjectDb } from './project-sqlite-store'
 import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
+import type { WorkEvidence } from './project-work-observation'
 
 type Scope = Pick<StudioWorkRequest, 'projectId' | 'workspaceId'>
 type Work = Pick<StudioHistoricalWork, 'id' | 'title' | 'issue' | 'revision' | 'status'> & {
@@ -16,12 +17,19 @@ type Registry = {
   works: Work[]
   rejected: string[]
   receipts: { id: string; command: string; workId?: string }[]
+  evidence?: WorkEvidence[]
 }
 
 function registry(scope: Scope): Registry {
   const row = getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=? AND workspace_id=?')
     .get(scope.projectId, scope.workspaceId) as { payload: string } | undefined
   return row ? JSON.parse(row.payload) as Registry : { works: [], rejected: [], receipts: [] }
+}
+
+function saveRegistry(scope: Scope, state: Registry) {
+  getProjectDb().prepare(`INSERT INTO project_history_work(project_id,workspace_id,payload) VALUES (?,?,?)
+    ON CONFLICT(project_id,workspace_id) DO UPDATE SET payload=excluded.payload`)
+    .run(scope.projectId, scope.workspaceId, JSON.stringify(state))
 }
 
 function assertScope(scope: Scope) {
@@ -78,6 +86,42 @@ export function historyWorkSessions(scope: Scope, workId: string) {
   const item = registry(scope).works.find(work => work.id === workId)
   if (!item) throw Error('工作已移动或不可用')
   return new Set(item.sessionIds)
+}
+
+export function historyWorkObservationInput(scope: Scope, workId: string) {
+  const work = studioHistoryWork({ ...scope, kind:'list' }).works.find(row=>row.id===workId)
+  if (!work) throw Error('工作已移动或不可用')
+  const evidence = (registry(scope).evidence ?? []).filter(record => record.workId === workId)
+  return { work, evidence }
+}
+
+/** 资料入口已按本轮项目材料及文件版本核对原件。这里在提交前重新核对目标和工作修订。 */
+export function recordHistoryVerification(scope: Scope, workId: string, input: StudioWorkVerification) {
+  const { requestId, workRevision, goalId, goalRevision, criterionIndex, artifact, verdict, note } = input
+  if (typeof requestId !== 'string' || !/^[a-z0-9-]{16,80}$/i.test(requestId)
+    || !Number.isInteger(criterionIndex) || criterionIndex < 0 || (verdict !== 'supported' && verdict !== 'gap')
+    || typeof note !== 'string' || !note.trim() || note.length > 600
+    || !artifact || typeof artifact.key !== 'string' || typeof artifact.version !== 'string'
+    || !/^[a-f0-9]{64}$/.test(artifact.key) || !/^[a-f0-9]{64}$/.test(artifact.version)) throw Error('请填写有效的人工核验依据')
+  getProjectDb().transaction(() => {
+    const { work } = historyWorkObservationInput(scope,workId)
+    const goal = work.goals.find(item=>item.id===goalId)
+    if (work.revision !== workRevision || !goal?.available || goal.revision !== goalRevision || !goal.criteria?.[criterionIndex]) {
+      throw Error('目标或工作已换版，请刷新后重新核验')
+    }
+    const snapshot = registry(scope)
+    const records = snapshot.evidence ??= []
+    const evidence = { workId, requestId, workRevision, goalId, goalRevision, criterionIndex,
+      artifact:{ key:artifact.key, version:artifact.version }, verdict, note:note.trim() }
+    const previous = records.find(record=>record.requestId===requestId)
+    if (previous) {
+      const { recordedAt, ...prior } = previous
+      if (JSON.stringify(prior) !== JSON.stringify(evidence)) throw Error('本次核验标识已用于不同的内容')
+      return
+    }
+    records.push({ ...evidence, recordedAt:Date.now() })
+    saveRegistry(scope,snapshot)
+  },'immediate')()
 }
 
 export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult {
@@ -175,9 +219,7 @@ export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult 
         default: throw Error('未知的历史工作操作')
       }
       snapshot.receipts.push({ id: requestId, command, workId: focusedWorkId })
-      database.prepare(`INSERT INTO project_history_work(project_id,workspace_id,payload) VALUES (?,?,?)
-        ON CONFLICT(project_id,workspace_id) DO UPDATE SET payload=excluded.payload`)
-        .run(request.projectId, request.workspaceId, JSON.stringify(snapshot))
+      saveRegistry(request,snapshot)
     }, 'immediate')()
   }
   return {

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAgentSession, updateAgentSessionMeta } from './agent-session-manager'
@@ -8,8 +8,10 @@ import { createAgentWorkspace } from './agent-workspace-manager'
 import { applyWorkCommand, listGoals } from './goal-service'
 import { studioHistoryWork, historyWorkSessions } from './project-history-work'
 import { saveProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { closeProjectDb, createProject, getProjectDb, initProjectDb, listAgentExecutionsByProject } from './project-sqlite-store'
+import { closeProjectDb, createAgentExecution, createProject, createTask, getProjectDb, initProjectDb, listAgentExecutionsByProject, updateTaskWithoutOwnerScheduleWake } from './project-sqlite-store'
 import { bindWorkspaceToProject, unbindWorkspaceFromProject } from './project-workspace-bindings'
+import { studioMaterials } from './project-materials'
+import { getAgentSessionWorkspacePath } from './config-paths'
 
 const dir = mkdtempSync(join(tmpdir(),'history-work-'))
 const original = process.env.PROMA_TEST_CONFIG_DIR
@@ -115,4 +117,46 @@ test('提交前中断回滚修改和回执，重试只落一次，重开后同�
   expect(studioHistoryWork(confirm).focusedWorkId).toBe(work.id)
   expect(studioHistoryWork(update)).toEqual(updated)
   expect(list().works).toEqual(updated.works)
+})
+
+test('任务完成不代替核验，人的证据按文件和目标修订复核', async () => {
+  const projectId = createProject({ title:'B2 状态隔离', description:'' }).id
+  const workspace = createAgentWorkspace('B2 状态隔离')
+  const scope = { projectId, workspaceId:workspace.id }
+  expect(bindWorkspaceToProject(projectId,workspace.id)).toBeTruthy()
+  const session = createAgentSession('隔离 B2',undefined,workspace.id)
+  updateAgentSessionMeta(session.id,{ projectId })
+  const goal = { objective:'复核到账', constraints:[], acceptanceCriteria:['保留原始付款依据'] }
+  saveProjectOwnerGoalDraft(projectId,0,goal,undefined,{recordManagementMessage:false})
+  const task = createTask(projectId,{ title:'录入付款', description:'', workspaceId:workspace.id })
+  updateTaskWithoutOwnerScheduleWake(task.id,{ status:'completed' })
+  createAgentExecution({ id:randomUUID(), projectId, entityType:'task', entityId:task.id,
+    agentId:'qa', sessionId:session.id, prompt:'', status:'completed' })
+  const registered = studioHistoryWork({ ...scope, kind:'confirm', requestId:randomUUID(), title:'复算', sessionIds:[session.id] })
+  const first = registered.works[0]!
+  const goalId = 'project-goal:' + projectId
+  const setup = studioHistoryWork({ ...scope, kind:'review', requestId:randomUUID(), workId:first.id, revision:first.revision, issue:'待查另一笔回执', goalIds:[goalId] })
+  const work = setup.works[0]!
+  const args = { ...scope, kind:'work' as const, workId:work.id }
+  const fetch = () => studioMaterials(args,()=>{})
+  const empty = await fetch()
+  expect(empty.observation?.taskCounts).toMatchObject({ total:1, completed:1 })
+  expect(empty.observation?.goals[0]?.criteria[0]?.state).toBe('missing')
+  const file = join(realpathSync(getAgentSessionWorkspacePath(workspace.slug,session.id)),'proof.md')
+  writeFileSync(file,'合成付款样本')
+  const data = await fetch()
+  const verification = { requestId:randomUUID(), workRevision:work.revision, goalId, goalRevision:1,
+    criterionIndex:0, artifact:data.rows.find(row=>row.location==='proof.md')!.resume!, verdict:'supported' as const, note:'人工核对金额一致' }
+  const saved = await studioMaterials({ ...args, verification },()=>{})
+  expect(saved.observation?.goals[0]?.criteria[0]).toMatchObject({ state:'supported', evidence:{ note:verification.note } })
+  expect(saved.observation?.suggestion.kind).toBe('issue')
+  expect((await studioMaterials({ ...args, verification },()=>{})).observation?.goals).toEqual(saved.observation?.goals)
+  writeFileSync(file,'替换后的原件')
+  expect((await fetch()).observation?.goals[0]?.criteria[0]).toMatchObject({ state:'stale' })
+  await expect(studioMaterials({ ...args, verification },()=>{})).rejects.toThrow()
+  const replacement = (await fetch()).rows.find(row=>row.location==='proof.md')!.resume!
+  await studioMaterials({ ...args, verification:{ ...verification, requestId:randomUUID(), artifact:replacement } },()=>{})
+  saveProjectOwnerGoalDraft(projectId,1,{ ...goal, objective:'复核当前到账' },undefined,{recordManagementMessage:false})
+  expect((await fetch()).observation?.goals[0]?.criteria[0]).toMatchObject({ state:'stale' })
+  expect(listAgentExecutionsByProject(projectId)).toHaveLength(1)
 })

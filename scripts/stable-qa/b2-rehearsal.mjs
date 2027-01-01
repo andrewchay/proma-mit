@@ -54,7 +54,7 @@ function reconcile(dir, scope, accepted, workId) {
     const revisions=db.prepare("SELECT revision FROM project_owner_revisions WHERE project_id=? AND subject_key='project' ORDER BY revision")
       .all(scope.projectId).map(row=>row.revision)
     assert.deepEqual(revisions,accepted?[1,2]:[1])
-    const scopeExecutions=db.prepare('SELECT count(*) AS total FROM agent_executions WHERE project_id=?').get(scope.projectId)
+    const scopeExecutions=db.prepare('SELECT count(*) AS total FROM agent_executions WHERE project_id=? AND (owner_command_id IS NOT NULL OR pilot_command_id IS NOT NULL)').get(scope.projectId)
     assert.equal(scopeExecutions.total,0)
     const registry=payload(db,scope)
     if (accepted) {

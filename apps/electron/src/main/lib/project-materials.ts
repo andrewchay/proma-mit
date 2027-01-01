@@ -5,7 +5,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import type { StudioMaterial, StudioMaterialSource, StudioMaterialsRequest, StudioMaterialsResult } from '@gravitas/shared'
 import { isProjectConversation } from '../../types/project-archive'
 import { getConfigDir } from './config-paths'
-import { getProject, listAgentExecutionsByProject, listTasks } from './project-sqlite-store'
+import { getProject, listAgentExecutionsByProject, listTasks, listTaskStatuses } from './project-sqlite-store'
 import { listProjectWorkspaceBindings } from './project-workspace-bindings'
 import { listAgentSessions } from './agent-session-manager'
 import { getAgentWorkspace, getWorkspaceAttachedFiles, getWorkspaceAttachedDirectories } from './agent-workspace-manager'
@@ -13,7 +13,8 @@ import { listConfirmedSessionWriteReceipts } from './agent-runtime/file-mutation
 import { readIgnorePrefixes } from './project-file-changes'
 import { listGoals } from './goal-service'
 import { projectHistoryCandidates } from './project-history-candidates'
-import { historyWorkSessions, registeredHistorySessions } from './project-history-work'
+import { historyWorkObservationInput, historyWorkSessions, recordHistoryVerification, registeredHistorySessions } from './project-history-work'
+import { observeWork } from './project-work-observation'
 
 const fs: typeof native = process.versions.electron ? require('original-fs').promises : native
 const excluded = new Set(['node_modules', 'dist', 'build', '__pycache__', 'venv', 'coverage'])
@@ -108,7 +109,9 @@ function mergeRelations(relations: StudioMaterialSource[]) {
   return [...bySession.values()]
 }
 
-async function list(projectId: string, local: boolean, historyWorkspaceId?: string): Promise<StudioMaterialsResult> {
+type WorkMaterials = Extract<StudioMaterialsRequest, { kind: 'work' }>
+
+async function list(projectId: string, local: boolean, historyWorkspaceId?: string, workRequest?: WorkMaterials): Promise<StudioMaterialsResult> {
   const scope = sources(projectId)
   if (historyWorkspaceId !== undefined && !scope.some(source => source.workspaceId === historyWorkspaceId)) {
     throw Error('项目与工作空间绑定已变化')
@@ -242,7 +245,48 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
   listings.delete(key)
   if (listings.size >= 4) listings.delete(listings.keys().next().value!)
   listings.set(key, targets)
-  return { rows: [...files.values()].sort((a,b) => b.modified - a.modified || a.location.localeCompare(b.location)), notices: [...notices] }
+  const rows = [...files.values()].sort((a,b) => b.modified - a.modified || a.location.localeCompare(b.location))
+  if (workRequest) {
+    const { workspaceId, workId, verification } = workRequest
+    const ids = historyWorkSessions(workRequest,workId)
+    const workRows = rows.flatMap(row => {
+      const sources = row.sources?.filter(source => source.workspaceId === workspaceId && ids.has(source.sessionId))
+      if (!sources?.length) return []
+      const target = targets.get(row.id)
+      const resume = target && {
+        key: createHash('sha256').update(JSON.stringify([projectId, workspaceId, workId, target.path])).digest('hex'),
+        version: createHash('sha256').update(target.version).digest('hex'),
+      }
+      return [{ ...row, sources, resume }]
+    })
+    if (verification !== undefined) {
+      const material = workRows.find(row => row.resume?.key === verification?.artifact?.key
+        && row.resume?.version === verification?.artifact?.version)
+      const target = material?.resume && targets.get(material.id)
+      if (!target) throw Error('核验依据不可访问或已换版，请重新查看资料')
+      await recheckTarget(projectId,target)
+      const sourceIds = historyWorkSessions(workRequest,workId)
+      if (!material?.sources.some(source => sourceIds.has(source.sessionId))) throw Error('资料已离开该工作')
+      recordHistoryVerification(workRequest,workId,verification)
+    }
+    const groups = new Map(listTaskStatuses(projectId).map(status => [status.id,status.stateGroup]))
+    const taskIds = new Set([...ids].flatMap(id => [...(tasksBySession.get(id)?.keys() ?? [])]))
+    const taskGroups = listTasks(projectId,{ includeSubTasks:true }).filter(task => taskIds.has(task.id))
+      .map(task => groups.get(task.status))
+    const { work, evidence } = historyWorkObservationInput(workRequest,workId)
+    return { rows:workRows, notices:[...notices], observation:observeWork(work,workRows,taskGroups,evidence,Date.now()) }
+  }
+  return { rows, notices: [...notices] }
+}
+
+async function recheckTarget(projectId: string, target: Target) {
+  const { source, owners, path, version } = target
+  const root = await realRoot(source)
+  if (!permitted(root, path, await readIgnorePrefixes(root)) || await fs.realpath(path) !== path) throw Error(expired)
+  const info = await fs.lstat(path)
+  const allowed = new Set(sources(projectId).map(s => JSON.stringify(s)))
+  if (!info.isFile() || info.nlink !== 1 || stamp(info) !== version ||
+      !allowed.has(JSON.stringify(source)) || owners.some(owner => !allowed.has(JSON.stringify(owner)))) throw Error(expired)
 }
 
 export async function studioMaterials(request: StudioMaterialsRequest, reveal: (path: string) => void): Promise<StudioMaterialsResult> {
@@ -254,36 +298,15 @@ export async function studioMaterials(request: StudioMaterialsRequest, reveal: (
   }
   if (kind === 'work') {
     historyWorkSessions(request, request.workId)
-    const result = await list(projectId, false)
-    const ids = historyWorkSessions(request, request.workId)
-    const targets = listings.get(JSON.stringify([projectId,false]))
-    const rows = result.rows.flatMap(row => {
-      const sources = row.sources?.filter(source => source.workspaceId === request.workspaceId && ids.has(source.sessionId))
-      if (!sources?.length) return []
-      const target = targets?.get(row.id)
-      const resume = target && {
-        key: createHash('sha256').update(JSON.stringify([projectId, request.workspaceId, request.workId, target.path])).digest('hex'),
-        version: createHash('sha256').update(target.version).digest('hex'),
-      }
-      return [{ ...row, sources, resume }]
-    })
-    return { ...result, rows }
+    return list(projectId, false, undefined, request)
   }
   if (kind !== 'preview' && kind !== 'reveal') throw Error('未知资料操作')
   const target = listings.get(JSON.stringify([projectId,false]))?.get(request.id)
     ?? listings.get(JSON.stringify([projectId,true]))?.get(request.id)
   if (!target) throw Error(expired)
-  const { source, owners, path, version } = target
-  const recheck = async () => {
-    const root = await realRoot(source)
-    if (!permitted(root, path, await readIgnorePrefixes(root)) || await fs.realpath(path) !== path) throw Error(expired)
-    const info = await fs.lstat(path)
-    const allowed = new Set(sources(projectId).map(s => JSON.stringify(s)))
-    if (!info.isFile() || info.nlink !== 1 || stamp(info) !== version ||
-        !allowed.has(JSON.stringify(source)) || owners.some(owner => !allowed.has(JSON.stringify(owner)))) throw Error(expired)
-  }
+  const { path, version } = target
   try {
-    await recheck()
+    await recheckTarget(projectId,target)
     const result: StudioMaterialsResult = { rows: [], notices: [] }
     if (kind === 'reveal') { reveal(path); return result }
     if (!text.test(extname(path))) return { ...result, notices: ['此格式请在文件夹中查看原件。'] }
@@ -294,7 +317,7 @@ export async function studioMaterials(request: StudioMaterialsRequest, reveal: (
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
       const after = await file.stat()
       if (stamp(after) !== version) throw Error(expired)
-      await recheck()
+      await recheckTarget(projectId,target)
       if (buffer.subarray(0,bytesRead).includes(0)) return { ...result, notices: ['非纯文本，请在文件夹中查看原件。'] }
       if (after.size > bytesRead) result.notices.push('仅预览前 128 KB。')
       return { ...result, preview: buffer.toString('utf8',0,bytesRead) }

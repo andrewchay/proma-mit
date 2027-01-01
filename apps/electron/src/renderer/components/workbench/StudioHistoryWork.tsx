@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterial, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult, StudioWorkSourceTarget } from '@gravitas/shared'
+import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterial, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult, StudioWorkSourceTarget, StudioWorkVerification } from '@gravitas/shared'
 import { Button } from '@/components/ui/button'
 import { displayConversationTitle } from '../../../types/conversation-title'
 
@@ -277,6 +277,98 @@ function WorkDetails({ projectId, workspaceId, work, goals, busy, openSource, mu
       <Button variant="outline" disabled={busy}
         onClick={() => void mutate({ kind:'review', workId, revision:work.revision, issue, goalIds, status })}>保存目标与问题</Button>
     </section>
+    {result?.observation && <WorkObservation result={result} disabled={busy || reading}
+      refresh={async verification => {
+        setReading(true)
+        try {
+          const next = await api.studioMaterials({ kind:'work', projectId, workspaceId, workId, verification })
+          setResult(next)
+          setPreview(undefined)
+        } finally { setReading(false) }
+      }}/>}
     {error && <p role="alert" className="text-destructive">{error}</p>}
   </article>
+}
+
+const criterionState = { missing:'待核验', supported:'已有支持证据', gap:'复核发现差距', stale:'依据或目标已变化' }
+const workPhase = { active:'进行中', paused:'暂缓', archived:'已归档' }
+
+function WorkObservation({ result, disabled, refresh }: {
+  result: StudioMaterialsResult; disabled: boolean
+  refresh: (input?: StudioWorkVerification) => Promise<void>
+}) {
+  const [criterion, chooseCriterion] = useState('')
+  const [material, chooseMaterial] = useState('')
+  const [note, setNote] = useState('')
+  const [verdict, setVerdict] = useState<StudioWorkVerification['verdict']>('supported')
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState<{ fingerprint: string; id: string }>()
+  const observation = result.observation!
+  const candidates = observation.goals.flatMap(goal => goal.criteria.map((row,index) => ({
+    id: JSON.stringify([goal.id,index]), goal, row, index,
+  })))
+  const target = candidates.find(candidate=>candidate.id===criterion)
+  const file = result.rows.find(row=>row.resume?.key===material)
+  async function save() {
+    if (!target || !file?.resume || !note.trim()) return
+    const input = { workRevision:observation.workRevision, goalId:target.goal.id, goalRevision:target.goal.revision,
+      criterionIndex:target.index, artifact:file.resume, note, verdict }
+    const fingerprint = JSON.stringify(input)
+    const id = attempt?.fingerprint === fingerprint ? attempt.id : crypto.randomUUID()
+    setAttempt({ fingerprint,id })
+    setError('')
+    try {
+      await refresh({ ...input, requestId:id })
+      setAttempt(undefined)
+      setNote('')
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '人工核验暂未保存，请重试。') }
+  }
+  return <section aria-label="工作状态与观察" className="grid gap-2 border-t pt-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="font-medium">工作状态与观察</h4>
+      <Button variant="ghost" disabled={disabled} onClick={() => {
+        setError('')
+        void refresh().catch(() => setError('无法更新观察，请检查项目绑定。'))
+      }}>更新观察</Button>
+    </div>
+    <p>状态 {workPhase[observation.workStatus]} · {observation.sourceCount} 条可用来源 · {observation.fileCount} 份可用资料</p>
+    <p>以关联执行记录核对的任务 · 已完成 {observation.taskCounts.completed}/{observation.taskCounts.total}
+      {observation.taskCounts.unknown ? ' · 状态未知 ' + observation.taskCounts.unknown : ''}</p>
+    {observation.goals.map(goal => <div key={goal.id}>
+      <p className="font-medium">{goal.title} {goal.available ? '· 修订 ' + goal.revision : '· 目标待核对'}</p>
+      {!goal.criteria.length && <p className="text-muted-foreground">当前没有可核验的验收标准</p>}
+      {goal.criteria.map((row,index) => <p key={index}>
+        {row.text} · <span>{criterionState[row.state]}</span>
+        {row.evidence && <span className="block text-muted-foreground">
+          {row.evidence.location} · {new Date(row.evidence.checkedAt).toLocaleString()} · {row.evidence.note}
+        </span>}
+      </p>)}
+    </div>)}
+    {!!observation.issue && <p>待解决问题　{observation.issue}</p>}
+    <p aria-label="只读检查建议" className="rounded bg-muted p-2">{observation.suggestion.text}</p>
+    <p className="text-xs text-muted-foreground">核对时间 {new Date(observation.observedAt).toLocaleString()}</p>
+    {!!candidates.length && <details>
+      <summary>记录人工核验</summary>
+      <div className="grid gap-2 pt-2">
+        <select aria-label="选择验收项" className="rounded border bg-background p-1" value={criterion} disabled={disabled}
+          onChange={event => chooseCriterion(event.target.value)}>
+          <option value="">选择验收项</option>
+          {candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.row.text}</option>)}
+        </select>
+        <select aria-label="选择核验资料" className="rounded border bg-background p-1" value={material} disabled={disabled}
+          onChange={event => chooseMaterial(event.target.value)}>
+          <option value="">选择核验资料</option>
+          {result.rows.flatMap(row => row.resume ? [<option key={row.resume.key} value={row.resume.key}>{row.location}</option>] : [])}
+        </select>
+        <select aria-label="人工核验结果" className="rounded border bg-background p-1" value={verdict} disabled={disabled}
+          onChange={event => setVerdict(event.target.value as StudioWorkVerification['verdict'])}>
+          <option value="supported">依据支持</option><option value="gap">发现差距</option>
+        </select>
+        <textarea aria-label="人工核验说明" placeholder="补充可核对的观察" className="rounded border bg-background p-2"
+          maxLength={600} value={note} disabled={disabled} onChange={event => setNote(event.target.value)}/>
+        <Button variant="outline" disabled={disabled || !target || !file || !note.trim()} onClick={() => void save()}>保存人工核验</Button>
+      </div>
+    </details>}
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+  </section>
 }

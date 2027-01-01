@@ -8,7 +8,7 @@ import { createAgentWorkspace } from '../../apps/electron/src/main/lib/agent-wor
 import { createChannel } from '../../apps/electron/src/main/lib/channel-manager'
 import { getConfigDir } from '../../apps/electron/src/main/lib/config-paths'
 import { saveProjectOwnerGoalDraft } from '../../apps/electron/src/main/lib/project-owner-goal-service'
-import { createProject, listAgentExecutionsByProject } from '../../apps/electron/src/main/lib/project-sqlite-store'
+import { createAgentExecution, createProject, createTask, listAgentExecutionsByProject, updateTaskWithoutOwnerScheduleWake } from '../../apps/electron/src/main/lib/project-sqlite-store'
 import { bindWorkspaceToProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
 import { finishB2Rehearsal, reopenB2Rehearsal, startB2Rehearsal } from './b2-rehearsal.mjs'
 
@@ -28,6 +28,10 @@ function fixture(dir) {
     createAgentSession(title,undefined,workspaceId,undefined,'ai-sdk').id)
   for (const sessionId of [primary,prior,unrelated]) updateAgentSessionMeta(sessionId,{ projectId })
   updateAgentSessionMeta(prior,{ archived:true })
+  const task = createTask(projectId,{ title:'合成付款录入', description:'已完成的步骤', workspaceId })
+  updateTaskWithoutOwnerScheduleWake(task.id,{ status:'completed' })
+  createAgentExecution({ id:randomUUID(), projectId, entityType:'task', entityId:task.id,
+    agentId:'b2-fixture', sessionId:primary, prompt:'', status:'completed' })
   const sessionFolder=getConfigDir()+'/agent-sessions'
   mkdirSync(sessionFolder,{recursive:true})
   writeFileSync(sessionFolder+'/'+prior+'.jsonl',JSON.stringify({type:'user',uuid:randomUUID(),parent_tool_use_id:null,
@@ -161,7 +165,7 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
     await ready(preview+'?.includes("1000,100,600,200")','显式查看换版原件')
     assert.equal(readFileSync(dir+'/b2-model-requests','utf8'),'1')
   }
-  assert.deepEqual(listAgentExecutionsByProject(scope.projectId),[])
+  assert.deepEqual(listAgentExecutionsByProject(scope.projectId).filter(row=>row.pilotCommandId || row.ownerCommandId),[])
   assert(existsSync(dir+'/b2-work-id'))
   const elapsedMs=Date.now()-began
   const rehearsal=restart?reopenB2Rehearsal(dir,scope):finishB2Rehearsal(dir,scope)

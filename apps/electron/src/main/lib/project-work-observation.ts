@@ -1,0 +1,47 @@
+import type { StudioHistoricalWork, StudioMaterial, StudioWorkObservation, StudioWorkVerification } from '@gravitas/shared'
+import type { TaskStateGroup } from './project-types'
+
+export type WorkEvidence = StudioWorkVerification & { workId: string; recordedAt: number }
+
+export function observeWork(
+  work: StudioHistoricalWork, rows: StudioMaterial[], taskGroups: (TaskStateGroup | undefined)[], checks: WorkEvidence[], observedAt: number,
+): StudioWorkObservation {
+  const files = new Map(rows.flatMap(row => row.resume ? [[row.resume.key,row] as const] : []))
+  const latest = new Map<string, WorkEvidence>()
+  for (const record of checks) {
+    if (record.workId === work.id) latest.set(JSON.stringify([record.goalId,record.criterionIndex]), record)
+  }
+  const goals = work.goals.map(goal => ({
+    id:goal.id, title:goal.title, revision:goal.revision, available:goal.available,
+    criteria:(goal.criteria ?? []).map((text,index): StudioWorkObservation['goals'][number]['criteria'][number] => {
+      const checked = latest.get(JSON.stringify([goal.id,index]))
+      if (!checked) return { text, state:'missing' }
+      const file = files.get(checked.artifact.key)
+      if (goal.revision !== checked.goalRevision || !file || file.resume?.version !== checked.artifact.version) {
+        return { text, state:'stale' }
+      }
+      return { text, state:checked.verdict, evidence:{ location:file.location, checkedAt:checked.recordedAt, note:checked.note } }
+    }),
+  }))
+  const criteria = goals.flatMap(goal => goal.criteria)
+  let suggestion: StudioWorkObservation['suggestion']
+  if (!goals.length || goals.some(goal => !goal.available || !goal.criteria.length)) {
+    suggestion = { kind:'goal', text:'先确认当前目标及验收标准，再核对目标差距。' }
+  } else if (criteria.some(item => item.state === 'stale' || item.state === 'gap')) {
+    suggestion = { kind:'recheck', text:'复核变化或未满足的验收项，核对当前版本后更新核验。' }
+  } else if (criteria.some(item => item.state === 'missing')) {
+    suggestion = { kind:'evidence', text:'为待核验的验收项补充当前材料，并记录人工核验结果。' }
+  } else if (work.issue) {
+    suggestion = { kind:'issue', text:'核对待解决问题是否已处理，再决定是否提交最终验收。' }
+  } else {
+    suggestion = { kind:'review', text:'当前验收项已有对应依据，请按目标的正式流程复核。' }
+  }
+  return {
+    observedAt, workRevision:work.revision, workStatus:work.status, issue:work.issue, goals, suggestion,
+    fileCount:rows.length, sourceCount:work.sources.filter(source=>source.available).length,
+    taskCounts:{
+      total:taskGroups.length, completed:taskGroups.filter(group=>group==='completed').length,
+      cancelled:taskGroups.filter(group=>group==='cancelled').length, unknown:taskGroups.filter(group=>group===undefined).length,
+    },
+  }
+}

@@ -88,7 +88,7 @@ export interface StudioMaterial {
 export type StudioMaterialsRequest = { projectId: string } & (
   | { kind: 'list'; local?: boolean }
   | { kind: 'history'; workspaceId: string }
-  | { kind: 'work'; workspaceId: string; workId: string }
+  | { kind: 'work'; workspaceId: string; workId: string; verification?: StudioWorkVerification }
   | { kind: 'preview' | 'reveal'; id: string }
 )
 export interface StudioHistoryCandidate {
@@ -107,6 +107,40 @@ export interface StudioMaterialsResult {
   notices: string[]
   preview?: string
   history?: { sessions: StudioHistoryCandidate[]; registeredCount: number; rejectedCount?: number }
+  observation?: StudioWorkObservation
+}
+
+export interface StudioWorkVerification {
+  requestId: string
+  workRevision: number
+  goalId: string
+  goalRevision: number
+  criterionIndex: number
+  artifact: { key: string; version: string }
+  verdict: 'supported' | 'gap'
+  note: string
+}
+
+export interface StudioWorkObservation {
+  observedAt: number
+  workRevision: number
+  workStatus: StudioHistoricalWork['status']
+  issue: string
+  taskCounts: { total: number; completed: number; cancelled: number; unknown: number }
+  fileCount: number
+  sourceCount: number
+  goals: {
+    id: string
+    title: string
+    revision: number
+    available: boolean
+    criteria: {
+      text: string
+      state: 'missing' | 'supported' | 'gap' | 'stale'
+      evidence?: { location: string; checkedAt: number; note: string }
+    }[]
+  }[]
+  suggestion: { kind: 'goal' | 'recheck' | 'evidence' | 'issue' | 'review'; text: string }
 }
 
 export interface StudioHistoricalWork {
