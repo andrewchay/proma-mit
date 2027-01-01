@@ -27,6 +27,10 @@ function fixture(dir) {
     createAgentSession(title,undefined,workspaceId,undefined,'ai-sdk').id)
   for (const sessionId of [primary,prior,unrelated]) updateAgentSessionMeta(sessionId,{ projectId })
   updateAgentSessionMeta(prior,{ archived:true })
+  const sessionFolder=getConfigDir()+'/agent-sessions'
+  mkdirSync(sessionFolder,{recursive:true})
+  writeFileSync(sessionFolder+'/'+prior+'.jsonl',JSON.stringify({type:'user',uuid:randomUUID(),parent_tool_use_id:null,
+    message:{role:'user',content:[{type:'text',text:'B2 前期隔离记录'}]}})+'\n')
   const input = { objective:'复核 B2 分期到账与贷项冲抵', constraints:[], acceptanceCriteria:['保存可追溯的余额复算'] }
   saveProjectOwnerGoalDraft(projectId,0,input,undefined,{ recordManagementMessage:false })
   const file = root+'/'+fileName
@@ -89,6 +93,7 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
   await click('继续工作',card)
   await click('项目工作')
   const detail='document.querySelector("[data-historical-work]")'
+  const preview=detail+'?.querySelector("pre")?.textContent'
   const title='B2 回款复算'
   const issue='复核第二笔回款的证明'
   if (!restart) {
@@ -122,20 +127,36 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
     await click('保存目标与问题')
     await ready(detail+'?.innerText.includes("复核 B2 分期到账与贷项冲抵")','已保存 B2 目标')
     saveProjectOwnerGoalDraft(scope.projectId,1,{...scope.input,objective:'完成 B2 合成回款复算'},undefined,{recordManagementMessage:false})
+    await click(fileName,detail)
+    await ready(preview+'?.includes("1000,100,600,300")','B2 原件预览')
     await click('继续来源会话',detail)
     await ready('document.querySelector('+JSON.stringify('[data-studio-session="'+scope.primary+'"]')+')','继续 B2 来源')
     await research(scope,dir,run,ready)
+    await click('完整对话')
+    const standalone='document.querySelector(".gv-session [aria-label=返回来源工作]")'
+    await ready(standalone,'完整对话返回来源')
+    await run(standalone+'.click()')
+    await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(work.id),'返回 B2 Work')
+    await ready(preview+'?.includes("1000,100,600,300")','完整对话回跳后恢复原预览')
+    await click('查看归档来源',detail)
+    await ready('document.querySelector("[aria-label=归档预览]")?.innerText.includes("B2 前期隔离记录")','B2 归档来源')
+    await click('返回来源工作')
+    await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(work.id),'归档回跳到原 Work')
     writeFileSync(dir+'/b2-work-id',work.id)
   } else {
     const workId=readFileSync(dir+'/b2-work-id','utf8')
     await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(workId),'重开同一 B2 Work')
     assert(await run(detail+'.querySelector("textarea").value==='+JSON.stringify(issue)))
     assert(await run(detail+'.innerText.includes("完成 B2 合成回款复算")'))
-    await ready(detail+'?.innerText.includes('+JSON.stringify(fileName)+')','重开 B2 成果')
-    await click(fileName,detail)
-    await ready(detail+'?.querySelector("pre")?.textContent.includes("1000,100,600,300")','已重开原件')
+    await ready(preview+'?.includes("1000,100,600,300")','重开自动恢复同版原件')
     await click('继续来源会话',detail)
     await ready('window.electronAPI.getAgentSessionTranscript('+JSON.stringify(scope.primary)+').then(rows=>JSON.stringify(rows).includes('+JSON.stringify(answer)+'))','重开研究回执')
+    writeFileSync(dir+'/b2-study/'+fileName,'invoice,credit,payment_1,payment_2\n1000,100,600,200\n')
+    await click('返回来源工作')
+    await ready(detail+'?.innerText.includes("上次查看的资料已变化")','更新原件后提示核对版本')
+    assert.equal(await run('Boolean('+preview+')'),false)
+    await click(fileName,detail)
+    await ready(preview+'?.includes("1000,100,600,200")','显式查看换版原件')
     assert.equal(readFileSync(dir+'/b2-model-requests','utf8'),'1')
   }
   assert.deepEqual(listAgentExecutionsByProject(scope.projectId),[])

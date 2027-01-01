@@ -83,6 +83,12 @@ export function historyWorkSessions(scope: Scope, workId: string) {
 export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult {
   assertScope(request)
   const context = scopedSessions(request)
+  if (request.kind === 'source') {
+    const { projectId, workspaceId, workId, sessionId } = request
+    const row = context.get(sessionId)
+    if (!row || !historyWorkSessions(request, workId).has(sessionId)) throw Error('来源已转移或失去访问权限，请检查原工作')
+    return { works: [], goals: [], rejected: [], source: { projectId, workspaceId, workId, sessionId, archived: !!row.archived } }
+  }
   const goals = goalView(request)
   let snapshot!: Registry
   let focusedWorkId: string | undefined

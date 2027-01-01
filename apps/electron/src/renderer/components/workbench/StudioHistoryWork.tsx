@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult } from '@gravitas/shared'
+import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterial, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult, StudioWorkSourceTarget } from '@gravitas/shared'
 import { Button } from '@/components/ui/button'
 import { displayConversationTitle } from '../../../types/conversation-title'
 
@@ -13,17 +13,19 @@ const reviewReasons: Record<StudioHistoryCandidate['review'][number], string> = 
 }
 
 type Scope = Pick<StudioWorkRequest, 'projectId' | 'workspaceId'>
-type Mutation = Exclude<StudioWorkRequest, { kind: 'list' }>
+type Mutation = Exclude<StudioWorkRequest, { kind: 'list' | 'source' }>
 type WorkMutation = Mutation extends infer Command
   ? Command extends Mutation ? Omit<Command, keyof Scope | 'requestId'> : never
   : never
-type OpenSource = (id: string, archived: boolean) => void
+type OpenSource = (id: string, archived: boolean, target?: StudioWorkSourceTarget) => void
 
 function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id]
 }
 
-export function StudioHistoryWork({ projectId, workspaceId, openSource }: Scope & { openSource: OpenSource }) {
+export function StudioHistoryWork({ projectId, workspaceId, requested, openSource }: Scope & {
+  requested?: StudioWorkSourceTarget; openSource: OpenSource
+}) {
   const api = window.electronAPI.paa.project
   const position = 'gravitas:recent-historical-work:' + JSON.stringify([projectId,workspaceId])
   const [registry, setRegistry] = useState<StudioWorkResult>()
@@ -45,11 +47,20 @@ export function StudioHistoryWork({ projectId, workspaceId, openSource }: Scope 
     api.studioHistoryWork({ projectId, workspaceId, kind:'list' }).then(data => {
       if (!active) return
       setRegistry(data)
+      if (requested) {
+        const match = data.works.find(row => row.id === requested.workId
+          && row.sources.some(source => source.sessionId === requested.sessionId && source.available))
+        if (match) {
+          setFocused(match.id)
+          localStorage.setItem(position, match.id)
+        } else setError('原工作已失效或来源关系已变化，请从列表核对。')
+        return
+      }
       const remembered = localStorage.getItem(position)
       if (data.works.some(row => row.id === remembered)) setFocused(remembered!)
     }).catch(() => { if (active) setError('历史工作暂不可用，请重新打开。') })
     return () => { active = false }
-  }, [api, position, projectId, workspaceId])
+  }, [api, position, projectId, workspaceId, requested])
 
   function focus(id?: string) {
     setFocused(id)
@@ -138,6 +149,7 @@ function WorkDetails({ projectId, workspaceId, work, goals, busy, openSource, mu
   const api = window.electronAPI.paa.project
   const [result, setResult] = useState<StudioMaterialsResult>()
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [preview, setPreview] = useState<{ id: string; text: string }>()
   const [reading, setReading] = useState(false)
   const [issue, setIssue] = useState(work.issue)
@@ -147,22 +159,53 @@ function WorkDetails({ projectId, workspaceId, work, goals, busy, openSource, mu
   const [splitTitle, setSplitTitle] = useState('')
   const choices = [...goals, ...work.goals.filter(goal => !goal.available)]
   const workId = work.id
+  const remembered = 'gravitas:work-material:' + workId
 
   useEffect(() => {
     let active = true
-    api.studioMaterials({ kind:'work', projectId, workspaceId, workId }).then(rows => {
-      if (active) setResult(rows)
-    }).catch(() => { if (active) setError('工作资料不可用，请核对项目绑定。') })
+    async function load() {
+      const rows = await api.studioMaterials({ kind:'work', projectId, workspaceId, workId })
+      if (!active) return
+      setResult(rows)
+      const preference = localStorage.getItem(remembered)
+      if (!preference) return
+      const [key, version] = preference.split(':')
+      const material = rows.rows.find(row => row.resume?.key === key)
+      if (!material || material.resume?.version !== version) {
+        setNotice('上次查看的资料已变化或不可访问，请重新选择当前资料。')
+        return
+      }
+      setReading(true)
+      try {
+        const read = await api.studioMaterials({ kind:'preview', projectId, id:material.id })
+        if (active) setPreview({ id:material.id, text:read.preview ?? read.notices.join(' ') })
+      } catch { if (active) setNotice('上次查看的资料已变化或不可访问，请重新选择当前资料。') }
+      finally { if (active) setReading(false) }
+    }
+    void load().catch(() => { if (active) setError('工作资料不可用，请核对项目绑定。') })
     return () => { active = false }
-  }, [api, projectId, workspaceId, workId])
+  }, [api, projectId, workspaceId, workId, remembered])
 
-  async function openMaterial(id: string) {
+  async function openMaterial(material: StudioMaterial) {
     setReading(true)
     setError('')
+    setNotice('')
+    const { id, resume } = material
     try {
       const read = await api.studioMaterials({ kind:'preview', projectId, id })
       setPreview({ id, text:read.preview ?? read.notices.join(' ') })
+      if (resume) localStorage.setItem(remembered, resume.key + ':' + resume.version)
     } catch { setError('资料权限或版本已变化，请重新打开工作。') }
+    finally { setReading(false) }
+  }
+
+  async function openLinkedSource(sessionId: string) {
+    setReading(true)
+    setError('')
+    try {
+      const { source } = await api.studioHistoryWork({ kind:'source', projectId, workspaceId, workId, sessionId })
+      if (source) openSource(source.sessionId, source.archived, source)
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '来源会话暂不可用。') }
     finally { setReading(false) }
   }
 
@@ -177,7 +220,7 @@ function WorkDetails({ projectId, workspaceId, work, goals, busy, openSource, mu
         {work.sources.length > 1 && <input type="checkbox" aria-label={'拆分 ' + source.title} checked={splitIds.includes(source.sessionId)}
           disabled={busy || !source.available} onChange={() => setSplitIds(items => toggle(items,source.sessionId))}/>}
         <span>{displayConversationTitle(source.title)}</span>
-        <Button variant="ghost" disabled={busy || !source.available} onClick={() => openSource(source.sessionId,source.archived)}>
+        <Button variant="ghost" disabled={busy || reading || !source.available} onClick={() => void openLinkedSource(source.sessionId)}>
           {source.archived ? '查看归档来源' : '继续来源会话'}
         </Button>
       </div>)}
@@ -190,9 +233,10 @@ function WorkDetails({ projectId, workspaceId, work, goals, busy, openSource, mu
     </section>
     <section aria-label="工作资料与成果" className="grid gap-1">
       <h4 className="font-medium">资料与成果</h4>
+      {notice && <p role="status">{notice}</p>}
       {result?.rows.length === 0 && <p>暂未核对到可访问的来源资料。</p>}
       {result?.rows.map(file => <div key={file.id}>
-        <Button variant="ghost" disabled={busy || reading} onClick={() => void openMaterial(file.id)}>{file.location}</Button>
+        <Button variant="ghost" disabled={busy || reading} onClick={() => void openMaterial(file)}>{file.location}</Button>
         {file.sources?.some(source => source.versions.length > 0) && <details>
           <summary>历史写入版本</summary>
           {file.sources.filter(source => source.versions.length > 0).map(source => <div key={source.sessionId}>

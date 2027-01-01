@@ -1,7 +1,8 @@
 import { displayConversationTitle } from '../../../types/conversation-title'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { atom, useAtom } from 'jotai'
-import type { AgentSessionMeta, Goal } from '@gravitas/shared'
+import type { AgentSessionMeta, Goal, StudioWorkSourceTarget } from '@gravitas/shared'
+import { studioWorkIntentAtom } from '@/atoms/active-view'
 import { BriefcaseBusiness, ArrowRight } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -15,7 +16,7 @@ interface WorkProps {
   resume: (id: string) => void
   settings: () => void
   history: () => void
-  reviewSource: (id: string, archived: boolean) => void
+  reviewSource: (id: string, archived: boolean, target?: StudioWorkSourceTarget) => void
   busy: boolean
 }
 
@@ -35,6 +36,14 @@ export function StudioWork({ projectId, workspaceId, sessions, resume, settings,
   const [error, warn] = useAtom(panel.error)
   const [saving, save] = useAtom(panel.saving)
   const [objective, edit] = useAtom(panel.objective)
+  const [intent, clearIntent] = useAtom(studioWorkIntentAtom)
+  const [requested, requestWork] = useState<StudioWorkSourceTarget>()
+  useEffect(() => {
+    if (!intent || intent.projectId !== projectId || intent.workspaceId !== workspaceId || busy || saving) return
+    requestWork(intent)
+    show(true)
+    clearIntent(null)
+  }, [intent, projectId, workspaceId, busy, saving, show, clearIntent])
   useEffect(() => {
     if (!visible) return
     let live = true
@@ -72,7 +81,7 @@ export function StudioWork({ projectId, workspaceId, sessions, resume, settings,
     } finally { save(false) }
   }
   return <>
-    <button className="gv-button" disabled={busy} onClick={() => show(true)}><BriefcaseBusiness size={15}/>项目工作</button>
+    <button className="gv-button" disabled={busy} onClick={() => { requestWork(undefined); show(true) }}><BriefcaseBusiness size={15}/>项目工作</button>
     <Dialog open={visible} onOpenChange={value => { if (!saving) show(value) }}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogTitle>项目工作</DialogTitle>
@@ -106,8 +115,9 @@ export function StudioWork({ projectId, workspaceId, sessions, resume, settings,
                 onClick={() => leave(() => resume(id))}>继续来源会话</Button>}
             </div>
           })}
-          {visible && <StudioHistoryWork key={JSON.stringify([projectId, workspaceId])} projectId={projectId} workspaceId={workspaceId}
-            openSource={(id, archived) => leave(() => reviewSource(id, archived))}/>}
+          {visible && <StudioHistoryWork key={JSON.stringify([projectId, workspaceId, requested?.workId, requested?.sessionId])}
+            projectId={projectId} workspaceId={workspaceId} requested={requested}
+            openSource={(id, archived, target) => leave(() => reviewSource(id, archived, target))}/>}
           <form className="grid gap-3 border-t pt-4" onSubmit={event => { event.preventDefault(); void create() }}>
             <h3 className="font-medium">新建工作</h3>
             <select aria-label="工作来源" className="w-full min-w-0 rounded-lg border bg-background p-2 text-sm" value={source} disabled={saving}

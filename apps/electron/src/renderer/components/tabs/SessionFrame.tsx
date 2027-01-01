@@ -3,7 +3,7 @@ import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ArrowLeft, Bot, MessageSquare } from 'lucide-react'
 import { appModeAtom } from '@/atoms/app-mode'
 import { projectConversationAtom } from '@/atoms/project-conversation'
-import { homePageAtom, resumeProjectSessionAtom } from '@/atoms/active-view'
+import { homePageAtom, resumeProjectSessionAtom, resumeStudioWorkAtom, studioWorkOriginAtom } from '@/atoms/active-view'
 
 // 只装饰独立会话。项目工作台和活动页内嵌的 Agent 继续由宿主控制其导航。
 const Standalone = createContext(false)
@@ -20,8 +20,13 @@ function SessionModes() {
   const home = useSetAtom(homePageAtom)
   const target = useAtomValue(projectConversationAtom)
   const resume = useSetAtom(resumeProjectSessionAtom)
-  const label = target ? '返回项目工作台' : '返回对话列表'
+  const origin = useAtomValue(studioWorkOriginAtom)
+  const resumeWork = useSetAtom(resumeStudioWorkAtom)
+  const work = origin && origin.sessionId === target?.sessionId && origin.workspaceId === target.workspaceId
+    && origin.projectId === target.projectId ? origin : null
+  const label = work ? '返回来源工作' : target ? '返回项目工作台' : '返回对话列表'
   function back() {
+    if (work) return resumeWork(work)
     if (!target) return home('talk')
     resume(target)
   }

@@ -3,7 +3,7 @@ import { draftSessionIdsAtom } from '@/atoms/draft-session-atoms'
 import { StudioWork } from './StudioWork'
 import { ProjectThread, ThreadSlot } from '../agent/ProjectThread'
 import { Activity, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, ChartLine, History, LayoutGrid, Link2, PanelsTopLeft, Plus, SlidersHorizontal } from 'lucide-react'
-import { studioSessionAtom, projectQuestionAtom } from '@/atoms/active-view'
+import { studioSessionAtom, projectQuestionAtom, studioWorkIntentAtom, studioWorkOriginAtom, resumeStudioWorkAtom } from '@/atoms/active-view'
 import { ModelSelector } from '../chat/ModelSelector'
 import { channelsAtom, channelsLoadedAtom } from '@/atoms/chat-atoms'
 import { DEFAULT_AGENT_RUNTIME, isRetiredAgentRuntime, type AgentRuntime } from '@gravitas/shared'
@@ -148,6 +148,8 @@ function Studio({ projectId }: { projectId: string }) {
     setPage(next)
   }
   const intent = useAtomValue(studioSessionAtom)
+  const workIntent = useAtomValue(studioWorkIntentAtom)
+  const clearWorkIntent = useSetAtom(studioWorkIntentAtom)
   useEffect(() => {
     if (!scope || intent?.projectId !== projectId) return
     const matches = scope.entries.filter(row => row.workspaceId === intent.workspaceId)
@@ -156,6 +158,19 @@ function Studio({ projectId }: { projectId: string }) {
     showTeam(false)
     toggle(false)
   }, [scope, intent, projectId, select, setPage, showTeam, toggle])
+  useEffect(() => {
+    if (!scope || workIntent?.projectId !== projectId) return
+    const matches = scope.entries.filter(row => row.workspaceId === workIntent.workspaceId)
+    if (matches.length !== 1) {
+      setError('来源工作的执行环境已失效或需要手动选择。')
+      clearWorkIntent(null)
+      return
+    }
+    select(keyOf(matches[0]!))
+    setPage('overview')
+    showTeam(false)
+    toggle(false)
+  }, [scope, workIntent, projectId, select, setPage, showTeam, toggle, setError, clearWorkIntent])
   const members = () => { go(entry ? 'room' : 'bindings'); showTeam(!!entry) }
   const showDocument = (id: string) => { choose(id); go('document') }
   const configure = (tab: 'apps'|'channels'|'health'|'profile') => {
@@ -268,6 +283,10 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
   const [archiveId, chooseArchive] = useAtom(useMemo(() => atom(''), []))
   const archive = history && !team && archived.find(row => row.id === archiveId)
   const chat = workspace === entry?.workspaceId && pinned === current ? available.find(row => row.id === pinned) : undefined
+  const [workOrigin, setWorkOrigin] = useAtom(studioWorkOriginAtom)
+  const returnToWork = useSetAtom(resumeStudioWorkAtom)
+  const returnOrigin = workOrigin?.projectId === projectId && workOrigin.workspaceId === entry?.workspaceId
+    && workOrigin.sessionId === (archive || chat)?.id ? workOrigin : null
   const preview = chat && previews.get(chat.id)
   useEffect(() => () => { lifetime.current++ }, [])
   async function verifyProject() {
@@ -432,8 +451,9 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
         <button className="gv-button" aria-pressed={page==='overview'} onClick={()=>setPage('overview')}><TabIcon/>项目看板</button>
         {entry && <StudioWork key={keyOf(entry)} projectId={projectId} workspaceId={entry.workspaceId} sessions={resumable}
           busy={busy} resume={id => { showTeam(false); chooseArchive(''); void open(id) }} settings={() => setPage('bindings')}
-          reviewSource={(id, readOnly) => {
+          reviewSource={(id, readOnly, target) => {
             if (draft.trim()) { setError('请先保留或清空当前草稿，再打开来源会话。'); return }
+            setWorkOrigin(target ?? null)
             showTeam(false)
             if (readOnly) {
               setPage('overview')
@@ -502,6 +522,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
     <aside aria-label="项目对话" className="gv-chat">
       <header className="gv-chathead">
         <MessagesSquare size={16}/><strong className="mr-auto">项目对话</strong>
+        {returnOrigin && !team && <button className="gv-button gv-link" onClick={() => returnToWork(returnOrigin)}><ArrowLeft size={15}/>返回来源工作</button>}
         {team ? <button className="gv-button gv-link" onClick={()=>showTeam(false)}><ArrowLeft size={15}/>返回项目对话</button> : <>
         {chat && <button className="gv-button gv-link" onClick={() => openSession('agent', chat.id, chat.title)}>完整对话</button>}
         <button className="gv-faces" aria-label="项目成员与复核" title="打开双人协同" onClick={members}>

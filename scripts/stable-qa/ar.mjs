@@ -161,6 +161,7 @@ export async function checkDesktop(win, dir) {
   const { checkB2Work } = await import('./b2-work.mjs')
   const b2 = await checkB2Work(win, dir, restart, history)
   checks.push('b2-independent-work-identity-continuation-reopen')
+  checks.push(restart ? 'b2-reopen-version-bound-material' : 'b2-return-from-full-and-archived-session')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation,b2})+'\n')

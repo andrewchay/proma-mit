@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants, existsSync, type Stats } from 'node:fs'
 import * as native from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -256,9 +256,16 @@ export async function studioMaterials(request: StudioMaterialsRequest, reveal: (
     historyWorkSessions(request, request.workId)
     const result = await list(projectId, false)
     const ids = historyWorkSessions(request, request.workId)
+    const targets = listings.get(JSON.stringify([projectId,false]))
     const rows = result.rows.flatMap(row => {
       const sources = row.sources?.filter(source => source.workspaceId === request.workspaceId && ids.has(source.sessionId))
-      return sources?.length ? [{ ...row, sources }] : []
+      if (!sources?.length) return []
+      const target = targets?.get(row.id)
+      const resume = target && {
+        key: createHash('sha256').update(JSON.stringify([projectId, request.workspaceId, request.workId, target.path])).digest('hex'),
+        version: createHash('sha256').update(target.version).digest('hex'),
+      }
+      return [{ ...row, sources, resume }]
     })
     return { ...result, rows }
   }

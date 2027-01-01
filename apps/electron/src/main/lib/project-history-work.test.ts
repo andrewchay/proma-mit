@@ -45,6 +45,10 @@ test('B2 的确认重放、目标换版、多来源、拆分与重开保留独�
   expect(() => studioHistoryWork({ ...select, sessionIds:[foreign.id] })).toThrow()
   const created = studioHistoryWork(select)
   const id = created.focusedWorkId!
+  const continuation = { ...scope, kind:'source' as const, workId:id, sessionId:sources[0]! }
+  expect(studioHistoryWork(continuation).source).toMatchObject({ workId:id, archived:false })
+  expect(studioHistoryWork({ ...continuation, sessionId:sources[1]! }).source?.archived).toBe(true)
+  expect(() => studioHistoryWork({ ...continuation, sessionId:foreign.id })).toThrow()
   expect(id).not.toBe(goal.id)
   expect(studioHistoryWork(select)).toEqual(created)
   expect(studioHistoryWork({ ...select, requestId:randomUUID() }).works).toHaveLength(1)
@@ -61,6 +65,7 @@ test('B2 的确认重放、目标换版、多来源、拆分与重开保留独�
   expect(split.works).toHaveLength(2)
   expect(split.works.find(row=>row.id === id)?.sources).toHaveLength(2)
   expect(split.works[0]?.goals).toEqual([])
+  expect(() => studioHistoryWork({ ...continuation, sessionId:sources[2]! })).toThrow()
   saveProjectOwnerGoalDraft(projectId,1,{ ...projectGoal, objective:'复核最终到账差额' },undefined,{ recordManagementMessage:false })
   updateAgentSessionMeta(sources[0]!,{ modelId:'replacement-model' })
   closeProjectDb()
@@ -74,4 +79,5 @@ test('B2 的确认重放、目标换版、多来源、拆分与重开保留独�
   expect(listAgentExecutionsByProject(projectId)).toEqual([])
   unbindWorkspaceFromProject(projectId,workspaceId)
   expect(() => studioHistoryWork(select)).toThrow()
+  expect(() => studioHistoryWork(continuation)).toThrow()
 })

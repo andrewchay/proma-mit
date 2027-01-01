@@ -14,6 +14,7 @@
  */
 
 import { atom } from 'jotai'
+import type { StudioWorkSourceTarget } from '@gravitas/shared'
 
 export type ActiveView = 'conversations' | 'project-studio' | 'workbench' | 'settings' | 'workflow' | 'proactive' | 'knowledge' | 'analysis' | 'projects' | 'calendar' | 'influencer' | 'paid-media' | 'outbound-sourcing' | 'new-media' | 'research' | 'capabilities' | 'workspace-config'
 
@@ -29,6 +30,8 @@ export const sessionToolsOpenAtom = atom(get => get(drawerOpenAtom), (_get, set,
 })
 type StudioSession = { projectId: string; workspaceId: string; sessionId: string; archived?: boolean }
 export const studioSessionAtom = atom<StudioSession | null>(null)
+export const studioWorkOriginAtom = atom<StudioWorkSourceTarget | null>(null)
+export const studioWorkIntentAtom = atom<StudioWorkSourceTarget | null>(null)
 export const projectQuestionAtom = atom<{ projectId: string; text: string } | null>(null)
 
 // 二级模块只保留最近的主入口。返回时复用正常导航，避免历史页直接打开旧会话。
@@ -45,6 +48,7 @@ export const activeViewAtom = atom(
     set(sessionToolsOpenAtom, false)
     set(projectQuestionAtom, null)
     set(studioSessionAtom, null)
+    set(studioWorkIntentAtom, null)
     set(pageAtom, null)
     set(viewAtom, view)
   },
@@ -72,6 +76,13 @@ export const enterStudioAtom = atom(null, (_get, set, id: string, start: StudioS
 export const resumeProjectSessionAtom = atom(null, (_get, set, target: StudioSession) => {
   set(enterStudioAtom, target.projectId)
   set(studioSessionAtom, target)
+})
+
+export const resumeStudioWorkAtom = atom(null, (get, set, target: StudioWorkSourceTarget) => {
+  if (get(viewAtom) !== 'project-studio' || get(studioProjectIdAtom) !== target.projectId) {
+    set(enterStudioAtom, target.projectId)
+  }
+  set(studioWorkIntentAtom, target)
 })
 
 const backLabels = {

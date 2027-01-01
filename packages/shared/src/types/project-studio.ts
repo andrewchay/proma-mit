@@ -81,6 +81,7 @@ export interface StudioMaterial {
   inLocalDirectory: boolean
   confirmedWrite: boolean
   sources?: StudioMaterialSource[]
+  resume?: { key: string; version: string }
   modified: number
   bytes: number
 }
@@ -128,12 +129,22 @@ type StudioWorkMutation = { requestId: string } & (
 
 export type StudioWorkRequest = { projectId: string; workspaceId: string } & (
   | { kind: 'list' }
+  | { kind: 'source'; workId: string; sessionId: string }
   | StudioWorkMutation
 )
+
+export interface StudioWorkSourceTarget {
+  projectId: string
+  workspaceId: string
+  workId: string
+  sessionId: string
+  archived: boolean
+}
 
 export interface StudioWorkResult {
   works: StudioHistoricalWork[]
   goals: StudioHistoricalWork['goals']
   rejected: string[]
   focusedWorkId?: string
+  source?: StudioWorkSourceTarget
 }
