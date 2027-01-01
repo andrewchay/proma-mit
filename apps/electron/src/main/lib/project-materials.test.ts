@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto'
 import { initProjectDb, closeProjectDb, createProject, createTask, createAgentExecution } from './project-sqlite-store'
 import { bindWorkspaceToProject, unbindWorkspaceFromProject } from './project-workspace-bindings'
 import { studioMaterials } from './project-materials'
+import { createAgentSession, updateAgentSessionMeta } from './agent-session-manager'
+import { applyWorkCommand, listGoals } from './goal-service'
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(),'materials-test-')))
 const config = join(dir,'config')
@@ -122,4 +124,34 @@ test('读取前核对新忽略规则、原件替换、归属和解绑', async ()
   unbindWorkspaceFromProject(projectId,workspaceId)
   await expect(preview(shared)).rejects.toThrow()
   expect((await list()).rows).toHaveLength(0)
+})
+
+test('历史候选按绑定和证据判定，保留待核对，不登记工作或替换预览句柄', async () => {
+  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
+  file(join(root,'.gravitasignore'),'omit')
+  const empty = createAgentSession('同名历史', undefined, workspaceId).id
+  updateAgentSessionMeta(empty,{ projectId })
+  updateAgentSessionMeta(session,{ title:'同名历史' })
+  const archivedReceipt = { type:'settled', id:randomUUID(), sessionId:archived, postHash:'b'.repeat(64), status:'ok',
+    path:join(root,'output.md'), tool:'write', bootId:'qa', createdAt:new Date().toISOString() }
+  const journal = join(config,'file-mutations.jsonl')
+  file(journal,readFileSync(journal,'utf8')+'\n'+JSON.stringify(archivedReceipt))
+  const listed = (await list()).rows.find(row => row.location === 'output.md')!
+  const scan = () => studioMaterials({ kind:'history', projectId, workspaceId }, () => {})
+  const before = listGoals()
+  const initial = await scan()
+  expect(initial.rows).toEqual([])
+  expect(initial.history?.registeredCount).toBe(0)
+  expect(initial.history?.sessions.map(row => row.sessionId).sort()).toEqual([session,archived,empty].sort())
+  expect(initial.history?.sessions.find(row => row.sessionId === session)).toMatchObject({ taskCount:1, writtenFileCount:1, review:['shared-file'] })
+  expect(initial.history?.sessions.find(row => row.sessionId === empty)).toMatchObject({ review:['insufficient-evidence'] })
+  expect(initial.history?.sessions.filter(row => row.title === '同名历史')).toHaveLength(2)
+  expect((await preview(listed.id)).preview).toBe('local')
+  expect(await scan()).toEqual(initial)
+  expect(listGoals()).toEqual(before)
+  await expect(studioMaterials({ kind:'history', projectId, workspaceId:randomUUID() }, () => {})).rejects.toThrow()
+  applyWorkCommand({ kind:'project-work', projectId, workspaceId, sessionId:session, objective:'核对历史记录' })
+  const after = (await scan()).history
+  expect(after?.registeredCount).toBe(1)
+  expect(after?.sessions.map(row => row.sessionId).sort()).toEqual([archived,empty].sort())
 })

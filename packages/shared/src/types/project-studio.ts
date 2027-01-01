@@ -86,10 +86,23 @@ export interface StudioMaterial {
 }
 export type StudioMaterialsRequest = { projectId: string } & (
   | { kind: 'list'; local?: boolean }
+  | { kind: 'history'; workspaceId: string }
   | { kind: 'preview' | 'reveal'; id: string }
 )
+export interface StudioHistoryCandidate {
+  sessionId: string
+  title: string
+  archived: boolean
+  taskCount: number
+  fileCount: number
+  attachmentCount: number
+  writtenFileCount: number
+  review: ('work-link' | 'shared-task' | 'shared-file' | 'attachment-unavailable' | 'insufficient-evidence' | 'incomplete-scan')[]
+}
+
 export interface StudioMaterialsResult {
   rows: StudioMaterial[]
   notices: string[]
   preview?: string
+  history?: { sessions: StudioHistoryCandidate[]; registeredCount: number }
 }

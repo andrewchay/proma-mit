@@ -11,6 +11,8 @@ import { listAgentSessions } from './agent-session-manager'
 import { getAgentWorkspace, getWorkspaceAttachedFiles, getWorkspaceAttachedDirectories } from './agent-workspace-manager'
 import { listConfirmedSessionWriteReceipts } from './agent-runtime/file-mutation-journal'
 import { readIgnorePrefixes } from './project-file-changes'
+import { listGoals } from './goal-service'
+import { projectHistoryCandidates } from './project-history-candidates'
 
 const fs: typeof native = process.versions.electron ? require('original-fs').promises : native
 const excluded = new Set(['node_modules', 'dist', 'build', '__pycache__', 'venv', 'coverage'])
@@ -105,8 +107,11 @@ function mergeRelations(relations: StudioMaterialSource[]) {
   return [...bySession.values()]
 }
 
-async function list(projectId: string, local: boolean): Promise<StudioMaterialsResult> {
+async function list(projectId: string, local: boolean, historyWorkspaceId?: string): Promise<StudioMaterialsResult> {
   const scope = sources(projectId)
+  if (historyWorkspaceId !== undefined && !scope.some(source => source.workspaceId === historyWorkspaceId)) {
+    throw Error('项目与工作空间绑定已变化')
+  }
   const writerSessions = new Map(scope.flatMap(s => (s.writers ?? []).map(id => [id, s] as const)))
   const tasks = new Map(listTasks(projectId, { includeSubTasks: true }).map(task => [task.id, task]))
   const tasksBySession = new Map<string, Map<string, { id: string; title: string }>>()
@@ -125,7 +130,9 @@ async function list(projectId: string, local: boolean): Promise<StudioMaterialsR
     tasks: [...(tasksBySession.get(origin.sessionId!)?.values() ?? [])],
   })
   const notices = new Set<string>()
+  let incompleteScan = false
   const receipts = await listConfirmedSessionWriteReceipts(new Map([...writerSessions.keys()].map(id => [id, undefined]))).catch(() => {
+    incompleteScan = true
     notices.add('写入记录暂不可用，仍可浏览会话目录和本地目录。')
     return []
   })
@@ -190,7 +197,7 @@ async function list(projectId: string, local: boolean): Promise<StudioMaterialsR
         targets.set(id, { source, owners: [...(writes?.keys() ?? [])], path, version: stamp(info) })
       }
       async function visit(dir: string, depth: number) {
-        if (depth > 24) { notices.add('部分目录层级过深，未展开。'); return }
+        if (depth > 24) { incompleteScan = true; notices.add('部分目录层级过深，未展开。'); return }
         if (await fs.realpath(dir) !== dir) throw Error(expired)
         for await (const item of await fs.opendir(dir)) {
           if (++visited > limit) return
@@ -211,8 +218,20 @@ async function list(projectId: string, local: boolean): Promise<StudioMaterialsR
       if (!source.managed || (error as NodeJS.ErrnoException).code !== 'ENOENT') notices.add('部分来源不可用，已跳过。')
     }
   }
-  if (visited >= limit) notices.add('已达到本次目录扫描上限，部分文件未列出。')
+  if (visited >= limit) {
+    incompleteScan = true
+    notices.add('已达到本次目录扫描上限，部分文件未列出。')
+  }
   if (JSON.stringify(scope) !== JSON.stringify(sources(projectId))) throw Error(expired)
+  if (historyWorkspaceId !== undefined) {
+    const scopeIds = new Set(scope.filter(source => source.kind === 'session' && source.workspaceId === historyWorkspaceId).map(source => source.sessionId))
+    const historyScope = { projectId, workspaceId: historyWorkspaceId }
+    const eligible = listAgentSessions().filter(session => scopeIds.has(session.id) && isProjectConversation(session, historyScope))
+    return {
+      rows: [], notices: [...notices],
+      history: projectHistoryCandidates(historyScope, eligible, listGoals(), tasksBySession, files.values(), incompleteScan),
+    }
+  }
   const key = JSON.stringify([projectId,local])
   listings.delete(key)
   if (listings.size >= 4) listings.delete(listings.keys().next().value!)
@@ -223,6 +242,10 @@ async function list(projectId: string, local: boolean): Promise<StudioMaterialsR
 export async function studioMaterials(request: StudioMaterialsRequest, reveal: (path: string) => void): Promise<StudioMaterialsResult> {
   const { projectId, kind } = request
   if (kind === 'list') return list(projectId, request.local === true)
+  if (kind === 'history') {
+    if (typeof request.workspaceId !== 'string' || !request.workspaceId) throw Error('请先选择执行环境')
+    return list(projectId, false, request.workspaceId)
+  }
   if (kind !== 'preview' && kind !== 'reveal') throw Error('未知资料操作')
   const target = listings.get(JSON.stringify([projectId,false]))?.get(request.id)
     ?? listings.get(JSON.stringify([projectId,true]))?.get(request.id)

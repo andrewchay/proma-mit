@@ -6,6 +6,7 @@ import { createAgentSession, updateAgentSessionMeta } from '../../apps/electron/
 import { createAgentWorkspace } from '../../apps/electron/src/main/lib/agent-workspace-manager'
 import { createAgentExecution, createProject, createTask } from '../../apps/electron/src/main/lib/project-sqlite-store'
 import { bindWorkspaceToProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
+import { applyWorkCommand, listGoals } from '../../apps/electron/src/main/lib/goal-service'
 
 function seed(dir) {
   mkdirSync(dir + '/history-relations')
@@ -16,6 +17,11 @@ function seed(dir) {
   const active = createAgentSession('当前会话样例', undefined, workspaceId).id
   const archive = createAgentSession('归档会话样例', undefined, workspaceId).id
   const unbound = createAgentSession('未归属样例', undefined, workspaceId).id
+  const candidate = createAgentSession('同名历史样例', undefined, workspaceId).id
+  const insufficient = createAgentSession('同名历史样例', undefined, workspaceId).id
+  const registered = createAgentSession('已登记样例', undefined, workspaceId).id
+  for (const id of [candidate, insufficient, registered]) updateAgentSessionMeta(id, { projectId })
+  applyWorkCommand({ kind: 'project-work', projectId, workspaceId, sessionId: registered, objective: '已登记的合成工作' })
   const attachment = folder + '/历史关系附件.txt'
   updateAgentSessionMeta(active, { projectId, attachedFiles: [attachment] })
   updateAgentSessionMeta(archive, { projectId, archived: true })
@@ -30,16 +36,19 @@ function seed(dir) {
   const file = folder + '/历史关系产物.md'
   writeFileSync(attachment, '仅供测试的附件')
   writeFileSync(file, '当前原件')
+  const separate = folder + '/单一来源产物.md'
+  writeFileSync(separate, '单一来源')
   for (const [sessionId, digest, path] of [
     [active, 'a', file], [active, 'b', file], [archive, 'b', file], [unbound, 'f', file],
     [active, 'a', folder + '/历史关系缺件.md'],
+    [candidate, 'c', separate],
   ]) {
     appendFileSync(getConfigDir() + '/file-mutations.jsonl', JSON.stringify({
       type: 'settled', id: randomUUID(), sessionId, tool: 'write', status: 'ok', path, postHash: digest.repeat(64),
       createdAt: new Date().toISOString(), bootId: 'history-qa',
     }) + '\n')
   }
-  const fixture = { projectId, workspaceId, active, archive, taskId: task.id }
+  const fixture = { projectId, workspaceId, active, archive, taskId: task.id, candidate, insufficient, registered, unbound }
   writeFileSync(dir + '/history-fixture.json', JSON.stringify(fixture))
   return fixture
 }
@@ -97,4 +106,29 @@ export async function checkHistoryRelations(win, dir, restart) {
   await ready(row + '?.querySelector("pre")?.textContent === "当前原件"', '当前原件')
   await click('归档会话样例（归档）', '(' + row + ')')
   await ready('document.querySelector("[aria-label=归档预览]")?.innerText.includes("隔离归档正文")', '只读归档')
+  return { fixture, run, ready, click }
+}
+
+export async function checkHistoryCandidates({ fixture, run, ready, click }) {
+  const before = listGoals().map(goal => [goal.id, goal.updatedAt])
+  const request = JSON.stringify({ projectId: fixture.projectId, workspaceId: fixture.workspaceId, kind: 'history' })
+  const result = await run('window.electronAPI.paa.project.studioMaterials(' + request + ')')
+  assert.equal(result.history.registeredCount, 1)
+  assert.equal(result.history.sessions.length, 4)
+  const byId = new Map(result.history.sessions.map(row => [row.sessionId, row]))
+  assert.deepEqual(byId.get(fixture.candidate).review, [])
+  assert.deepEqual(byId.get(fixture.insufficient).review, ['insufficient-evidence'])
+  assert(byId.get(fixture.archive).archived && byId.get(fixture.archive).review.includes('shared-file'))
+  assert(!byId.has(fixture.registered) && !byId.has(fixture.unbound))
+  await click('项目工作')
+  await click('查找历史候选')
+  const panel = 'document.querySelector("[aria-label=历史工作候选]")'
+  await ready(panel + '?.innerText.includes("1 条候选 · 3 条待核对 · 1 条已关联工作")', '历史候选计数')
+  const rows = panel + '.querySelectorAll("[data-history-candidate]")'
+  assert.equal(await run(rows + '.length'), 4)
+  const names = await run('[...' + rows + '].map(row => row.querySelector("strong").textContent)')
+  assert.equal(names.filter(name => name === '同名历史样例').length, 2)
+  assert(await run(panel + '.innerText.includes("资料有多个会话来源")'))
+  assert(await run(panel + '.innerText.includes("暂无可核对的任务或资料")'))
+  assert.deepEqual(listGoals().map(goal => [goal.id, goal.updatedAt]), before)
 }

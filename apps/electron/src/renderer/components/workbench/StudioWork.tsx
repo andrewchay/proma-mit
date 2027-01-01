@@ -1,7 +1,7 @@
 import { displayConversationTitle } from '../../../types/conversation-title'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { atom, useAtom } from 'jotai'
-import type { AgentSessionMeta, Goal } from '@gravitas/shared'
+import type { AgentSessionMeta, Goal, StudioHistoryCandidate, StudioMaterialsResult } from '@gravitas/shared'
 import { BriefcaseBusiness, ArrowRight } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -22,6 +22,60 @@ function workPanel() {
     visible: atom(false), goals: atom<Goal[] | null>(null), selected: atom(''),
     source: atom(''), error: atom(''), saving: atom(false), objective: atom(''),
   }
+}
+
+const reviewReasons: Record<StudioHistoryCandidate['review'][number], string> = {
+  'work-link': '已有工作关联待核对',
+  'shared-task': '任务涉及多条会话',
+  'shared-file': '资料有多个会话来源',
+  'attachment-unavailable': '未找到可访问的附件',
+  'insufficient-evidence': '暂无可核对的任务或资料',
+  'incomplete-scan': '部分历史资料未能核对',
+}
+
+function HistoryCandidates({ projectId, workspaceId }: Pick<WorkProps,'projectId'|'workspaceId'>) {
+  const [request, search] = useState(0)
+  const [result, setResult] = useState<StudioMaterialsResult>()
+  const [failed, setFailed] = useState(false)
+  const [limit, setLimit] = useState(20)
+  useEffect(() => {
+    if (!request) return
+    let active = true
+    window.electronAPI.paa.project.studioMaterials({ projectId, workspaceId, kind: 'history' }).then(data => {
+      if (active) setResult(data)
+    }).catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [projectId, workspaceId, request])
+  const history = result?.history
+  const ready = history?.sessions.filter(row => !row.review.length) ?? []
+  const review = history?.sessions.filter(row => row.review.length) ?? []
+  return <section aria-label="历史工作候选" className="grid gap-2 border-t pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-medium">历史工作候选</h3>
+      <Button variant="outline" disabled={!!request && !result && !failed} onClick={() => {
+        setFailed(false)
+        setResult(undefined)
+        setLimit(20)
+        search(value => value + 1)
+      }}>{history ? '重新查找' : '查找历史候选'}</Button>
+    </div>
+    {!!request && !result && !failed && <p role="status" className="text-sm">正在核对会话、任务和资料…</p>}
+    {failed && <p role="alert" className="text-sm text-destructive">历史资料暂不可用，请检查绑定后重试。</p>}
+    {history && <>
+      <p role="status" className="text-sm text-muted-foreground">
+        {ready.length} 条候选 · {review.length} 条待核对 · {history.registeredCount} 条已关联工作
+      </p>
+      {result.notices.map(notice => <p key={notice} className="text-xs text-muted-foreground">{notice}</p>)}
+      {[...ready, ...review].slice(0,limit).map(row => <article key={row.sessionId} data-history-candidate={row.sessionId}
+        className="rounded-lg bg-muted p-3 text-sm">
+        <strong>{displayConversationTitle(row.title)}</strong>
+        <p>{row.archived ? '归档 · ' : ''}{row.review.length ? '待核对' : '候选'} · {row.taskCount} 项任务 · {row.fileCount} 份资料</p>
+        {(row.writtenFileCount > 0 || row.attachmentCount > 0) && <p>{row.writtenFileCount} 份写入产物 · {row.attachmentCount} 份附件</p>}
+        {row.review.length > 0 && <p className="text-muted-foreground">{row.review.map(reason => reviewReasons[reason]).join(' · ')}</p>}
+      </article>)}
+      {history.sessions.length > limit && <Button variant="ghost" onClick={() => setLimit(value => value + 20)}>显示更多历史会话</Button>}
+    </>}
+  </section>
 }
 
 export function StudioWork({ projectId, workspaceId, sessions, resume, settings, history, busy }: WorkProps) {
@@ -104,6 +158,7 @@ export function StudioWork({ projectId, workspaceId, sessions, resume, settings,
                 onClick={() => leave(() => resume(id))}>继续来源会话</Button>}
             </div>
           })}
+          {visible && <HistoryCandidates key={JSON.stringify([projectId, workspaceId])} projectId={projectId} workspaceId={workspaceId}/>}
           <form className="grid gap-3 border-t pt-4" onSubmit={event => { event.preventDefault(); void create() }}>
             <h3 className="font-medium">新建工作</h3>
             <select aria-label="工作来源" className="w-full min-w-0 rounded-lg border bg-background p-2 text-sm" value={source} disabled={saving}
