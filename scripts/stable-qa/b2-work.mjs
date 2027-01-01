@@ -10,6 +10,7 @@ import { getConfigDir } from '../../apps/electron/src/main/lib/config-paths'
 import { saveProjectOwnerGoalDraft } from '../../apps/electron/src/main/lib/project-owner-goal-service'
 import { createProject, listAgentExecutionsByProject } from '../../apps/electron/src/main/lib/project-sqlite-store'
 import { bindWorkspaceToProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
+import { finishB2Rehearsal, reopenB2Rehearsal, startB2Rehearsal } from './b2-rehearsal.mjs'
 
 const fileName = 'B2 合成回款依据.csv'
 const prompt = 'B2 续研样例。发票 1000，贷项 100，两次实收 600 和 300。请核对余额。'
@@ -75,6 +76,7 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
   const scope=restart?JSON.parse(readFileSync(dir+'/b2-work.json','utf8')):fixture(dir)
   const web=win.webContents
   if (!restart) {
+    startB2Rehearsal(dir,scope)
     const loaded = new Promise(resolve => web.once('did-finish-load',resolve))
     web.reload()
     await loaded
@@ -161,5 +163,7 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
   }
   assert.deepEqual(listAgentExecutionsByProject(scope.projectId),[])
   assert(existsSync(dir+'/b2-work-id'))
-  return { elapsedMs:Date.now()-began, originalResponses:1, recovered:restart, mode:'local-synthetic' }
+  const elapsedMs=Date.now()-began
+  const rehearsal=restart?reopenB2Rehearsal(dir,scope):finishB2Rehearsal(dir,scope)
+  return { elapsedMs, originalResponses:1, recovered:restart, mode:'local-synthetic', rehearsal }
 }

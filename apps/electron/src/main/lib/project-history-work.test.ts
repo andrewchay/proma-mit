@@ -8,7 +8,7 @@ import { createAgentWorkspace } from './agent-workspace-manager'
 import { applyWorkCommand, listGoals } from './goal-service'
 import { studioHistoryWork, historyWorkSessions } from './project-history-work'
 import { saveProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { closeProjectDb, createProject, initProjectDb, listAgentExecutionsByProject } from './project-sqlite-store'
+import { closeProjectDb, createProject, getProjectDb, initProjectDb, listAgentExecutionsByProject } from './project-sqlite-store'
 import { bindWorkspaceToProject, unbindWorkspaceFromProject } from './project-workspace-bindings'
 
 const dir = mkdtempSync(join(tmpdir(),'history-work-'))
@@ -80,4 +80,39 @@ test('B2 的确认重放、目标换版、多来源、拆分与重开保留独�
   unbindWorkspaceFromProject(projectId,workspaceId)
   expect(() => studioHistoryWork(select)).toThrow()
   expect(() => studioHistoryWork(continuation)).toThrow()
+})
+
+test('提交前中断回滚修改和回执，重试只落一次，重开后同一回执不重复推进', async () => {
+  const projectId = createProject({ title:'隔离恢复', description:'' }).id
+  const workspaceId = createAgentWorkspace('隔离恢复').id
+  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
+  const session = createAgentSession('恢复样例',undefined,workspaceId)
+  updateAgentSessionMeta(session.id,{ projectId })
+  const scope = { projectId, workspaceId }
+  const list = () => studioHistoryWork({ ...scope, kind:'list' })
+  const confirm = { ...scope, kind:'confirm' as const, title:'隔离恢复', sessionIds:[session.id], requestId:randomUUID() }
+  const interrupted = new Error('提交前中断')
+  const before = list()
+  expect(() => getProjectDb().transaction(() => {
+    expect(studioHistoryWork(confirm).works).toHaveLength(1)
+    throw interrupted
+  },'immediate')()).toThrow(interrupted)
+  expect(list()).toEqual(before)
+  const committed = studioHistoryWork(confirm)
+  const work = committed.works[0]!
+  expect(work.revision).toBe(1)
+  const update = { ...scope, kind:'review' as const, workId:work.id, revision:work.revision,
+    requestId:randomUUID(), issue:'核对第二笔回执', goalIds:[] }
+  expect(() => getProjectDb().transaction(() => {
+    expect(studioHistoryWork(update).works[0]?.revision).toBe(2)
+    throw interrupted
+  },'immediate')()).toThrow(interrupted)
+  expect(list().works[0]).toEqual(work)
+  const updated = studioHistoryWork(update)
+  expect(studioHistoryWork(update)).toEqual(updated)
+  closeProjectDb()
+  await initProjectDb()
+  expect(studioHistoryWork(confirm).focusedWorkId).toBe(work.id)
+  expect(studioHistoryWork(update)).toEqual(updated)
+  expect(list().works).toEqual(updated.works)
 })
