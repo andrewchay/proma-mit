@@ -11,6 +11,7 @@ import { readWorkbenchProjects } from './workbench-model'
 import { ownerGate } from './studio-owner-model'
 import { StudioTasks } from './StudioTasks'
 import { WorkObservationFacts } from './StudioHistoryWork'
+import { useStudioOwnerWatch } from './use-studio-owner-watch'
 
 const link = 'gv-button gv-link'
 const primary = 'gv-button gv-primary'
@@ -231,33 +232,11 @@ function WorkObservationComparison({ comparison }: { comparison: StudioOwnerWatc
 
 function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string; openSummary: () => void }) {
   const api = window.electronAPI.paa.project
-  const [data, setData] = useState<StudioOwnerWatch>()
-  const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [refresh, reload] = useState(0)
+  const { data, setData, error, setError, reload } = useStudioOwnerWatch(projectId,busy)
   const nextAt = data?.nextAt
   const showAdvice = !error && !data?.sourceScopeChanged && (data?.status === 'covered' || data?.status === 'limited')
   const planReview = showAdvice ? data?.latest?.planReview : undefined
-  useEffect(() => {
-    if (busy) return
-    let active = true
-    api.studioOwnerWatch({ projectId, kind:'read' })
-      .then(next => { if (active) { setData(next); setError(false) } })
-      .catch(() => { if (active) setError(true) })
-    return () => { active = false }
-  }, [api,projectId,refresh,busy])
-  useEffect(() => {
-    if (nextAt == null || busy) return
-    const readVisible = () => { if (document.visibilityState === 'visible') reload(value=>value+1) }
-    const timer = window.setTimeout(readVisible,Math.max(nextAt-Date.now(),15_000))
-    document.addEventListener('visibilitychange',readVisible)
-    window.addEventListener('focus',readVisible)
-    return () => {
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange',readVisible)
-      window.removeEventListener('focus',readVisible)
-    }
-  }, [nextAt,refresh,busy])
   async function toggle() {
     setBusy(true)
     setError(false)

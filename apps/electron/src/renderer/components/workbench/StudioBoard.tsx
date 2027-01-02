@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { atom, useAtom, useSetAtom } from 'jotai'
 import { MessageSquare, FileText, ChartLine, Table2 } from 'lucide-react'
-import { studioBoardMetrics, type StudioPassage, type StudioProjectObservation, type StudioWorkContinuity } from '@gravitas/shared'
+import { studioBoardMetrics, type StudioOwnerWatch, type StudioPassage, type StudioProjectObservation, type StudioWorkContinuity } from '@gravitas/shared'
 import { resumeStudioWorkAtom } from '@/atoms/active-view'
 import type { ProjectTaskAtom, ProjectTaskStatusAtom } from '@/atoms/project-atoms'
 import { StudioDomains } from './StudioDomains'
+import { useStudioOwnerWatch } from './use-studio-owner-watch'
 
 export async function boardData(projectId: string, knowledge: boolean) {
   const api = window.electronAPI.paa.project
@@ -51,8 +52,8 @@ export function DocumentPage({ projectId, doc, library, ask }: {
   </article>
 }
 
-export function StudioBoard({ projectId, data, description, tasks, ask }: {
-  projectId: string; data: Data; description: string; tasks: () => void; ask: () => void
+export function StudioBoard({ projectId, data, description, tasks, ask, owner }: {
+  projectId: string; data: Data; description: string; tasks: () => void; ask: () => void; owner: () => void
 }) {
   const { rows, states, taskError } = data
   const { total,completed,rate,months } = data.metrics
@@ -66,6 +67,7 @@ export function StudioBoard({ projectId, data, description, tasks, ask }: {
       <h1 className="gv-heading">项目进度看板</h1>
       <button className="gv-button gv-outline" onClick={ask}><MessageSquare size={16}/>问这份资料</button>
     </div>
+    <OwnerWatchSummary key={projectId} projectId={projectId} owner={owner}/>
     {taskError ? <p className="my-6" role="alert">任务或状态未能读取，请刷新。</p> : <>
       <div className="gv-metrics">
         {[
@@ -100,6 +102,27 @@ export function StudioBoard({ projectId, data, description, tasks, ask }: {
     <p className="my-5 whitespace-pre-wrap break-words">{description}</p>
     <StudioDomains compact/>
   </article>
+}
+
+const ownerWatchLabels: Record<StudioOwnerWatch['status'],string> = {
+  inactive:'尚未启用', paused:'已暂停', checking:'等待本轮检查回执',
+  covered:'已完成最近检查', limited:'最近检查覆盖有限', overdue:'周期检查已逾期',
+}
+
+function OwnerWatchSummary({ projectId, owner }: { projectId: string; owner: () => void }) {
+  const { data, error } = useStudioOwnerWatch(projectId)
+  return <section aria-label="Owner 观察摘要" className="gv-call my-3 flex flex-wrap items-start justify-between gap-2">
+    <div>
+      <h2 className="font-medium">Owner 周期观察</h2>
+      {error ? <p role="alert">观察记录暂不可读。</p> : <>
+        <p role="status">{data ? ownerWatchLabels[data.status] : '正在读取观察记录…'}</p>
+        {data?.sourceScopeChanged && <p>执行环境范围已变化，等待重新核对。</p>}
+        {data?.lastSuccessAt != null && <p>最近完整核对 {new Date(data.lastSuccessAt).toLocaleString()}</p>}
+        {data?.nextAt != null && <p>{data.status === 'overdue' ? '逾期的检查机会' : '下次检查机会'} {new Date(data.nextAt).toLocaleString()}</p>}
+      </>}
+    </div>
+    <button className="gv-button gv-link" onClick={owner}>查看 Owner 观察</button>
+  </section>
 }
 
 const goalStates = {

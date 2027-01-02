@@ -139,7 +139,9 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
   win.webContents.sendInputEvent({ type:'keyDown',keyCode:'Escape' })
   win.webContents.sendInputEvent({ type:'keyUp',keyCode:'Escape' })
   await ready('!document.querySelector("[role=dialog]")','关闭工作详情')
-  await click('项目 Owner')
+  const boardWatch='document.querySelector('+JSON.stringify('[aria-label="Owner 观察摘要"]')+')'
+  if (!restart) await ready(boardWatch+'?.innerText.includes("尚未启用")','看板显示项目观察尚未启用')
+  await click('查看 Owner 观察',boardWatch)
   const panel='document.querySelector('+JSON.stringify('[aria-label="Owner 周期只读观察"]')+')'
   const advice=panel+'?.querySelector('+JSON.stringify('[aria-label="最近检查建议"]')+')?.textContent'
   const planReview=panel+'?.querySelector('+JSON.stringify('[aria-label="计划调整核对"]')+')'
@@ -205,6 +207,11 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert.equal(late.lastSuccessAt,current.lastSuccessAt)
     assert(!await run('Boolean('+advice+')'))
     assert.deepEqual(signature(),before)
+    await click('查看项目状态来源',panel)
+    await ready(boardWatch+'?.innerText.includes("周期检查已逾期")','看板区分本轮逾期与上次完整核对')
+    assert(await run(boardWatch+'?.innerText.includes("最近完整核对")'))
+    assert.deepEqual(await run(read),late)
+    await click('查看 Owner 观察',boardWatch)
     await observeDueOwnerWork()
     await click('更新周期观察记录',panel)
     await ready(panel+'?.innerText.includes("最近检查") && !'+panel+'?.innerText.includes("周期检查已逾期")','补查后显示实际覆盖')

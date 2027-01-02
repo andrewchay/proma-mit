@@ -186,6 +186,7 @@ export async function checkDesktop(win, dir) {
   checks.push(restart ? 'b2-owner-watch-runs-on-short-sweep' : 'b2-owner-watch-keeps-check-interval')
   checks.push(restart ? 'b2-owner-plan-review-versioned-and-read-only' : 'b2-owner-plan-review-quiet-while-waiting')
   checks.push(restart ? 'b2-owner-watch-overdue-recovery-and-pause' : 'b2-owner-watch-never-activated-and-covered')
+  checks.push(restart ? 'b2-board-watches-overdue-with-last-success' : 'b2-board-watches-inactive-without-opt-in')
   checks.push(restart ? 'b2-owner-plan-review-rechecks-the-current-plan' : 'b2-owner-plan-evidence-requires-a-review')
   checks.push(restart ? 'b2-owner-watch-rebuilds-unreadable-receipt' : 'b2-owner-watch-valid-receipt-is-readable')
   checks.push(restart ? 'b2-owner-watch-compares-full-checks-with-source-limits' : 'b2-owner-watch-first-cover-sets-comparison-baseline')

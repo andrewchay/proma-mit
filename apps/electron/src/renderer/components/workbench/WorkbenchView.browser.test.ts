@@ -37,6 +37,8 @@ beforeAll(async () => {
     import { homePageAtom, studioSessionAtom } from '${renderer}/atoms/active-view'
     import { WorkbenchView } from '${renderer}/components/workbench/WorkbenchView'
     import { StudioHistoryWork } from '${renderer}/components/workbench/StudioHistoryWork'
+    import { StudioBoard } from '${renderer}/components/workbench/StudioBoard'
+    import { studioBoardMetrics } from '@gravitas/shared'
     import { historicalWorkPositionKey, rememberHistoricalWorkScope } from '${renderer}/components/workbench/workbench-model'
     import { NewMediaModuleView } from '${renderer}/components/new-media/NewMediaModuleView'
     import { activeViewAtom, studioProjectIdAtom, studioStartAtom } from '${renderer}/atoms/active-view'
@@ -188,6 +190,15 @@ beforeAll(async () => {
     store.set(agentModelIdAtom,'model-a')
     store.set(conversationsAtom,[{id:'chat-1',title:'原聊天',updatedAt:250,createdAt:1}])
     window.fixture = {
+      boardWatch:()=>{
+        window.boardWatchView={enabled:true,status:'overdue',lastSuccessAt:1,nextAt:2,sourceScopeChanged:true}
+        window.boardWatchCalls=[]
+        project.studioOwnerWatch=async input=>{
+          window.boardWatchCalls.push(input)
+          return structuredClone(window.boardWatchView)
+        }
+        store.set(activeViewAtom,'project-studio')
+      },
       conversation:()=>{
         projects[0].title = projects[1].title
         store.set(ownerConversationNavigationAtom,{projectId:'p0',at:1})
@@ -235,6 +246,9 @@ beforeAll(async () => {
       const session=useAtomValue(currentAgentSessionIdAtom)
       if(view==='project-studio' && window.workDetailFixture) return <StudioHistoryWork projectId="p0" workspaceId="ws"
         openSource={id=>openedWorkSources.push(id)}/>
+      if(view==='project-studio' && window.boardWatchView) return <StudioBoard projectId="p0" description=""
+        data={{rows:[],states:new Map(),metrics:studioBoardMetrics([],[]),docs:[],members:[],taskError:false,libraryError:false}}
+        tasks={()=>{}} ask={()=>{}} owner={()=>{window.openedBoardOwner='p0'}}/>
       if(view==='conversations' && session==='agent-project') return <StudioSurface>对话内容</StudioSurface>
       return <><ModeSwitcher/><button type="button" onClick={window.fixture.workbench}>打开工作台</button>
         {view==='workbench' ? <WorkbenchView/> : view==='new-media' ? <NewMediaModuleView/> : <p>当前视图：{view}</p>}</>
@@ -851,3 +865,22 @@ browserTest('离开 Work 详情后，迟到的来源回执不会打开会话', a
   await page.evaluate('window.finishWorkLookup()')
   expect(await sources()).toEqual(['agent-1'])
 }, 16000)
+
+browserTest('项目看板区分观察逾期和历史成功，点击只打开同一 Owner 页面', async () => {
+  await renderWorkbenchFixture(1,1280)
+  await page.evaluate('window.fixture.boardWatch()')
+  const watch = page.getByRole('region',{name:'Owner 观察摘要'})
+  await watch.getByText('周期检查已逾期').waitFor()
+  expect(await watch.getByText(/最近完整核对/).count()).toBe(1)
+  expect(await watch.getByText(/执行环境范围已变化/).count()).toBe(1)
+  await watch.getByRole('button',{name:'查看 Owner 观察'}).click()
+  expect(await page.evaluate<string>('window.openedBoardOwner')).toBe('p0')
+
+  await page.evaluate(`window.boardWatchView={enabled:false,status:'inactive'};
+    window.dispatchEvent(new Event('focus'))`)
+  await watch.getByText('尚未启用').waitFor()
+  expect(await watch.getByText(/周期检查已逾期|最近完整核对/).count()).toBe(0)
+  expect(await page.evaluate<Array<{ projectId:string; kind:string }>>('window.boardWatchCalls')).toEqual([
+    {projectId:'p0',kind:'read'}, {projectId:'p0',kind:'read'},
+  ])
+}, 15000)

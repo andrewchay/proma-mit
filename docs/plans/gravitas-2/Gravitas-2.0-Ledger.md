@@ -309,6 +309,12 @@ Stable QA 0.14.322 首启及自动重开各 73 项通过，[演练回执](qa-ar/
 
 - 工作台 Chromium 25 项通过。新增反例让来源回执在离开详情之后返回，再次打开仍可继续同一来源。macOS arm64 隔离 Stable QA 0.14.322 首启与自动重开各 96 项通过。[实机回执](qa-ar/AR-B2-Detail-Navigation.jsonl)覆盖浏览归档前返回列表、随后仍可打开原 Work。
 
+### W05.03、W06.10 B2 从项目看板核对 Owner 观察状态
+
+2027-01-02 · 基于 `e1ad9afbd`。项目看板读取 Owner 原周期回执，显示启用状态、最近完整核对与下次机会。逾期与历史成功分列，点击进入同一项目的 Owner 观察页。读取与导航都沿用原循环和项目权限。
+
+- 工作台 Chromium 26 项通过。macOS arm64 隔离 Stable QA 0.14.322 首启和重开各 97 项通过。[实机回执](qa-ar/AR-B2-Board-Watch.jsonl)覆盖未启用项目、从看板返回同一 Owner、逾期仍保留上次完整回执。期间回执、Work、任务、执行、计划和授权均未因看板读取或打开详情而改变。
+
 ## 架构整改入口
 
 沿用 2026-12-28 确认的分工。[产品需求](Gravitas-2.0-PRD.md)和[正式架构](Gravitas-2.0-Architecture.md)分别维护用户承诺和系统契约。本表统一维护开发状态、验收和计分。[决策](Gravitas-Architecture-Decisions.md)解释取舍，[纪要](Gravitas-Architecture-Review-2026-12-28.md)保存审查时的发现，[整改专项](Gravitas-Architecture-Remediation.md#差距主责表)只跟踪原批未覆盖的差距。
