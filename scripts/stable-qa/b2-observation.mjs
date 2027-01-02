@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { getProjectDb } from '../../apps/electron/src/main/lib/project-sqlite-store'
 
@@ -63,4 +64,34 @@ export async function checkOwnerObservation(win,dir,restart,{ run,ready,click })
   await click('查看观察来源 Work',panel)
   await ready('document.querySelector('+JSON.stringify('[data-historical-work="'+id+'"]')+')','从 Owner 返回同一 Work')
   assert.deepEqual(signature(),before)
+}
+
+export async function checkB2ProjectStatus(win,dir,restart,{ run,ready,click }) {
+  const { projectId,workspaceId }=JSON.parse(readFileSync(dir+'/b2-work.json','utf8'))
+  const id=readFileSync(dir+'/b2-work-id','utf8')
+  const history=(kind,details={})=>run('window.electronAPI.paa.project.studioHistoryWork('+JSON.stringify({
+    projectId,workspaceId,kind,...details,
+  })+')')
+  if (restart) {
+    // 拆分用例已核对原关系。为汇总用例显式建立两个 Work 共享的任务关系。
+    const { works }=await history('list')
+    const original=works.find(work=>work.id===id)
+    const split=works.find(work=>work.id!==id)
+    await history('review',{ requestId:randomUUID(), workId:split.id, revision:split.revision,
+      issue:'', goalIds:[],taskIds:[original.tasks[0].id] })
+  }
+  win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+  win.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'})
+  await ready('!document.querySelector("[role=dialog]")','关闭工作详情')
+  await click('项目看板')
+  const status='document.querySelector('+JSON.stringify('[aria-label="项目状态汇总"]')+')'
+  await ready(status,'项目状态汇总入口')
+  await click('核对项目状态',status)
+  await ready(status+'?.innerText.includes("已完成 1/2")','项目汇总相关任务去重')
+  assert(await run(status+'.innerText.includes('+JSON.stringify(restart?'2 个已登记 Work':'1 个已登记 Work')+')'))
+  assert(await run(status+'.innerText.includes('+JSON.stringify(restart?'依据需重验':'已有支持依据')+')'))
+  const row='[...'+status+'.querySelectorAll("li")].find(row=>row.querySelector("span").textContent==="B2 回款复算")'
+  assert.equal(await run(row+'.textContent.includes("复核第二笔回款的证明")'),!restart)
+  await click('查看来源 Work','('+row+')')
+  await ready('document.querySelector('+JSON.stringify('[data-historical-work="'+id+'"]')+')','项目汇总回到原 B2 Work')
 }

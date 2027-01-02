@@ -1,7 +1,8 @@
-import { useEffect, useMemo } from 'react'
-import { atom, useAtom } from 'jotai'
+import { useEffect, useMemo, useState } from 'react'
+import { atom, useAtom, useSetAtom } from 'jotai'
 import { MessageSquare, FileText, ChartLine, Table2 } from 'lucide-react'
-import { studioBoardMetrics, type StudioPassage } from '@gravitas/shared'
+import { studioBoardMetrics, type StudioPassage, type StudioProjectObservation } from '@gravitas/shared'
+import { resumeStudioWorkAtom } from '@/atoms/active-view'
 import type { ProjectTaskAtom, ProjectTaskStatusAtom } from '@/atoms/project-atoms'
 import { StudioDomains } from './StudioDomains'
 
@@ -50,8 +51,8 @@ export function DocumentPage({ projectId, doc, library, ask }: {
   </article>
 }
 
-export function StudioBoard({ data, description, tasks, ask }: {
-  data: Data; description: string; tasks: () => void; ask: () => void
+export function StudioBoard({ projectId, data, description, tasks, ask }: {
+  projectId: string; data: Data; description: string; tasks: () => void; ask: () => void
 }) {
   const { rows, states, taskError } = data
   const { total,completed,rate,months } = data.metrics
@@ -95,7 +96,68 @@ export function StudioBoard({ data, description, tasks, ask }: {
           <td>{t.dueDate ? new Date(t.dueDate).toLocaleDateString() : '—'}</td><td>{states.get(t.status)?.name ?? t.status}</td></tr>)}</tbody></table>
         : <p className="gv-caption">当前项目暂无任务。</p>}
     </>}
+    <StudioProjectStatus key={projectId} projectId={projectId}/>
     <p className="my-5 whitespace-pre-wrap break-words">{description}</p>
     <StudioDomains compact/>
   </article>
+}
+
+const goalStates = {
+  uncovered:'尚无 Work 覆盖', missing:'待核验', supported:'已有支持依据',
+  stale:'依据需重验', gap:'存在差距', conflict:'核验结论冲突',
+} as const
+
+function StudioProjectStatus({ projectId }: { projectId: string }) {
+  const resume = useSetAtom(resumeStudioWorkAtom)
+  const [request, refresh] = useState(0)
+  const [data, setData] = useState<StudioProjectObservation>()
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (!request) return
+    let active = true
+    window.electronAPI.paa.project.studioMaterials({ kind:'observe-project', projectId })
+      .then(({ projectObservation }) => {
+        if (!active) return
+        if (projectObservation) setData(projectObservation)
+        else setError(true)
+      }).catch(() => { if (active) setError(true) })
+    return () => { active = false }
+  },[projectId,request])
+  const loading = !!request && !data && !error
+  return <section aria-label="项目状态汇总" className="gv-call my-3 grid gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="font-medium">项目状态汇总</h2>
+      <button className="gv-button gv-link" disabled={loading} onClick={() => {
+        setData(undefined)
+        setError(false)
+        refresh(value=>value+1)
+      }}>{request ? '重新核对项目状态' : '核对项目状态'}</button>
+    </div>
+    {loading && <p role="status">正在核对已登记的 Work…</p>}
+    {error && <p role="alert">本次无法核对项目状态，请检查项目与执行环境后重试。</p>}
+    {data && <>
+      <p>已核对 {data.checkedWorkspaceCount} 个执行环境 · {data.works.length} 个已登记 Work
+        {!!data.uncheckedWorkspaceCount && ' · ' + data.uncheckedWorkspaceCount + ' 个环境未核对'}</p>
+      {data.incomplete && <p role="status">本次覆盖不完整。</p>}
+      {data.notices.map(note => <p className="text-muted-foreground" key={note}>{note}</p>)}
+      <p>未归档 Work 的关联任务 · 已完成 {data.taskCounts.completed}/{data.taskCounts.total}
+        {!!data.taskCounts.unknown && ' · 状态未知 ' + data.taskCounts.unknown}</p>
+      <div>
+        <h3 className="font-medium">当前项目目标</h3>
+        {data.goal ? <>
+          <p>{data.goal.title} · 修订 {data.goal.revision}</p>
+          {data.goal.criteria.map((criterion,index) => <p key={index}>{criterion.text} · {goalStates[criterion.state]}</p>)}
+          {!data.goal.criteria.length && <p>当前目标尚无可核验的验收标准。</p>}
+        </> : <p>当前未登记项目目标。</p>}
+      </div>
+      <ul className="grid gap-2">
+        {data.works.map(({ id,title,observation,source }) => <li key={id} className="rounded bg-muted p-2">
+          <span className="font-medium">{title}</span>{observation.workStatus==='archived' && ' · 已归档'}
+          {observation.issue && <p>待解决问题　{observation.issue}</p>}
+          {source && <button className="gv-button gv-link" onClick={() => resume(source)}>查看来源 Work</button>}
+        </li>)}
+      </ul>
+      <p className="text-xs text-muted-foreground">核对时间 {new Date(data.observedAt).toLocaleString()}</p>
+    </>}
+  </section>
 }

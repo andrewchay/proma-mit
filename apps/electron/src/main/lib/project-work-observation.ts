@@ -1,7 +1,14 @@
-import type { StudioHistoricalWork, StudioMaterial, StudioWorkObservation, StudioWorkVerification } from '@gravitas/shared'
+import type { StudioHistoricalWork, StudioMaterial, StudioProjectObservation, StudioWorkObservation, StudioWorkVerification } from '@gravitas/shared'
 import type { TaskStateGroup } from './project-types'
 
 export type WorkEvidence = StudioWorkVerification & { workId: string; recordedAt: number }
+
+export function countObservedTasks(taskGroups: (TaskStateGroup | undefined)[]): StudioWorkObservation['taskCounts'] {
+  return {
+    total:taskGroups.length, completed:taskGroups.filter(group=>group==='completed').length,
+    cancelled:taskGroups.filter(group=>group==='cancelled').length, unknown:taskGroups.filter(group=>group===undefined).length,
+  }
+}
 
 export function observeWork(
   work: StudioHistoricalWork, rows: StudioMaterial[], taskGroups: (TaskStateGroup | undefined)[], checks: WorkEvidence[], observedAt: number,
@@ -39,9 +46,21 @@ export function observeWork(
   return {
     observedAt, workRevision:work.revision, workStatus:work.status, issue:work.issue, issueChange:work.issueChange, goals, suggestion,
     fileCount:rows.length, sourceCount:work.sources.filter(source=>source.available).length,
-    taskCounts:{
-      total:taskGroups.length, completed:taskGroups.filter(group=>group==='completed').length,
-      cancelled:taskGroups.filter(group=>group==='cancelled').length, unknown:taskGroups.filter(group=>group===undefined).length,
-    },
+    taskCounts:countObservedTasks(taskGroups),
   }
+}
+
+export function observeProjectGoal(
+  goal: StudioHistoricalWork['goals'][number] & { criteria: string[] },
+  works: StudioProjectObservation['works'],
+): StudioProjectObservation['goal'] {
+  const current = works.flatMap(({ observation }) => observation.workStatus === 'archived' ? []
+    : observation.goals.filter(row => row.available && row.id === goal.id && row.revision === goal.revision))
+  return { revision:goal.revision, title:goal.objective || goal.title, criteria:goal.criteria.map((text,index) => {
+    const states = new Set(current.map(row => row.criteria[index]?.state))
+    if (states.has('gap')) return { text, state:states.has('supported') ? 'conflict' : 'gap' }
+    if (states.has('supported')) return { text, state:'supported' }
+    if (states.has('stale')) return { text, state:'stale' }
+    return { text, state:states.has('missing') ? 'missing' : 'uncovered' }
+  }) }
 }

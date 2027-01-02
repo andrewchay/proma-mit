@@ -97,6 +97,17 @@ export function historyWorkObservationInput(scope: Scope, workId: string) {
   return { work, evidence }
 }
 
+export function historyWorkObservationInputs(scope: Scope) {
+  const { works } = studioHistoryWork({ ...scope, kind:'list' })
+  const byWork = new Map<string, WorkEvidence[]>()
+  for (const record of registry(scope).evidence ?? []) {
+    const records = byWork.get(record.workId) ?? []
+    records.push(record)
+    byWork.set(record.workId, records)
+  }
+  return works.map(work => ({ work, evidence:byWork.get(work.id) ?? [] }))
+}
+
 /** 资料入口已按本轮项目材料及文件版本核对原件。这里在提交前重新核对目标和工作修订。 */
 export function recordHistoryVerification(scope: Scope, workId: string, input: StudioWorkVerification) {
   const { requestId, workRevision, goalId, goalRevision, criterionIndex, artifact, verdict, note } = input

@@ -90,6 +90,7 @@ export type StudioMaterialsRequest = { projectId: string } & (
   | { kind: 'history'; workspaceId: string }
   | { kind: 'work'; workspaceId: string; workId: string; verification?: StudioWorkVerification }
   | { kind: 'observe-work'; workspaceId: string; workId: string }
+  | { kind: 'observe-project' }
   | { kind: 'preview' | 'reveal'; id: string }
 )
 export interface StudioHistoryCandidate {
@@ -109,6 +110,7 @@ export interface StudioMaterialsResult {
   preview?: string
   history?: { sessions: StudioHistoryCandidate[]; registeredCount: number; rejectedCount?: number }
   observation?: StudioWorkObservation
+  projectObservation?: StudioProjectObservation
 }
 
 export interface StudioWorkVerification {
@@ -155,6 +157,29 @@ export interface StudioWorkObservation {
     }[]
   }[]
   suggestion: { kind: 'goal' | 'recheck' | 'evidence' | 'issue' | 'review'; text: string }
+}
+
+export interface StudioProjectObservation {
+  observedAt: number
+  checkedWorkspaceCount: number
+  uncheckedWorkspaceCount: number
+  incomplete: boolean
+  notices: string[]
+  taskCounts: StudioWorkObservation['taskCounts']
+  goal?: {
+    revision: number
+    title: string
+    criteria: {
+      text: string
+      state: 'missing' | 'supported' | 'gap' | 'stale' | 'conflict' | 'uncovered'
+    }[]
+  }
+  works: {
+    id: string
+    title: string
+    observation: StudioWorkObservation
+    source?: StudioWorkSourceTarget
+  }[]
 }
 
 export interface StudioHistoricalWork {

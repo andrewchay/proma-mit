@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants, existsSync, type Stats } from 'node:fs'
 import * as native from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { StudioMaterial, StudioMaterialSource, StudioMaterialsRequest, StudioMaterialsResult } from '@gravitas/shared'
+import type { StudioMaterial, StudioMaterialSource, StudioMaterialsRequest, StudioMaterialsResult, StudioProjectObservation } from '@gravitas/shared'
 import { isProjectConversation } from '../../types/project-archive'
 import { getConfigDir } from './config-paths'
 import { getProject, listAgentExecutionsByProject, listTasks, listTaskStatuses } from './project-sqlite-store'
@@ -13,8 +13,10 @@ import { listConfirmedSessionWriteReceipts } from './agent-runtime/file-mutation
 import { readIgnorePrefixes } from './project-file-changes'
 import { listGoals } from './goal-service'
 import { projectHistoryCandidates } from './project-history-candidates'
-import { historyWorkObservationInput, historyWorkSessions, recordHistoryVerification, registeredHistorySessions } from './project-history-work'
-import { observeWork } from './project-work-observation'
+import { historyWorkObservationInput, historyWorkObservationInputs, historyWorkSessions, recordHistoryVerification, registeredHistorySessions } from './project-history-work'
+import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
+import { countObservedTasks, observeProjectGoal, observeWork } from './project-work-observation'
+import type { TaskStateGroup } from './project-types'
 
 const fs: typeof native = process.versions.electron ? require('original-fs').promises : native
 const excluded = new Set(['node_modules', 'dist', 'build', '__pycache__', 'venv', 'coverage'])
@@ -109,10 +111,11 @@ function mergeRelations(relations: StudioMaterialSource[]) {
   return [...bySession.values()]
 }
 
-type WorkMaterials = Extract<StudioMaterialsRequest, { kind: 'work' | 'observe-work' }>
+type WorkMaterials = Extract<StudioMaterialsRequest, { kind: 'work' | 'observe-work' | 'observe-project' }>
 
 async function list(projectId: string, local: boolean, historyWorkspaceId?: string, workRequest?: WorkMaterials): Promise<StudioMaterialsResult> {
   const scope = sources(projectId)
+  const projectOverview = workRequest?.kind === 'observe-project'
   if (historyWorkspaceId !== undefined && !scope.some(source => source.workspaceId === historyWorkspaceId)) {
     throw Error('项目与工作空间绑定已变化')
   }
@@ -219,7 +222,10 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
         }
       } else await visit(root, 0)
     } catch (error) {
-      if (!source.managed || (error as NodeJS.ErrnoException).code !== 'ENOENT') notices.add('部分来源不可用，已跳过。')
+      if (!source.managed || (error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        incompleteScan = true
+        notices.add('部分来源不可用，已跳过。')
+      }
     }
   }
   if (visited >= limit) {
@@ -242,17 +248,16 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
     }
   }
   const key = JSON.stringify([projectId,local])
-  if (workRequest?.kind !== 'observe-work') {
+  if (workRequest?.kind !== 'observe-work' && !projectOverview) {
     listings.delete(key)
     if (listings.size >= 4) listings.delete(listings.keys().next().value!)
     listings.set(key, targets)
   }
   const rows = [...files.values()].sort((a,b) => b.modified - a.modified || a.location.localeCompare(b.location))
   if (workRequest) {
-    const { workspaceId, workId } = workRequest
-    const verification = workRequest.kind === 'work' ? workRequest.verification : undefined
-    const ids = historyWorkSessions(workRequest,workId)
-    const workRows = rows.flatMap(row => {
+    const groups = new Map(listTaskStatuses(projectId).map(status => [status.id,status.stateGroup]))
+    const observedAt = Date.now()
+    const materialRows = (workspaceId: string, workId: string, ids: Set<string>) => rows.flatMap(row => {
       const sources = row.sources?.filter(source => source.workspaceId === workspaceId && ids.has(source.sessionId))
       if (!sources?.length) return []
       const target = targets.get(row.id)
@@ -262,6 +267,55 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
       }
       return [{ ...row, sources, resume }]
     })
+    const taskStates = (workspaceId: string, work: ReturnType<typeof historyWorkObservationInput>['work'], ids: Set<string>) => {
+      const relatedTaskIds = new Set([...ids].flatMap(id => [...(tasksBySession.get(id)?.keys() ?? [])]))
+      for (const task of work.tasks) relatedTaskIds.add(task.id)
+      return new Map([...relatedTaskIds].map(id => {
+        const task = tasks.get(id)
+        return [id, task && (!task.workspaceId || task.workspaceId === workspaceId) ? groups.get(task.status) : undefined]
+      }))
+    }
+    if (workRequest.kind === 'observe-project') {
+      const workspaces = listProjectWorkspaceBindings(projectId)
+      const works: StudioProjectObservation['works'] = []
+      const projectTasks = new Map<string, TaskStateGroup | undefined>()
+      let uncheckedWorkspaceCount = 0
+      for (const { workspaceId } of workspaces) {
+        let inputs: ReturnType<typeof historyWorkObservationInputs>
+        try { inputs = historyWorkObservationInputs({ projectId, workspaceId }) }
+        catch {
+          uncheckedWorkspaceCount++
+          notices.add('部分执行环境的工作记录暂不可用。')
+          continue
+        }
+        for (const { work, evidence } of inputs) {
+          const ids = new Set(work.sources.filter(row => row.available).map(row => row.sessionId))
+          const workTasks = taskStates(workspaceId,work,ids)
+          if (work.status !== 'archived') {
+            for (const [id,state] of workTasks) if (state !== undefined || !projectTasks.has(id)) projectTasks.set(id,state)
+          }
+          const source = work.sources.find(row=>row.available && !row.archived) ?? work.sources.find(row=>row.available)
+          works.push({ id:work.id, title:work.title,
+            source:source && { projectId,workspaceId,workId:work.id,sessionId:source.sessionId,archived:source.archived },
+            observation:observeWork(work,materialRows(workspaceId,work.id,ids),[...workTasks.values()],evidence,observedAt),
+          })
+        }
+      }
+      const draft = getProjectOwnerGoalDraft(projectId)
+      const goal = draft && observeProjectGoal({
+        id:'project-goal:' + projectId, revision:draft.revision, available:true,
+        title:'项目目标', objective:draft.goal.objective, criteria:draft.goal.acceptanceCriteria,
+      },works)
+      return { rows:[], notices:[...notices], projectObservation:{
+        observedAt, checkedWorkspaceCount:workspaces.length-uncheckedWorkspaceCount, uncheckedWorkspaceCount,
+        incomplete:incompleteScan || uncheckedWorkspaceCount > 0, notices:[...notices],
+        taskCounts:countObservedTasks([...projectTasks.values()]), goal:goal ?? undefined, works,
+      } }
+    }
+    const { workspaceId, workId } = workRequest
+    const verification = workRequest.kind === 'work' ? workRequest.verification : undefined
+    const ids = historyWorkSessions(workRequest,workId)
+    const workRows = materialRows(workspaceId,workId,ids)
     if (verification !== undefined) {
       const material = workRows.find(row => row.resume?.key === verification?.artifact?.key
         && row.resume?.version === verification?.artifact?.version)
@@ -274,15 +328,8 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
     }
     const { work, evidence } = historyWorkObservationInput(workRequest,workId)
     // 显式关联和执行证据可能指向同一任务。只统计一次，撤权或缺失则保留未知。
-    const groups = new Map(listTaskStatuses(projectId).map(status => [status.id,status.stateGroup]))
-    const relatedTaskIds = new Set([...ids].flatMap(id => [...(tasksBySession.get(id)?.keys() ?? [])]))
-    for (const task of work.tasks) relatedTaskIds.add(task.id)
-    const taskGroups = [...relatedTaskIds].map(id => {
-      const task = tasks.get(id)
-      return task && (!task.workspaceId || task.workspaceId === workspaceId) ? groups.get(task.status) : undefined
-    })
     return { rows:workRequest.kind === 'observe-work' ? [] : workRows, notices:[...notices],
-      observation:observeWork(work,workRows,taskGroups,evidence,Date.now()) }
+      observation:observeWork(work,workRows,[...taskStates(workspaceId,work,ids).values()],evidence,observedAt) }
   }
   return { rows, notices: [...notices] }
 }
@@ -304,6 +351,7 @@ export async function studioMaterials(request: StudioMaterialsRequest, reveal: (
     if (typeof request.workspaceId !== 'string' || !request.workspaceId) throw Error('请先选择执行环境')
     return list(projectId, false, request.workspaceId)
   }
+  if (kind === 'observe-project') return list(projectId,false,undefined,request)
   if (kind === 'work' || kind === 'observe-work') {
     historyWorkSessions(request, request.workId)
     return list(projectId, false, undefined, request)

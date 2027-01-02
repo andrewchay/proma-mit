@@ -178,5 +178,20 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   expect((await fetch()).observation).toMatchObject({
     issue:'', issueChange:resolved.works[0]?.issueChange, taskCounts:{ total:2, completed:1, unknown:1 },
   })
+  const second = createAgentSession('同项目另一个来源',undefined,workspace.id)
+  updateAgentSessionMeta(second.id,{ projectId })
+  const added = studioHistoryWork({ ...scope, kind:'confirm', requestId:randomUUID(), title:'同项目另一个 Work', sessionIds:[second.id] })
+  studioHistoryWork({ ...review, requestId:randomUUID(), workId:added.focusedWorkId!, revision:1, issue:'',
+    goalIds:[], taskIds:[task.id] })
+  const beforeSummary = getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId)
+  const summary = await studioMaterials({ projectId, kind:'observe-project' },()=>{})
+  expect(summary.rows).toEqual([])
+  expect(summary.projectObservation).toMatchObject({
+    checkedWorkspaceCount:1, uncheckedWorkspaceCount:0,
+    taskCounts:{ total:2, completed:1, unknown:1 },
+    goal:{ revision:2, criteria:[{ state:'stale' }] },
+  })
+  expect(summary.projectObservation?.works.map(entry=>entry.id).sort()).toEqual([work.id,added.focusedWorkId!].sort())
+  expect(getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId)).toEqual(beforeSummary)
   expect(listAgentExecutionsByProject(projectId)).toHaveLength(1)
 })
