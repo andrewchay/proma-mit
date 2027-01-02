@@ -5,6 +5,7 @@ import { app } from 'electron'
 import { setTimeout as delay } from 'node:timers/promises'
 import { getProjectDb, listTasks, updateTaskWithoutOwnerScheduleWake } from '../../apps/electron/src/main/lib/project-sqlite-store'
 import { OWNER_PENDING_SWEEP_MS } from '../../apps/electron/src/main/lib/project-owner-management-loop'
+import { confirmProjectOwnerPlanDraft, getProjectOwnerPlanningContext, saveProjectOwnerPlanDraft } from '../../apps/electron/src/main/lib/project-owner-plan-service'
 import { observeDueOwnerWork } from '../../apps/electron/src/main/lib/project-owner-work-watch'
 import { unbindWorkspaceFromProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
 
@@ -111,9 +112,12 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
   const database=getProjectDb()
   const signature=()=>[
     database.prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId),
-    database.prepare('SELECT id,status FROM agent_executions WHERE project_id=? ORDER BY id').all(projectId),
+    database.prepare('SELECT * FROM tasks WHERE project_id=? ORDER BY id').all(projectId),
+    database.prepare('SELECT * FROM agent_executions WHERE project_id=? ORDER BY id').all(projectId),
+    database.prepare('SELECT * FROM project_owner_plan_revisions WHERE project_id=? ORDER BY subject_key,revision').all(projectId),
+    database.prepare('SELECT * FROM project_owner_execution_grants WHERE project_id=? ORDER BY id').all(projectId),
   ]
-  const before=signature()
+  let before=signature()
   const setDue=when=>database.prepare('UPDATE project_owner_work_watch SET next_at=? WHERE project_id=?').run(when,projectId)
   const task=listTasks(projectId).find(item=>item.title==='人工核对贷项')
   let ownerWatchDelayMs
@@ -123,6 +127,7 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
   await click('项目 Owner')
   const panel='document.querySelector('+JSON.stringify('[aria-label="Owner 周期只读观察"]')+')'
   const advice=panel+'?.querySelector('+JSON.stringify('[aria-label="最近检查建议"]')+')?.textContent'
+  const planReview=panel+'?.querySelector('+JSON.stringify('[aria-label="计划调整核对"]')+')'
   await ready(panel,'周期观察入口')
   if (!restart) {
     await click('启用周期只读观察',panel)
@@ -131,6 +136,8 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     await ready(panel+'?.innerText.includes("正常等待 1")','尚未到计划时间的 Work 属于正常等待')
     const first=await run(read)
     assert(first.enabled && first.latest.coverage==='observed')
+    assert.equal(first.latest.planReview,undefined)
+    assert(!await run('Boolean('+planReview+')'))
     assert.equal(first.latest.unresolvedCriteria,0)
     assert.equal(first.latest.goalRevision,2)
     const interval=first.nextAt-first.latest.checkedAt
@@ -161,17 +168,42 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert(!await run(advice+'?.includes("核对仍然开放的问题")'))
     assert(await run(panel+'.innerText.includes("待复核项目验收项 1")'))
     assert(await run(panel+'.innerText.includes("漏查 2 次")'))
+    assert.deepEqual(signature(),before)
     updateTaskWithoutOwnerScheduleWake(task.id,{ startDate:Date.now()-3600_000, dueDate:Date.now()-60_000 })
+    before=signature()
     setDue(Date.now()-1)
     await observeDueOwnerWork()
     let receipt=await run(read)
     assert.equal(receipt.latest.continuity.overdue.length,1)
     assert.equal(receipt.latest.continuity.stalled,0)
+    assert.equal(receipt.latest.planReview,undefined)
     await observeDueOwnerWork(receipt.nextAt)
     await click('更新周期观察记录',panel)
     await ready(advice+'?.includes("连续未见进展")','同一逾期事实连续两轮无进展，给出停滞核对建议')
     receipt=await run(read)
     assert.equal(receipt.latest.continuity.stalled,1)
+    assert.deepEqual(receipt.latest.planReview,{ kind:'hold',reason:'no-current-confirmed-plan' })
+    await ready(planReview+'?.innerText.includes("缺少可核对的已确认计划")','没有已确认计划时先提示核对版本')
+    assert.deepEqual(signature(),before)
+
+    // 隔离夹具显式填入人工确认过的项目计划，核对观察只产出建议回执。
+    const context=getProjectOwnerPlanningContext(projectId)
+    const draft=saveProjectOwnerPlanDraft(projectId,context.goal.revision,0,{
+      expectedContextFingerprint:context.fingerprint, summary:'先核对贷项，再保存复算结果', assumptions:[], risks:[],
+      changeReason:'Stable QA 人工计划基线', steps:[{
+        key:'credit-review', title:'复核贷项与余额', outcome:'可追溯的余额复算', acceptanceCriteria:context.goal.goal.acceptanceCriteria,
+        dependencies:[], roleKey:context.sources.roles[0].key,
+      }],
+    })
+    const confirmed=confirmProjectOwnerPlanDraft(projectId,context.goal.revision,draft.revision)
+    before=signature()
+    await observeDueOwnerWork(receipt.nextAt)
+    await click('更新周期观察记录',panel)
+    await ready(planReview+'?.innerText.includes("下游期限")','展示复核建议、替代选项和暂缓后果')
+    assert(await run(planReview+'?.innerText.includes("决定前请核对当前版本")'))
+    receipt=await run(read)
+    assert.deepEqual(receipt.latest.planReview,{ kind:'review',trigger:'stall',planVersion:confirmed.planVersion,planRevision:confirmed.revision })
+    assert.deepEqual(signature(),before)
     await click('暂停周期观察',panel)
     await ready(panel+'?.innerText.includes("未启用")','可暂停周期观察')
     await click('查看项目状态来源',panel)
@@ -196,8 +228,10 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     const unavailable=await run(read)
     assert.equal(unavailable.latest.coverage,'unavailable')
     assert.equal(unavailable.latest.continuity.stalled,0)
+    assert.equal(unavailable.latest.planReview,undefined)
     assert.equal(unavailable.lastSuccessAt,receipt.lastSuccessAt)
     assert(!await run(panel+'?.querySelector('+JSON.stringify('[aria-label="停滞核对"]')+')'))
+    assert(!await run('Boolean('+planReview+')'))
   }
   assert.deepEqual(signature(),before)
   return ownerWatchDelayMs

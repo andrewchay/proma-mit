@@ -1,5 +1,6 @@
 import type { StudioOwnerWatch, StudioOwnerWatchReceipt, StudioOwnerWatchRequest, StudioProjectObservation } from '@gravitas/shared'
 import { studioMaterials } from './project-materials'
+import { getProjectOwnerPlanDraft } from './project-owner-plan-service'
 import { getProject, getProjectDb } from './project-sqlite-store'
 
 // W00.08 活跃 Work 的默认审视周期。实际唤醒沿用 Owner 主进程恢复扫描。
@@ -39,6 +40,21 @@ function suggestedNextStep(
   if (states.has('uncovered')) return 'uncovered'
   if (states.has('missing')) return 'evidence'
   return receipt.openIssues ? 'issue' : 'none'
+}
+
+function suggestPlanReview(projectId: string, receipt: StudioOwnerWatchReceipt): StudioOwnerWatchReceipt['planReview'] {
+  const trigger = receipt.nextStep
+  if (trigger !== 'gap' && trigger !== 'uncovered' && trigger !== 'stall') return
+  try {
+    const plan = getProjectOwnerPlanDraft(projectId)
+    if (plan?.state === 'confirmed' && plan.goalRevision === receipt.goalRevision) {
+      return { kind:'review', trigger, planVersion:plan.planVersion, planRevision:plan.revision }
+    }
+    return { kind:'hold', reason:'no-current-confirmed-plan' }
+  } catch (cause) {
+    console.warn('[Owner 工作观察] 本次计划来源核对失败', projectId, cause)
+    return { kind:'hold', reason:'plan-unavailable' }
+  }
 }
 
 function recordContinuity(
@@ -92,6 +108,7 @@ async function inspect(row: WatchRow, now: number) {
       continuity,
     }
     receipt.nextStep = suggestedNextStep(receipt,criteria)
+    receipt.planReview = suggestPlanReview(projectId,receipt)
     // 暂停、重新启用、项目归档或同一到期时点已结算时，丢弃当前结果。
     getProjectDb().prepare(`UPDATE project_owner_work_watch SET next_at=?, receipt=?,
       last_success_at=COALESCE(?,last_success_at), last_gap=COALESCE(?,last_gap)

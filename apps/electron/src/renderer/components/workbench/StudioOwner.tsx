@@ -142,12 +142,28 @@ const watchNextStep: Record<NonNullable<NonNullable<StudioOwnerWatch['latest']>[
   none:'本次覆盖范围内无需追加核对。',
 }
 
+const planReviewOptions = {
+  gap:{
+    review:'建议先核对现有步骤能否补齐已发现的验收差距。',
+    wait:'也可以维持现有顺序，等这一轮的依据齐备后复核。暂缓期间，相关验收项仍未满足。',
+  },
+  uncovered:{
+    review:'建议先找可复用的在途步骤或已有成果，再决定是否补入覆盖该验收项的步骤。',
+    wait:'也可以暂缓调整，等现有工作完成后再核对。暂缓期间，该验收项仍没有已登记 Work 覆盖。',
+  },
+  stall:{
+    review:'建议先核对逾期原因和依赖关系，再决定是否把能独立推进的步骤提到前面。',
+    wait:'也可以保持顺序，等待前置条件并约定复查时间。暂缓前先核对可能受影响的下游期限。',
+  },
+}
+
 function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string; openSummary: () => void }) {
   const api = window.electronAPI.paa.project
   const [data, setData] = useState<StudioOwnerWatch>()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   const [refresh, reload] = useState(0)
+  const planReview = data?.latest?.planReview
   useEffect(() => {
     let active = true
     api.studioOwnerWatch({ projectId, kind:'read' })
@@ -182,6 +198,16 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
           {watchNextStep[data.latest.nextStep]}
           {data.latest.goalRevision != null && ' · 检查时目标修订 ' + data.latest.goalRevision}
         </p>}
+        {planReview && <div aria-label="计划调整核对" className="mt-2 grid gap-1">
+          <h3 className="font-medium">计划调整核对 · 供人决定</h3>
+          {planReview.kind === 'review' ? <>
+            <p>检查时计划版本 {planReview.planVersion} · 修订 {planReview.planRevision}。决定前请核对当前版本。</p>
+            <p>{planReviewOptions[planReview.trigger].review}</p>
+            <p>{planReviewOptions[planReview.trigger].wait}</p>
+          </> : <p>{planReview.reason === 'plan-unavailable'
+            ? '暂时无法核对计划来源。请先在计划页核对记录。'
+            : '当前目标缺少可核对的已确认计划。请先核对计划版本，再决定是否调整。'}</p>}
+        </div>}
       </div>}
       {data.lastSuccessAt != null && <p>最近完整核对 {new Date(data.lastSuccessAt).toLocaleString()}</p>}
       {data.lastGap && <p>最近空档自 {new Date(data.lastGap.since).toLocaleString()} 起，漏查 {data.lastGap.missedChecks} 次</p>}

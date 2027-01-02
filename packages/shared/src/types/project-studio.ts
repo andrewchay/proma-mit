@@ -192,6 +192,10 @@ export type StudioOwnerWatchRequest = { projectId: string } & (
   | { kind: 'set'; enabled: boolean }
 )
 
+export type StudioOwnerPlanReview =
+  | { kind: 'review'; trigger: 'gap' | 'uncovered' | 'stall'; planVersion: number; planRevision: number }
+  | { kind: 'hold'; reason: 'no-current-confirmed-plan' | 'plan-unavailable' }
+
 export interface StudioOwnerWatchReceipt {
   scheduledAt: number
   checkedAt: number
@@ -204,6 +208,7 @@ export interface StudioOwnerWatchReceipt {
   missingGoal: boolean
   goalRevision?: number
   nextStep?: 'sources' | 'register-work' | 'goal' | 'conflict' | 'gap' | 'stale' | 'uncovered' | 'evidence' | 'issue' | 'stall' | 'none'
+  planReview?: StudioOwnerPlanReview
   continuity?: {
     waiting: number
     unavailable: number
