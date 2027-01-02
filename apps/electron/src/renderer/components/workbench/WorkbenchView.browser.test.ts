@@ -36,6 +36,7 @@ beforeAll(async () => {
     import { StudioSurface } from '${renderer}/components/workbench/StudioSurface'
     import { homePageAtom, studioSessionAtom } from '${renderer}/atoms/active-view'
     import { WorkbenchView } from '${renderer}/components/workbench/WorkbenchView'
+    import { historicalWorkPositionKey, rememberHistoricalWorkScope } from '${renderer}/components/workbench/workbench-model'
     import { NewMediaModuleView } from '${renderer}/components/new-media/NewMediaModuleView'
     import { activeViewAtom, studioProjectIdAtom, studioStartAtom } from '${renderer}/atoms/active-view'
     import { draftSessionIdsAtom } from '${renderer}/atoms/draft-session-atoms'
@@ -194,6 +195,14 @@ beforeAll(async () => {
         store.set(activeViewAtom,'conversations')
       },
       location:()=>({page:store.get(homePageAtom),session:store.get(studioSessionAtom)}),
+      delayedWork:()=>{
+        const source = {projectId:'p0',workspaceId:'ws',workId:'w0',sessionId:'agent-1',archived:false}
+        rememberHistoricalWorkScope(source.projectId,source.workspaceId)
+        localStorage.setItem(historicalWorkPositionKey(source.projectId,source.workspaceId),source.workId)
+        project.studioHistoryWork=({kind})=>kind==='list'
+          ? Promise.resolve({works:[{id:source.workId,title:'B2 合成 Work',status:'active',sources:[{...source,available:true}]}]})
+          : new Promise(resolve=>{window.finishWorkLookup=()=>resolve({source})})
+      },
       history:()=>{
         store.set(draftSessionIdsAtom,new Set(['unsent']))
         store.set(conversationsAtom,[
@@ -785,3 +794,29 @@ browserTest('完整对话顶部可按原会话返回同名项目，窄窗仍可�
   expect(await page.evaluate('window.fixture.location()')).toMatchObject({ page: 'projects', session: null })
   expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ view: 'workbench', owner: null })
 }, 15000)
+
+browserTest('晚到的 Work 恢复结果不会覆盖随后选择的页面', async () => {
+  await renderWorkbenchFixture(2, 1280)
+  await page.evaluate('window.fixture.delayedWork()')
+  const click = (name: string) => page.getByRole('button', { name, exact:true }).first().click()
+  const finish = () => page.evaluate<void>('window.finishWorkLookup()')
+  await click('打开工作台')
+  await click('打开上次 Work')
+  await click('全部项目')
+  const card = page.locator('section[data-project-id="p0"]')
+  await card.waitFor()
+  await finish()
+  expect(await page.evaluate('window.fixture.location()')).toMatchObject({ page:'projects' })
+
+  const resume = card.getByRole('button',{ name:'打开上次 Work' })
+  await resume.click()
+  await click('Gravitas 首页')
+  await click('全部项目')
+  await card.waitFor()
+  await finish()
+  expect(await page.evaluate('window.fixture.location()')).toMatchObject({ page:'projects' })
+
+  await resume.click()
+  await finish()
+  expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ view:'project-studio',project:'p0' })
+}, 20000)

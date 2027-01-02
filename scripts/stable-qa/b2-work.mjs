@@ -233,6 +233,25 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
   assert.deepEqual(listAgentExecutionsByProject(scope.projectId).filter(row=>row.pilotCommandId || row.ownerCommandId),[])
   assert(existsSync(dir+'/b2-work-id'))
   const elapsedMs=Date.now()-began
+  web.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+  web.sendInputEvent({type:'keyUp',keyCode:'Escape'})
+  await ready('!'+detail,'关闭 Work 后从入口验证导航顺序')
+  await click('Gravitas 首页')
+  if (restart) await click('全部项目')
+  const recent='document.querySelector(\'[aria-label="上次打开的 Work"]\')'
+  const button=(name,container='document')=>'[...'+container+'.querySelectorAll("button")].find(b=>b.offsetWidth&&'+
+    '(b.getAttribute("aria-label")==='+JSON.stringify(name)+'||b.textContent.trim()==='+JSON.stringify(name)+'))'
+  const source=restart?card:recent
+  await ready(source,'可恢复原 Work 的入口')
+  await ready(button('打开上次 Work',source),'开始恢复时的定位入口')
+  const destination=restart?recent:card
+  // 同一渲染回合选择下一页，此时主进程的来源回执还未返回。
+  await run(button('打开上次 Work',source)+'.click();'+button(restart?'Gravitas 首页':'全部项目')+'.click()')
+  await ready(destination,'后选择的页面仍然可用')
+  await ready(button('打开上次 Work',destination)+'?.disabled===false','来源回执完成后仍保留后选择的页面')
+  assert(!await run('Boolean('+detail+')'))
+  await click('打开上次 Work',destination)
+  await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(readFileSync(dir+'/b2-work-id','utf8')),'再次发起时仍能正常恢复原 Work')
   const rehearsal=restart?reopenB2Rehearsal(dir,scope):finishB2Rehearsal(dir,scope)
   return { elapsedMs, restoreMs, originalResponses:1, recovered:restart, mode:'local-synthetic', rehearsal }
 }

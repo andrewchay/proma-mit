@@ -291,6 +291,12 @@ Stable QA 0.14.322 首启及自动重开各 73 项通过，[演练回执](qa-ar/
 
 - macOS arm64 隔离 Stable QA 0.14.322 首启与自动重开各 93 项通过。[实机回执](qa-ar/AR-B2-Rebind-Scopes.jsonl)覆盖重复绑定幂等、撤回重绑后重建基线及不显示旧停滞建议。SQLite 定向测试复现同一工作区重绑后误报，并核对下一次同范围检查可再次确认停滞。
 
+### W05.01、W10.02 B2 恢复来源时保留用户后续导航
+
+2027-01-02 · 基于 `837be076f`，与在途 #276 去重。复现点击「打开上次 Work」后立即切页，迟到的来源回执把用户拉回旧 Work。首页与项目卡片共用的入口现以用户最新导航为准。返回原入口后仍可重新核对来源及打开 Work。
+
+- 工作台 Chromium 测试 24 项通过。新增反例覆盖来源请求未完成时切到项目列表、离开后返回同页，以及仍在原页时正常恢复。macOS arm64 隔离 Stable QA 0.14.322 首启和自动重开各 94 项通过。[实机回执](qa-ar/AR-B2-Resume-Navigation.jsonl)验证首页切到项目列表、项目卡片切回首页及随后重新打开原 Work。使用隔离合成资料及本机服务。
+
 ## 架构整改入口
 
 沿用 2026-12-28 确认的分工。[产品需求](Gravitas-2.0-PRD.md)和[正式架构](Gravitas-2.0-Architecture.md)分别维护用户承诺和系统契约。本表统一维护开发状态、验收和计分。[决策](Gravitas-Architecture-Decisions.md)解释取舍，[纪要](Gravitas-Architecture-Review-2026-12-28.md)保存审查时的发现，[整改专项](Gravitas-Architecture-Remediation.md#差距主责表)只跟踪原批未覆盖的差距。

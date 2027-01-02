@@ -23,7 +23,7 @@ import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ArrowUpRight, Clock3, FileText, Globe, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
-import { activeViewAtom, enterStudioAtom, homePageAtom, resumeStudioWorkAtom } from '../../atoms/active-view'
+import { activeViewAtom, enterStudioAtom, homePageAtom, resumeStudioWorkAtom, sessionToolsOpenAtom } from '../../atoms/active-view'
 import { agentSessionsAtom } from '../../atoms/agent-atoms'
 import { conversationsAtom } from '../../atoms/chat-atoms'
 import { draftSessionIdsAtom } from '../../atoms/draft-session-atoms'
@@ -190,14 +190,24 @@ export function WorkbenchView(): React.ReactElement {
     if (!recentWork || openingWork) return
     setOpeningWork(true)
     const { projectId,workspaceId,workId,sessionId } = recentWork.target
+    let moved = false
+    const invalidate = () => { moved = true }
+    const subscriptions = [store.sub(activeViewAtom,invalidate), store.sub(homePageAtom,invalidate),
+      store.sub(sessionToolsOpenAtom,invalidate)]
     try {
       const { source } = await window.electronAPI.paa.project.studioHistoryWork({ projectId,workspaceId,workId,sessionId,kind:'source' })
+      if (moved) return
       if (!source) throw new Error('工作来源不可用')
       if (store.get(activeViewAtom)==='workbench') resumeWork(source)
     } catch {
-      setRecentWork(undefined)
-      toast.error('上次打开的 Work 或会话已变化，请从项目历史工作列表核对。')
-    } finally { setOpeningWork(false) }
+      if (!moved) {
+        setRecentWork(undefined)
+        toast.error('上次打开的 Work 或会话已变化，请从项目历史工作列表核对。')
+      }
+    } finally {
+      for (const stop of subscriptions) stop()
+      setOpeningWork(false)
+    }
   }
   const recentWorkAction: RecentWorkAction | undefined = recentWork && recentProject ? {
     projectId:recentProject.id, title:recentWork.title, opening:openingWork, open:()=>void openRecentWork(),
