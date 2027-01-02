@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { app } from 'electron'
+import { setTimeout as delay } from 'node:timers/promises'
 import { getProjectDb, listTasks, updateTaskWithoutOwnerScheduleWake } from '../../apps/electron/src/main/lib/project-sqlite-store'
-import { rescanOwnerManagementProjects } from '../../apps/electron/src/main/lib/project-owner-management-loop'
+import { OWNER_PENDING_SWEEP_MS } from '../../apps/electron/src/main/lib/project-owner-management-loop'
 import { observeDueOwnerWork } from '../../apps/electron/src/main/lib/project-owner-work-watch'
 import { unbindWorkspaceFromProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
 
@@ -114,6 +116,7 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
   const before=signature()
   const setDue=when=>database.prepare('UPDATE project_owner_work_watch SET next_at=? WHERE project_id=?').run(when,projectId)
   const task=listTasks(projectId).find(item=>item.title==='人工核对贷项')
+  let ownerWatchDelayMs
   win.webContents.sendInputEvent({ type:'keyDown',keyCode:'Escape' })
   win.webContents.sendInputEvent({ type:'keyUp',keyCode:'Escape' })
   await ready('!document.querySelector("[role=dialog]")','关闭工作详情')
@@ -132,16 +135,26 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert.equal(first.latest.goalRevision,2)
     const interval=first.nextAt-first.latest.checkedAt
     assert.equal(interval,15*60_000)
-    // 预置已经错过两个周期的到期点。应用自动重开后由实际管理循环补查。
-    setDue(Date.now()-2*interval-10)
+    // 在退出时预置漏查，避免本进程的短周期扫描先结算这笔回执。
+    app.prependOnceListener('before-quit',()=>setDue(Date.now()-2*interval-10))
   } else {
     await ready(panel+'?.innerText.includes("漏查 2 次")','重开显示已补查的空档')
     const recovered=await run(read)
     assert.equal(recovered.lastGap.missedChecks,2)
-    const scheduledAt=Date.now()-1
+    const scheduledAt=Date.now()+100
     setDue(scheduledAt)
-    rescanOwnerManagementProjects()
-    await ready(read+'.then(value=>value.latest?.scheduledAt==='+scheduledAt+')','无新任务事件时补查当前 Work')
+    // 保留真实时钟，不模拟后台唤醒。旧五分钟扫描在这段窗口内无法通过。
+    const timeout=OWNER_PENDING_SWEEP_MS+8_000
+    const started=performance.now()
+    while (performance.now()-started < timeout) {
+      const { latest }=await run(read)
+      if (latest?.scheduledAt === scheduledAt) {
+        ownerWatchDelayMs=latest.checkedAt-scheduledAt
+        break
+      }
+      await delay(200)
+    }
+    assert(ownerWatchDelayMs >= 0 && ownerWatchDelayMs < timeout,'到期后由短周期扫描自动核对')
     await click('更新周期观察记录',panel)
     await ready(panel+'?.innerText.includes("待解决问题 0")','人工关闭后不再显示旧问题')
     await ready(advice+'?.includes("复核已换版的依据或目标")','换版后建议转为核对当前证据')
@@ -187,4 +200,5 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert(!await run(panel+'?.querySelector('+JSON.stringify('[aria-label="停滞核对"]')+')'))
   }
   assert.deepEqual(signature(),before)
+  return ownerWatchDelayMs
 }

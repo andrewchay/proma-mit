@@ -880,10 +880,6 @@ export function startOwnerManagementLoop(
       .catch(cause => console.warn('[Owner管理] 只读工作观察失败，将在下轮重试',cause))
       .finally(() => { observation = undefined })
   }
-  const runAllProjects = () => {
-    scheduleProjects('recovery')
-    observeDue()
-  }
   // 一个项目释放并发位置，也应唤醒其他项目已经占额的队列。周期扫作为兜底。
   let queueWake: ReturnType<typeof setTimeout> | undefined
   const wake = (projectId: string): void => {
@@ -906,8 +902,12 @@ export function startOwnerManagementLoop(
     observeDue()
   }
   requestActiveOwnerManagementRescan = rescanAfterWake
-  const pendingTimer = setInterval(() => scheduleProjects('pending'), OWNER_PENDING_SWEEP_MS)
-  const recoveryTimer = setInterval(runAllProjects, OWNER_RECOVERY_SWEEP_MS)
+  const pendingTimer = setInterval(() => {
+    scheduleProjects('pending')
+    // 到期观察走已有的短周期扫描，避免刚错过恢复扫描时再等五分钟。
+    observeDue()
+  }, OWNER_PENDING_SWEEP_MS)
+  const recoveryTimer = setInterval(() => scheduleProjects('recovery'), OWNER_RECOVERY_SWEEP_MS)
   pendingTimer.unref?.()
   recoveryTimer.unref?.()
   // 已有待办沿用启动时可见的对账契约；空闲 Owner 的补偿与到期登记分批进行。
