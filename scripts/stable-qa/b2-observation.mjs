@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createAgentExecution, getProjectDb, listTasks, updateAgentExecution, updateTaskWithoutOwnerScheduleWake } from '../../apps/electron/src/main/lib/project-sqlite-store'
 import { OWNER_PENDING_SWEEP_MS } from '../../apps/electron/src/main/lib/project-owner-management-loop'
 import { confirmProjectOwnerPlanDraft, getProjectOwnerPlanningContext, saveProjectOwnerPlanDraft } from '../../apps/electron/src/main/lib/project-owner-plan-service'
+import { saveProjectOwnerGoalDraft } from '../../apps/electron/src/main/lib/project-owner-goal-service'
 import { observeDueOwnerWork } from '../../apps/electron/src/main/lib/project-owner-work-watch'
 import { bindWorkspaceToProject, unbindWorkspaceFromProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
 import { fileName } from './b2-work.mjs'
@@ -161,6 +162,7 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert(!await run(panel+'?.innerText.includes("核对当前计划")'))
     assert.equal(first.latest.unresolvedCriteria,0)
     assert.equal(first.latest.goalRevision,2)
+    assert.equal(first.goalBasisIssue,undefined)
     assert.deepEqual(first.latest.comparison,{ kind:'baseline' })
     const binding=bindWorkspaceToProject(projectId,workspaceId)
     assert(binding && binding.createdAt===bindWorkspaceToProject(projectId,workspaceId)?.createdAt)
@@ -320,6 +322,32 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert.equal(receipt.latest.continuity.stalled,0)
     assert.equal(receipt.latest.continuity.overdue[0].observedSince,receipt.latest.checkedAt)
     assert(!await run(advice+'?.includes("连续未见进展")'))
+    assert.deepEqual(signature(),before)
+
+    const goalBeforeChange=getProjectOwnerPlanningContext(projectId).goal
+    const { acceptanceCriteria, constraints }=goalBeforeChange.goal
+    saveProjectOwnerGoalDraft(projectId,goalBeforeChange.revision,{
+      objective:'复核最新一期 B2 到账', acceptanceCriteria, constraints,
+    },undefined,{recordManagementMessage:false})
+    const savedBeforeGoalCheck=savedWatch()
+    await click('更新周期观察记录',panel)
+    await ready(panel+'?.innerText.includes("项目目标版本已变化")','下轮到期前收起旧目标的建议')
+    const oldGoal=await run(read)
+    assert.equal(oldGoal.goalBasisIssue,'changed')
+    assert.equal(oldGoal.latest.goalRevision,goalBeforeChange.revision)
+    assert.equal(oldGoal.lastSuccessAt,receipt.lastSuccessAt)
+    assert(!await run('Boolean('+advice+')'))
+    assert.deepEqual(savedWatch(),savedBeforeGoalCheck)
+    await click('查看项目状态来源',panel)
+    await ready(boardWatch+'?.innerText.includes("项目目标版本已变化")','看板也提示当前目标待核对')
+    await click('查看 Owner 观察',boardWatch)
+    await observeDueOwnerWork(receipt.nextAt)
+    await click('更新周期观察记录',panel)
+    await ready(panel+'?.innerText.includes("项目目标或修订已变化")','新回执标记目标换版并保留原对照')
+    receipt=await run(read)
+    assert.equal(receipt.goalBasisIssue,undefined)
+    assert.equal(receipt.latest.goalRevision,goalBeforeChange.revision+1)
+    assert(receipt.latest.comparison.goalChanged)
     assert.deepEqual(signature(),before)
     await click('暂停周期观察',panel)
     await ready(panel+'?.innerText.includes("未启用")','可暂停周期观察')

@@ -2,6 +2,7 @@ import type { StudioOwnerWatch, StudioOwnerWatchReceipt, StudioOwnerWatchRequest
 import { z } from 'zod'
 import { studioMaterials } from './project-materials'
 import { getProjectOwnerPlanDraft } from './project-owner-plan-service'
+import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { OWNER_PENDING_SWEEP_MS } from './project-owner-management-events'
 import { getProject, getProjectDb } from './project-sqlite-store'
 import { listProjectWorkspaceBindings, projectWorkspaceScopeKey } from './project-workspace-bindings'
@@ -53,8 +54,8 @@ const receiptSchema = z.object({
 const gapSchema = z.object({ since:positive, missedChecks:positive })
 type StoredWatchReceipt = z.infer<typeof receiptSchema>
 
-function visibleReceipt({ lastComplete: _basis,...visible }: StoredWatchReceipt, sourceScopeChanged: boolean): StudioOwnerWatchReceipt {
-  if (sourceScopeChanged) {
+function visibleReceipt({ lastComplete: _basis,...visible }: StoredWatchReceipt, historical: boolean): StudioOwnerWatchReceipt {
+  if (historical) {
     const { nextStep: _next, planReview: _plan, comparison: _comparison, continuity: _continuity,...history } = visible
     return history
   }
@@ -76,6 +77,15 @@ function watchRow(projectId: string): WatchRow | undefined {
   return getProjectDb().prepare('SELECT * FROM project_owner_work_watch WHERE project_id=?').get(projectId) as WatchRow | undefined
 }
 
+function checkGoalBasis(projectId: string, revision: number | undefined): StudioOwnerWatch['goalBasisIssue'] {
+  try {
+    if (getProjectOwnerGoalDraft(projectId)?.revision !== revision) return 'changed'
+  } catch {
+    // 当前目标不可读取时，上一轮判断只保留为历史。
+    return 'unavailable'
+  }
+}
+
 function watchView(row?: WatchRow): StudioOwnerWatch {
   if (!row) return { enabled:false, status:'inactive' }
   const enabled = row.enabled === 1
@@ -84,19 +94,22 @@ function watchView(row?: WatchRow): StudioOwnerWatch {
   const checkedScope = latest?.coverage === 'observed' ? latest.lastComplete?.workspaceScopeKey : undefined
   const sourceScopeChanged = checkedScope !== undefined &&
     checkedScope !== projectWorkspaceScopeKey(listProjectWorkspaceBindings(row.project_id))
+  const goalBasisIssue = latest?.coverage === 'observed' ? checkGoalBasis(row.project_id,latest.goalRevision) : undefined
+  const historical = sourceScopeChanged || goalBasisIssue !== undefined
   const now = Date.now()
   let status: StudioOwnerWatch['status'] = 'paused'
   if (enabled) {
     if (now >= row.next_at + overdueGraceMs) status = 'overdue'
     else if (row.receipt === null || row.next_at <= now) status = 'checking'
-    else status = latest?.coverage === 'observed' && !sourceScopeChanged ? 'covered' : 'limited'
+    else status = latest?.coverage === 'observed' && !historical ? 'covered' : 'limited'
   }
   return {
     enabled, status, nextAt:enabled ? row.next_at : undefined,
     lastSuccessAt:row.last_success_at ?? undefined,
-    latest:latest && visibleReceipt(latest,sourceScopeChanged),
+    latest:latest && visibleReceipt(latest,historical),
     lastGap,
     sourceScopeChanged:sourceScopeChanged || undefined,
+    goalBasisIssue,
     historyUnavailable:((row.receipt !== null && !latest) || (row.last_gap !== null && !lastGap)) || undefined,
   }
 }

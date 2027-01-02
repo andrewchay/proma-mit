@@ -117,6 +117,7 @@ function OwnerWatchSummary({ projectId, owner }: { projectId: string; owner: () 
       {error ? <p role="alert">观察记录暂不可读。</p> : <>
         <p role="status">{data ? ownerWatchLabels[data.status] : '正在读取观察记录…'}</p>
         {data?.sourceScopeChanged && <p>执行环境范围已变化，等待重新核对。</p>}
+        {data?.goalBasisIssue && <p>{data.goalBasisIssue === 'changed' ? '项目目标版本已变化' : '当前项目目标暂不可核对'}，等待重新核对。</p>}
         {data?.lastSuccessAt != null && <p>最近完整核对 {new Date(data.lastSuccessAt).toLocaleString()}</p>}
         {data?.nextAt != null && <p>{data.status === 'overdue' ? '逾期的检查机会' : '下次检查机会'} {new Date(data.nextAt).toLocaleString()}</p>}
       </>}

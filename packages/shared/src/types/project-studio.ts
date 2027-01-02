@@ -252,6 +252,7 @@ export interface StudioOwnerWatch {
   status: 'inactive' | 'paused' | 'checking' | 'covered' | 'limited' | 'overdue'
   historyUnavailable?: boolean
   sourceScopeChanged?: boolean
+  goalBasisIssue?: 'changed' | 'unavailable'
   nextAt?: number
   lastSuccessAt?: number
   lastGap?: { since: number; missedChecks: number }

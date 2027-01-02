@@ -315,6 +315,12 @@ Stable QA 0.14.322 首启及自动重开各 73 项通过，[演练回执](qa-ar/
 
 - 工作台 Chromium 26 项通过。macOS arm64 隔离 Stable QA 0.14.322 首启和重开各 97 项通过。[实机回执](qa-ar/AR-B2-Board-Watch.jsonl)覆盖未启用项目、从看板返回同一 Owner、逾期仍保留上次完整回执。期间回执、Work、任务、执行、计划和授权均未因看板读取或打开详情而改变。
 
+### W04.02、W06.10 B2 在下轮检查前识别项目目标换版
+
+2027-01-02 · 基于 `222d39676`。Owner 和项目看板仍可查看最近一次有效核对时间。当前项目目标换版或暂不可读时，收起旧目标对应的判断与建议。目标恢复后由原循环重新核对，无需改写旧回执或提前派工。
+
+- macOS arm64 隔离 Stable QA 0.14.322 首启和重开各 98 项通过。[实机回执](qa-ar/AR-B2-Goal-Freshness.jsonl)验证目标换版后两处页面提示一致、到期后才更新建议并记录目标变化。SQLite 回归另覆盖损坏目标暂不可读、恢复后重新核对。
+
 ## 架构整改入口
 
 沿用 2026-12-28 确认的分工。[产品需求](Gravitas-2.0-PRD.md)和[正式架构](Gravitas-2.0-Architecture.md)分别维护用户承诺和系统契约。本表统一维护开发状态、验收和计分。[决策](Gravitas-Architecture-Decisions.md)解释取舍，[纪要](Gravitas-Architecture-Review-2026-12-28.md)保存审查时的发现，[整改专项](Gravitas-Architecture-Remediation.md#差距主责表)只跟踪原批未覆盖的差距。

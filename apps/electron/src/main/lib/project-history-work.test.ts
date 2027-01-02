@@ -376,6 +376,38 @@ test('旧观察记录损坏或单项目落库失败时，保留缺口并继续�
   expect(listAgentExecutionsByProject(healthyId)).toHaveLength(0)
 })
 
+test('当前项目目标换版或暂不可读时保留历史回执并收起旧建议', async () => {
+  const projectId = createProject({ title:'B2 目标观察换版',description:'' }).id
+  const workspaceId = createAgentWorkspace('B2 目标观察范围').id
+  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
+  const goal = { objective:'核对分期到账', constraints:[], acceptanceCriteria:['保存复算依据'] }
+  saveProjectOwnerGoalDraft(projectId,0,goal,undefined,{recordManagementMessage:false})
+  const first = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
+  expect(first).toMatchObject({ status:'covered',latest:{ goalRevision:1, nextStep:'register-work' } })
+  const db = getProjectDb()
+  const savedWatch = () => db.prepare('SELECT * FROM project_owner_work_watch WHERE project_id=?').get(projectId)
+  const before = savedWatch()
+  const current = () => studioOwnerWatch({ projectId,kind:'read' })
+  const updated = saveProjectOwnerGoalDraft(projectId,1,{ ...goal,objective:'核对最新一期到账' },undefined,{recordManagementMessage:false})
+  const changed = await current()
+  expect(changed).toMatchObject({ status:'limited',goalBasisIssue:'changed',lastSuccessAt:first.lastSuccessAt,
+    nextAt:first.nextAt,latest:{ goalRevision:1, checkedAt:first.latest?.checkedAt } })
+  expect(changed.latest?.nextStep).toBeUndefined()
+  expect(changed.latest?.comparison).toBeUndefined()
+  expect(savedWatch()).toEqual(before)
+
+  const replaceGoal = (payload: string) => db.prepare(`UPDATE project_owner_revisions SET payload=?
+    WHERE project_id=? AND subject_key='project' AND revision=?`).run(payload,projectId,updated.revision)
+  replaceGoal('[]')
+  try {
+    expect(await current()).toMatchObject({ status:'limited', goalBasisIssue:'unavailable',lastSuccessAt:first.lastSuccessAt })
+    expect(savedWatch()).toEqual(before)
+  } finally { replaceGoal(JSON.stringify(updated)) }
+  await observeDueOwnerWork(first.nextAt!)
+  expect(await current()).toMatchObject({ status:'covered', latest:{ goalRevision:2,comparison:{ kind:'compared',goalChanged:true } } })
+  expect((await current()).goalBasisIssue).toBeUndefined()
+})
+
 test('完整观察区分同数量问题变化与范围切换，部分覆盖保留最近完整基线', async () => {
   const projectId = createProject({ title:'B2 观察对照隔离',description:'' }).id
   const workspaceId = createAgentWorkspace('B2 对照原环境').id
