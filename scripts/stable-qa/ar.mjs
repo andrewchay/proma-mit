@@ -190,6 +190,7 @@ export async function checkDesktop(win, dir) {
   checks.push(restart ? 'b2-owner-watch-compares-full-checks-with-source-limits' : 'b2-owner-watch-first-cover-sets-comparison-baseline')
   checks.push(restart ? 'b2-inflight-and-overdue-task-basis' : 'b2-wait-shows-planned-start')
   checks.push(restart ? 'b2-owner-watch-rebound-source-resets-stall' : 'b2-owner-watch-duplicate-binding-keeps-baseline')
+  checks.push(restart ? 'b2-owner-watch-withdrawal-hides-old-advice-before-due' : 'b2-owner-watch-unchanged-scope-keeps-complete-receipt')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation,b2,ownerWatchDelayMs})+'\n')

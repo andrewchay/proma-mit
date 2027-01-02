@@ -6,7 +6,7 @@ import type { StudioMaterial, StudioMaterialSource, StudioMaterialsRequest, Stud
 import { isProjectConversation } from '../../types/project-archive'
 import { getConfigDir } from './config-paths'
 import { getProject, listAgentExecutionsByProject, listTaskBlockers, listTasks, listTaskStatuses } from './project-sqlite-store'
-import { listProjectWorkspaceBindings } from './project-workspace-bindings'
+import { listProjectWorkspaceBindings, projectWorkspaceScopeKey } from './project-workspace-bindings'
 import { listAgentSessions } from './agent-session-manager'
 import { getAgentWorkspace, getWorkspaceAttachedFiles, getWorkspaceAttachedDirectories } from './agent-workspace-manager'
 import { listConfirmedSessionWriteReceipts } from './agent-runtime/file-mutation-journal'
@@ -322,10 +322,8 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
         id:'project-goal:' + projectId, revision:draft.revision, available:true,
         title:'项目目标', objective:draft.goal.objective, criteria:draft.goal.acceptanceCriteria,
       },works)
-      const bindings = workspaces.map(({ workspaceId, createdAt }) => [workspaceId,createdAt] as const)
-        .sort(([first],[second]) => first.localeCompare(second))
       return { rows:[], notices:[...notices], projectObservation:{
-        observedAt, workspaceScopeKey:createHash('sha256').update(JSON.stringify(bindings)).digest('hex'),
+        observedAt, workspaceScopeKey:projectWorkspaceScopeKey(workspaces),
         checkedWorkspaceCount:workspaces.length-uncheckedWorkspaceCount, uncheckedWorkspaceCount,
         incomplete:incompleteScan || uncheckedWorkspaceCount > 0, notices:[...notices],
         taskCounts:countObservedTasks([...projectTasks.values()]), goal:goal ?? undefined, works,

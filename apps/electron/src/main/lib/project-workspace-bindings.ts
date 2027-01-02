@@ -9,6 +9,7 @@
  * 删除项目时由 deleteProject() 级联清理绑定；删除工作区暂不清理（见未覆盖项）。
  */
 
+import { createHash } from 'node:crypto'
 import type { ProjectWorkspaceBinding } from '@gravitas/shared'
 import { getProject, getProjectDb } from './project-sqlite-store'
 import { getAgentWorkspace } from './agent-workspace-manager'
@@ -85,6 +86,13 @@ export function listProjectWorkspaceBindings(projectId: string): ProjectWorkspac
   return rows
     .filter((row) => Boolean(getAgentWorkspace(row.workspace_id)))
     .map(rowToBinding)
+}
+
+/** 只标识执行环境及绑定轮次，重复读取或调整显示名称不改变范围。 */
+export function projectWorkspaceScopeKey(bindings: readonly ProjectWorkspaceBinding[]): string {
+  const scope = bindings.map(({ workspaceId, createdAt }) => [workspaceId,createdAt] as const)
+    .sort(([first],[second]) => first.localeCompare(second))
+  return createHash('sha256').update(JSON.stringify(scope)).digest('hex')
 }
 
 /** 按工作区列出全部绑定（按创建时间升序） */

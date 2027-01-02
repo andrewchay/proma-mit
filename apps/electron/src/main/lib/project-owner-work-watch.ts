@@ -4,6 +4,7 @@ import { studioMaterials } from './project-materials'
 import { getProjectOwnerPlanDraft } from './project-owner-plan-service'
 import { OWNER_PENDING_SWEEP_MS } from './project-owner-management-events'
 import { getProject, getProjectDb } from './project-sqlite-store'
+import { listProjectWorkspaceBindings, projectWorkspaceScopeKey } from './project-workspace-bindings'
 
 // W00.08 活跃 Work 的默认审视周期。实际唤醒沿用 Owner 主进程恢复扫描。
 const intervalMs = 15 * 60_000
@@ -52,7 +53,11 @@ const receiptSchema = z.object({
 const gapSchema = z.object({ since:positive, missedChecks:positive })
 type StoredWatchReceipt = z.infer<typeof receiptSchema>
 
-function visibleReceipt({ lastComplete: _basis,...visible }: StoredWatchReceipt): StudioOwnerWatchReceipt {
+function visibleReceipt({ lastComplete: _basis,...visible }: StoredWatchReceipt, sourceScopeChanged: boolean): StudioOwnerWatchReceipt {
+  if (sourceScopeChanged) {
+    const { nextStep: _next, planReview: _plan, comparison: _comparison, continuity: _continuity,...history } = visible
+    return history
+  }
   return visible
 }
 
@@ -76,18 +81,22 @@ function watchView(row?: WatchRow): StudioOwnerWatch {
   const enabled = row.enabled === 1
   const latest = readSaved(row.receipt,receiptSchema)
   const lastGap = readSaved(row.last_gap,gapSchema)
+  const checkedScope = latest?.coverage === 'observed' ? latest.lastComplete?.workspaceScopeKey : undefined
+  const sourceScopeChanged = checkedScope !== undefined &&
+    checkedScope !== projectWorkspaceScopeKey(listProjectWorkspaceBindings(row.project_id))
   const now = Date.now()
   let status: StudioOwnerWatch['status'] = 'paused'
   if (enabled) {
     if (now >= row.next_at + overdueGraceMs) status = 'overdue'
     else if (row.receipt === null || row.next_at <= now) status = 'checking'
-    else status = latest?.coverage === 'observed' ? 'covered' : 'limited'
+    else status = latest?.coverage === 'observed' && !sourceScopeChanged ? 'covered' : 'limited'
   }
   return {
     enabled, status, nextAt:enabled ? row.next_at : undefined,
     lastSuccessAt:row.last_success_at ?? undefined,
-    latest:latest && visibleReceipt(latest),
+    latest:latest && visibleReceipt(latest,sourceScopeChanged),
     lastGap,
+    sourceScopeChanged:sourceScopeChanged || undefined,
     historyUnavailable:((row.receipt !== null && !latest) || (row.last_gap !== null && !lastGap)) || undefined,
   }
 }

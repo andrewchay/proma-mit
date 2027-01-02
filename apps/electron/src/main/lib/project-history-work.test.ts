@@ -294,13 +294,24 @@ test('等待与来源缺失不会产生停滞，逾期事实无变化才跨两�
   expect(changed.latest?.continuity).toMatchObject({ stalled:0, overdue:[{ observedSince:changed.latest?.checkedAt }] })
   const stalled = await inspectAtNext()
   expect(stalled.latest?.continuity).toMatchObject({ stalled:1, overdue:[{ observedSince:changed.latest?.checkedAt }] })
+  const savedWatch = () => getProjectDb().prepare('SELECT * FROM project_owner_work_watch WHERE project_id=?').get(projectId)
+  const savedStall = savedWatch()
   const rebindAt = stalled.nextAt!
-  const bindingClock = spyOn(Date,'now').mockReturnValue(rebindAt)
+  const bindingClock = spyOn(Date,'now').mockReturnValue(rebindAt-1)
   try {
     expect(unbindWorkspaceFromProject(projectId,workspaceId)).toBe(true)
-    expect(bindWorkspaceToProject(projectId,workspaceId)?.createdAt).toBe(rebindAt)
+    const withdrawn = await watch()
+    expect(withdrawn).toMatchObject({ status:'limited', sourceScopeChanged:true, lastSuccessAt:stalled.lastSuccessAt, nextAt:stalled.nextAt })
+    expect(withdrawn.latest?.checkedAt).toBe(stalled.latest?.checkedAt)
+    expect(withdrawn.latest?.nextStep).toBeUndefined()
+    expect(withdrawn.latest?.comparison).toBeUndefined()
+    expect(withdrawn.latest?.continuity).toBeUndefined()
+    expect(bindWorkspaceToProject(projectId,workspaceId)?.createdAt).toBe(rebindAt-1)
+    expect(await watch()).toMatchObject({ sourceScopeChanged:true })
+    expect(savedWatch()).toEqual(savedStall)
   } finally { bindingClock.mockRestore() }
   const rebound = await inspectAtNext()
+  expect(rebound.sourceScopeChanged).toBeUndefined()
   expect(rebound.latest).toMatchObject({ coverage:'observed', comparison:{ kind:'scope-changed' },
     continuity:{ stalled:0, overdue:[{ observedSince:rebindAt }] } })
   const next = await inspectAtNext()

@@ -236,7 +236,7 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
   const [busy, setBusy] = useState(false)
   const [refresh, reload] = useState(0)
   const nextAt = data?.nextAt
-  const showAdvice = !error && (data?.status === 'covered' || data?.status === 'limited')
+  const showAdvice = !error && !data?.sourceScopeChanged && (data?.status === 'covered' || data?.status === 'limited')
   const planReview = showAdvice ? data?.latest?.planReview : undefined
   useEffect(() => {
     if (busy) return
@@ -272,17 +272,19 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
       {data.enabled && <p>Owner 可观察并给出人工建议。计划和任务由人处理。</p>}
       {data.status === 'checking' && <p role="status">等待本轮检查回执。</p>}
       {data.status === 'overdue' && <p role="alert">周期检查已逾期。下面保留上次记录，待补查后再核对建议。</p>}
+      {data.sourceScopeChanged && <p role="status">执行环境范围已变化。待下一次核对后更新判断与建议。</p>}
       {data.historyUnavailable && <p role="status">部分历史检查记录无法核对。</p>}
       {nextAt != null && <p>{data.status === 'overdue' ? '逾期的检查机会' : '下次检查机会'} {new Date(nextAt).toLocaleString()}</p>}
       {data.latest && <div>
         <p>最近检查 {new Date(data.latest.checkedAt).toLocaleString()} · {
-          data.latest.coverage === 'observed' ? '已核对' : data.latest.coverage === 'partial' ? '覆盖不完整' : '来源不可用'}</p>
+          data.sourceScopeChanged ? '历史范围' : data.latest.coverage === 'observed' ? '已核对'
+            : data.latest.coverage === 'partial' ? '覆盖不完整' : '来源不可用'}</p>
         {data.latest.previousReceiptUnavailable && <p>上一份观察回执不可用，本轮已重新核对来源。</p>}
-        {data.latest.coverage !== 'unavailable' && <>
+        {!data.sourceScopeChanged && data.latest.coverage !== 'unavailable' && <>
           <p>覆盖 {data.latest.workspaceCount} 个环境 · {data.latest.workCount} 个 Work · 待解决问题 {data.latest.openIssues}</p>
           <p>{data.latest.missingGoal ? '项目目标或验收标准待确认' : '待复核项目验收项 ' + data.latest.unresolvedCriteria}</p>
         </>}
-        {data.latest.coverage !== 'unavailable' && data.latest.continuity && <p aria-label="停滞核对">
+        {!data.sourceScopeChanged && data.latest.coverage !== 'unavailable' && data.latest.continuity && <p aria-label="停滞核对">
           正常等待 {data.latest.continuity.waiting} · 来源不可核对 {data.latest.continuity.unavailable}
           {data.latest.continuity.inFlight != null && ' · 有在途任务 ' + data.latest.continuity.inFlight}
           {' · 停滞 ' + data.latest.continuity.stalled + ' · 停滞尚未确认 ' + data.latest.continuity.unconfirmed}
