@@ -5,7 +5,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import type { StudioMaterial, StudioMaterialSource, StudioMaterialsRequest, StudioMaterialsResult, StudioProjectObservation } from '@gravitas/shared'
 import { isProjectConversation } from '../../types/project-archive'
 import { getConfigDir } from './config-paths'
-import { getProject, listAgentExecutionsByProject, listTasks, listTaskStatuses } from './project-sqlite-store'
+import { getProject, listAgentExecutionsByProject, listTaskBlockers, listTasks, listTaskStatuses } from './project-sqlite-store'
 import { listProjectWorkspaceBindings } from './project-workspace-bindings'
 import { listAgentSessions } from './agent-session-manager'
 import { getAgentWorkspace, getWorkspaceAttachedFiles, getWorkspaceAttachedDirectories } from './agent-workspace-manager'
@@ -15,8 +15,8 @@ import { listGoals } from './goal-service'
 import { projectHistoryCandidates } from './project-history-candidates'
 import { historyWorkObservationInput, historyWorkObservationInputs, historyWorkSessions, recordHistoryVerification, registeredHistorySessions } from './project-history-work'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { countObservedTasks, observeProjectGoal, observeWork } from './project-work-observation'
-import type { TaskStateGroup } from './project-types'
+import { countObservedTasks, observeProjectGoal, observeWork, observeWorkContinuity } from './project-work-observation'
+import type { AgentExecution, TaskStateGroup } from './project-types'
 
 const fs: typeof native = process.versions.electron ? require('original-fs').promises : native
 const excluded = new Set(['node_modules', 'dist', 'build', '__pycache__', 'venv', 'coverage'])
@@ -122,9 +122,15 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
   const writerSessions = new Map(scope.flatMap(s => (s.writers ?? []).map(id => [id, s] as const)))
   const tasks = new Map(listTasks(projectId, { includeSubTasks: true }).map(task => [task.id, task]))
   const tasksBySession = new Map<string, Map<string, { id: string; title: string }>>()
+  const taskExecutions = new Map<string, AgentExecution>()
   for (const execution of listAgentExecutionsByProject(projectId)) {
     const source = writerSessions.get(execution.sessionId)
     const task = execution.entityType === 'task' ? tasks.get(execution.entityId) : undefined
+    if (projectOverview && task) {
+      const existing = taskExecutions.get(task.id)
+      if (!existing || ((execution.status === 'running' || execution.status === 'queued')
+        && existing.status !== 'running' && existing.status !== 'queued')) taskExecutions.set(task.id,execution)
+    }
     if (!source?.sessionId || !task || (task.workspaceId && task.workspaceId !== source.workspaceId)) continue
     const links = tasksBySession.get(source.sessionId) ?? new Map()
     links.set(task.id, { id: task.id, title: task.title })
@@ -211,14 +217,20 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
           const path = join(dir, item.name)
           if (!permitted(root, path, ignored) || item.isSymbolicLink()) continue
           if (item.isDirectory()) await visit(path, depth + 1)
-          else if (item.isFile()) await add(path).catch(() => notices.add('部分文件已移动或不可用。'))
+          else if (item.isFile()) await add(path).catch(() => {
+            if (projectOverview) incompleteScan = true
+            notices.add('部分文件已移动或不可用。')
+          })
         }
       }
       if (source.file) await add(join(root, basename(source.file)))
       else if (kind === 'local' && !local) {
         for (const path of written.keys()) {
           if (++visited > limit) break
-          await add(path).catch(() => notices.add('部分历史写入文件已移动或不可用。'))
+          await add(path).catch(() => {
+            if (projectOverview) incompleteScan = true
+            notices.add('部分历史写入文件已移动或不可用。')
+          })
         }
       } else await visit(root, 0)
     } catch (error) {
@@ -279,6 +291,7 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
       const workspaces = listProjectWorkspaceBindings(projectId)
       const works: StudioProjectObservation['works'] = []
       const projectTasks = new Map<string, TaskStateGroup | undefined>()
+      const blockers = new Set(listTaskBlockers(projectId).map(blocker => blocker.taskId))
       let uncheckedWorkspaceCount = 0
       for (const { workspaceId } of workspaces) {
         let inputs: ReturnType<typeof historyWorkObservationInputs>
@@ -295,9 +308,12 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
             for (const [id,state] of workTasks) if (state !== undefined || !projectTasks.has(id)) projectTasks.set(id,state)
           }
           const source = work.sources.find(row=>row.available && !row.archived) ?? work.sources.find(row=>row.available)
+          const materials = materialRows(workspaceId,work.id,ids)
+          const observation = observeWork(work,materials,[...workTasks.values()],evidence,observedAt)
           works.push({ id:work.id, title:work.title,
             source:source && { projectId,workspaceId,workId:work.id,sessionId:source.sessionId,archived:source.archived },
-            observation:observeWork(work,materialRows(workspaceId,work.id,ids),[...workTasks.values()],evidence,observedAt),
+            observation,
+            continuity:observeWorkContinuity(work,materials,observation,workTasks,tasks,blockers,taskExecutions),
           })
         }
       }

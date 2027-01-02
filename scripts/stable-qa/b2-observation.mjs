@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { getProjectDb } from '../../apps/electron/src/main/lib/project-sqlite-store'
+import { getProjectDb, listTasks, updateTaskWithoutOwnerScheduleWake } from '../../apps/electron/src/main/lib/project-sqlite-store'
 import { rescanOwnerManagementProjects } from '../../apps/electron/src/main/lib/project-owner-management-loop'
+import { observeDueOwnerWork } from '../../apps/electron/src/main/lib/project-owner-work-watch'
+import { unbindWorkspaceFromProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
 
 // B2 主路径已打开同一 Work，只在此处验证人工记录和只读判断。
 export async function checkB2Observation(restart,{ run,ready,click }) {
@@ -79,7 +81,7 @@ export async function checkB2ProjectStatus(win,dir,restart,{ run,ready,click }) 
     const original=works.find(work=>work.id===id)
     const split=works.find(work=>work.id!==id)
     await history('review',{ requestId:randomUUID(), workId:split.id, revision:split.revision,
-      issue:'', goalIds:[],taskIds:[original.tasks[0].id] })
+      issue:'', goalIds:[],taskIds:[original.tasks.find(task=>task.title==='合成付款录入').id] })
   }
   win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'})
   win.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'})
@@ -98,7 +100,7 @@ export async function checkB2ProjectStatus(win,dir,restart,{ run,ready,click }) 
 }
 
 export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) {
-  const { projectId }=JSON.parse(readFileSync(dir+'/b2-work.json','utf8'))
+  const { projectId,workspaceId }=JSON.parse(readFileSync(dir+'/b2-work.json','utf8'))
   const read='window.electronAPI.paa.project.studioOwnerWatch('+JSON.stringify({ projectId,kind:'read' })+')'
   const database=getProjectDb()
   const signature=()=>[
@@ -107,6 +109,7 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
   ]
   const before=signature()
   const setDue=when=>database.prepare('UPDATE project_owner_work_watch SET next_at=? WHERE project_id=?').run(when,projectId)
+  const task=listTasks(projectId).find(item=>item.title==='人工核对贷项')
   win.webContents.sendInputEvent({ type:'keyDown',keyCode:'Escape' })
   win.webContents.sendInputEvent({ type:'keyUp',keyCode:'Escape' })
   await ready('!document.querySelector("[role=dialog]")','关闭工作详情')
@@ -115,9 +118,11 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
   const advice=panel+'?.querySelector('+JSON.stringify('[aria-label="最近检查建议"]')+')?.textContent'
   await ready(panel,'周期观察入口')
   if (!restart) {
+    updateTaskWithoutOwnerScheduleWake(task.id,{ startDate:Date.now()+3600_000, dueDate:Date.now()+7200_000 })
     await click('启用周期只读观察',panel)
     await ready(panel+'?.innerText.includes("待解决问题 1")','首次观察记录 B2 未决问题')
     await ready(advice+'?.includes("核对仍然开放的问题")','当前依据已支持，建议先核对未决问题')
+    await ready(panel+'?.innerText.includes("正常等待 1")','尚未到计划时间的 Work 属于正常等待')
     const first=await run(read)
     assert(first.enabled && first.latest.coverage==='observed')
     assert.equal(first.latest.unresolvedCriteria,0)
@@ -140,12 +145,33 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert(!await run(advice+'?.includes("核对仍然开放的问题")'))
     assert(await run(panel+'.innerText.includes("待复核项目验收项 1")'))
     assert(await run(panel+'.innerText.includes("漏查 2 次")'))
+    updateTaskWithoutOwnerScheduleWake(task.id,{ startDate:Date.now()-3600_000, dueDate:Date.now()-60_000 })
+    setDue(Date.now()-1)
+    await observeDueOwnerWork()
+    let receipt=await run(read)
+    assert.equal(receipt.latest.continuity.overdue.length,1)
+    assert.equal(receipt.latest.continuity.stalled,0)
+    await observeDueOwnerWork(receipt.nextAt)
+    await click('更新周期观察记录',panel)
+    await ready(advice+'?.includes("连续未见进展")','同一逾期事实连续两轮无进展，给出停滞核对建议')
+    receipt=await run(read)
+    assert.equal(receipt.latest.continuity.stalled,1)
     await click('暂停周期观察',panel)
     await ready(panel+'?.innerText.includes("未启用")','可暂停周期观察')
     await click('查看项目状态来源',panel)
     const summary='document.querySelector('+JSON.stringify('[aria-label="项目状态汇总"]')+')'
     await click('核对项目状态',summary)
     await ready(summary+'?.innerText.includes("依据需重验")','同一项目看板可查看建议依据')
+    // 撤走执行环境后只显示来源状态，先前的停滞不是当前判断。
+    assert(unbindWorkspaceFromProject(projectId,workspaceId))
+    await click('项目 Owner')
+    await click('启用周期只读观察',panel)
+    await ready(advice+'?.includes("先核对不可用的执行环境")','来源不可核对时撤下原停滞建议')
+    const unavailable=await run(read)
+    assert.equal(unavailable.latest.coverage,'unavailable')
+    assert.equal(unavailable.latest.continuity.stalled,0)
+    assert.equal(unavailable.lastSuccessAt,receipt.lastSuccessAt)
+    assert(!await run(panel+'?.querySelector('+JSON.stringify('[aria-label="停滞核对"]')+')'))
   }
   assert.deepEqual(signature(),before)
 }

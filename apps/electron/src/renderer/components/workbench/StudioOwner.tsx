@@ -138,6 +138,7 @@ const watchNextStep: Record<NonNullable<NonNullable<StudioOwnerWatch['latest']>[
   uncovered:'核对哪些验收项尚无 Work 覆盖。',
   evidence:'为待核验项补充当前版本的依据。',
   issue:'核对仍然开放的问题。',
+  stall:'核对已逾期且连续未见进展的 Work，确认阻碍或修订期限。',
   none:'本次覆盖范围内无需追加核对。',
 }
 
@@ -173,6 +174,10 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
           <p>覆盖 {data.latest.workspaceCount} 个环境 · {data.latest.workCount} 个 Work · 待解决问题 {data.latest.openIssues}</p>
           <p>{data.latest.missingGoal ? '项目目标或验收标准待确认' : '待复核项目验收项 ' + data.latest.unresolvedCriteria}</p>
         </>}
+        {data.latest.coverage !== 'unavailable' && data.latest.continuity && <p aria-label="停滞核对">
+          正常等待 {data.latest.continuity.waiting} · 来源不可核对 {data.latest.continuity.unavailable}
+          {' · 停滞 ' + data.latest.continuity.stalled + ' · 停滞尚未确认 ' + data.latest.continuity.unconfirmed}
+        </p>}
         {data.latest.nextStep && <p aria-label="最近检查建议">
           {watchNextStep[data.latest.nextStep]}
           {data.latest.goalRevision != null && ' · 检查时目标修订 ' + data.latest.goalRevision}

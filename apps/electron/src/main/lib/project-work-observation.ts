@@ -1,7 +1,49 @@
-import type { StudioHistoricalWork, StudioMaterial, StudioProjectObservation, StudioWorkObservation, StudioWorkVerification } from '@gravitas/shared'
-import type { TaskStateGroup } from './project-types'
+import { createHash } from 'node:crypto'
+import type { StudioHistoricalWork, StudioMaterial, StudioProjectObservation, StudioWorkContinuity, StudioWorkObservation, StudioWorkVerification } from '@gravitas/shared'
+import type { AgentExecution, Task, TaskStateGroup } from './project-types'
 
 export type WorkEvidence = StudioWorkVerification & { workId: string; recordedAt: number }
+
+export function observeWorkContinuity(
+  work: StudioHistoricalWork,
+  files: StudioMaterial[],
+  observed: StudioWorkObservation,
+  taskStates: Map<string, TaskStateGroup | undefined>,
+  tasks: Map<string, Task>,
+  blockers: Set<string>,
+  executions: Map<string, AgentExecution>,
+): StudioWorkContinuity {
+  if (work.sources.some(source => !source.available) || observed.taskCounts.unknown) return { state:'unavailable' }
+  if (work.status === 'paused') return { state:'waiting' }
+  const now = observed.observedAt
+  const open = [...taskStates].flatMap(([id, state]) => {
+    const task = tasks.get(id)
+    if (!task || state === 'completed' || state === 'cancelled') return []
+    const execution = executions.get(id)
+    const active = execution?.status === 'running' || execution?.status === 'queued'
+    const plannedWait = task.status === 'paused' || blockers.has(id) || (task.startDate ?? 0) > now
+    return [{ task, plannedWait, active }]
+  })
+  const overdue = open.filter(({ task, plannedWait, active }) => task.dueDate && task.dueDate < now && !plannedWait && !active)
+  if (!overdue.length) {
+    const waiting = open.length > 0 && open.every(({ task, plannedWait }) => plannedWait || (task.dueDate ?? 0) >= now)
+    return { state:waiting ? 'waiting' : 'unconfirmed' }
+  }
+  // 仅从当前授权范围内可核对的修订、资料和执行回执计算观察指纹。
+  const progress = [
+    work.revision, observed.goals.map(goal => [goal.id,goal.revision,goal.criteria.map(criterion => [criterion.state,criterion.evidence?.checkedAt])]),
+    files.flatMap(file => file.resume ? [file.resume.key + ':' + file.resume.version] : []).sort(),
+    [...taskStates.keys()].sort().map(id => {
+      const task = tasks.get(id)
+      const last = executions.get(id)
+      return [id,task?.dueDate,task?.status,task?.updatedAt,blockers.has(id),last?.id,last?.status,last?.lastHeartbeatAt]
+    }),
+  ]
+  return {
+    state:'overdue', dueAt:Math.min(...overdue.map(({ task })=>task.dueDate!)),
+    progressKey:createHash('sha256').update(JSON.stringify(progress)).digest('hex'),
+  }
+}
 
 export function countObservedTasks(taskGroups: (TaskStateGroup | undefined)[]): StudioWorkObservation['taskCounts'] {
   return {

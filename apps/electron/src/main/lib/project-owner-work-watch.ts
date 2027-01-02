@@ -34,10 +34,34 @@ function suggestedNextStep(
   const states = new Set(criteria.map(criterion => criterion.state))
   if (states.has('conflict')) return 'conflict'
   if (states.has('gap')) return 'gap'
+  if (receipt.continuity?.stalled) return 'stall'
   if (states.has('stale')) return 'stale'
   if (states.has('uncovered')) return 'uncovered'
   if (states.has('missing')) return 'evidence'
   return receipt.openIssues ? 'issue' : 'none'
+}
+
+function recordContinuity(
+  works: StudioProjectObservation['works'],
+  checkedAt: number,
+  incomplete: boolean,
+  prior?: StudioOwnerWatchReceipt['continuity'],
+): NonNullable<StudioOwnerWatchReceipt['continuity']> {
+  const previous = new Map(prior?.overdue.map(item => [item.workId,item]))
+  const status = { waiting:0, unavailable:0, unconfirmed:0, stalled:0, overdue:[] as NonNullable<StudioOwnerWatchReceipt['continuity']>['overdue'] }
+  for (const { id, continuity } of works) {
+    if (incomplete || continuity?.state === 'unavailable') { status.unavailable++; continue }
+    if (continuity?.state === 'waiting') { status.waiting++; continue }
+    if (continuity?.state !== 'overdue') { status.unconfirmed++; continue }
+    const { progressKey, dueAt } = continuity
+    const old = previous.get(id)
+    const observedSince = old?.progressKey === progressKey && old.dueAt === dueAt && old.observedSince <= checkedAt
+      ? old.observedSince : checkedAt
+    status.overdue.push({ workId:id, progressKey, dueAt, observedSince })
+    if (checkedAt - observedSince >= intervalMs) status.stalled++
+    else status.unconfirmed++
+  }
+  return status
 }
 
 async function inspect(row: WatchRow, now: number) {
@@ -53,8 +77,10 @@ async function inspect(row: WatchRow, now: number) {
     }
     const checkedAt = Math.max(now,Date.now())
     const missedChecks = Math.floor((now-row.next_at)/intervalMs)
-    const coverage = !summary?.checkedWorkspaceCount ? 'unavailable' : summary.incomplete ? 'partial' : 'observed'
     const works = summary?.works.filter(item=>item.observation.workStatus !== 'archived') ?? []
+    const prior = missedChecks === 0 ? watchView(row).latest?.continuity : undefined
+    const continuity = recordContinuity(works,checkedAt,summary?.incomplete === true,prior)
+    const coverage = !summary?.checkedWorkspaceCount ? 'unavailable' : summary.incomplete || continuity.unavailable ? 'partial' : 'observed'
     const criteria = summary?.goal?.criteria ?? []
     const receipt: StudioOwnerWatchReceipt = {
       scheduledAt:row.next_at, checkedAt, missedChecks, coverage,
@@ -63,6 +89,7 @@ async function inspect(row: WatchRow, now: number) {
       unresolvedCriteria:criteria.filter(criterion=>criterion.state !== 'supported').length,
       missingGoal:!criteria.length,
       goalRevision:summary?.goal?.revision,
+      continuity,
     }
     receipt.nextStep = suggestedNextStep(receipt,criteria)
     // 暂停、重新启用、项目归档或同一到期时点已结算时，丢弃当前结果。

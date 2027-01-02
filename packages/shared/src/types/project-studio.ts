@@ -178,9 +178,14 @@ export interface StudioProjectObservation {
     id: string
     title: string
     observation: StudioWorkObservation
+    continuity?: StudioWorkContinuity
     source?: StudioWorkSourceTarget
   }[]
 }
+
+export type StudioWorkContinuity =
+  | { state: 'waiting' | 'unavailable' | 'unconfirmed' }
+  | { state: 'overdue'; progressKey: string; dueAt: number }
 
 export type StudioOwnerWatchRequest = { projectId: string } & (
   | { kind: 'read' }
@@ -198,7 +203,14 @@ export interface StudioOwnerWatchReceipt {
   unresolvedCriteria: number
   missingGoal: boolean
   goalRevision?: number
-  nextStep?: 'sources' | 'register-work' | 'goal' | 'conflict' | 'gap' | 'stale' | 'uncovered' | 'evidence' | 'issue' | 'none'
+  nextStep?: 'sources' | 'register-work' | 'goal' | 'conflict' | 'gap' | 'stale' | 'uncovered' | 'evidence' | 'issue' | 'stall' | 'none'
+  continuity?: {
+    waiting: number
+    unavailable: number
+    unconfirmed: number
+    stalled: number
+    overdue: { workId: string; progressKey: string; dueAt: number; observedSince: number }[]
+  }
 }
 
 export interface StudioOwnerWatch {

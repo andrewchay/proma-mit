@@ -8,7 +8,7 @@ import { createAgentWorkspace } from './agent-workspace-manager'
 import { applyWorkCommand, listGoals } from './goal-service'
 import { studioHistoryWork, historyWorkSessions } from './project-history-work'
 import { saveProjectOwnerGoalDraft } from './project-owner-goal-service'
-import { closeProjectDb, createAgentExecution, createProject, createTask, getProjectDb, initProjectDb, listAgentExecutionsByProject, updateTaskWithoutOwnerScheduleWake } from './project-sqlite-store'
+import { closeProjectDb, createAgentExecution, createProject, createTask, createTaskDependency, deleteTaskDependency, getProjectDb, initProjectDb, listAgentExecutionsByProject, updateAgentExecution, updateTaskWithoutOwnerScheduleWake } from './project-sqlite-store'
 import { bindWorkspaceToProject, unbindWorkspaceFromProject } from './project-workspace-bindings'
 import { studioMaterials } from './project-materials'
 import { observeDueOwnerWork, studioOwnerWatch } from './project-owner-work-watch'
@@ -195,6 +195,7 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   expect(summary.projectObservation?.works.map(entry=>entry.id).sort()).toEqual([work.id,added.focusedWorkId!].sort())
   expect(getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId)).toEqual(beforeSummary)
 
+  updateTaskWithoutOwnerScheduleWake(other.id,{ workspaceId:workspace.id })
   const watch = () => studioOwnerWatch({ projectId,kind:'read' })
   expect(await watch()).toMatchObject({ enabled:false })
   const enabled = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
@@ -217,4 +218,53 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   expect(withoutSources.latest).toMatchObject({ coverage:'unavailable', nextStep:'sources' })
   expect(withoutSources.lastSuccessAt).toBe(recovered.lastSuccessAt)
   expect(listAgentExecutionsByProject(projectId)).toHaveLength(1)
+})
+
+test('等待与来源缺失不会产生停滞，逾期事实无变化才跨两轮确认', async () => {
+  const projectId = createProject({ title:'B2 停滞隔离', description:'' }).id
+  const workspaceId = createAgentWorkspace('B2 停滞隔离').id
+  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
+  const session = createAgentSession('B2 检查来源',undefined,workspaceId)
+  updateAgentSessionMeta(session.id,{ projectId })
+  const scope = { projectId, workspaceId }
+  const task = createTask(projectId,{ title:'定时核对', description:'', workspaceId })
+  const work = studioHistoryWork({ ...scope, kind:'confirm', requestId:randomUUID(), title:'B2 停滞试点', sessionIds:[session.id] }).works[0]!
+  studioHistoryWork({ ...scope, kind:'review', requestId:randomUUID(), workId:work.id, revision:work.revision,
+    issue:'',goalIds:[],taskIds:[task.id] })
+  updateTaskWithoutOwnerScheduleWake(task.id,{ startDate:Date.now()+3600_000, dueDate:Date.now()+7200_000 })
+  const waiting = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
+  expect(waiting.latest?.continuity).toMatchObject({ waiting:1, stalled:0, overdue:[] })
+  const past = Date.now()-60_000
+  updateTaskWithoutOwnerScheduleWake(task.id,{ startDate:past-60_000, dueDate:past })
+  const watch = () => studioOwnerWatch({ projectId,kind:'read' })
+  const inspectAtNext = async () => {
+    await observeDueOwnerWork((await watch()).nextAt!)
+    return watch()
+  }
+  const prerequisite = createTask(projectId,{ title:'等待原凭证', description:'', workspaceId })
+  const dependency = createTaskDependency(task.id,prerequisite.id)
+  const blocked = await inspectAtNext()
+  expect(blocked.latest?.continuity).toMatchObject({ waiting:1, stalled:0, overdue:[] })
+  expect(deleteTaskDependency(dependency.id)).toBe(true)
+  const execution = createAgentExecution({ id:randomUUID(), projectId, entityType:'task', entityId:task.id,
+    agentId:'合成运行', sessionId:session.id, prompt:'', status:'running' })
+  const running = await inspectAtNext()
+  expect(running.latest?.continuity).toMatchObject({ waiting:0, unconfirmed:1, stalled:0, overdue:[] })
+  updateAgentExecution(execution.id,{ status:'failed' })
+  const first = await inspectAtNext()
+  expect(first.latest?.continuity).toMatchObject({ waiting:0, stalled:0, overdue:[{ workId:work.id, dueAt:past }] })
+  updateTaskWithoutOwnerScheduleWake(task.id,{ status:'in_progress' })
+  const changed = await inspectAtNext()
+  expect(changed.latest?.continuity).toMatchObject({ stalled:0, overdue:[{ observedSince:changed.latest?.checkedAt }] })
+  const stalled = await inspectAtNext()
+  expect(stalled.latest?.continuity).toMatchObject({ stalled:1, overdue:[{ observedSince:changed.latest?.checkedAt }] })
+  const gap = stalled.nextAt! + 2*(stalled.nextAt! - stalled.latest!.checkedAt)
+  await observeDueOwnerWork(gap)
+  const afterGap = await watch()
+  expect(afterGap.latest).toMatchObject({ missedChecks:2, continuity:{ stalled:0, overdue:[{ observedSince:gap }] } })
+  updateAgentSessionMeta(session.id,{ projectId:createProject({ title:'其他项目', description:'' }).id })
+  const unavailable = await inspectAtNext()
+  expect(unavailable.latest).toMatchObject({ coverage:'partial', nextStep:'sources', continuity:{ unavailable:1, stalled:0, overdue:[] } })
+  expect(unavailable.lastSuccessAt).toBe(afterGap.lastSuccessAt)
+  expect(listAgentExecutionsByProject(projectId).map(row=>[row.id,row.status])).toEqual([[execution.id,'failed']])
 })
