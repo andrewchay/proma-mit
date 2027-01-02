@@ -177,6 +177,7 @@ export async function checkDesktop(win, dir) {
   checks.push(restart ? 'b2-owner-periodic-recovery-resolved-issue-and-pause' : 'b2-owner-periodic-opt-in-and-observation-only')
   checks.push(restart ? 'b2-owner-next-step-follows-current-evidence' : 'b2-owner-next-step-is-bound-to-review')
   checks.push(restart ? 'b2-stall-repeated-overdue-and-source-loss' : 'b2-planned-wait-is-not-a-stall')
+  checks.push(restart ? 'b2-overdue-reason-links-to-original-work' : 'b2-waiting-reason-visible-in-project-review')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation,b2})+'\n')

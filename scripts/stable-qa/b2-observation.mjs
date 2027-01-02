@@ -82,6 +82,9 @@ export async function checkB2ProjectStatus(win,dir,restart,{ run,ready,click }) 
     const split=works.find(work=>work.id!==id)
     await history('review',{ requestId:randomUUID(), workId:split.id, revision:split.revision,
       issue:'', goalIds:[],taskIds:[original.tasks.find(task=>task.title==='合成付款录入').id] })
+  } else {
+    const task=listTasks(projectId).find(item=>item.title==='人工核对贷项')
+    updateTaskWithoutOwnerScheduleWake(task.id,{ startDate:Date.now()+3600_000, dueDate:Date.now()+7200_000 })
   }
   win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'})
   win.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'})
@@ -95,6 +98,7 @@ export async function checkB2ProjectStatus(win,dir,restart,{ run,ready,click }) 
   assert(await run(status+'.innerText.includes('+JSON.stringify(restart?'依据需重验':'已有支持依据')+')'))
   const row='[...'+status+'.querySelectorAll("li")].find(row=>row.querySelector("span").textContent==="B2 回款复算")'
   assert.equal(await run(row+'.textContent.includes("复核第二笔回款的证明")'),!restart)
+  if (!restart) assert(await run(row+'.textContent.includes("有明确等待条件")'))
   await click('查看来源 Work','('+row+')')
   await ready('document.querySelector('+JSON.stringify('[data-historical-work="'+id+'"]')+')','项目汇总回到原 B2 Work')
 }
@@ -118,7 +122,6 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
   const advice=panel+'?.querySelector('+JSON.stringify('[aria-label="最近检查建议"]')+')?.textContent'
   await ready(panel,'周期观察入口')
   if (!restart) {
-    updateTaskWithoutOwnerScheduleWake(task.id,{ startDate:Date.now()+3600_000, dueDate:Date.now()+7200_000 })
     await click('启用周期只读观察',panel)
     await ready(panel+'?.innerText.includes("待解决问题 1")','首次观察记录 B2 未决问题')
     await ready(advice+'?.includes("核对仍然开放的问题")','当前依据已支持，建议先核对未决问题')
@@ -162,6 +165,16 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     const summary='document.querySelector('+JSON.stringify('[aria-label="项目状态汇总"]')+')'
     await click('核对项目状态',summary)
     await ready(summary+'?.innerText.includes("依据需重验")','同一项目看板可查看建议依据')
+    const original='[...'+summary+'.querySelectorAll("li")].find(row=>row.querySelector("span").textContent==="B2 回款复算")'
+    const split='[...'+summary+'.querySelectorAll("li")].find(row=>row.querySelector("span").textContent==="B2 前期资料复核")'
+    await ready(original+'?.innerText.includes("已超过任务期限")','准确定位需要核对期限的 Work')
+    assert(!await run(split+'?.innerText.includes("已超过任务期限")'))
+    const workId=readFileSync(dir+'/b2-work-id','utf8')
+    await click('查看来源 Work','('+original+')')
+    await ready('document.querySelector('+JSON.stringify('[data-historical-work="'+workId+'"]')+')','从期限依据打开原 Work')
+    win.webContents.sendInputEvent({ type:'keyDown',keyCode:'Escape' })
+    win.webContents.sendInputEvent({ type:'keyUp',keyCode:'Escape' })
+    await ready('!document.querySelector("[role=dialog]")','回到项目页面')
     // 撤走执行环境后只显示来源状态，先前的停滞不是当前判断。
     assert(unbindWorkspaceFromProject(projectId,workspaceId))
     await click('项目 Owner')

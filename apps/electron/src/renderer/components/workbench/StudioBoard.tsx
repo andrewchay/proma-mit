@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { atom, useAtom, useSetAtom } from 'jotai'
 import { MessageSquare, FileText, ChartLine, Table2 } from 'lucide-react'
-import { studioBoardMetrics, type StudioPassage, type StudioProjectObservation } from '@gravitas/shared'
+import { studioBoardMetrics, type StudioPassage, type StudioProjectObservation, type StudioWorkContinuity } from '@gravitas/shared'
 import { resumeStudioWorkAtom } from '@/atoms/active-view'
 import type { ProjectTaskAtom, ProjectTaskStatusAtom } from '@/atoms/project-atoms'
 import { StudioDomains } from './StudioDomains'
@@ -107,6 +107,19 @@ const goalStates = {
   stale:'依据需重验', gap:'存在差距', conflict:'核验结论冲突',
 } as const
 
+const continuityLabels = {
+  waiting:'有明确等待条件',
+  unavailable:'来源不可核对',
+  unconfirmed:'当前无充分停滞判据',
+} as const
+
+function WorkContinuityFact({ continuity, incomplete }: { continuity: StudioWorkContinuity; incomplete: boolean }) {
+  const label = incomplete ? continuityLabels.unavailable
+    : continuity.state === 'overdue' ? '已超过任务期限 ' + new Date(continuity.dueAt).toLocaleString()
+    : continuityLabels[continuity.state]
+  return <p aria-label="Work 期限依据" className="text-muted-foreground">{label}</p>
+}
+
 function StudioProjectStatus({ projectId }: { projectId: string }) {
   const resume = useSetAtom(resumeStudioWorkAtom)
   const [request, refresh] = useState(0)
@@ -151,8 +164,9 @@ function StudioProjectStatus({ projectId }: { projectId: string }) {
         </> : <p>当前未登记项目目标。</p>}
       </div>
       <ul className="grid gap-2">
-        {data.works.map(({ id,title,observation,source }) => <li key={id} className="rounded bg-muted p-2">
+        {data.works.map(({ id,title,observation,source,continuity }) => <li key={id} className="rounded bg-muted p-2">
           <span className="font-medium">{title}</span>{observation.workStatus==='archived' && ' · 已归档'}
+          {continuity && observation.workStatus !== 'archived' && <WorkContinuityFact continuity={continuity} incomplete={data.incomplete}/>}
           {observation.issue && <p>待解决问题　{observation.issue}</p>}
           {source && <button className="gv-button gv-link" onClick={() => resume(source)}>查看来源 Work</button>}
         </li>)}
