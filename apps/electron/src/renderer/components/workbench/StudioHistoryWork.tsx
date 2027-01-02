@@ -287,7 +287,7 @@ function WorkDetails({ projectId, workspaceId, work, goals, tasks, busy, openSou
       <Button variant="outline" disabled={busy}
         onClick={() => void mutate({ kind:'review', workId, revision:work.revision, issue, goalIds, taskIds, status })}>保存目标与问题</Button>
     </section>
-    {result?.observation && <WorkObservation result={result} disabled={busy || reading}
+    {result?.observation && <WorkObservation result={result} disabled={busy || reading} openMaterial={openMaterial}
       refresh={async verification => {
         setReading(true)
         try {
@@ -303,9 +303,10 @@ function WorkDetails({ projectId, workspaceId, work, goals, tasks, busy, openSou
 const criterionState = { missing:'待核验', supported:'已有支持证据', gap:'复核发现差距', stale:'依据或目标已变化' }
 const workPhase = { active:'进行中', paused:'暂缓', archived:'已归档' }
 
-function WorkObservation({ result, disabled, refresh }: {
+function WorkObservation({ result, disabled, refresh, openMaterial }: {
   result: StudioMaterialsResult; disabled: boolean
   refresh: (input?: StudioWorkVerification) => Promise<void>
+  openMaterial: (material: StudioMaterial) => Promise<void>
 }) {
   const [criterion, chooseCriterion] = useState('')
   const [material, chooseMaterial] = useState('')
@@ -341,7 +342,7 @@ function WorkObservation({ result, disabled, refresh }: {
         void refresh().catch(() => setError('无法更新观察，请检查项目绑定。'))
       }}>更新观察</Button>
     </div>
-    <WorkObservationFacts observation={observation}/>
+    <WorkObservationFacts observation={observation} materials={result.rows} openMaterial={openMaterial} disabled={disabled}/>
     {!!candidates.length && <details>
       <summary>记录人工核验</summary>
       <div className="grid gap-2 pt-2">
@@ -368,7 +369,12 @@ function WorkObservation({ result, disabled, refresh }: {
   </section>
 }
 
-export function WorkObservationFacts({ observation }: { observation: StudioWorkObservation }) {
+export function WorkObservationFacts({ observation, materials, openMaterial, disabled }: {
+  observation: StudioWorkObservation
+  materials?: StudioMaterial[]
+  openMaterial?: (material: StudioMaterial) => Promise<void>
+  disabled?: boolean
+}) {
   return <>
     <p>状态 {workPhase[observation.workStatus]} · {observation.sourceCount} 条可用来源 · {observation.fileCount} 份可用资料</p>
     <p>关联任务 · 已完成 {observation.taskCounts.completed}/{observation.taskCounts.total}
@@ -376,12 +382,20 @@ export function WorkObservationFacts({ observation }: { observation: StudioWorkO
     {observation.goals.map(goal => <div key={goal.id}>
       <p className="font-medium">{goal.title} {goal.available ? '· 修订 ' + goal.revision : '· 目标待核对'}</p>
       {!goal.criteria.length && <p className="text-muted-foreground">当前没有可核验的验收标准</p>}
-      {goal.criteria.map((row,index) => <p key={index}>
-        {row.text} · <span>{criterionState[row.state]}</span>
-        {row.evidence && <span className="block text-muted-foreground">
-          {row.evidence.location} · {new Date(row.evidence.checkedAt).toLocaleString()} · {row.evidence.note}
-        </span>}
-      </p>)}
+      {goal.criteria.map((row,index) => {
+        const evidence = row.evidence
+        const file = evidence && materials?.find(material=>material.resume?.key===evidence.artifact.key
+          && material.resume.version===evidence.artifact.version)
+        return <div key={index}>
+          <p>{row.text} · <span>{criterionState[row.state]}</span></p>
+          {evidence && <div className="text-muted-foreground">
+            {evidence.location} · {new Date(evidence.checkedAt).toLocaleString()} · {evidence.note}
+            {file && openMaterial && <Button variant="ghost" disabled={disabled} onClick={()=>void openMaterial(file)}>
+              查看核验原件
+            </Button>}
+          </div>}
+        </div>
+      })}
     </div>)}
     {!!observation.issue && <p>待解决问题　{observation.issue}</p>}
     {observation.issueChange && <p>人工{observation.issueChange.kind === 'resolved' ? '关闭问题' : '记录问题'} · {new Date(observation.issueChange.recordedAt).toLocaleString()}</p>}

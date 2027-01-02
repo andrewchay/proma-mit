@@ -8,6 +8,7 @@ import { OWNER_PENDING_SWEEP_MS } from '../../apps/electron/src/main/lib/project
 import { confirmProjectOwnerPlanDraft, getProjectOwnerPlanningContext, saveProjectOwnerPlanDraft } from '../../apps/electron/src/main/lib/project-owner-plan-service'
 import { observeDueOwnerWork } from '../../apps/electron/src/main/lib/project-owner-work-watch'
 import { unbindWorkspaceFromProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
+import { fileName } from './b2-work.mjs'
 
 // B2 主路径已打开同一 Work，只在此处验证人工记录和只读判断。
 export async function checkB2Observation(restart,{ run,ready,click }) {
@@ -18,6 +19,7 @@ export async function checkB2Observation(restart,{ run,ready,click }) {
     await ready(panel+'?.innerText.includes("依据或目标已变化")','换版后旧依据需复核')
     assert(await run(panel+'?.innerText.includes("复核变化或未满足的验收项")'))
     assert(!await run(panel+'?.innerText.includes("合成资料复算余额为零")'))
+    assert(!await run(panel+'?.innerText.includes("查看核验原件")'))
     return
   }
   await ready(panel+'?.innerText.includes("待核验")','完成的任务没有自动核验目标')
@@ -29,7 +31,10 @@ export async function checkB2Observation(restart,{ run,ready,click }) {
   for (const label of ['选择验收项','选择核验资料']) {
     const element='document.querySelector('+JSON.stringify('[aria-label="'+label+'"]')+')'
     await ready(element+'?.options.length>1',label)
-    await run('(()=>{const select='+element+';select.value=select.options[1].value;select.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    const option = label==='选择核验资料'
+      ? '[...select.options].find(option=>option.textContent.includes('+JSON.stringify(fileName)+'))'
+      : 'select.options[1]'
+    await run('(()=>{const select='+element+';select.value=('+option+').value;select.dispatchEvent(new Event("change",{bubbles:true}))})()')
   }
   await run('(()=>{const input='+manual+';Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(input,"合成资料复算余额为零");input.dispatchEvent(new Event("input",{bubbles:true}))})()')
   await ready('[...'+panel+'.querySelectorAll("button")].some(button=>button.textContent.trim()==="保存人工核验"&&!button.disabled)','人工核验表单可提交')
@@ -38,6 +43,8 @@ export async function checkB2Observation(restart,{ run,ready,click }) {
   assert.equal(await run(panel+'?.querySelector("[role=alert]")?.innerText ?? ""'),'')
   assert(await run(panel+'?.innerText.includes("核对待解决问题是否已处理")'))
   assert(await run(panel+'?.innerText.includes("合成资料复算余额为零")'))
+  await click('查看核验原件',panel)
+  await ready('document.querySelector("[aria-label=工作资料与成果] pre")?.innerText.includes("1000,100,600,300")','从核验记录打开同一版原件')
 }
 
 export async function checkOwnerObservation(win,dir,restart,{ run,ready,click }) {
@@ -102,7 +109,12 @@ export async function checkB2ProjectStatus(win,dir,restart,{ run,ready,click }) 
   const row='[...'+status+'.querySelectorAll("li")].find(row=>row.querySelector("span").textContent==="B2 回款复算")'
   assert.equal(await run(row+'.textContent.includes("复核第二笔回款的证明")'),!restart)
   if (!restart) assert(await run(row+'.textContent.includes("有明确等待条件")'))
-  await click('查看来源 Work','('+row+')')
+  const criterion=status+'?.querySelector('+JSON.stringify('[aria-label="项目验收来源"]')+')'
+  await ready(criterion,'项目验收项有来源')
+  await run(criterion+'.querySelector("summary").click()')
+  assert(await run(criterion+'?.innerText.includes('+JSON.stringify('B2 回款复算 · '+(restart?'依据需重验':'已有支持依据'))+')'))
+  assert(!await run(criterion+'?.innerText.includes("B2 前期资料复核")'))
+  await click('查看验收来源 Work',criterion)
   await ready('document.querySelector('+JSON.stringify('[data-historical-work="'+id+'"]')+')','项目汇总回到原 B2 Work')
 }
 

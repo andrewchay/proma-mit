@@ -12,7 +12,7 @@ import { createAgentExecution, createProject, createTask, listAgentExecutionsByP
 import { bindWorkspaceToProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
 import { finishB2Rehearsal, reopenB2Rehearsal, startB2Rehearsal } from './b2-rehearsal.mjs'
 
-const fileName = 'B2 合成回款依据.csv'
+export const fileName = 'B2 合成回款依据.csv'
 const prompt = 'B2 续研样例。发票 1000，贷项 100，两次实收 600 和 300。请核对余额。'
 const answer = 'B2 合成复算，余额 0。'
 const modelId = 'gpt-4o-mini'

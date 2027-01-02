@@ -136,6 +136,8 @@ export interface StudioWorkIssueChange {
   recordedAt: number
 }
 
+export type StudioWorkCriterionState = 'missing' | 'supported' | 'gap' | 'stale'
+
 export interface StudioWorkObservation {
   observedAt: number
   workRevision: number
@@ -152,8 +154,8 @@ export interface StudioWorkObservation {
     available: boolean
     criteria: {
       text: string
-      state: 'missing' | 'supported' | 'gap' | 'stale'
-      evidence?: { location: string; checkedAt: number; note: string }
+      state: StudioWorkCriterionState
+      evidence?: { location: string; checkedAt: number; note: string; artifact: StudioWorkVerification['artifact'] }
     }[]
   }[]
   suggestion: { kind: 'goal' | 'recheck' | 'evidence' | 'issue' | 'review'; text: string }
@@ -173,6 +175,7 @@ export interface StudioProjectObservation {
     criteria: {
       text: string
       state: 'missing' | 'supported' | 'gap' | 'stale' | 'conflict' | 'uncovered'
+      sources: { workId: string; state: StudioWorkCriterionState }[]
     }[]
   }
   works: {

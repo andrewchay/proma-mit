@@ -11,6 +11,7 @@ import { saveProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { closeProjectDb, createAgentExecution, createProject, createTask, createTaskDependency, deleteTaskDependency, getProjectDb, initProjectDb, listAgentExecutionsByProject, updateAgentExecution, updateTaskWithoutOwnerScheduleWake } from './project-sqlite-store'
 import { bindWorkspaceToProject, unbindWorkspaceFromProject } from './project-workspace-bindings'
 import { studioMaterials } from './project-materials'
+import { observeProjectGoal } from './project-work-observation'
 import { observeDueOwnerWork, studioOwnerWatch } from './project-owner-work-watch'
 import { getAgentSessionWorkspacePath } from './config-paths'
 
@@ -154,7 +155,20 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   const verification = { requestId:randomUUID(), workRevision:work.revision, goalId, goalRevision:1,
     criterionIndex:0, artifact:data.rows.find(row=>row.location==='proof.md')!.resume!, verdict:'supported' as const, note:'人工核对金额一致' }
   const saved = await studioMaterials({ ...args, verification },()=>{})
-  expect(saved.observation?.goals[0]?.criteria[0]).toMatchObject({ state:'supported', evidence:{ note:verification.note } })
+  expect(saved.observation?.goals[0]?.criteria[0]).toMatchObject({ state:'supported', evidence:{ note:verification.note, artifact:verification.artifact } })
+  const agreed = saved.observation!
+  const disagreed = { ...agreed, goals:agreed.goals.map(item=>({
+    ...item, criteria:item.criteria.map(criterion=>({ ...criterion,state:'gap' as const })),
+  })) }
+  const goalRollup = observeProjectGoal({ ...work.goals[0]!,criteria:goal.acceptanceCriteria },[
+    { id:work.id, title:work.title, observation:agreed },
+    { id:'other-current', title:'另一份当期核验', observation:disagreed },
+    { id:'archived', title:'已归档核验', observation:{ ...disagreed,workStatus:'archived' } },
+    { id:'old', title:'旧版目标核验', observation:{ ...disagreed,goals:disagreed.goals.map(item=>({ ...item,revision:0 })) } },
+  ])
+  expect(goalRollup?.criteria[0]).toMatchObject({ state:'conflict', sources:[
+    { workId:work.id,state:'supported' }, { workId:'other-current',state:'gap' },
+  ] })
   expect(saved.observation?.suggestion.kind).toBe('issue')
   const retained = (await fetch()).rows.find(row=>row.location==='proof.md')!
   const beforeObservation = getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId)
@@ -190,7 +204,7 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   expect(summary.projectObservation).toMatchObject({
     checkedWorkspaceCount:1, uncheckedWorkspaceCount:0,
     taskCounts:{ total:2, completed:1, unknown:1 },
-    goal:{ revision:2, criteria:[{ state:'stale' }] },
+    goal:{ revision:2, criteria:[{ state:'stale',sources:[{ workId:work.id,state:'stale' }] }] },
   })
   expect(summary.projectObservation?.works.map(entry=>entry.id).sort()).toEqual([work.id,added.focusedWorkId!].sort())
   expect(getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId)).toEqual(beforeSummary)

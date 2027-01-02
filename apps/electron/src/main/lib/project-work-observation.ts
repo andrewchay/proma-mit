@@ -69,7 +69,9 @@ export function observeWork(
       if (goal.revision !== checked.goalRevision || !file || file.resume?.version !== checked.artifact.version) {
         return { text, state:'stale' }
       }
-      return { text, state:checked.verdict, evidence:{ location:file.location, checkedAt:checked.recordedAt, note:checked.note } }
+      return { text, state:checked.verdict, evidence:{
+        location:file.location, checkedAt:checked.recordedAt, note:checked.note, artifact:checked.artifact,
+      } }
     }),
   }))
   const criteria = goals.flatMap(goal => goal.criteria)
@@ -96,13 +98,17 @@ export function observeProjectGoal(
   goal: StudioHistoricalWork['goals'][number] & { criteria: string[] },
   works: StudioProjectObservation['works'],
 ): StudioProjectObservation['goal'] {
-  const current = works.flatMap(({ observation }) => observation.workStatus === 'archived' ? []
-    : observation.goals.filter(row => row.available && row.id === goal.id && row.revision === goal.revision))
+  const current = works.flatMap(({ id,observation }) => {
+    if (observation.workStatus === 'archived') return []
+    const row = observation.goals.find(item=>item.available && item.id===goal.id && item.revision===goal.revision)
+    return row ? [{ workId:id, criteria:row.criteria }] : []
+  })
   return { revision:goal.revision, title:goal.objective || goal.title, criteria:goal.criteria.map((text,index) => {
-    const states = new Set(current.map(row => row.criteria[index]?.state))
-    if (states.has('gap')) return { text, state:states.has('supported') ? 'conflict' : 'gap' }
-    if (states.has('supported')) return { text, state:'supported' }
-    if (states.has('stale')) return { text, state:'stale' }
-    return { text, state:states.has('missing') ? 'missing' : 'uncovered' }
+    const sources = current.flatMap(({ workId,criteria })=>criteria[index] ? [{ workId,state:criteria[index].state }] : [])
+    const states = new Set(sources.map(item=>item.state))
+    if (states.has('gap')) return { text, sources, state:states.has('supported') ? 'conflict' : 'gap' }
+    if (states.has('supported')) return { text, sources, state:'supported' }
+    if (states.has('stale')) return { text, sources, state:'stale' }
+    return { text, sources, state:states.has('missing') ? 'missing' : 'uncovered' }
   }) }
 }

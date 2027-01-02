@@ -137,6 +137,7 @@ function StudioProjectStatus({ projectId }: { projectId: string }) {
     return () => { active = false }
   },[projectId,request])
   const loading = !!request && !data && !error
+  const worksById = new Map(data?.works.map(work=>[work.id,work]))
   return <section aria-label="项目状态汇总" className="gv-call my-3 grid gap-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-medium">项目状态汇总</h2>
@@ -159,7 +160,21 @@ function StudioProjectStatus({ projectId }: { projectId: string }) {
         <h3 className="font-medium">当前项目目标</h3>
         {data.goal ? <>
           <p>{data.goal.title} · 修订 {data.goal.revision}</p>
-          {data.goal.criteria.map((criterion,index) => <p key={index}>{criterion.text} · {goalStates[criterion.state]}</p>)}
+          {data.goal.criteria.map((criterion,index) => <div key={index} className="mt-1">
+            <p>{criterion.text} · {goalStates[criterion.state]}</p>
+            {criterion.sources.length > 0 && <details aria-label="项目验收来源">
+              <summary>核对相关 Work</summary>
+              {criterion.sources.map(({ workId,state })=>{
+                const work = worksById.get(workId)
+                if (!work) return null
+                const source = work.source
+                return <div key={workId} className="flex flex-wrap items-center gap-2">
+                  <span>{work.title} · {goalStates[state]}</span>
+                  {source && <button className="gv-button gv-link" onClick={()=>resume(source)}>查看验收来源 Work</button>}
+                </div>
+              })}
+            </details>}
+          </div>)}
           {!data.goal.criteria.length && <p>当前目标尚无可核验的验收标准。</p>}
         </> : <p>当前未登记项目目标。</p>}
       </div>
