@@ -1,0 +1,8 @@
+{"event":"baseline","at":"2027-01-02T11:00:35.257Z","elapsedMs":261,"commit":"9a8f8700168349fa623010df40205c9f99a01581","intervalMs":900000,"primaryIssues":1,"controlIssues":1}
+{"event":"unavailable-with-healthy-control","at":"2027-01-02T11:15:35.748Z","elapsedMs":900752,"lastSuccessPreserved":true,"planSuggestionWithheld":true,"affectedDelayMs":101,"controlDelayMs":107}
+{"event":"restored","at":"2027-01-02T11:30:36.373Z","elapsedMs":1801377,"comparison":"compared","issues":1,"delayMs":104}
+{"event":"passed","at":"2027-01-02T11:45:36.979Z","elapsedMs":2701983,"naturalCycles":3,"delayMs":59,"unchanged":["works","tasks","executions","plans","grants"]}
+{"event":"baseline","at":"2027-01-02T11:04:26.849Z","elapsedMs":261,"commit":"candidate-on-9a8f8700168349fa623010df40205c9f99a01581","intervalMs":900000,"primaryIssues":1,"controlIssues":1}
+{"event":"unavailable-with-healthy-control","at":"2027-01-02T11:19:27.467Z","elapsedMs":900879,"lastSuccessPreserved":true,"planSuggestionWithheld":true,"affectedDelayMs":106,"controlDelayMs":110}
+{"event":"restored","at":"2027-01-02T11:34:28.089Z","elapsedMs":1801501,"comparison":"scope-changed","issues":1,"delayMs":96}
+{"event":"passed","at":"2027-01-02T11:49:28.674Z","elapsedMs":2702086,"naturalCycles":3,"delayMs":57,"unchanged":["works","tasks","executions","plans","grants"]}

@@ -204,7 +204,9 @@ async function inspect(row: WatchRow, now: number) {
     const missedChecks = Math.floor((now-row.next_at)/intervalMs)
     const works = summary?.works.filter(item=>item.observation.workStatus !== 'archived') ?? []
     const previousReceipt = readSaved(row.receipt,receiptSchema)
-    const prior = missedChecks === 0 && previousReceipt?.activationRevision === row.revision ? previousReceipt.continuity : undefined
+    // 重新绑定同一执行环境也要重建停滞基线，不能跨越已撤回的观察范围。
+    const prior = summary && missedChecks === 0 && previousReceipt?.activationRevision === row.revision &&
+      previousReceipt.lastComplete?.workspaceScopeKey === summary.workspaceScopeKey ? previousReceipt.continuity : undefined
     const continuity = recordContinuity(works,checkedAt,summary?.incomplete === true,prior)
     const coverage = !summary?.checkedWorkspaceCount ? 'unavailable' : summary.incomplete || continuity.unavailable ? 'partial' : 'observed'
     const criteria = summary?.goal?.criteria ?? []

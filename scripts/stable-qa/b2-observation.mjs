@@ -7,7 +7,7 @@ import { createAgentExecution, getProjectDb, listTasks, updateAgentExecution, up
 import { OWNER_PENDING_SWEEP_MS } from '../../apps/electron/src/main/lib/project-owner-management-loop'
 import { confirmProjectOwnerPlanDraft, getProjectOwnerPlanningContext, saveProjectOwnerPlanDraft } from '../../apps/electron/src/main/lib/project-owner-plan-service'
 import { observeDueOwnerWork } from '../../apps/electron/src/main/lib/project-owner-work-watch'
-import { unbindWorkspaceFromProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
+import { bindWorkspaceToProject, unbindWorkspaceFromProject } from '../../apps/electron/src/main/lib/project-workspace-bindings'
 import { fileName } from './b2-work.mjs'
 
 // B2 主路径已打开同一 Work，只在此处验证人工记录和只读判断。
@@ -160,6 +160,8 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert.equal(first.latest.unresolvedCriteria,0)
     assert.equal(first.latest.goalRevision,2)
     assert.deepEqual(first.latest.comparison,{ kind:'baseline' })
+    const binding=bindWorkspaceToProject(projectId,workspaceId)
+    assert(binding && binding.createdAt===bindWorkspaceToProject(projectId,workspaceId)?.createdAt)
     await ready(panel+'?.innerText.includes("已建立完整核对基线")','首次完整检查只建立对照基线')
     const interval=first.nextAt-first.latest.checkedAt
     assert.equal(interval,15*60_000)
@@ -281,6 +283,21 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     await ready(planReview+'?.innerText.includes("当前计划或目标已变化")','计划换版后提示重新观察')
     assert(!await run('Boolean('+actualPlan+')'))
     assert(!await run(planReview+'?.innerText.includes("下游期限")'))
+    assert.deepEqual(signature(),before)
+
+    // 撤回又绑定同一来源，旧版本的观察时长不得继续累计。
+    const oldBinding=bindWorkspaceToProject(projectId,workspaceId)
+    assert(unbindWorkspaceFromProject(projectId,workspaceId))
+    const newBinding=bindWorkspaceToProject(projectId,workspaceId)
+    assert(newBinding.createdAt>oldBinding.createdAt)
+    await observeDueOwnerWork(receipt.nextAt)
+    await click('更新周期观察记录',panel)
+    await ready(panel+'?.innerText.includes("执行环境范围已变化，已按当前范围建立基线")','重新绑定同一执行环境时建立新基线')
+    receipt=await run(read)
+    assert.deepEqual(receipt.latest.comparison,{ kind:'scope-changed' })
+    assert.equal(receipt.latest.continuity.stalled,0)
+    assert.equal(receipt.latest.continuity.overdue[0].observedSince,receipt.latest.checkedAt)
+    assert(!await run(advice+'?.includes("连续未见进展")'))
     assert.deepEqual(signature(),before)
     await click('暂停周期观察',panel)
     await ready(panel+'?.innerText.includes("未启用")','可暂停周期观察')

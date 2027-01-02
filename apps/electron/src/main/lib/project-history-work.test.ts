@@ -294,7 +294,18 @@ test('等待与来源缺失不会产生停滞，逾期事实无变化才跨两�
   expect(changed.latest?.continuity).toMatchObject({ stalled:0, overdue:[{ observedSince:changed.latest?.checkedAt }] })
   const stalled = await inspectAtNext()
   expect(stalled.latest?.continuity).toMatchObject({ stalled:1, overdue:[{ observedSince:changed.latest?.checkedAt }] })
-  const gap = stalled.nextAt! + 2*(stalled.nextAt! - stalled.latest!.checkedAt)
+  const rebindAt = stalled.nextAt!
+  const bindingClock = spyOn(Date,'now').mockReturnValue(rebindAt)
+  try {
+    expect(unbindWorkspaceFromProject(projectId,workspaceId)).toBe(true)
+    expect(bindWorkspaceToProject(projectId,workspaceId)?.createdAt).toBe(rebindAt)
+  } finally { bindingClock.mockRestore() }
+  const rebound = await inspectAtNext()
+  expect(rebound.latest).toMatchObject({ coverage:'observed', comparison:{ kind:'scope-changed' },
+    continuity:{ stalled:0, overdue:[{ observedSince:rebindAt }] } })
+  const next = await inspectAtNext()
+  expect(next.latest?.continuity).toMatchObject({ stalled:1 })
+  const gap = next.nextAt! + 2*(next.nextAt! - next.latest!.checkedAt)
   await observeDueOwnerWork(gap)
   const afterGap = await watch()
   expect(afterGap.latest).toMatchObject({ missedChecks:2, continuity:{ stalled:0, overdue:[{ observedSince:gap }] } })
@@ -390,11 +401,14 @@ test('完整观察区分同数量问题变化与范围切换，部分覆盖保�
   const missing = await check()
   expect(missing.latest?.comparison).toEqual({ kind:'incomplete' })
   expect(missing.lastSuccessAt).toBe(swapped.lastSuccessAt)
-  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
-  issue(secondWork,'需要核对两份原件')
+  const rebindTime = spyOn(Date,'now').mockReturnValue(missing.latest!.checkedAt)
+  try { expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy() }
+  finally { rebindTime.mockRestore() }
   const restored = await check()
-  expect(restored.latest?.comparison).toMatchObject({
-    kind:'compared', previousAt:swapped.latest?.checkedAt, interrupted:true, revisedIssues:1,
+  expect(restored.latest?.comparison).toEqual({ kind:'scope-changed' })
+  issue(secondWork,'需要核对两份原件')
+  expect((await check()).latest?.comparison).toMatchObject({
+    kind:'compared', previousAt:restored.latest?.checkedAt, interrupted:false, revisedIssues:1,
   })
   expect(unbindWorkspaceFromProject(projectId,workspaceId)).toBe(true)
   expect(bindWorkspaceToProject(projectId,createAgentWorkspace('B2 对照新环境').id)).toBeTruthy()

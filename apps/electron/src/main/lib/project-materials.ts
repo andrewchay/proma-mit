@@ -322,8 +322,10 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
         id:'project-goal:' + projectId, revision:draft.revision, available:true,
         title:'项目目标', objective:draft.goal.objective, criteria:draft.goal.acceptanceCriteria,
       },works)
+      const bindings = workspaces.map(({ workspaceId, createdAt }) => [workspaceId,createdAt] as const)
+        .sort(([first],[second]) => first.localeCompare(second))
       return { rows:[], notices:[...notices], projectObservation:{
-        observedAt, workspaceScopeKey:createHash('sha256').update(JSON.stringify(workspaces.map(item=>item.workspaceId).sort())).digest('hex'),
+        observedAt, workspaceScopeKey:createHash('sha256').update(JSON.stringify(bindings)).digest('hex'),
         checkedWorkspaceCount:workspaces.length-uncheckedWorkspaceCount, uncheckedWorkspaceCount,
         incomplete:incompleteScan || uncheckedWorkspaceCount > 0, notices:[...notices],
         taskCounts:countObservedTasks([...projectTasks.values()]), goal:goal ?? undefined, works,
