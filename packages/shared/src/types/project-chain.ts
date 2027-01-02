@@ -229,6 +229,7 @@ export const PROJECT_CHAIN_IPC = {
   STUDIO_SOURCE: 'project-studio:source',
   STUDIO_MATERIALS: 'project-studio:materials',
   STUDIO_HISTORY_WORK: 'project-studio:history-work',
+  STUDIO_OWNER_WORK_WATCH: 'project-studio:owner-work-watch',
   STUDIO_LIBRARY: 'project-studio:library',
   STUDIO_AGENDA: 'project-studio:agenda',
   STUDIO_APPS: 'project-studio:apps',

@@ -5038,6 +5038,10 @@ export async function registerIpcHandlers(openPerformanceReview?: () => void): P
     const { studioHistoryWork } = await import('./lib/project-history-work')
     return studioHistoryWork(request)
   })
+  handleMainFrame(PROJECT_CHAIN_IPC.STUDIO_OWNER_WORK_WATCH, async (_, request) => {
+    const { studioOwnerWatch } = await import('./lib/project-owner-work-watch')
+    return studioOwnerWatch(request)
+  })
   handleMainFrame(PROJECT_CHAIN_IPC.STUDIO_LIBRARY, (_, request) => {
     if (!isDevModuleEnabled('knowledge')) throw new Error('当前版本未开放知识库')
     return studio.studioLibrary(request)

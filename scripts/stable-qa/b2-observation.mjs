@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { getProjectDb } from '../../apps/electron/src/main/lib/project-sqlite-store'
+import { rescanOwnerManagementProjects } from '../../apps/electron/src/main/lib/project-owner-management-loop'
 
 // B2 主路径已打开同一 Work，只在此处验证人工记录和只读判断。
 export async function checkB2Observation(restart,{ run,ready,click }) {
@@ -94,4 +95,48 @@ export async function checkB2ProjectStatus(win,dir,restart,{ run,ready,click }) 
   assert.equal(await run(row+'.textContent.includes("复核第二笔回款的证明")'),!restart)
   await click('查看来源 Work','('+row+')')
   await ready('document.querySelector('+JSON.stringify('[data-historical-work="'+id+'"]')+')','项目汇总回到原 B2 Work')
+}
+
+export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) {
+  const { projectId }=JSON.parse(readFileSync(dir+'/b2-work.json','utf8'))
+  const read='window.electronAPI.paa.project.studioOwnerWatch('+JSON.stringify({ projectId,kind:'read' })+')'
+  const database=getProjectDb()
+  const signature=()=>[
+    database.prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId),
+    database.prepare('SELECT id,status FROM agent_executions WHERE project_id=? ORDER BY id').all(projectId),
+  ]
+  const before=signature()
+  const setDue=when=>database.prepare('UPDATE project_owner_work_watch SET next_at=? WHERE project_id=?').run(when,projectId)
+  win.webContents.sendInputEvent({ type:'keyDown',keyCode:'Escape' })
+  win.webContents.sendInputEvent({ type:'keyUp',keyCode:'Escape' })
+  await ready('!document.querySelector("[role=dialog]")','关闭工作详情')
+  await click('项目 Owner')
+  const panel='document.querySelector('+JSON.stringify('[aria-label="Owner 周期只读观察"]')+')'
+  await ready(panel,'周期观察入口')
+  if (!restart) {
+    await click('启用周期只读观察',panel)
+    await ready(panel+'?.innerText.includes("待解决问题 1")','首次观察记录 B2 未决问题')
+    const first=await run(read)
+    assert(first.enabled && first.latest.coverage==='observed')
+    assert.equal(first.latest.unresolvedCriteria,0)
+    const interval=first.nextAt-first.latest.checkedAt
+    assert.equal(interval,15*60_000)
+    // 预置已经错过两个周期的到期点。应用自动重开后由实际管理循环补查。
+    setDue(Date.now()-2*interval-10)
+  } else {
+    await ready(panel+'?.innerText.includes("漏查 2 次")','重开显示已补查的空档')
+    const recovered=await run(read)
+    assert.equal(recovered.lastGap.missedChecks,2)
+    const scheduledAt=Date.now()-1
+    setDue(scheduledAt)
+    rescanOwnerManagementProjects()
+    await ready(read+'.then(value=>value.latest?.scheduledAt==='+scheduledAt+')','无新任务事件时补查当前 Work')
+    await click('更新周期观察记录',panel)
+    await ready(panel+'?.innerText.includes("待解决问题 0")','人工关闭后不再显示旧问题')
+    assert(await run(panel+'.innerText.includes("待复核项目验收项 1")'))
+    assert(await run(panel+'.innerText.includes("漏查 2 次")'))
+    await click('暂停周期观察',panel)
+    await ready(panel+'?.innerText.includes("未启用")','可暂停周期观察')
+  }
+  assert.deepEqual(signature(),before)
 }

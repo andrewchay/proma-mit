@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { atom, useAtom, useSetAtom } from 'jotai'
-import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot, StudioHistoricalWork, StudioWorkObservation } from '@gravitas/shared'
+import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot, StudioHistoricalWork, StudioOwnerWatch, StudioWorkObservation } from '@gravitas/shared'
 import { activeViewAtom, resumeStudioWorkAtom } from '@/atoms/active-view'
 import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
@@ -53,7 +53,7 @@ export function StudioOwner({ projectId, workspaceId, page, setPage, title, name
   projectId: string
   workspaceId?: string
   page: 'owner' | 'tasks'
-  setPage: (page: 'owner' | 'tasks') => void
+  setPage: (page: 'owner' | 'tasks' | 'overview') => void
 }) {
   const navigate = useSetAtom(ownerConversationNavigationAtom)
   const setView = useSetAtom(activeViewAtom)
@@ -113,6 +113,7 @@ export function StudioOwner({ projectId, workspaceId, page, setPage, title, name
       <h1 className="gv-heading">任务与成果</h1>
     </>}
     {action.error && <p role="alert" className="text-destructive">{action.error}</p>}
+    {page === 'owner' && <OwnerPeriodicWorkWatch key={projectId} projectId={projectId} openSummary={()=>setPage('overview')}/>}
     {page === 'owner' && workspaceId && <OwnerWorkReview key={JSON.stringify([projectId,workspaceId])}
       projectId={projectId} workspaceId={workspaceId}/>}
 
@@ -125,6 +126,51 @@ export function StudioOwner({ projectId, workspaceId, page, setPage, title, name
     {page === 'tasks' && <button className={link} onClick={agenda}>日程与自动化 →</button>}
     {actions}
   </article>
+}
+
+function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string; openSummary: () => void }) {
+  const api = window.electronAPI.paa.project
+  const [data, setData] = useState<StudioOwnerWatch>()
+  const [error, setError] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [refresh, reload] = useState(0)
+  useEffect(() => {
+    let active = true
+    api.studioOwnerWatch({ projectId, kind:'read' })
+      .then(next => { if (active) { setData(next); setError(false) } })
+      .catch(() => { if (active) setError(true) })
+    return () => { active = false }
+  }, [api,projectId,refresh])
+  async function toggle() {
+    setBusy(true)
+    setError(false)
+    try { setData(await api.studioOwnerWatch({ projectId, kind:'set', enabled:!data?.enabled })) }
+    catch { setError(true) }
+    finally { setBusy(false) }
+  }
+  return <section aria-label="Owner 周期只读观察" className="gv-call my-3 grid gap-2">
+    <h2 className="font-medium">周期只读观察</h2>
+    {data && <>
+      <p>{data.enabled ? '已启用 · 应用在线时检查' : '未启用'} · 范围为项目已登记 Work</p>
+      {data.enabled && data.nextAt != null && <p>下次检查机会 {new Date(data.nextAt).toLocaleString()}</p>}
+      {data.latest && <div>
+        <p>最近检查 {new Date(data.latest.checkedAt).toLocaleString()} · {
+          data.latest.coverage === 'observed' ? '已核对' : data.latest.coverage === 'partial' ? '覆盖不完整' : '来源不可用'}</p>
+        {data.latest.coverage !== 'unavailable' && <>
+          <p>覆盖 {data.latest.workspaceCount} 个环境 · {data.latest.workCount} 个 Work · 待解决问题 {data.latest.openIssues}</p>
+          <p>{data.latest.missingGoal ? '项目目标或验收标准待确认' : '待复核项目验收项 ' + data.latest.unresolvedCriteria}</p>
+        </>}
+      </div>}
+      {data.lastSuccessAt != null && <p>最近完整核对 {new Date(data.lastSuccessAt).toLocaleString()}</p>}
+      {data.lastGap && <p>最近空档自 {new Date(data.lastGap.since).toLocaleString()} 起，漏查 {data.lastGap.missedChecks} 次</p>}
+      <div className="flex flex-wrap gap-2">
+        <button className={link} disabled={busy} onClick={()=>void toggle()}>{data.enabled ? '暂停周期观察' : '启用周期只读观察'}</button>
+        {data.latest && <button className={link} onClick={openSummary}>查看项目状态来源</button>}
+      </div>
+    </>}
+    <button className={link} disabled={busy} onClick={()=>reload(value=>value+1)}>更新周期观察记录</button>
+    {error && <p role="alert">周期观察的记录或设置暂不可用。</p>}
+  </section>
 }
 
 function OwnerWorkReview({ projectId, workspaceId }: { projectId: string; workspaceId: string }) {

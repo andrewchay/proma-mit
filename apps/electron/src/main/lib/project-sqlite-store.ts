@@ -1930,6 +1930,16 @@ function migrate(database: SqliteCompat): void {
       payload TEXT NOT NULL,
       PRIMARY KEY (project_id, workspace_id)
     );
+    CREATE TABLE IF NOT EXISTS project_owner_work_watch (
+      project_id TEXT PRIMARY KEY,
+      enabled INTEGER NOT NULL,
+      revision INTEGER NOT NULL,
+      next_at INTEGER NOT NULL,
+      last_success_at INTEGER,
+      receipt TEXT,
+      last_gap TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_work_watch_due ON project_owner_work_watch(next_at) WHERE enabled = 1;
     CREATE TABLE IF NOT EXISTS project_file_change_observations (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -2368,6 +2378,7 @@ export function deleteProject(id: string): boolean {
   const tx = database.transaction(() => {
     database.prepare('DELETE FROM project_app_pins WHERE project_id = ?').run(id)
     database.prepare('DELETE FROM project_history_work WHERE project_id = ?').run(id)
+    database.prepare('DELETE FROM project_owner_work_watch WHERE project_id = ?').run(id)
     database.prepare('DELETE FROM project_insight_events WHERE project_id = ?').run(id)
     // 级联删除项目下所有数据
     const tasks = database.prepare(`SELECT id FROM tasks WHERE project_id = ?`).all(id) as Array<{ id: string }>

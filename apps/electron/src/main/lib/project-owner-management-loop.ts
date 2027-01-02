@@ -588,7 +588,10 @@ export function listOwnerReconcileProjects(mode: 'pending' | 'recovery'): string
 }
 
 /** 主进程生命周期，不依赖页面挂载。旧项目无管理身份不会被启动扫描启用。 */
-export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementChanged) => void): () => Promise<void> {
+export function startOwnerManagementLoop(
+  onChanged?: (change: OwnerManagementChanged) => void,
+  observeWork?: () => Promise<void>,
+): () => Promise<void> {
   let stopped = false
   const inFlight = new Set<string>(), pending = new Set<string>()
   const inFlightTasks = new Map<string, Promise<void>>()
@@ -870,7 +873,17 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
       if (!batchTimer && scheduledProjects.size) batchTimer = setTimeout(runNextProject, 0)
     } catch (cause) { console.warn('[Owner管理] 补扫失败，待处理事件仍保留', cause) }
   }
-  const runAllProjects = () => scheduleProjects('recovery')
+  let observation: Promise<void> | undefined
+  const observeDue = () => {
+    if (stopped || observation || !observeWork) return
+    observation = observeWork()
+      .catch(cause => console.warn('[Owner管理] 只读工作观察失败，将在下轮重试',cause))
+      .finally(() => { observation = undefined })
+  }
+  const runAllProjects = () => {
+    scheduleProjects('recovery')
+    observeDue()
+  }
   // 一个项目释放并发位置，也应唤醒其他项目已经占额的队列。周期扫作为兜底。
   let queueWake: ReturnType<typeof setTimeout> | undefined
   const wake = (projectId: string): void => {
@@ -888,7 +901,10 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
   }
   const unsubscribe = onOwnerManagementWake(wake)
   const unsubscribeSchedule = onOwnerAutonomousScheduleWake(wake)
-  const rescanAfterWake = () => scheduleProjects('recovery', true)
+  const rescanAfterWake = () => {
+    scheduleProjects('recovery', true)
+    observeDue()
+  }
   requestActiveOwnerManagementRescan = rescanAfterWake
   const pendingTimer = setInterval(() => scheduleProjects('pending'), OWNER_PENDING_SWEEP_MS)
   const recoveryTimer = setInterval(runAllProjects, OWNER_RECOVERY_SWEEP_MS)
@@ -902,6 +918,7 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
   }
   for (const projectId of recovery) scheduledProjects.add(projectId)
   if (scheduledProjects.size && !batchTimer) batchTimer = setTimeout(runNextProject, 0)
+  observeDue()
   return async () => {
     stopped = true
     if (batchTimer) clearTimeout(batchTimer)
@@ -915,6 +932,6 @@ export function startOwnerManagementLoop(onChanged?: (change: OwnerManagementCha
     unsubscribeSchedule()
     unsubscribeChanges()
     // 停止只禁止新动作；已经启动的外部请求保持原账本，等待管理轮次退出后再导出证据。
-    await Promise.allSettled([...inFlightTasks.values()])
+    await Promise.allSettled([...inFlightTasks.values(), observation])
   }
 }

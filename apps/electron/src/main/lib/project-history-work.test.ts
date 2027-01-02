@@ -11,6 +11,7 @@ import { saveProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { closeProjectDb, createAgentExecution, createProject, createTask, getProjectDb, initProjectDb, listAgentExecutionsByProject, updateTaskWithoutOwnerScheduleWake } from './project-sqlite-store'
 import { bindWorkspaceToProject, unbindWorkspaceFromProject } from './project-workspace-bindings'
 import { studioMaterials } from './project-materials'
+import { observeDueOwnerWork, studioOwnerWatch } from './project-owner-work-watch'
 import { getAgentSessionWorkspacePath } from './config-paths'
 
 const dir = mkdtempSync(join(tmpdir(),'history-work-'))
@@ -193,5 +194,23 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   })
   expect(summary.projectObservation?.works.map(entry=>entry.id).sort()).toEqual([work.id,added.focusedWorkId!].sort())
   expect(getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId)).toEqual(beforeSummary)
+
+  const watch = () => studioOwnerWatch({ projectId,kind:'read' })
+  expect(await watch()).toMatchObject({ enabled:false })
+  const enabled = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
+  expect(enabled.latest).toMatchObject({ coverage:'observed', openIssues:0, unresolvedCriteria:1 })
+  const nextAt = enabled.nextAt!
+  const period = nextAt-enabled.latest!.checkedAt
+  const recovery = nextAt+2*period
+  await Promise.all([observeDueOwnerWork(recovery),observeDueOwnerWork(recovery)])
+  const recovered = await watch()
+  expect(recovered.latest).toMatchObject({ scheduledAt:nextAt, checkedAt:recovery, missedChecks:2 })
+  expect(recovered.lastGap).toEqual({ since:nextAt,missedChecks:2 })
+  expect(getProjectDb().prepare('SELECT payload FROM project_history_work WHERE project_id=?').get(projectId)).toEqual(beforeSummary)
+  await studioOwnerWatch({ projectId,kind:'set',enabled:false })
+  closeProjectDb()
+  await initProjectDb()
+  await observeDueOwnerWork(recovery+period*2)
+  expect(await watch()).toMatchObject({ enabled:false, latest:recovered.latest, lastGap:recovered.lastGap })
   expect(listAgentExecutionsByProject(projectId)).toHaveLength(1)
 })

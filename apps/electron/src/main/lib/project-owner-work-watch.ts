@@ -1,0 +1,84 @@
+import type { StudioOwnerWatch, StudioOwnerWatchReceipt, StudioOwnerWatchRequest, StudioProjectObservation } from '@gravitas/shared'
+import { studioMaterials } from './project-materials'
+import { getProject, getProjectDb } from './project-sqlite-store'
+
+// W00.08 活跃 Work 的默认审视周期。实际唤醒沿用 Owner 主进程恢复扫描。
+const intervalMs = 15 * 60_000
+const inFlight = new Set<string>()
+
+type WatchRow = {
+  project_id: string; enabled: number; revision: number; next_at: number
+  last_success_at: number | null; receipt: string | null; last_gap: string | null
+}
+
+function watchRow(projectId: string): WatchRow | undefined {
+  return getProjectDb().prepare('SELECT * FROM project_owner_work_watch WHERE project_id=?').get(projectId) as WatchRow | undefined
+}
+
+function watchView(row?: WatchRow): StudioOwnerWatch {
+  return {
+    enabled:row?.enabled === 1, nextAt:row?.enabled === 1 ? row.next_at : undefined,
+    lastSuccessAt:row?.last_success_at ?? undefined,
+    latest:row?.receipt ? JSON.parse(row.receipt) as StudioOwnerWatchReceipt : undefined,
+    lastGap:row?.last_gap ? JSON.parse(row.last_gap) as StudioOwnerWatch['lastGap'] : undefined,
+  }
+}
+
+async function inspect(row: WatchRow, now: number) {
+  const projectId = row.project_id
+  if (inFlight.has(projectId)) return
+  inFlight.add(projectId)
+  try {
+    let summary: StudioProjectObservation | undefined
+    try {
+      summary = (await studioMaterials({ projectId, kind:'observe-project' },()=>{})).projectObservation
+    } catch (cause) {
+      console.warn('[Owner 工作观察] 本次来源核对失败', projectId, cause)
+    }
+    const checkedAt = Math.max(now,Date.now())
+    const missedChecks = Math.floor((now-row.next_at)/intervalMs)
+    const coverage = !summary?.checkedWorkspaceCount ? 'unavailable' : summary.incomplete ? 'partial' : 'observed'
+    const works = summary?.works.filter(item=>item.observation.workStatus !== 'archived') ?? []
+    const receipt: StudioOwnerWatchReceipt = {
+      scheduledAt:row.next_at, checkedAt, missedChecks, coverage,
+      workspaceCount:summary?.checkedWorkspaceCount ?? 0, workCount:works.length,
+      openIssues:works.filter(item=>!!item.observation.issue).length,
+      unresolvedCriteria:summary?.goal?.criteria.filter(criterion=>criterion.state !== 'supported').length ?? 0,
+      missingGoal:!summary?.goal?.criteria.length,
+    }
+    // 暂停、重新启用、项目归档或同一到期时点已结算时，丢弃当前结果。
+    getProjectDb().prepare(`UPDATE project_owner_work_watch SET next_at=?, receipt=?,
+      last_success_at=COALESCE(?,last_success_at), last_gap=COALESCE(?,last_gap)
+      WHERE project_id=? AND enabled=1 AND revision=? AND next_at=?
+        AND EXISTS (SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL)`)
+      .run(checkedAt+intervalMs,JSON.stringify(receipt),coverage==='observed' ? checkedAt : null,
+        missedChecks ? JSON.stringify({ since:row.next_at,missedChecks }) : null,
+        projectId,row.revision,row.next_at,projectId)
+  } finally { inFlight.delete(projectId) }
+}
+
+export async function observeDueOwnerWork(now = Date.now()) {
+  const rows = getProjectDb().prepare(`SELECT watch.* FROM project_owner_work_watch watch
+    JOIN projects project ON project.id=watch.project_id AND project.archived_at IS NULL
+    WHERE watch.enabled=1 AND watch.next_at<=? ORDER BY watch.next_at`).all(now) as WatchRow[]
+  for (const row of rows) {
+    const current = watchRow(row.project_id)
+    if (current?.enabled !== 1 || current.revision !== row.revision || current.next_at !== row.next_at) continue
+    await inspect(current,now)
+  }
+}
+
+export async function studioOwnerWatch(request: StudioOwnerWatchRequest): Promise<StudioOwnerWatch> {
+  const { projectId,kind } = request
+  const project = typeof projectId === 'string' && getProject(projectId)
+  if (!project || project.archivedAt) throw Error('项目不可用')
+  if (kind === 'read') return watchView(watchRow(projectId))
+  if (kind !== 'set' || typeof request.enabled !== 'boolean') throw Error('观察设置无效')
+  const now = Date.now()
+  getProjectDb().prepare(`INSERT INTO project_owner_work_watch(project_id,enabled,revision,next_at) VALUES (?,?,1,?)
+    ON CONFLICT(project_id) DO UPDATE SET enabled=excluded.enabled, next_at=excluded.next_at, revision=revision+1
+    WHERE enabled<>excluded.enabled`).run(projectId,Number(request.enabled),now)
+  const row = watchRow(projectId)
+  if (row?.enabled === 1 && row.next_at <= now) await inspect(row,now)
+  return watchView(watchRow(projectId))
+}

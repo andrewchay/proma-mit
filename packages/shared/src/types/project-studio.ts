@@ -182,6 +182,31 @@ export interface StudioProjectObservation {
   }[]
 }
 
+export type StudioOwnerWatchRequest = { projectId: string } & (
+  | { kind: 'read' }
+  | { kind: 'set'; enabled: boolean }
+)
+
+export interface StudioOwnerWatchReceipt {
+  scheduledAt: number
+  checkedAt: number
+  missedChecks: number
+  coverage: 'observed' | 'partial' | 'unavailable'
+  workspaceCount: number
+  workCount: number
+  openIssues: number
+  unresolvedCriteria: number
+  missingGoal: boolean
+}
+
+export interface StudioOwnerWatch {
+  enabled: boolean
+  nextAt?: number
+  lastSuccessAt?: number
+  lastGap?: { since: number; missedChecks: number }
+  latest?: StudioOwnerWatchReceipt
+}
+
 export interface StudioHistoricalWork {
   id: string
   title: string

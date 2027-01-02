@@ -569,11 +569,12 @@ async function bootstrap(): Promise<void> {
   })
   await safeAwait('startOwnerManagementLoop', async () => {
     const { startOwnerManagementLoop } = await import('./lib/project-owner-management-loop')
+    const { observeDueOwnerWork } = await import('./lib/project-owner-work-watch')
     stopOwnerManagementLoop = startOwnerManagementLoop(change => {
       for (const window of BrowserWindow.getAllWindows()) {
         if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(PROJECT_IPC_CHANNELS.OWNER_MANAGEMENT_CHANGED, change)
       }
-    })
+    }, observeDueOwnerWork)
   })
   await safeAwait('startPilotBackgroundReconcile', async () => {
     const { startPilotBackgroundReconcile } = await import('./lib/project-pilot-background-reconcile')
