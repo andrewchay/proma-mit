@@ -526,3 +526,68 @@ test('自本人上次查看与自指定里程碑的对照按完整核对基线�
   expect(firstWork).toBeTruthy()
   expect(secondWork).toBeTruthy()
 })
+
+test('基于过期版本的人工修改保留双方提案，冲突可采纳或放弃', async () => {
+  const projectId = createProject({ title:'B2 并发冲突', description:'' }).id
+  const workspaceId = createAgentWorkspace('B2 冲突环境').id
+  const scope = { projectId, workspaceId }
+  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
+  const session = createAgentSession('冲突来源',undefined,workspaceId)
+  updateAgentSessionMeta(session.id,{ projectId })
+  const created = studioHistoryWork({ ...scope,kind:'confirm',title:'并发冲突',sessionIds:[session.id],requestId:randomUUID() })
+  const workId = created.focusedWorkId!
+  const list = () => studioHistoryWork({ ...scope,kind:'list' }).works.find(item => item.id === workId)!
+
+  // 第一个提交者基于 revision 1 修改问题。
+  const first = studioHistoryWork({ ...scope,kind:'review',workId,revision:1,issue:'第一版问题',goalIds:[],requestId:randomUUID() })
+  expect(first.works.find(item => item.id === workId)?.revision).toBe(2)
+
+  // 第二个提交者仍基于 revision 1 修改：保留提案，不覆盖当前版本。
+  const stale = studioHistoryWork({ ...scope,kind:'review',workId,revision:1,issue:'第二版问题',goalIds:[],requestId:randomUUID() })
+  const conflicted = stale.works.find(item => item.id === workId)!
+  expect(conflicted.revision).toBe(2)
+  expect(conflicted.issue).toBe('第一版问题')
+  expect(conflicted.conflicts).toHaveLength(1)
+  const conflict = conflicted.conflicts![0]!
+  expect(conflict.baseRevision).toBe(1)
+  expect(conflict.currentRevision).toBe(2)
+  expect(conflict.changedFields).toEqual(['issue'])
+  expect(conflict.proposed.issue).toBe('第二版问题')
+
+  // 同一过期请求重复提交不重复记录。
+  const staleRequest = randomUUID()
+  studioHistoryWork({ ...scope,kind:'review',workId,revision:1,issue:'重复提案',goalIds:[],requestId:staleRequest })
+  const again = studioHistoryWork({ ...scope,kind:'review',workId,revision:1,issue:'重复提案',goalIds:[],requestId:staleRequest })
+  expect(again.works.find(item => item.id === workId)?.conflicts).toHaveLength(2)
+
+  // 放弃冲突：保留当前版本，冲突从列表移除。
+  const kept = studioHistoryWork({ ...scope,kind:'resolve-conflict',workId,revision:2,conflictId:conflict.id,choice:'keep-current',requestId:randomUUID() })
+  const afterKeep = kept.works.find(item => item.id === workId)!
+  expect(afterKeep.issue).toBe('第一版问题')
+  expect(afterKeep.revision).toBe(3)
+  expect(afterKeep.conflicts).toHaveLength(1)
+
+  // 采纳剩余冲突的提案：应用过期提案。
+  const remaining = afterKeep.conflicts![0]!
+  const accepted = studioHistoryWork({ ...scope,kind:'resolve-conflict',workId,revision:3,conflictId:remaining.id,choice:'accept-proposal',requestId:randomUUID() })
+  const afterAccept = accepted.works.find(item => item.id === workId)!
+  expect(afterAccept.issue).toBe('重复提案')
+  expect(afterAccept.conflicts ?? []).toEqual([])
+  expect(afterAccept.revision).toBe(4)
+  expect(afterAccept.issueChange).toMatchObject({ kind:'recorded', workRevision:4 })
+
+  // 冲突不存在或已处理时拒绝。
+  expect(() => studioHistoryWork({ ...scope,kind:'resolve-conflict',workId,revision:4,conflictId:conflict.id,choice:'accept-proposal',requestId:randomUUID() })).toThrow('待解决冲突不存在或已处理')
+  // 过期提案与当前版本无差异时不产生冲突。
+  const noop = studioHistoryWork({ ...scope,kind:'review',workId,revision:3,issue:'重复提案',goalIds:[],requestId:randomUUID() })
+  expect(noop.works.find(item => item.id === workId)?.conflicts ?? []).toEqual([])
+  // 重开数据库后冲突仍保留；两次过期提案都基于 revision 3。
+  studioHistoryWork({ ...scope,kind:'review',workId,revision:3,issue:'第三版问题',goalIds:[],requestId:randomUUID() })
+  studioHistoryWork({ ...scope,kind:'review',workId,revision:3,issue:'第四版问题',goalIds:[],requestId:randomUUID() })
+  closeProjectDb()
+  await initProjectDb()
+  const reopened = list()
+  expect(reopened.conflicts).toHaveLength(2)
+  expect(reopened.conflicts!.map(item => item.proposed.issue)).toEqual(['第三版问题','第四版问题'])
+  expect(reopened.issue).toBe('重复提案')
+})

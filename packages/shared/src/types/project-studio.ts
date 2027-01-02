@@ -288,6 +288,25 @@ export interface StudioOwnerWatch {
   milestones?: StudioOwnerWatchMilestone[]
 }
 
+export interface StudioWorkProposal {
+  issue: string
+  goalIds: string[]
+  taskIds?: string[]
+  status?: StudioHistoricalWork['status']
+}
+
+export type StudioWorkConflictField = 'issue' | 'goalIds' | 'taskIds' | 'status'
+
+/** 基于过期基线提交的修改：保留提案与当前版本，等待人工选择。 */
+export interface StudioWorkConflict {
+  id: string
+  baseRevision: number
+  currentRevision: number
+  proposed: StudioWorkProposal
+  changedFields: StudioWorkConflictField[]
+  recordedAt: number
+}
+
 export interface StudioHistoricalWork {
   id: string
   title: string
@@ -298,6 +317,7 @@ export interface StudioHistoricalWork {
   tasks: StudioWorkTask[]
   sources: { sessionId: string; title: string; archived: boolean; available: boolean }[]
   goals: { id: string; title: string; revision: number; available: boolean; objective?: string; criteria?: string[] }[]
+  conflicts?: StudioWorkConflict[]
 }
 
 type StudioWorkMutation = { requestId: string } & (
@@ -306,6 +326,7 @@ type StudioWorkMutation = { requestId: string } & (
   | { kind: 'link'; workId: string; revision: number; sessionIds: string[] }
   | { kind: 'split'; workId: string; revision: number; title: string; sessionIds: string[] }
   | { kind: 'review'; workId: string; revision: number; issue: string; goalIds: string[]; taskIds?: string[]; status?: StudioHistoricalWork['status'] }
+  | { kind: 'resolve-conflict'; workId: string; revision: number; conflictId: string; choice: 'accept-proposal' | 'keep-current' }
 )
 
 export type StudioWorkRequest = { projectId: string; workspaceId: string } & (

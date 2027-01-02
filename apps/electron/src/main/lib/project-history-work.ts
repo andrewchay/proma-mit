@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { StudioHistoricalWork, StudioWorkIssueChange, StudioWorkRequest, StudioWorkResult, StudioWorkVerification } from '@gravitas/shared'
+import type { StudioHistoricalWork, StudioWorkConflict, StudioWorkConflictField, StudioWorkIssueChange, StudioWorkProposal, StudioWorkRequest, StudioWorkResult, StudioWorkVerification } from '@gravitas/shared'
 import { isProjectConversation } from '../../types/project-archive'
 import { listAgentSessions } from './agent-session-manager'
 import { listGoals } from './goal-service'
@@ -14,6 +14,18 @@ type Work = Pick<StudioHistoricalWork, 'id' | 'title' | 'issue' | 'revision' | '
   goalIds: string[]
   taskIds?: string[]
   issueChanges?: StudioWorkIssueChange[]
+  conflicts?: StudioWorkConflict[]
+}
+
+/** 比较提案与当前版本，列出真正不同的字段。 */
+function conflictFields(work: Work, proposal: StudioWorkProposal): StudioWorkConflictField[] {
+  const fields: StudioWorkConflictField[] = []
+  if (proposal.issue.trim() !== work.issue) fields.push('issue')
+  if (JSON.stringify([...proposal.goalIds].sort()) !== JSON.stringify([...work.goalIds].sort())) fields.push('goalIds')
+  if (proposal.taskIds !== undefined
+    && JSON.stringify([...proposal.taskIds].sort()) !== JSON.stringify([...(work.taskIds ?? [])].sort())) fields.push('taskIds')
+  if (proposal.status !== undefined && proposal.status !== work.status) fields.push('status')
+  return fields
 }
 type Registry = {
   works: Work[]
@@ -137,6 +149,42 @@ export function recordHistoryVerification(scope: Scope, workId: string, input: S
   },'immediate')()
 }
 
+type GoalView = ReturnType<typeof goalView>
+type TaskMap = Map<string, { id: string; title: string; available: boolean }>
+
+/** 校验并归一化一次人工修改提案；过期版本下同样复用这套校验。 */
+function reviewProposal(
+  request: Extract<StudioWorkRequest, { kind: 'review' }>,
+  work: Work,
+  goals: GoalView,
+  tasks: TaskMap,
+): StudioWorkProposal {
+  const goalIds = identifiers(request.goalIds, true)
+  if (goalIds.some(id => !goals.available.has(id) && !work.goalIds.includes(id))) throw Error('目标不在本项目范围内')
+  if (typeof request.issue !== 'string' || request.issue.length > 2000) throw Error('请填写 2000 字以内的待解决问题')
+  if (request.status !== undefined && !['active','paused','archived'].includes(request.status)) throw Error('工作状态无效')
+  let taskIds: string[] | undefined
+  if (request.taskIds !== undefined) {
+    taskIds = identifiers(request.taskIds, true)
+    if (taskIds.some(id => !tasks.has(id) && !work.taskIds?.includes(id))) throw Error('任务不在当前项目或执行环境内')
+  }
+  return {
+    issue: request.issue.trim(), goalIds,
+    ...(taskIds !== undefined ? { taskIds } : {}),
+    ...(request.status !== undefined ? { status: request.status } : {}),
+  }
+}
+
+function applyProposal(work: Work, proposal: StudioWorkProposal) {
+  if (proposal.status !== undefined) work.status = proposal.status
+  work.goalIds = proposal.goalIds
+  if (proposal.taskIds !== undefined) work.taskIds = proposal.taskIds
+  if (proposal.issue !== work.issue) {
+    (work.issueChanges ??= []).push({ kind: proposal.issue ? 'recorded' : 'resolved', workRevision: work.revision + 1, recordedAt: Date.now() })
+    work.issue = proposal.issue
+  }
+}
+
 export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult {
   assertScope(request)
   const context = scopedSessions(request)
@@ -208,9 +256,38 @@ export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult 
         }
         case 'link':
         case 'split':
-        case 'review': {
+        case 'review':
+        case 'resolve-conflict': {
           const work = snapshot.works.find(row => row.id === request.workId)
-          if (!work || work.revision !== request.revision) throw Error('工作已变化，请重新核对')
+          if (!work) throw Error('工作已变化，请重新核对')
+          if (request.kind === 'resolve-conflict') {
+            if (work.revision !== request.revision) throw Error('工作已变化，请重新核对')
+            focusedWorkId = work.id
+            const conflicts = work.conflicts ?? []
+            const conflict = conflicts.find(item => item.id === request.conflictId)
+            if (!conflict) throw Error('待解决冲突不存在或已处理')
+            if (request.choice === 'accept-proposal') {
+              applyProposal(work, conflict.proposed)
+            }
+            work.conflicts = conflicts.filter(item => item.id !== conflict.id)
+            work.revision++
+            break
+          }
+          // 人工修改基于过期版本：保留双方提案，等待人工选择，不静默覆盖。
+          if (work.revision !== request.revision) {
+            if (request.kind !== 'review') throw Error('工作已变化，请重新核对')
+            const proposal = reviewProposal(request, work, goals, tasks)
+            const changedFields = conflictFields(work, proposal)
+            focusedWorkId = work.id
+            if (changedFields.length) {
+              const conflicts = work.conflicts ??= []
+              const duplicate = conflicts.some(item => item.baseRevision === request.revision
+                && JSON.stringify(item.proposed) === JSON.stringify(proposal))
+              if (!duplicate) conflicts.push({ id: 'conflict-' + randomUUID(), baseRevision: request.revision,
+                currentRevision: work.revision, proposed: proposal, changedFields, recordedAt: Date.now() })
+            }
+            break
+          }
           focusedWorkId = work.id
           if (request.kind === 'link') {
             const ids = identifiers(request.sessionIds).filter(id => !work.sessionIds.includes(id))
@@ -227,24 +304,7 @@ export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult 
             work.sessionIds = work.sessionIds.filter(id => !ids.includes(id))
             focusedWorkId = insert(title, ids)
           } else {
-            const goalIds = identifiers(request.goalIds, true)
-            if (goalIds.some(id => !goals.available.has(id) && !work.goalIds.includes(id))) throw Error('目标不在本项目范围内')
-            if (typeof request.issue !== 'string' || request.issue.length > 2000) throw Error('请填写 2000 字以内的待解决问题')
-            if (request.status !== undefined) {
-              if (!['active','paused','archived'].includes(request.status)) throw Error('工作状态无效')
-              work.status = request.status
-            }
-            work.goalIds = goalIds
-            if (request.taskIds !== undefined) {
-              const taskIds = identifiers(request.taskIds, true)
-              if (taskIds.some(id => !tasks.has(id) && !work.taskIds?.includes(id))) throw Error('任务不在当前项目或执行环境内')
-              work.taskIds = taskIds
-            }
-            const issue = request.issue.trim()
-            if (issue !== work.issue) {
-              (work.issueChanges ??= []).push({ kind:issue ? 'recorded' : 'resolved', workRevision:work.revision + 1, recordedAt:Date.now() })
-              work.issue = issue
-            }
+            applyProposal(work, reviewProposal(request, work, goals, tasks))
           }
           work.revision++
           break
@@ -265,6 +325,7 @@ export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult 
         return { sessionId, title: row?.title ?? '来源待核对', archived: !!row?.archived, available: !!row }
       }),
       goals: work.goalIds.map(id => goals.available.get(id) ?? { id, revision: 0, title: '目标待核对', available: false }),
+      ...(work.conflicts?.length ? { conflicts: work.conflicts } : {}),
     })),
     goals: [...goals.available.values()], tasks:[...tasks.values()], rejected: snapshot.rejected, focusedWorkId,
   }

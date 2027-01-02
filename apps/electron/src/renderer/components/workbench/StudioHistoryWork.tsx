@@ -301,6 +301,28 @@ function WorkDetails({ projectId, workspaceId, work, goals, tasks, busy, openSou
       <Button variant="outline" disabled={busy}
         onClick={() => void mutate({ kind:'review', workId, revision:work.revision, issue, goalIds, taskIds, status })}>保存目标与问题</Button>
     </section>
+    {!!work.conflicts?.length && <section aria-label="待解决冲突" className="grid gap-2 border-t pt-3">
+      <h4 className="font-medium">待解决冲突</h4>
+      <p className="text-xs text-muted-foreground">以下修改基于过期版本提交。当前版本已保留，请选择采纳提案或保留当前。</p>
+      {work.conflicts.map(conflict => <div key={conflict.id} data-work-conflict={conflict.id} className="grid gap-1 rounded border p-2">
+        <p className="text-xs text-muted-foreground">
+          基于修订 {conflict.baseRevision}，当前修订 {conflict.currentRevision} · {new Date(conflict.recordedAt).toLocaleString()}
+        </p>
+        {conflict.changedFields.includes('issue') && <p>待解决问题提案：{conflict.proposed.issue || '（清空）'}</p>}
+        {conflict.changedFields.includes('goalIds') && <p>关联目标提案 {conflict.proposed.goalIds.length} 项</p>}
+        {conflict.changedFields.includes('taskIds') && <p>关联任务提案 {(conflict.proposed.taskIds ?? []).length} 项</p>}
+        {conflict.changedFields.includes('status') && conflict.proposed.status && <p>工作状态提案：{
+          { active:'进行中', paused:'暂缓', archived:'已归档' }[conflict.proposed.status]}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => void mutate({
+            kind:'resolve-conflict', workId, revision:work.revision, conflictId:conflict.id, choice:'accept-proposal',
+          })}>采纳提案</Button>
+          <Button variant="ghost" disabled={busy} onClick={() => void mutate({
+            kind:'resolve-conflict', workId, revision:work.revision, conflictId:conflict.id, choice:'keep-current',
+          })}>保留当前</Button>
+        </div>
+      </div>)}
+    </section>}
     {result?.observation && <WorkObservation result={result} disabled={busy || reading} openMaterial={openMaterial}
       refresh={async verification => {
         setReading(true)

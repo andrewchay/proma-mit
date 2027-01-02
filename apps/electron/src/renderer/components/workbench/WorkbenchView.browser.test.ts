@@ -227,6 +227,22 @@ beforeAll(async () => {
         project.studioMaterials=async()=>({rows:[],notices:[]})
         store.set(activeViewAtom,'project-studio')
       },
+      workConflict:()=>{
+        window.workDetailFixture=true
+        window.workConflictCalls=[]
+        const source = {projectId:'p0',workspaceId:'ws',workId:'w0',sessionId:'agent-1',archived:false}
+        const conflict = {id:'conflict-1',baseRevision:1,currentRevision:2,
+          proposed:{issue:'第二版问题',goalIds:[]},changedFields:['issue'],recordedAt:1700000000000}
+        project.studioHistoryWork=async request=>{
+          window.workConflictCalls.push(request)
+          if(request.kind==='list') return {works:[{id:source.workId,title:'B2 合成 Work',revision:2,status:'active',
+            issue:'第一版问题',goals:[],tasks:[],sources:[{...source,title:'合成历史会话',available:true}],conflicts:[conflict]}],goals:[],tasks:[]}
+          return {works:[{id:source.workId,title:'B2 合成 Work',revision:3,status:'active',issue:'第一版问题',goals:[],tasks:[],
+            sources:[{...source,title:'合成历史会话',available:true}]}],goals:[],tasks:[],focusedWorkId:source.workId}
+        }
+        project.studioMaterials=async()=>({rows:[],notices:[]})
+        store.set(activeViewAtom,'project-studio')
+      },
       openedWorkSources:()=>openedWorkSources,
       history:()=>{
         store.set(draftSessionIdsAtom,new Set(['unsent']))
@@ -865,6 +881,23 @@ browserTest('离开 Work 详情后，迟到的来源回执不会打开会话', a
   await click('继续来源会话')
   await page.evaluate('window.finishWorkLookup()')
   expect(await sources()).toEqual(['agent-1'])
+}, 16000)
+
+browserTest('Work 详情展示基于过期版本的待解决冲突，并可采纳或保留当前', async () => {
+  await renderWorkbenchFixture(1,1280)
+  await page.evaluate('window.fixture.workConflict()')
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
+  await click('B2 合成 Work')
+  const conflicts = page.getByRole('region',{name:'待解决冲突'})
+  await conflicts.waitFor()
+  await conflicts.getByText('待解决问题提案：第二版问题').waitFor()
+  await conflicts.getByText(/基于修订 1，当前修订 2/).waitFor()
+  await conflicts.getByRole('button',{name:'保留当前'}).click()
+  await page.waitForFunction('window.workConflictCalls.length === 2')
+  expect(await page.evaluate('window.workConflictCalls[1]')).toMatchObject({
+    kind:'resolve-conflict', projectId:'p0', workspaceId:'ws', workId:'w0',
+    revision:2, conflictId:'conflict-1', choice:'keep-current',
+  })
 }, 16000)
 
 browserTest('项目看板区分观察逾期和历史成功，点击只打开同一 Owner 页面', async () => {
