@@ -170,6 +170,7 @@ export async function checkDesktop(win, dir) {
   checks.push(restart ? 'b2-owner-observation-recheck-on-reopen' : 'b2-owner-observation-read-only-return')
   if (restart) await checkB2Split(dir,history)
   checks.push(restart ? 'b2-history-explicit-split-keeps-both-origins' : 'b2-history-explicit-link-keeps-work-id')
+  checks.push(restart ? 'b2-task-links-reopen-and-human-issue-resolution' : 'b2-explicit-task-links-deduplicate-execution-facts')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation,b2})+'\n')

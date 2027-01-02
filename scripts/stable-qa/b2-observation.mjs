@@ -6,7 +6,7 @@ import { getProjectDb } from '../../apps/electron/src/main/lib/project-sqlite-st
 export async function checkB2Observation(restart,{ run,ready,click }) {
   const panel='document.querySelector("[aria-label=工作状态与观察]")'
   const manual='document.querySelector("[aria-label=人工核验说明]")'
-  await ready(panel+'?.innerText.includes("已完成 1/1")','B2 已完成任务事实')
+  await ready(panel+'?.innerText.includes("已完成 1/2")','B2 已完成任务事实')
   if (restart) {
     await ready(panel+'?.innerText.includes("依据或目标已变化")','换版后旧依据需复核')
     assert(await run(panel+'?.innerText.includes("复核变化或未满足的验收项")'))
@@ -52,7 +52,7 @@ export async function checkOwnerObservation(win,dir,restart,{ run,ready,click })
   await ready(panel+'?.querySelector("select")?.value==='+JSON.stringify(id),'Owner 定位 B2 Work')
   await click('核对所选工作',panel)
   const entry='document.querySelector('+JSON.stringify('[data-owner-observed-work="'+id+'"]')+')'
-  await ready(entry+'?.innerText.includes("已完成 1/1")','Owner 任务来源')
+  await ready(entry+'?.innerText.includes("已完成 1/2")','Owner 任务来源')
   if (restart) {
     assert(await run(entry+'.innerText.includes("依据或目标已变化")'))
     assert(await run(entry+'.innerText.includes("复核变化或未满足的验收项")'))

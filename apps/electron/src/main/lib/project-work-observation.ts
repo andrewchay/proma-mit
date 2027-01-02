@@ -37,7 +37,7 @@ export function observeWork(
     suggestion = { kind:'review', text:'当前验收项已有对应依据，请按目标的正式流程复核。' }
   }
   return {
-    observedAt, workRevision:work.revision, workStatus:work.status, issue:work.issue, goals, suggestion,
+    observedAt, workRevision:work.revision, workStatus:work.status, issue:work.issue, issueChange:work.issueChange, goals, suggestion,
     fileCount:rows.length, sourceCount:work.sources.filter(source=>source.available).length,
     taskCounts:{
       total:taskGroups.length, completed:taskGroups.filter(group=>group==='completed').length,

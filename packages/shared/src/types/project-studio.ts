@@ -122,11 +122,24 @@ export interface StudioWorkVerification {
   note: string
 }
 
+export interface StudioWorkTask {
+  id: string
+  title: string
+  available: boolean
+}
+
+export interface StudioWorkIssueChange {
+  kind: 'recorded' | 'resolved'
+  workRevision: number
+  recordedAt: number
+}
+
 export interface StudioWorkObservation {
   observedAt: number
   workRevision: number
   workStatus: StudioHistoricalWork['status']
   issue: string
+  issueChange?: StudioWorkIssueChange
   taskCounts: { total: number; completed: number; cancelled: number; unknown: number }
   fileCount: number
   sourceCount: number
@@ -150,6 +163,8 @@ export interface StudioHistoricalWork {
   revision: number
   status: 'active' | 'paused' | 'archived'
   issue: string
+  issueChange?: StudioWorkIssueChange
+  tasks: StudioWorkTask[]
   sources: { sessionId: string; title: string; archived: boolean; available: boolean }[]
   goals: { id: string; title: string; revision: number; available: boolean; objective?: string; criteria?: string[] }[]
 }
@@ -159,7 +174,7 @@ type StudioWorkMutation = { requestId: string } & (
   | { kind: 'reject'; sessionIds: string[] }
   | { kind: 'link'; workId: string; revision: number; sessionIds: string[] }
   | { kind: 'split'; workId: string; revision: number; title: string; sessionIds: string[] }
-  | { kind: 'review'; workId: string; revision: number; issue: string; goalIds: string[]; status?: StudioHistoricalWork['status'] }
+  | { kind: 'review'; workId: string; revision: number; issue: string; goalIds: string[]; taskIds?: string[]; status?: StudioHistoricalWork['status'] }
 )
 
 export type StudioWorkRequest = { projectId: string; workspaceId: string } & (
@@ -179,6 +194,7 @@ export interface StudioWorkSourceTarget {
 export interface StudioWorkResult {
   works: StudioHistoricalWork[]
   goals: StudioHistoricalWork['goals']
+  tasks?: StudioWorkTask[]
   rejected: string[]
   focusedWorkId?: string
   source?: StudioWorkSourceTarget

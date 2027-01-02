@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterial, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult, StudioWorkSourceTarget, StudioWorkVerification, StudioWorkObservation } from '@gravitas/shared'
+import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterial, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult, StudioWorkSourceTarget, StudioWorkVerification, StudioWorkObservation, StudioWorkTask } from '@gravitas/shared'
 import { Button } from '@/components/ui/button'
 import { displayConversationTitle } from '../../../types/conversation-title'
 
@@ -105,7 +105,7 @@ export function StudioHistoryWork({ projectId, workspaceId, requested, openSourc
     {registry?.works.map(row => <Button key={row.id} variant="outline" aria-pressed={row.id === focused}
       disabled={busy} onClick={() => focus(row.id)}>{row.title}</Button>)}
     {work && registry && <WorkDetails key={work.id + ':' + work.revision} projectId={projectId} workspaceId={workspaceId}
-      work={work} goals={registry.goals} busy={busy} openSource={openSource} mutate={mutate} close={() => focus(undefined)}/>}
+      work={work} goals={registry.goals} tasks={registry.tasks ?? []} busy={busy} openSource={openSource} mutate={mutate} close={() => focus(undefined)}/>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {history && <>
       <p role="status" className="text-sm text-muted-foreground">
@@ -142,8 +142,8 @@ export function StudioHistoryWork({ projectId, workspaceId, requested, openSourc
   </section>
 }
 
-function WorkDetails({ projectId, workspaceId, work, goals, busy, openSource, mutate, close }: Scope & {
-  work: StudioHistoricalWork; goals: StudioHistoricalWork['goals']; busy: boolean
+function WorkDetails({ projectId, workspaceId, work, goals, tasks, busy, openSource, mutate, close }: Scope & {
+  work: StudioHistoricalWork; goals: StudioHistoricalWork['goals']; tasks: StudioWorkTask[]; busy: boolean
   openSource: OpenSource; mutate: (request: WorkMutation) => Promise<void>; close: () => void
 }) {
   const api = window.electronAPI.paa.project
@@ -155,6 +155,7 @@ function WorkDetails({ projectId, workspaceId, work, goals, busy, openSource, mu
   const [issue, setIssue] = useState(work.issue)
   const [status, setStatus] = useState(work.status)
   const [goalIds, setGoalIds] = useState(work.goals.map(goal => goal.id))
+  const [taskIds, setTaskIds] = useState(work.tasks.map(task => task.id))
   const [splitIds, setSplitIds] = useState<string[]>([])
   const [splitTitle, setSplitTitle] = useState('')
   const choices = [...goals, ...work.goals.filter(goal => !goal.available)]
@@ -264,6 +265,15 @@ function WorkDetails({ projectId, workspaceId, work, goals, busy, openSource, mu
           {goal.criteria.map((criterion,index) => <li key={index}>{criterion}</li>)}
         </ul>}
       </div>)}
+      <details aria-label="关联现有任务">
+        <summary>关联现有任务（{taskIds.length}）</summary>
+        {[...tasks, ...work.tasks.filter(task => !task.available)].map(task => <label key={task.id} className="flex items-center gap-2">
+          <input type="checkbox" checked={taskIds.includes(task.id)} disabled={busy}
+            onChange={() => setTaskIds(ids => toggle(ids,task.id))}/>
+          {task.title}
+        </label>)}
+        {!tasks.length && !work.tasks.length && <p>当前执行环境没有可关联的任务。</p>}
+      </details>
       <label className="grid gap-1">待解决问题
         <textarea className="rounded border bg-background p-2" maxLength={2000} value={issue} disabled={busy}
           onChange={event => setIssue(event.target.value)}/>
@@ -275,7 +285,7 @@ function WorkDetails({ projectId, workspaceId, work, goals, busy, openSource, mu
         </select>
       </label>
       <Button variant="outline" disabled={busy}
-        onClick={() => void mutate({ kind:'review', workId, revision:work.revision, issue, goalIds, status })}>保存目标与问题</Button>
+        onClick={() => void mutate({ kind:'review', workId, revision:work.revision, issue, goalIds, taskIds, status })}>保存目标与问题</Button>
     </section>
     {result?.observation && <WorkObservation result={result} disabled={busy || reading}
       refresh={async verification => {
@@ -361,7 +371,7 @@ function WorkObservation({ result, disabled, refresh }: {
 export function WorkObservationFacts({ observation }: { observation: StudioWorkObservation }) {
   return <>
     <p>状态 {workPhase[observation.workStatus]} · {observation.sourceCount} 条可用来源 · {observation.fileCount} 份可用资料</p>
-    <p>以关联执行记录核对的任务 · 已完成 {observation.taskCounts.completed}/{observation.taskCounts.total}
+    <p>关联任务 · 已完成 {observation.taskCounts.completed}/{observation.taskCounts.total}
       {observation.taskCounts.unknown ? ' · 状态未知 ' + observation.taskCounts.unknown : ''}</p>
     {observation.goals.map(goal => <div key={goal.id}>
       <p className="font-medium">{goal.title} {goal.available ? '· 修订 ' + goal.revision : '· 目标待核对'}</p>
@@ -374,6 +384,7 @@ export function WorkObservationFacts({ observation }: { observation: StudioWorkO
       </p>)}
     </div>)}
     {!!observation.issue && <p>待解决问题　{observation.issue}</p>}
+    {observation.issueChange && <p>人工{observation.issueChange.kind === 'resolved' ? '关闭问题' : '记录问题'} · {new Date(observation.issueChange.recordedAt).toLocaleString()}</p>}
     <p aria-label="只读检查建议" className="rounded bg-muted p-2">{observation.suggestion.text}</p>
     <p className="text-xs text-muted-foreground">核对时间 {new Date(observation.observedAt).toLocaleString()}</p>
   </>

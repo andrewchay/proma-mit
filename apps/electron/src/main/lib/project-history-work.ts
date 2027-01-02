@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { StudioHistoricalWork, StudioWorkRequest, StudioWorkResult, StudioWorkVerification } from '@gravitas/shared'
+import type { StudioHistoricalWork, StudioWorkIssueChange, StudioWorkRequest, StudioWorkResult, StudioWorkVerification } from '@gravitas/shared'
 import { isProjectConversation } from '../../types/project-archive'
 import { listAgentSessions } from './agent-session-manager'
 import { listGoals } from './goal-service'
-import { getProject, getProjectDb } from './project-sqlite-store'
+import { getProject, getProjectDb, listTasks } from './project-sqlite-store'
 import { hasProjectWorkspaceBinding } from './project-workspace-bindings'
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import type { WorkEvidence } from './project-work-observation'
@@ -12,6 +12,8 @@ type Scope = Pick<StudioWorkRequest, 'projectId' | 'workspaceId'>
 type Work = Pick<StudioHistoricalWork, 'id' | 'title' | 'issue' | 'revision' | 'status'> & {
   sessionIds: string[]
   goalIds: string[]
+  taskIds?: string[]
+  issueChanges?: StudioWorkIssueChange[]
 }
 type Registry = {
   works: Work[]
@@ -134,6 +136,9 @@ export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult 
     return { works: [], goals: [], rejected: [], source: { projectId, workspaceId, workId, sessionId, archived: !!row.archived } }
   }
   const goals = goalView(request)
+  const tasks = new Map(listTasks(request.projectId, { includeSubTasks:true })
+    .filter(task => !task.workspaceId || task.workspaceId === request.workspaceId)
+    .map(task => [task.id,{ id:task.id, title:task.title, available:true }]))
   let snapshot!: Registry
   let focusedWorkId: string | undefined
   if (request.kind === 'list') snapshot = registry(request)
@@ -211,7 +216,16 @@ export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult 
               work.status = request.status
             }
             work.goalIds = goalIds
-            work.issue = request.issue.trim()
+            if (request.taskIds !== undefined) {
+              const taskIds = identifiers(request.taskIds, true)
+              if (taskIds.some(id => !tasks.has(id) && !work.taskIds?.includes(id))) throw Error('任务不在当前项目或执行环境内')
+              work.taskIds = taskIds
+            }
+            const issue = request.issue.trim()
+            if (issue !== work.issue) {
+              (work.issueChanges ??= []).push({ kind:issue ? 'recorded' : 'resolved', workRevision:work.revision + 1, recordedAt:Date.now() })
+              work.issue = issue
+            }
           }
           work.revision++
           break
@@ -225,12 +239,14 @@ export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult 
   return {
     works: snapshot.works.map(work => ({
       id: work.id, title: work.title, revision: work.revision, issue: work.issue, status:work.status,
+      issueChange: work.issueChanges?.at(-1),
+      tasks: (work.taskIds ?? []).map(id => tasks.get(id) ?? { id, title:'关联任务待核对', available:false }),
       sources: work.sessionIds.map(sessionId => {
         const row = context.get(sessionId)
         return { sessionId, title: row?.title ?? '来源待核对', archived: !!row?.archived, available: !!row }
       }),
       goals: work.goalIds.map(id => goals.available.get(id) ?? { id, revision: 0, title: '目标待核对', available: false }),
     })),
-    goals: [...goals.available.values()], rejected: snapshot.rejected, focusedWorkId,
+    goals: [...goals.available.values()], tasks:[...tasks.values()], rejected: snapshot.rejected, focusedWorkId,
   }
 }

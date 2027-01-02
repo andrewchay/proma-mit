@@ -129,18 +129,23 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   const goal = { objective:'复核到账', constraints:[], acceptanceCriteria:['保留原始付款依据'] }
   saveProjectOwnerGoalDraft(projectId,0,goal,undefined,{recordManagementMessage:false})
   const task = createTask(projectId,{ title:'录入付款', description:'', workspaceId:workspace.id })
+  const other = createTask(projectId,{ title:'人工复核', description:'', workspaceId:workspace.id })
+  const unrelated = createTask(projectId,{ title:'其他环境任务', description:'', workspaceId:createAgentWorkspace('其他环境').id })
   updateTaskWithoutOwnerScheduleWake(task.id,{ status:'completed' })
   createAgentExecution({ id:randomUUID(), projectId, entityType:'task', entityId:task.id,
     agentId:'qa', sessionId:session.id, prompt:'', status:'completed' })
   const registered = studioHistoryWork({ ...scope, kind:'confirm', requestId:randomUUID(), title:'复算', sessionIds:[session.id] })
   const first = registered.works[0]!
   const goalId = 'project-goal:' + projectId
-  const setup = studioHistoryWork({ ...scope, kind:'review', requestId:randomUUID(), workId:first.id, revision:first.revision, issue:'待查另一笔回执', goalIds:[goalId] })
+  const review = { ...scope, kind:'review' as const, requestId:randomUUID(), workId:first.id, revision:first.revision, issue:'待查另一笔回执', goalIds:[goalId] }
+  expect(() => studioHistoryWork({ ...review, taskIds:[unrelated.id] })).toThrow()
+  const setup = studioHistoryWork({ ...review, taskIds:[task.id,other.id] })
   const work = setup.works[0]!
   const args = { ...scope, kind:'work' as const, workId:work.id }
   const fetch = () => studioMaterials(args,()=>{})
   const empty = await fetch()
-  expect(empty.observation?.taskCounts).toMatchObject({ total:1, completed:1 })
+  expect(empty.observation?.taskCounts).toMatchObject({ total:2, completed:1 })
+  expect(empty.observation?.issueChange).toMatchObject({ kind:'recorded', workRevision:work.revision })
   expect(empty.observation?.goals[0]?.criteria[0]?.state).toBe('missing')
   const file = join(realpathSync(getAgentSessionWorkspacePath(workspace.slug,session.id)),'proof.md')
   writeFileSync(file,'合成付款样本')
@@ -165,5 +170,13 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   await studioMaterials({ ...args, verification:{ ...verification, requestId:randomUUID(), artifact:replacement } },()=>{})
   saveProjectOwnerGoalDraft(projectId,1,{ ...goal, objective:'复核当前到账' },undefined,{recordManagementMessage:false})
   expect((await fetch()).observation?.goals[0]?.criteria[0]).toMatchObject({ state:'stale' })
+  updateTaskWithoutOwnerScheduleWake(other.id,{ workspaceId:unrelated.workspaceId })
+  const resolved = studioHistoryWork({ ...review, requestId:randomUUID(), revision:work.revision, issue:'' })
+  expect(resolved.works[0]?.issueChange).toMatchObject({ kind:'resolved', workRevision:work.revision+1 })
+  closeProjectDb()
+  await initProjectDb()
+  expect((await fetch()).observation).toMatchObject({
+    issue:'', issueChange:resolved.works[0]?.issueChange, taskCounts:{ total:2, completed:1, unknown:1 },
+  })
   expect(listAgentExecutionsByProject(projectId)).toHaveLength(1)
 })

@@ -272,11 +272,15 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
       if (!material?.sources.some(source => sourceIds.has(source.sessionId))) throw Error('资料已离开该工作')
       recordHistoryVerification(workRequest,workId,verification)
     }
-    const groups = new Map(listTaskStatuses(projectId).map(status => [status.id,status.stateGroup]))
-    const taskIds = new Set([...ids].flatMap(id => [...(tasksBySession.get(id)?.keys() ?? [])]))
-    const taskGroups = listTasks(projectId,{ includeSubTasks:true }).filter(task => taskIds.has(task.id))
-      .map(task => groups.get(task.status))
     const { work, evidence } = historyWorkObservationInput(workRequest,workId)
+    // 显式关联和执行证据可能指向同一任务。只统计一次，撤权或缺失则保留未知。
+    const groups = new Map(listTaskStatuses(projectId).map(status => [status.id,status.stateGroup]))
+    const relatedTaskIds = new Set([...ids].flatMap(id => [...(tasksBySession.get(id)?.keys() ?? [])]))
+    for (const task of work.tasks) relatedTaskIds.add(task.id)
+    const taskGroups = [...relatedTaskIds].map(id => {
+      const task = tasks.get(id)
+      return task && (!task.workspaceId || task.workspaceId === workspaceId) ? groups.get(task.status) : undefined
+    })
     return { rows:workRequest.kind === 'observe-work' ? [] : workRows, notices:[...notices],
       observation:observeWork(work,workRows,taskGroups,evidence,Date.now()) }
   }
