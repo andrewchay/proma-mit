@@ -10,9 +10,17 @@ interface ProjectsProps {
   loading: boolean
   failed: boolean
   refresh: () => void
+  recentWork?: RecentWorkAction
 }
 
-function ProjectPanel({ row, duplicate }: { row: ProjectViewModel; duplicate: boolean }) {
+export interface RecentWorkAction {
+  projectId: string
+  title: string
+  opening: boolean
+  open: () => void
+}
+
+function ProjectPanel({ row, duplicate, recentWork }: { row: ProjectViewModel; duplicate: boolean; recentWork?: RecentWorkAction }) {
   const enter = useSetAtom(enterStudioAtom)
   const { project, snapshot, status, current, objective, next, progress } = row
   const open = (page: 'bindings' | 'owner' | 'overview' | 'tasks') => enter(project.id, page)
@@ -30,6 +38,8 @@ function ProjectPanel({ row, duplicate }: { row: ProjectViewModel; duplicate: bo
     </ConfigRow>
     <ConfigRow icon={<span className="gv-tile"><ChartNoAxesCombined size={17}/></span>}
       name="项目工作台" detail={project.description || '项目资料、成员与对话'}>
+      {recentWork && <button className="gv-button gv-link" disabled={recentWork.opening} title={recentWork.title}
+        onClick={recentWork.open}>打开上次 Work</button>}
       <button className="gv-button gv-outline" onClick={() => open('overview')}>继续工作</button>
     </ConfigRow>
     <ConfigRow icon={<span className="gv-tile"><FileText size={17}/></span>} name="任务与成果" detail={tasks}>
@@ -38,7 +48,7 @@ function ProjectPanel({ row, duplicate }: { row: ProjectViewModel; duplicate: bo
   </section>
 }
 
-export function StudioProjects({ projects, loading, failed, refresh }: ProjectsProps) {
+export function StudioProjects({ projects, loading, failed, refresh, recentWork }: ProjectsProps) {
   const navigate = useSetAtom(activeViewAtom)
   const owner = useSetAtom(ownerConversationNavigationAtom)
   const manage = () => { owner(null); navigate('projects') }
@@ -51,7 +61,8 @@ export function StudioProjects({ projects, loading, failed, refresh }: ProjectsP
     {failed && <p role="alert">项目列表读取失败。<button className="gv-button gv-link" onClick={refresh}>重新读取</button></p>}
     {!failed && !projects.length && <p role="status" className="gv-call">{loading ? '正在读取项目…' : '还没有项目。可在项目管理中创建或恢复项目。'}</p>}
     <div className="grid gap-4">
-      {projects.map(row => <ProjectPanel key={row.project.id} row={row} duplicate={(counts.get(row.project.title) ?? 0) > 1}/>)}
+      {projects.map(row => <ProjectPanel key={row.project.id} row={row} duplicate={(counts.get(row.project.title) ?? 0) > 1}
+        recentWork={recentWork?.projectId===row.project.id ? recentWork : undefined}/>)}
     </div>
   </ConfigPage>
 }

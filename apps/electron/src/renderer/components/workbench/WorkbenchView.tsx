@@ -1,4 +1,4 @@
-import { StudioProjects } from './StudioProjects'
+import { StudioProjects, type RecentWorkAction } from './StudioProjects'
 import { StudioTalk } from './StudioTalk'
 import { StudioMigration } from './StudioMigration'
 import { StudioPreferences } from './StudioPreferences'
@@ -17,13 +17,13 @@ import { WorkbenchCapabilityApproval } from './WorkbenchCapabilityApproval'
 import { portfolioHints, readCalendarMinutes } from './portfolio'
 import { WorkbenchBrowserPanel, workbenchBrowserOpenAtom } from './WorkbenchBrowserPanel'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
-import type { RoomEntry, OwnerScheduledFollowUp, ProactiveApproval } from '@gravitas/shared'
-import { useEffect, useMemo } from 'react'
+import type { RoomEntry, OwnerScheduledFollowUp, ProactiveApproval, StudioWorkSourceTarget } from '@gravitas/shared'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ArrowUpRight, Clock3, FileText, Globe, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
-import { activeViewAtom, enterStudioAtom, homePageAtom } from '../../atoms/active-view'
+import { activeViewAtom, enterStudioAtom, homePageAtom, resumeStudioWorkAtom } from '../../atoms/active-view'
 import { agentSessionsAtom } from '../../atoms/agent-atoms'
 import { conversationsAtom } from '../../atoms/chat-atoms'
 import { draftSessionIdsAtom } from '../../atoms/draft-session-atoms'
@@ -35,7 +35,7 @@ import { cn } from '../../lib/utils'
 import { buildProjectViewModel, projectStatusLabels } from '../projects/project-owner-workbench-model'
 import { useOwnerWorkbench } from '../projects/use-owner-workbench'
 import {
-  homeFocus, nextWorkbenchFollowUp, pendingWorkbenchItems, recentWorkbenchActivity, recentWorkbenchItems,
+  homeFocus, nextWorkbenchFollowUp, pendingWorkbenchItems, readRecentHistoricalWork, recentWorkbenchActivity, recentWorkbenchItems,
   type PendingWorkbenchItem, type RecentWorkbenchItem, type WorkbenchItem, type WorkbenchTarget,
 } from './workbench-model'
 import {
@@ -165,6 +165,43 @@ export function WorkbenchView(): React.ReactElement {
   const openPreview = useSetAtom(openMessageFilePreviewAtom)
   const { openSession } = useOpenSession()
   const store = useStore()
+  const resumeWork = useSetAtom(resumeStudioWorkAtom)
+  const [recentWork,setRecentWork] = useState<{ title:string; target:StudioWorkSourceTarget }>()
+  const [openingWork,setOpeningWork] = useState(false)
+  const recentProject = recentWork && projectSource.data.find(item=>item.id===recentWork.target.projectId)
+  useEffect(() => {
+    let active = true
+    const locator = readRecentHistoricalWork()
+    if (!locator || !projectSource.data.some(item=>item.id===locator.projectId)) {
+      setRecentWork(undefined)
+      return
+    }
+    const { projectId,workspaceId,workId } = locator
+    window.electronAPI.paa.project.studioHistoryWork({ projectId,workspaceId,kind:'list' }).then(result => {
+      if (!active) return
+      const work = result.works.find(item=>item.id===workId && item.status!=='archived')
+      const source = work?.sources.find(item=>item.available && !item.archived) ?? work?.sources.find(item=>item.available)
+      setRecentWork(work && source ? { title:work.title, target:{ ...locator,sessionId:source.sessionId,archived:source.archived } } : undefined)
+    }).catch(() => { if (active) setRecentWork(undefined) })
+    return () => { active = false }
+  }, [projectSource.data,projectRefresh])
+
+  async function openRecentWork() {
+    if (!recentWork || openingWork) return
+    setOpeningWork(true)
+    const { projectId,workspaceId,workId,sessionId } = recentWork.target
+    try {
+      const { source } = await window.electronAPI.paa.project.studioHistoryWork({ projectId,workspaceId,workId,sessionId,kind:'source' })
+      if (!source) throw new Error('工作来源不可用')
+      if (store.get(activeViewAtom)==='workbench') resumeWork(source)
+    } catch {
+      setRecentWork(undefined)
+      toast.error('上次打开的 Work 或会话已变化，请从项目历史工作列表核对。')
+    } finally { setOpeningWork(false) }
+  }
+  const recentWorkAction: RecentWorkAction | undefined = recentWork && recentProject ? {
+    projectId:recentProject.id, title:recentWork.title, opening:openingWork, open:()=>void openRecentWork(),
+  } : undefined
 
   useEffect(() => {
     void loadProjects()
@@ -282,7 +319,7 @@ export function WorkbenchView(): React.ReactElement {
       {hub ? <main className="gv-scroll" key={hub}>
         {hub === 'talk' && <StudioTalk projects={projectSource.data}/>}
         {hub === 'projects' && <StudioProjects projects={projects} loading={projectLoading}
-          failed={projectSource.status === 'error'} refresh={refresh}/>}
+          failed={projectSource.status === 'error'} refresh={refresh} recentWork={recentWorkAction}/>}
         {hub === 'ledger' && <StudioMigration projects={projectSource.data} back={home}/>}
         {hub === 'prefs' && <StudioPreferences back={home} go={setHub}/>}
         {hub === 'health' && <StudioHealth back={home}/>}
@@ -338,6 +375,13 @@ export function WorkbenchView(): React.ReactElement {
         <Week key={JSON.stringify([project?.id,projectRefresh])} id={project?.id} open={insights}/>
       </div>
       <section className="gv-panel"><h2>继续工作</h2>
+        {recentWorkAction && <div className="gv-row" aria-label="上次打开的 Work">
+          <span className="gv-tile"><History size={19}/></span>
+          <div className="min-w-0 grow"><b className="block truncate">{recentWorkAction.title}</b>
+            <small className="truncate">{recentProject?.title}</small></div>
+          <button className="gv-button gv-outline" disabled={recentWorkAction.opening}
+            onClick={recentWorkAction.open}>打开上次 Work</button>
+        </div>}
         <div className="gv-row">
           <span className="gv-tile"><ChartLine size={19}/></span>
           <div className="min-w-0 grow"><b className="block truncate">{project?.title ?? '我的项目'}</b><small>工作台　 /　 {focus ? projectStatusLabels[focus.row.status] : '创建或选择项目'}</small></div>

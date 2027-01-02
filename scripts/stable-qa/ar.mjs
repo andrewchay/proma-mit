@@ -162,6 +162,7 @@ export async function checkDesktop(win, dir) {
   const b2 = await checkB2Work(win, dir, restart, history)
   checks.push('b2-independent-work-identity-continuation-reopen')
   checks.push(restart ? 'b2-reopen-version-bound-material' : 'b2-return-from-full-and-archived-session')
+  checks.push(restart ? 'b2-direct-work-restore-home-and-project' : 'b2-project-without-recent-work-keeps-normal-entry')
   checks.push(restart ? 'b2-isolated-rollback-and-restart-replay' : 'b2-atomic-failure-retry-and-checkpoint-reconciliation')
   const { checkB2Observation, checkOwnerObservation, checkB2ProjectStatus, checkB2PeriodicWatch } = await import('./b2-observation.mjs')
   await checkB2Observation(restart,history)

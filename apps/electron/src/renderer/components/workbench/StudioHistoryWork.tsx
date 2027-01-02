@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterial, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult, StudioWorkSourceTarget, StudioWorkVerification, StudioWorkObservation, StudioWorkTask } from '@gravitas/shared'
 import { Button } from '@/components/ui/button'
 import { displayConversationTitle } from '../../../types/conversation-title'
+import { historicalWorkPositionKey, rememberHistoricalWorkScope } from './workbench-model'
 
 const reviewReasons: Record<StudioHistoryCandidate['review'][number], string> = {
   'work-link': '已有工作关联待核对',
@@ -27,7 +28,7 @@ export function StudioHistoryWork({ projectId, workspaceId, requested, openSourc
   requested?: StudioWorkSourceTarget; openSource: OpenSource
 }) {
   const api = window.electronAPI.paa.project
-  const position = 'gravitas:recent-historical-work:' + JSON.stringify([projectId,workspaceId])
+  const position = historicalWorkPositionKey(projectId,workspaceId)
   const [registry, setRegistry] = useState<StudioWorkResult>()
   const [focused, setFocused] = useState<string>()
   const [result, setResult] = useState<StudioMaterialsResult>()
@@ -61,6 +62,12 @@ export function StudioHistoryWork({ projectId, workspaceId, requested, openSourc
     }).catch(() => { if (active) setError('历史工作暂不可用，请重新打开。') })
     return () => { active = false }
   }, [api, position, projectId, workspaceId, requested])
+
+  useEffect(() => {
+    if (work && work.status !== 'archived' && work.sources.some(source=>source.available)) {
+      rememberHistoricalWorkScope(projectId,workspaceId)
+    }
+  }, [work,projectId,workspaceId])
 
   function focus(id?: string) {
     setFocused(id)

@@ -98,17 +98,20 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
     projectId:scope.projectId,workspaceId:scope.workspaceId,kind,...props,
   })+')')
   const card = 'document.querySelector('+JSON.stringify('section[data-project-id="'+scope.projectId+'"]')+')'
-  await click('Gravitas 首页')
-  await click('全部项目')
-  await ready(card,'B2 项目')
-  const began=Date.now()
-  await click('继续工作',card)
-  await click('项目工作')
   const detail='document.querySelector("[data-historical-work]")'
   const preview=detail+'?.querySelector("pre")?.textContent'
   const title='B2 回款复算'
   const issue='复核第二笔回款的证明'
+  let began
+  let restoreMs
+  await click('Gravitas 首页')
   if (!restart) {
+    await click('全部项目')
+    await ready(card,'B2 项目')
+    assert(!await run(card+'?.innerText.includes("打开上次 Work")'))
+    began=Date.now()
+    await click('继续工作',card)
+    await click('项目工作')
     await click('查找历史候选')
     const row=id=>'document.querySelector('+JSON.stringify('[data-history-candidate="'+id+'"] input')+')'
     await ready(row(scope.primary),'B2 主候选')
@@ -170,6 +173,29 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
     writeFileSync(dir+'/b2-work-id',work.id)
   } else {
     const workId=readFileSync(dir+'/b2-work-id','utf8')
+    const ensureRestored=async () => {
+      await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(workId),'恢复同一个 B2 Work')
+      await ready(preview+'?.includes("1000,100,600,300")','恢复上次核对原件')
+    }
+    const homeStart=performance.now()
+    const recent='document.querySelector('+JSON.stringify('[aria-label="上次打开的 Work"]')+')'
+    await ready(recent+'?.innerText.includes("B2 回款复算")','首页显示上次打开的 B2 Work')
+    await click('打开上次 Work',recent)
+    await ensureRestored()
+    const homeMs=Math.round(performance.now()-homeStart)
+    web.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+    web.sendInputEvent({type:'keyUp',keyCode:'Escape'})
+    await ready('!document.querySelector("[role=dialog]")','关闭首页恢复的 Work')
+    await click('Gravitas 首页')
+    await click('全部项目')
+    await ready(card,'B2 项目')
+    began=Date.now()
+    const projectStart=performance.now()
+    await ready(card+'?.innerText.includes("打开上次 Work")','项目卡片显示恢复入口')
+    await click('打开上次 Work',card)
+    await ensureRestored()
+    restoreMs={ home:homeMs, project:Math.round(performance.now()-projectStart) }
+    assert(restoreMs.home<30_000 && restoreMs.project<30_000,'从首页和项目卡片恢复均在 30 秒内')
     await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(workId),'重开同一 B2 Work')
     assert(await run(detail+'.querySelector("textarea").value==='+JSON.stringify(issue)))
     assert(await run(detail+'.innerText.includes("完成 B2 合成回款复算")'))
@@ -189,7 +215,7 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
   assert(existsSync(dir+'/b2-work-id'))
   const elapsedMs=Date.now()-began
   const rehearsal=restart?reopenB2Rehearsal(dir,scope):finishB2Rehearsal(dir,scope)
-  return { elapsedMs, originalResponses:1, recovered:restart, mode:'local-synthetic', rehearsal }
+  return { elapsedMs, restoreMs, originalResponses:1, recovered:restart, mode:'local-synthetic', rehearsal }
 }
 
 // 重开后的回跳、对账及 Owner 观察均已结束，最后演练显式拆分。

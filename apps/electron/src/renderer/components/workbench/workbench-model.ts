@@ -4,6 +4,30 @@ import type { PreviewFile } from '../../atoms/preview-atoms'
 import { PLATFORM_LABEL } from '../new-media/labels'
 import type { ProjectViewModel, WorkbenchProject } from '../projects/project-owner-workbench-model'
 
+const recentWorkScopeKey = 'gravitas:recent-historical-work-scope'
+
+export function historicalWorkPositionKey(projectId: string, workspaceId: string): string {
+  return 'gravitas:recent-historical-work:' + JSON.stringify([projectId,workspaceId])
+}
+
+export function rememberHistoricalWorkScope(projectId: string, workspaceId: string) {
+  localStorage.setItem(recentWorkScopeKey,JSON.stringify([projectId,workspaceId]))
+}
+
+export function readRecentHistoricalWork() {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(recentWorkScopeKey) ?? 'null')
+    if (!Array.isArray(value) || value.length !== 2) return
+    const [projectId,workspaceId] = value
+    if (typeof projectId !== 'string' || !projectId || typeof workspaceId !== 'string' || !workspaceId) return
+    const workId = localStorage.getItem(historicalWorkPositionKey(projectId,workspaceId))
+    if (workId) return { projectId,workspaceId,workId }
+  } catch {
+    // 本地位置仅用于导航，缺损时保留项目和历史工作列表入口。
+    return undefined
+  }
+}
+
 export type WorkbenchTarget =
   | { kind: 'project'; projectId: string; taskId?: string; focus?: 'decisions' | 'discussion'; decision?: OwnerWorkbenchDecision }
   | { kind: 'session'; mode: 'agent' | 'chat'; sessionId: string }
