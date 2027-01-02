@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { atom, useAtom, useSetAtom } from 'jotai'
-import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot, ProjectOwnerPlanDraft, StudioHistoricalWork, StudioOwnerPlanReview, StudioOwnerWatch, StudioOwnerWatchComparison, StudioWorkObservation } from '@gravitas/shared'
+import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot, ProjectOwnerPlanDraft, StudioHistoricalWork, StudioOwnerPlanReview, StudioOwnerWatch, StudioOwnerWatchComparison, StudioOwnerWatchWorkRef, StudioWorkObservation } from '@gravitas/shared'
 import { activeViewAtom, resumeStudioWorkAtom } from '@/atoms/active-view'
 import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
@@ -201,9 +201,14 @@ function ConfirmedPlanReview({ projectId, review, goalRevision }: {
   </>
 }
 
-function WorkObservationComparison({ comparison }: { comparison: StudioOwnerWatchComparison }) {
+function WorkObservationComparison({ comparison, title = '较上次完整核对的变化', onOpenWork, kindText }: {
+  comparison: StudioOwnerWatchComparison
+  title?: string
+  onOpenWork?: (ref: StudioOwnerWatchWorkRef) => void
+  kindText?: Partial<Record<'baseline' | 'scope-changed' | 'incomplete', string>>
+}) {
   if (comparison.kind !== 'compared') {
-    const reason = {
+    const reason = kindText?.[comparison.kind] ?? {
       baseline:'已建立完整核对基线，下一次完整核对时可比较变化。',
       'scope-changed':'执行环境范围已变化，已按当前范围建立基线。',
       incomplete:'本轮来源覆盖不完整，待取得完整回执后再比较。',
@@ -211,7 +216,7 @@ function WorkObservationComparison({ comparison }: { comparison: StudioOwnerWatc
     return <p aria-label="项目观察变化">{reason}</p>
   }
   const { previousAt, interrupted, addedWork, removedWork, newIssues, clearedIssues, revisedIssues,
-    goalChanged, criteriaChanged, criteriaRegressed } = comparison
+    goalChanged, criteriaChanged, criteriaRegressed, addedWorks, removedWorks, newIssueWorks, clearedIssueWorks, revisedIssueWorks } = comparison
   const items = [
     addedWork ? `新纳入 Work ${addedWork} 项` : '',
     removedWork ? `离开观察范围的 Work ${removedWork} 项` : '',
@@ -221,29 +226,58 @@ function WorkObservationComparison({ comparison }: { comparison: StudioOwnerWatc
     goalChanged ? '项目目标或修订已变化，请核对当前验收标准。'
       : criteriaChanged ? `验收状态变化 ${criteriaChanged} 项` + (criteriaRegressed ? `，其中 ${criteriaRegressed} 项原有支持需重新核对` : '') : '',
   ].filter(Boolean)
+  const refs = [...(addedWorks ?? []), ...(removedWorks ?? []), ...(newIssueWorks ?? []), ...(clearedIssueWorks ?? []), ...(revisedIssueWorks ?? [])]
+    .filter((ref, index, all) => all.findIndex(item => item.id === ref.id) === index)
   return <div aria-label="项目观察变化" className="mt-2 grid gap-1">
-    <h3 className="font-medium">较上次完整核对的变化</h3>
+    <h3 className="font-medium">{title}</h3>
     <p className="text-muted-foreground">对照 {new Date(previousAt).toLocaleString()}</p>
     {interrupted && <p>期间有观察空档，仅比较两次完整核对。</p>}
     {items.length ? <ul className="list-disc pl-5">{items.map(item=><li key={item}>{item}</li>)}</ul>
       : <p>这两次核对的 Work 范围、待解决问题和目标验收状态一致。</p>}
+    {onOpenWork && refs.length > 0 && <details aria-label="变化涉及的原证据">
+      <summary>回查原证据</summary>
+      {refs.map(ref => <div key={ref.id} className="flex flex-wrap items-center gap-2">
+        <span>{ref.title ?? ref.id}</span>
+        {ref.sessionId && ref.workspaceId && <button className={link} onClick={() => onOpenWork(ref)}>查看来源 Work</button>}
+      </div>)}
+    </details>}
   </div>
 }
 
 function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string; openSummary: () => void }) {
   const api = window.electronAPI.paa.project
+  const resume = useSetAtom(resumeStudioWorkAtom)
   const [busy, setBusy] = useState(false)
+  const [milestoneName, setMilestoneName] = useState('')
+  const [notice, setNotice] = useState('')
   const { data, setData, error, setError, reload } = useStudioOwnerWatch(projectId,busy)
   const nextAt = data?.nextAt
   const historical = data?.sourceScopeChanged || data?.goalBasisIssue !== undefined
   const showAdvice = !error && !historical && (data?.status === 'covered' || data?.status === 'limited')
   const planReview = showAdvice ? data?.latest?.planReview : undefined
+  const openWork = (ref: StudioOwnerWatchWorkRef) => {
+    if (!ref.sessionId || !ref.workspaceId) return
+    resume({ projectId, workspaceId: ref.workspaceId, workId: ref.id, sessionId: ref.sessionId, archived: ref.archived ?? false })
+  }
+  async function run(action: () => Promise<StudioOwnerWatch>, message: string) {
+    setBusy(true)
+    setError(false)
+    setNotice('')
+    try { setData(await action()); setNotice(message) }
+    catch (cause) { setNotice(cause instanceof Error ? cause.message : '操作未确认，请核对记录') }
+    finally { setBusy(false) }
+  }
   async function toggle() {
     setBusy(true)
     setError(false)
     try { setData(await api.studioOwnerWatch({ projectId, kind:'set', enabled:!data?.enabled })) }
     catch { setError(true) }
     finally { setBusy(false) }
+  }
+  async function saveMilestone() {
+    if (!milestoneName.trim()) return
+    await run(() => api.studioOwnerWatch({ projectId, kind:'save-milestone', label:milestoneName.trim() }), '已保存里程碑基线')
+    setMilestoneName('')
   }
   return <section aria-label="Owner 周期只读观察" className="gv-call my-3 grid gap-2">
     <h2 className="font-medium">周期只读观察</h2>
@@ -271,7 +305,7 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
           {data.latest.continuity.inFlight != null && ' · 有在途任务 ' + data.latest.continuity.inFlight}
           {' · 停滞 ' + data.latest.continuity.stalled + ' · 停滞尚未确认 ' + data.latest.continuity.unconfirmed}
         </p>}
-        {showAdvice && data.latest.comparison && <WorkObservationComparison comparison={data.latest.comparison}/>}
+        {showAdvice && data.latest.comparison && <WorkObservationComparison comparison={data.latest.comparison} onOpenWork={openWork}/>}
         {showAdvice && data.latest.nextStep && <p aria-label="最近检查建议">
           {watchNextStep[data.latest.nextStep]}
           {data.latest.goalRevision != null && ' · 检查时目标修订 ' + data.latest.goalRevision}
@@ -286,7 +320,32 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
         </div>}
       </div>}
       {data.lastSuccessAt != null && <p>最近完整核对 {new Date(data.lastSuccessAt).toLocaleString()}</p>}
+      {showAdvice && <div aria-label="变化对照基准" className="mt-2 grid gap-1">
+        <h3 className="font-medium">变化对照</h3>
+        {data.sinceViewed
+          ? <div>
+            <p className="text-muted-foreground">自你上次查看（{new Date(data.viewedAt ?? 0).toLocaleString()}）以来的变化</p>
+            <WorkObservationComparison comparison={data.sinceViewed} title="自上次查看的变化" onOpenWork={openWork}
+              kindText={{ 'scope-changed':'执行环境或目标已变化，待下一次完整核对后再比较。', incomplete:'当前没有可比较的完整核对基线。' }}/>
+          </div>
+          : <p className="text-muted-foreground">尚未标记查看；下次查看时可对照本次完整核对。</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <button className={link} disabled={busy} onClick={() => void run(() => api.studioOwnerWatch({ projectId, kind:'mark-viewed' }), '已标记为上次查看基线')}>标记已查看</button>
+          <input className="gv-pill" aria-label="里程碑名称" placeholder="里程碑名称" value={milestoneName} maxLength={60}
+            onChange={event => setMilestoneName(event.target.value)}/>
+          <button className={link} disabled={busy || !milestoneName.trim()} onClick={() => void saveMilestone()}>保存里程碑基线</button>
+        </div>
+        {(data.milestones ?? []).map(milestone => <div key={milestone.id} aria-label={'里程碑：' + milestone.label} className="grid gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-muted-foreground">自里程碑「{milestone.label}」（{new Date(milestone.savedAt).toLocaleString()}）以来</p>
+            <button className={link} disabled={busy} onClick={() => void run(() => api.studioOwnerWatch({ projectId, kind:'delete-milestone', id:milestone.id }), '已删除里程碑')}>删除里程碑</button>
+          </div>
+          <WorkObservationComparison comparison={milestone.comparison} title={'自「' + milestone.label + '」以来的变化'} onOpenWork={openWork}
+            kindText={{ 'scope-changed':'执行环境或目标已变化，待下一次完整核对后再比较。', incomplete:'当前没有可比较的完整核对基线。' }}/>
+        </div>)}
+      </div>}
       {data.lastGap && <p>最近空档自 {new Date(data.lastGap.since).toLocaleString()} 起，漏查 {data.lastGap.missedChecks} 次</p>}
+      {notice && <p role="status">{notice}</p>}
       <div className="flex flex-wrap gap-2">
         <button className={link} disabled={busy} onClick={()=>void toggle()}>{data.enabled ? '暂停周期观察' : '启用周期只读观察'}</button>
         {data.latest && <button className={link} onClick={openSummary}>查看项目状态来源</button>}

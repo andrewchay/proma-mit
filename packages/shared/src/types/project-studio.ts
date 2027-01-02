@@ -199,11 +199,22 @@ export type StudioWorkContinuity =
 export type StudioOwnerWatchRequest = { projectId: string } & (
   | { kind: 'read' }
   | { kind: 'set'; enabled: boolean }
+  | { kind: 'mark-viewed' }
+  | { kind: 'save-milestone'; label: string }
+  | { kind: 'delete-milestone'; id: string }
 )
 
 export type StudioOwnerPlanReview =
   | { kind: 'review'; trigger: 'gap' | 'uncovered' | 'stall'; planVersion: number; planRevision: number }
   | { kind: 'hold'; reason: 'no-current-confirmed-plan' | 'plan-unavailable' }
+
+export interface StudioOwnerWatchWorkRef {
+  id: string
+  title?: string
+  workspaceId?: string
+  sessionId?: string
+  archived?: boolean
+}
 
 export type StudioOwnerWatchComparison =
   | { kind: 'baseline' | 'scope-changed' | 'incomplete' }
@@ -219,6 +230,12 @@ export type StudioOwnerWatchComparison =
     goalChanged: boolean
     criteriaChanged: number
     criteriaRegressed: number
+    /** 可回查原证据的 Work 引用；旧回执没有这些字段时只显示计数。 */
+    addedWorks?: StudioOwnerWatchWorkRef[]
+    removedWorks?: StudioOwnerWatchWorkRef[]
+    newIssueWorks?: StudioOwnerWatchWorkRef[]
+    clearedIssueWorks?: StudioOwnerWatchWorkRef[]
+    revisedIssueWorks?: StudioOwnerWatchWorkRef[]
   }
 
 export interface StudioOwnerWatchReceipt {
@@ -247,6 +264,13 @@ export interface StudioOwnerWatchReceipt {
   }
 }
 
+export interface StudioOwnerWatchMilestone {
+  id: string
+  label: string
+  savedAt: number
+  comparison: StudioOwnerWatchComparison
+}
+
 export interface StudioOwnerWatch {
   enabled: boolean
   status: 'inactive' | 'paused' | 'checking' | 'covered' | 'limited' | 'overdue'
@@ -257,6 +281,11 @@ export interface StudioOwnerWatch {
   lastSuccessAt?: number
   lastGap?: { since: number; missedChecks: number }
   latest?: StudioOwnerWatchReceipt
+  /** 自本人上次查看以来的变化（对照上次标记查看时的完整核对）。 */
+  viewedAt?: number
+  sinceViewed?: StudioOwnerWatchComparison
+  /** 自指定里程碑以来的变化。 */
+  milestones?: StudioOwnerWatchMilestone[]
 }
 
 export interface StudioHistoricalWork {

@@ -459,3 +459,70 @@ test('完整观察区分同数量问题变化与范围切换，部分覆盖保�
   expect(scopeChanged.latest?.workspaceCount).toBe(restored.latest?.workspaceCount)
   expect(scopeChanged.latest?.comparison).toEqual({ kind:'scope-changed' })
 })
+
+test('自本人上次查看与自指定里程碑的对照按完整核对基线计算，可回查 Work 引用', async () => {
+  const projectId = createProject({ title:'B2 变化对照基准', description:'' }).id
+  const workspaceId = createAgentWorkspace('B2 对照基准环境').id
+  const scope = { projectId, workspaceId }
+  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
+  const register = (title: string) => {
+    const session = createAgentSession(title,undefined,workspaceId)
+    updateAgentSessionMeta(session.id,{ projectId })
+    return studioHistoryWork({ ...scope,kind:'confirm',title,requestId:randomUUID(),sessionIds:[session.id] }).focusedWorkId!
+  }
+  const firstWork = register('基准第一个 Work')
+  const secondWork = register('基准第二个 Work')
+  const read = () => studioOwnerWatch({ projectId,kind:'read' })
+  const markViewed = () => studioOwnerWatch({ projectId,kind:'mark-viewed' })
+  const saveMilestone = (label: string) => studioOwnerWatch({ projectId,kind:'save-milestone',label })
+  const deleteMilestone = (id: string) => studioOwnerWatch({ projectId,kind:'delete-milestone',id })
+  const check = async () => {
+    await observeDueOwnerWork((await read()).nextAt!)
+    return read()
+  }
+
+  // 尚无完整核对基线时，不能保存查看或里程碑基准。
+  const idle = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
+  expect(idle.latest?.comparison).toEqual({ kind:'baseline' })
+  // 首次完整核对后即建立基线，可标记查看。
+  const viewed = await markViewed()
+  expect(viewed.viewedAt).toBeGreaterThanOrEqual(viewed.latest?.checkedAt ?? 0)
+  expect(viewed.sinceViewed).toMatchObject({ kind:'compared', previousAt:viewed.latest?.checkedAt, addedWork:0, newIssues:0 })
+
+  // 新增一个 Work 并挂上待解决问题后，再核对一次。
+  const thirdWork = register('基准第三个 Work')
+  const currentWork = studioHistoryWork({ ...scope,kind:'list' }).works.find(work=>work.id===thirdWork)!
+  studioHistoryWork({ ...scope,kind:'review',workId:thirdWork,revision:currentWork.revision,issue:'待核对新问题',goalIds:[],requestId:randomUUID() })
+  const afterAdd = await check()
+  expect(afterAdd.sinceViewed).toMatchObject({ kind:'compared', addedWork:1, newIssues:1 })
+  expect(afterAdd.sinceViewed?.kind === 'compared' && afterAdd.sinceViewed.addedWorks?.map(ref=>ref.id)).toEqual([thirdWork])
+  expect(afterAdd.sinceViewed?.kind === 'compared' && afterAdd.sinceViewed.newIssueWorks?.map(ref=>ref.id)).toEqual([thirdWork])
+  expect(afterAdd.sinceViewed?.kind === 'compared' && afterAdd.sinceViewed.newIssueWorks?.[0]?.sessionId).toBeTruthy()
+
+  // 保存里程碑后再观察一次：基线冻结在保存时刻。
+  const withMilestone = await saveMilestone('第一批交付')
+  const milestone = withMilestone.milestones?.[0]
+  expect(milestone).toMatchObject({ label:'第一批交付' })
+  expect(milestone?.savedAt).toBeGreaterThan(0)
+  expect(milestone?.comparison).toMatchObject({ kind:'compared', previousAt: afterAdd.latest?.checkedAt, addedWork:0 })
+
+  // 问题清除后，里程碑对比显示 clearedIssues，且清除项的引用可回查。
+  const latestThird = studioHistoryWork({ ...scope,kind:'list' }).works.find(work=>work.id===thirdWork)!
+  studioHistoryWork({ ...scope,kind:'review',workId:thirdWork,revision:latestThird.revision,issue:'',goalIds:[],requestId:randomUUID() })
+  const afterClear = await check()
+  expect(afterClear.milestones?.[0]?.comparison).toMatchObject({ kind:'compared', clearedIssues:1 })
+  expect(afterClear.milestones?.[0]?.comparison.kind === 'compared' && afterClear.milestones[0].comparison.clearedIssueWorks?.map(ref=>ref.id)).toEqual([thirdWork])
+
+  // 删除里程碑后不再出现在列表。
+  const removed = await deleteMilestone(milestone!.id)
+  expect(removed.milestones ?? []).toEqual([])
+
+  // 来源变化导致当前基线失效时，自上次查看的对照返回 incomplete，不拿旧基线比较。
+  expect(unbindWorkspaceFromProject(projectId,workspaceId)).toBe(true)
+  const invalid = await read()
+  expect(invalid.sinceViewed).toEqual({ kind:'incomplete' })
+  // 无有效完整核对基线时，保存里程碑应被拒绝。
+  await expect(saveMilestone('无效基准')).rejects.toThrow('当前没有有效的完整核对基线')
+  expect(firstWork).toBeTruthy()
+  expect(secondWork).toBeTruthy()
+})
