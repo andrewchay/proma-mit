@@ -197,6 +197,7 @@ beforeAll(async () => {
           window.boardWatchCalls.push(input)
           return structuredClone(window.boardWatchView)
         }
+        project.studioMaterials=async()=>({ rows:[], notices:[], projectObservation:structuredClone(window.boardObservation) })
         store.set(activeViewAtom,'project-studio')
       },
       conversation:()=>{
@@ -248,7 +249,7 @@ beforeAll(async () => {
         openSource={id=>openedWorkSources.push(id)}/>
       if(view==='project-studio' && window.boardWatchView) return <StudioBoard projectId="p0" description=""
         data={{rows:[],states:new Map(),metrics:studioBoardMetrics([],[]),docs:[],members:[],taskError:false,libraryError:false}}
-        tasks={()=>{}} ask={()=>{}} owner={()=>{window.openedBoardOwner='p0'}}/>
+        tasks={()=>{}} ask={()=>{}} owner={()=>{window.openedBoardOwner='p0'}} bindings={()=>{window.openedBoardBindings='p0'}}/>
       if(view==='conversations' && session==='agent-project') return <StudioSurface>对话内容</StudioSurface>
       return <><ModeSwitcher/><button type="button" onClick={window.fixture.workbench}>打开工作台</button>
         {view==='workbench' ? <WorkbenchView/> : view==='new-media' ? <NewMediaModuleView/> : <p>当前视图：{view}</p>}</>
@@ -883,4 +884,30 @@ browserTest('项目看板区分观察逾期和历史成功，点击只打开同�
   expect(await page.evaluate<Array<{ projectId:string; kind:string }>>('window.boardWatchCalls')).toEqual([
     {projectId:'p0',kind:'read'}, {projectId:'p0',kind:'read'},
   ])
+}, 15000)
+
+browserTest('项目看板区分无可核对环境、部分覆盖与已核对的零任务', async () => {
+  await renderWorkbenchFixture(1,1280)
+  await page.evaluate(`window.fixture.boardWatch(); window.boardObservation={
+    observedAt:100,workspaceScopeKey:'scope',checkedWorkspaceCount:0,uncheckedWorkspaceCount:0,incomplete:false,
+    taskCounts:{total:0,completed:0,unknown:0},works:[],notices:[],
+    goal:{title:'项目目标',revision:1,criteria:[{text:'保存原始结果',state:'uncovered',sources:[]}]},
+  }`)
+  const status = page.getByRole('region',{name:'项目状态汇总'})
+  await status.getByRole('button',{name:'核对项目状态',exact:true}).click()
+  await status.getByText('当前没有可核对的执行环境。').waitFor({timeout:3000})
+  expect(await status.getByText(/已完成 0\/0|尚无 Work 覆盖/).count()).toBe(0)
+  await status.getByRole('button',{name:'检查执行环境'}).click()
+  expect(await page.evaluate<string>('window.openedBoardBindings')).toBe('p0')
+
+  await page.evaluate(`Object.assign(window.boardObservation,{checkedWorkspaceCount:1,uncheckedWorkspaceCount:1,incomplete:true})`)
+  const refresh = status.getByRole('button',{name:'重新核对项目状态'})
+  await refresh.click()
+  await status.getByText(/是否覆盖仍待核对/).waitFor()
+  expect(await status.getByText(/本次核对范围内的关联任务/).count()).toBe(1)
+
+  await page.evaluate(`Object.assign(window.boardObservation,{uncheckedWorkspaceCount:0,incomplete:false})`)
+  await refresh.click()
+  await status.getByText(/已完成 0\/0/).waitFor()
+  expect(await status.getByText(/尚无 Work 覆盖/).count()).toBe(1)
 }, 15000)

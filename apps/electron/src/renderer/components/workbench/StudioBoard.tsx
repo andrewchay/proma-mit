@@ -52,8 +52,8 @@ export function DocumentPage({ projectId, doc, library, ask }: {
   </article>
 }
 
-export function StudioBoard({ projectId, data, description, tasks, ask, owner }: {
-  projectId: string; data: Data; description: string; tasks: () => void; ask: () => void; owner: () => void
+export function StudioBoard({ projectId, data, description, tasks, ask, owner, bindings }: {
+  projectId: string; data: Data; description: string; tasks: () => void; ask: () => void; owner: () => void; bindings: () => void
 }) {
   const { rows, states, taskError } = data
   const { total,completed,rate,months } = data.metrics
@@ -98,7 +98,7 @@ export function StudioBoard({ projectId, data, description, tasks, ask, owner }:
           <td>{t.dueDate ? new Date(t.dueDate).toLocaleDateString() : '—'}</td><td>{states.get(t.status)?.name ?? t.status}</td></tr>)}</tbody></table>
         : <p className="gv-caption">当前项目暂无任务。</p>}
     </>}
-    <StudioProjectStatus key={projectId} projectId={projectId}/>
+    <StudioProjectStatus key={projectId} projectId={projectId} bindings={bindings}/>
     <p className="my-5 whitespace-pre-wrap break-words">{description}</p>
     <StudioDomains compact/>
   </article>
@@ -157,7 +157,7 @@ function WorkContinuityFact({ continuity, incomplete }: { continuity: StudioWork
   return <p aria-label="Work 期限依据" className="text-muted-foreground">{label}</p>
 }
 
-function StudioProjectStatus({ projectId }: { projectId: string }) {
+function StudioProjectStatus({ projectId, bindings }: { projectId: string; bindings: () => void }) {
   const resume = useSetAtom(resumeStudioWorkAtom)
   const [request, refresh] = useState(0)
   const [data, setData] = useState<StudioProjectObservation>()
@@ -186,19 +186,22 @@ function StudioProjectStatus({ projectId }: { projectId: string }) {
     </div>
     {loading && <p role="status">正在核对已登记的 Work…</p>}
     {error && <p role="alert">本次无法核对项目状态，请检查项目与执行环境后重试。</p>}
-    {data && <>
+    {data && data.checkedWorkspaceCount === 0 && <div className="flex flex-wrap items-center gap-2">
+      <p role="status">{data.uncheckedWorkspaceCount ? '本轮未能核对执行环境。' : '当前没有可核对的执行环境。'}</p>
+      <button className="gv-button gv-link" onClick={bindings}>检查执行环境</button>
+    </div>}
+    {data && data.checkedWorkspaceCount > 0 && <>
       <p>已核对 {data.checkedWorkspaceCount} 个执行环境 · {data.works.length} 个已登记 Work
         {!!data.uncheckedWorkspaceCount && ' · ' + data.uncheckedWorkspaceCount + ' 个环境未核对'}</p>
       {data.incomplete && <p role="status">本次覆盖不完整。</p>}
-      {data.notices.map(note => <p className="text-muted-foreground" key={note}>{note}</p>)}
-      <p>未归档 Work 的关联任务 · 已完成 {data.taskCounts.completed}/{data.taskCounts.total}
+      <p>{data.incomplete ? '本次核对范围内的关联任务' : '未归档 Work 的关联任务'} · 已完成 {data.taskCounts.completed}/{data.taskCounts.total}
         {!!data.taskCounts.unknown && ' · 状态未知 ' + data.taskCounts.unknown}</p>
       <div>
         <h3 className="font-medium">当前项目目标</h3>
         {data.goal ? <>
           <p>{data.goal.title} · 修订 {data.goal.revision}</p>
           {data.goal.criteria.map((criterion,index) => <div key={index} className="mt-1">
-            <p>{criterion.text} · {goalStates[criterion.state]}</p>
+            <p>{criterion.text} · {data.incomplete && criterion.state === 'uncovered' ? '是否覆盖仍待核对' : goalStates[criterion.state]}</p>
             {criterion.sources.length > 0 && <details aria-label="项目验收来源">
               <summary>核对相关 Work</summary>
               {criterion.sources.map(({ workId,state })=>{
@@ -223,7 +226,8 @@ function StudioProjectStatus({ projectId }: { projectId: string }) {
           {source && <button className="gv-button gv-link" onClick={() => resume(source)}>查看来源 Work</button>}
         </li>)}
       </ul>
-      <p className="text-xs text-muted-foreground">核对时间 {new Date(data.observedAt).toLocaleString()}</p>
     </>}
+    {data?.notices.map(note => <p className="text-muted-foreground" key={note}>{note}</p>)}
+    {data && <p className="text-xs text-muted-foreground">核对时间 {new Date(data.observedAt).toLocaleString()}</p>}
   </section>
 }

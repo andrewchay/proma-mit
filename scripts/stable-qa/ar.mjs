@@ -177,6 +177,7 @@ export async function checkDesktop(win, dir) {
   checks.push(restart ? 'b2-task-links-reopen-and-human-issue-resolution' : 'b2-explicit-task-links-deduplicate-execution-facts')
   await checkB2ProjectStatus(win,dir,restart,history)
   checks.push(restart ? 'b2-project-summary-shared-task-and-stale-evidence' : 'b2-project-summary-current-evidence-and-work-return')
+  checks.push(restart ? 'b2-project-summary-does-not-treat-missing-coverage-as-zero' : 'b2-project-summary-counts-come-from-checked-scope')
   checks.push(restart ? 'b2-project-criterion-traces-stale-evidence-without-preview' : 'b2-project-criterion-traces-supporting-work-and-exact-file')
   const ownerWatchDelayMs=await checkB2PeriodicWatch(win,dir,restart,history)
   checks.push(restart ? 'b2-owner-periodic-recovery-resolved-issue-and-pause' : 'b2-owner-periodic-opt-in-and-observation-only')

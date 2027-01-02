@@ -522,7 +522,8 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
       {page==='catalog' && <StudioCatalog domains={()=>setPage('domains')} health={()=>setPage('health')} entry={entry} project permissions={()=>setPage('people')} back={()=>setPage(resume)}/>}
       {page==='models' && <StudioModels projectId={projectId} entry={entry} people={()=>setPage('people')} owner={()=>setPage('owner')} back={()=>setPage(resume)}/>}
       {page==='people' && <StudioPeople entry={entry} title={title} configure={()=>setPage('models')} back={()=>setPage(resume)} assign={members} bindings={()=>setPage('bindings')}/>}
-      {page==='overview' && <StudioBoard projectId={projectId} data={scope.board} description={description} tasks={()=>setPage('tasks')} ask={ask} owner={()=>setPage('owner')}/>}
+      {page==='overview' && <StudioBoard projectId={projectId} data={scope.board} description={description} tasks={()=>setPage('tasks')} ask={ask}
+        owner={()=>setPage('owner')} bindings={()=>setPage('bindings')}/>}
       {page==='document' && <DocumentPage projectId={projectId} doc={doc} library={()=>setPage('knowledge')} ask={ask}/>}
       {page === 'room' && <div hidden={!!preview}>
         {entry ? <WorkbenchBrowserPanel entry={entry} onClose={() => setPage('overview')} chat={{
