@@ -1,0 +1,1035 @@
+{
+  "suite": "review-regression",
+  "started": "2027-01-02T15:09:51.436995+00:00",
+  "before": {
+    "commit": "eeaa230e900978ef534fc6560af5af29b960377d",
+    "dirty": false
+  },
+  "system": "Darwin",
+  "release": "27.3.0",
+  "arch": "arm64",
+  "bun": "1.3.14",
+  "processes": [
+    {
+      "path": "apps/electron/src/main/lib/adapters/pi-agent-adapter.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 57,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/adapters/pi-skill-loader.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 21,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/attachment-enrichment.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 11,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/mcp-client.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 21,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/mcp-tool-outcome.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 11,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/tool-impls/computer-use-outcome.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 11,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/tool-impls/computer-use-tools.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 15,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/tool-impls/unknown-action-tools.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 11,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/tool-impls/web-bridge-outcome.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 11,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/tool-impls/web-bridge-tools.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 20,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/unknown-action-review.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-runtime/unknown-action-store.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 33,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-stream-target.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 4,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-trace-review.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 3,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/agent-trace.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 6,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/document-parser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 5,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/new-media/editorial-topics.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 5,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/new-media/new-media-ipc-handlers.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 24,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/notification-coordinator.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 7,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-budget-deliverable.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 8,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-criteria-trace.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 14,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-employee-interactions.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 15,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-goal-ipc.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 7,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-goal-service.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 15,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-intervention-policy.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 4,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-late-completion-evidence.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 2,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-management-assignment.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 59,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-management-changes.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 18,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-management-conversation.test.ts",
+      "pattern": "^已验证的文档回调立即唤醒巡检",
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-management-conversation.test.ts",
+      "pattern": "^(?!已验证的文档回调立即唤醒巡检)",
+      "preload": true,
+      "counts": {
+        "pass": 54,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-management-delegation.test.ts",
+      "pattern": "^Given 首次授权前已有待审方案且项目员工被停用",
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-management-delegation.test.ts",
+      "pattern": "^Given 等指定工作区报价文件",
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-management-delegation.test.ts",
+      "pattern": "^(?!Given 首次授权前已有待审方案且项目员工被停用|Given 等指定工作区报价文件)",
+      "preload": true,
+      "counts": {
+        "pass": 66,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-management-execution.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 25,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-message-files.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 4,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-mixed-batch-recovery.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 8,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-plan-service.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 25,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-planning-admission.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 11,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-planning-protocol.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 42,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-publication.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 3,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-rework-replay.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 2,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-run-evidence.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 7,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-runtime-binding.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 28,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-task-evidence.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 11,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-task-materialization.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 24,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-technical-review.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 26,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-terminal-evidence-store.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 15,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-owner-workbench.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 4,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-pilot-budget-ledger.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 28,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/main/lib/project-pilot-runtime-budget.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 4,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/atoms/agent-atoms.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 14,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/atoms/owner-command-progress-atoms.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 3,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/agent/AgentMessages.batch.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 2,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/OwnerDeliveredArtifact.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/OwnerDeliveredArtifact.test.tsx",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 3,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/OwnerManagementConversation.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/OwnerManagementDelegationCard.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/OwnerProjectWorkbench.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 3,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/ProjectCreateWorkspace.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 5,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/ProjectOwnerConversation.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/ProjectOwnerExecutionPreparationPanel.test.tsx",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 12,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/ProjectOwnerJourney.integration.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/ProjectOwnerPlanPanel.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 1,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/projects/ProjectOwnerRealCaseJourney.integration.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 2,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/workbench/WorkbenchView.browser.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 27,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/components/workbench/workbench-model.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 9,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    },
+    {
+      "path": "apps/electron/src/renderer/hooks/pending-agent-request-recovery.test.ts",
+      "pattern": null,
+      "preload": true,
+      "counts": {
+        "pass": 4,
+        "fail": 0
+      },
+      "failures": [],
+      "skipped": [],
+      "exitCode": 0,
+      "timedOut": false,
+      "signal": null,
+      "attempts": 1
+    }
+  ],
+  "exitCode": 0,
+  "after": {
+    "commit": "eeaa230e900978ef534fc6560af5af29b960377d",
+    "dirty": false
+  },
+  "finished": "2027-01-02T15:13:55.650413+00:00",
+  "files": 64,
+  "failedFiles": [],
+  "totals": {
+    "pass": 899,
+    "fail": 0,
+    "skip": 0,
+    "todo": 0
+  },
+  "complete": true,
+  "cleanSnapshot": true
+}
