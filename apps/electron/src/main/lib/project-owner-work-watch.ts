@@ -19,6 +19,12 @@ type WatchRow = {
 const count = z.number().int().nonnegative()
 const positive = count.positive()
 const reviewTrigger = z.enum(['gap','uncovered','stall'])
+const observationBasisSchema = z.object({
+  checkedAt:positive, workspaceScopeKey:z.string().min(1), workIds:z.array(z.string()),
+  openIssues:z.array(z.object({ workId:z.string(), changeRevision:count })),
+  goalRevision:positive.optional(),
+  criteria:z.array(z.enum(['missing','supported','gap','stale','conflict','uncovered'])),
+})
 const receiptSchema = z.object({
   scheduledAt:positive, checkedAt:positive, activationRevision:positive.optional(),
   previousReceiptUnavailable:z.boolean().optional(), missedChecks:count,
@@ -30,12 +36,25 @@ const receiptSchema = z.object({
     z.object({ kind:z.literal('review'), trigger:reviewTrigger, planVersion:positive, planRevision:positive }),
     z.object({ kind:z.literal('hold'), reason:z.enum(['no-current-confirmed-plan','plan-unavailable']) }),
   ]).optional(),
+  comparison:z.union([
+    z.object({ kind:z.enum(['baseline','scope-changed','incomplete']) }),
+    z.object({
+      kind:z.literal('compared'), previousAt:positive, interrupted:z.boolean(), addedWork:count, removedWork:count,
+      newIssues:count, clearedIssues:count, revisedIssues:count, goalChanged:z.boolean(), criteriaChanged:count, criteriaRegressed:count,
+    }),
+  ]).optional(),
+  lastComplete:observationBasisSchema.optional(),
   continuity:z.object({
     waiting:count, unavailable:count, unconfirmed:count, stalled:count,
     overdue:z.array(z.object({ workId:z.string().min(1), progressKey:z.string().min(1), dueAt:positive, observedSince:positive })),
   }).optional(),
 }) satisfies z.ZodType<StudioOwnerWatchReceipt>
 const gapSchema = z.object({ since:positive, missedChecks:positive })
+type StoredWatchReceipt = z.infer<typeof receiptSchema>
+
+function visibleReceipt({ lastComplete: _basis,...visible }: StoredWatchReceipt): StudioOwnerWatchReceipt {
+  return visible
+}
 
 function readSaved<T>(raw: string | null, schema: z.ZodType<T>): T | undefined {
   if (raw === null) return
@@ -67,10 +86,51 @@ function watchView(row?: WatchRow): StudioOwnerWatch {
   return {
     enabled, status, nextAt:enabled ? row.next_at : undefined,
     lastSuccessAt:row.last_success_at ?? undefined,
-    latest,
+    latest:latest && visibleReceipt(latest),
     lastGap,
     historyUnavailable:((row.receipt !== null && !latest) || (row.last_gap !== null && !lastGap)) || undefined,
   }
+}
+
+function compareObservations(
+  receipt: StudioOwnerWatchReceipt,
+  previous: StoredWatchReceipt | undefined,
+  summary: StudioProjectObservation | undefined,
+  works: StudioProjectObservation['works'],
+): Pick<StoredWatchReceipt,'comparison' | 'lastComplete'> {
+  const prior = previous?.activationRevision === receipt.activationRevision ? previous?.lastComplete : undefined
+  if (!summary || receipt.coverage !== 'observed') {
+    return { comparison:{ kind:'incomplete' }, lastComplete:prior }
+  }
+  const current = {
+    checkedAt:receipt.checkedAt, workspaceScopeKey:summary.workspaceScopeKey,
+    workIds:works.map(work=>work.id),
+    openIssues:works.flatMap(({ id,observation })=>observation.issue
+      ? [{ workId:id, changeRevision:observation.issueChange?.workRevision ?? 0 }] : []),
+    goalRevision:summary.goal?.revision,
+    criteria:summary.goal?.criteria.map(item=>item.state) ?? [],
+  }
+  if (!prior) return { comparison:{ kind:'baseline' }, lastComplete:current }
+  if (prior.workspaceScopeKey !== current.workspaceScopeKey) {
+    return { comparison:{ kind:'scope-changed' }, lastComplete:current }
+  }
+  const oldWork = new Set(prior.workIds)
+  const newWork = new Set(current.workIds)
+  const oldIssues = new Map(prior.openIssues.map(item=>[item.workId,item.changeRevision]))
+  const newIssues = new Map(current.openIssues.map(item=>[item.workId,item.changeRevision]))
+  const goalChanged = current.goalRevision !== prior.goalRevision
+  const changedCriteria = goalChanged ? [] : current.criteria.flatMap((state,index)=>state !== prior.criteria[index] ? [index] : [])
+  return { lastComplete:current, comparison:{
+    kind:'compared',
+    previousAt:prior.checkedAt, interrupted:receipt.missedChecks > 0 || previous?.coverage !== 'observed',
+    addedWork:current.workIds.filter(id=>!oldWork.has(id)).length,
+    removedWork:prior.workIds.filter(id=>!newWork.has(id)).length,
+    newIssues:current.openIssues.filter(item=>!oldIssues.has(item.workId)).length,
+    clearedIssues:prior.openIssues.filter(item=>newWork.has(item.workId) && !newIssues.has(item.workId)).length,
+    revisedIssues:current.openIssues.filter(item=>oldIssues.has(item.workId) && oldIssues.get(item.workId) !== item.changeRevision).length,
+    goalChanged, criteriaChanged:changedCriteria.length,
+    criteriaRegressed:changedCriteria.filter(index=>prior.criteria[index] === 'supported').length,
+  } }
 }
 
 function suggestedNextStep(
@@ -159,12 +219,13 @@ async function inspect(row: WatchRow, now: number) {
     }
     receipt.nextStep = suggestedNextStep(receipt,criteria)
     receipt.planReview = suggestPlanReview(projectId,receipt)
+    const comparison = compareObservations(receipt,previousReceipt,summary,works)
     // 暂停、重新启用、项目归档或同一到期时点已结算时，丢弃当前结果。
     getProjectDb().prepare(`UPDATE project_owner_work_watch SET next_at=?, receipt=?,
       last_success_at=COALESCE(?,last_success_at), last_gap=COALESCE(?,last_gap)
       WHERE project_id=? AND enabled=1 AND revision=? AND next_at=?
         AND EXISTS (SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL)`)
-      .run(checkedAt+intervalMs,JSON.stringify(receipt),coverage==='observed' ? checkedAt : null,
+      .run(checkedAt+intervalMs,JSON.stringify({ ...receipt,...comparison }),coverage==='observed' ? checkedAt : null,
         missedChecks ? JSON.stringify({ since:row.next_at,missedChecks }) : null,
         projectId,row.revision,row.next_at,projectId)
   } finally { inFlight.delete(projectId) }

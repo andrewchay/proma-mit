@@ -323,3 +323,52 @@ test('旧观察记录损坏或单项目落库失败时，保留缺口并继续�
   expect(listAgentExecutionsByProject(damagedId)).toHaveLength(0)
   expect(listAgentExecutionsByProject(healthyId)).toHaveLength(0)
 })
+
+test('完整观察区分同数量问题变化与范围切换，部分覆盖保留最近完整基线', async () => {
+  const projectId = createProject({ title:'B2 观察对照隔离',description:'' }).id
+  const workspaceId = createAgentWorkspace('B2 对照原环境').id
+  const scope = { projectId,workspaceId }
+  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
+  const register = (title: string) => {
+    const session = createAgentSession(title,undefined,workspaceId)
+    updateAgentSessionMeta(session.id,{ projectId })
+    return studioHistoryWork({ ...scope,kind:'confirm',title,requestId:randomUUID(),sessionIds:[session.id] }).focusedWorkId!
+  }
+  const firstWork = register('第一个 Work')
+  const secondWork = register('第二个 Work')
+  function issue(workId: string, text: string) {
+    const current = studioHistoryWork({ ...scope,kind:'list' }).works.find(work=>work.id===workId)!
+    studioHistoryWork({ ...scope,kind:'review',workId,revision:current.revision,issue:text,goalIds:[],requestId:randomUUID() })
+  }
+  issue(firstWork,'待核对第一个 Work')
+  const baseline = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
+  expect(baseline.latest?.comparison).toEqual({ kind:'baseline' })
+  expect(baseline.latest).not.toHaveProperty('lastComplete')
+  issue(firstWork,'')
+  issue(secondWork,'待核对第二个 Work')
+  const read = () => studioOwnerWatch({ projectId,kind:'read' })
+  const check = async () => {
+    await observeDueOwnerWork((await read()).nextAt!)
+    return read()
+  }
+  const swapped = await check()
+  expect(swapped.latest?.openIssues).toBe(1)
+  expect(swapped.latest?.comparison).toMatchObject({
+    kind:'compared', previousAt:baseline.latest?.checkedAt, newIssues:1, clearedIssues:1, addedWork:0, removedWork:0,
+  })
+  expect(unbindWorkspaceFromProject(projectId,workspaceId)).toBe(true)
+  const missing = await check()
+  expect(missing.latest?.comparison).toEqual({ kind:'incomplete' })
+  expect(missing.lastSuccessAt).toBe(swapped.lastSuccessAt)
+  expect(bindWorkspaceToProject(projectId,workspaceId)).toBeTruthy()
+  issue(secondWork,'需要核对两份原件')
+  const restored = await check()
+  expect(restored.latest?.comparison).toMatchObject({
+    kind:'compared', previousAt:swapped.latest?.checkedAt, interrupted:true, revisedIssues:1,
+  })
+  expect(unbindWorkspaceFromProject(projectId,workspaceId)).toBe(true)
+  expect(bindWorkspaceToProject(projectId,createAgentWorkspace('B2 对照新环境').id)).toBeTruthy()
+  const scopeChanged = await check()
+  expect(scopeChanged.latest?.workspaceCount).toBe(restored.latest?.workspaceCount)
+  expect(scopeChanged.latest?.comparison).toEqual({ kind:'scope-changed' })
+})

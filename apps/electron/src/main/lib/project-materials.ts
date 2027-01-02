@@ -323,7 +323,8 @@ async function list(projectId: string, local: boolean, historyWorkspaceId?: stri
         title:'项目目标', objective:draft.goal.objective, criteria:draft.goal.acceptanceCriteria,
       },works)
       return { rows:[], notices:[...notices], projectObservation:{
-        observedAt, checkedWorkspaceCount:workspaces.length-uncheckedWorkspaceCount, uncheckedWorkspaceCount,
+        observedAt, workspaceScopeKey:createHash('sha256').update(JSON.stringify(workspaces.map(item=>item.workspaceId).sort())).digest('hex'),
+        checkedWorkspaceCount:workspaces.length-uncheckedWorkspaceCount, uncheckedWorkspaceCount,
         incomplete:incompleteScan || uncheckedWorkspaceCount > 0, notices:[...notices],
         taskCounts:countObservedTasks([...projectTasks.values()]), goal:goal ?? undefined, works,
       } }

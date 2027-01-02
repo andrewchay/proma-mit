@@ -144,6 +144,8 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert(!await run(panel+'?.innerText.includes("核对当前计划")'))
     assert.equal(first.latest.unresolvedCriteria,0)
     assert.equal(first.latest.goalRevision,2)
+    assert.deepEqual(first.latest.comparison,{ kind:'baseline' })
+    await ready(panel+'?.innerText.includes("已建立完整核对基线")','首次完整检查只建立对照基线')
     const interval=first.nextAt-first.latest.checkedAt
     assert.equal(interval,15*60_000)
     // 在退出时预置漏查，避免本进程的短周期扫描先结算这笔回执。
@@ -152,6 +154,7 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     await ready(panel+'?.innerText.includes("漏查 2 次")','重开显示已补查的空档')
     const recovered=await run(read)
     assert.equal(recovered.lastGap.missedChecks,2)
+    assert(recovered.latest.comparison.interrupted)
     const scheduledAt=Date.now()+100
     setDue(scheduledAt)
     // 保留真实时钟，不模拟后台唤醒。旧五分钟扫描在这段窗口内无法通过。
@@ -168,6 +171,11 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert(ownerWatchDelayMs >= 0 && ownerWatchDelayMs < timeout,'到期后由短周期扫描自动核对')
     const current = await run(read)
     assert.equal(current.status,'covered')
+    const comparisons=[recovered.latest.comparison,current.latest.comparison]
+    assert(comparisons.every(item=>item.kind==='compared'))
+    for (const key of ['addedWork','clearedIssues','criteriaRegressed']) {
+      assert.equal(comparisons.reduce((n,item)=>n+item[key],0),1,key)
+    }
     // 在刚完成短周期扫描后预置缺席，仅检查视图，确认读取不会补写观察。
     const lateAt = Date.now()-2*(current.nextAt-current.latest.checkedAt)-10
     setDue(lateAt)
@@ -182,6 +190,7 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     await observeDueOwnerWork()
     await click('更新周期观察记录',panel)
     await ready(panel+'?.innerText.includes("最近检查") && !'+panel+'?.innerText.includes("周期检查已逾期")','补查后显示实际覆盖')
+    await ready(panel+'?.innerText.includes("期间有观察空档，仅比较两次完整核对")','漏查后只比较可核对的两端')
     await ready(panel+'?.innerText.includes("待解决问题 0")','人工关闭后不再显示旧问题')
     await ready(advice+'?.includes("复核已换版的依据或目标")','换版后建议转为核对当前证据')
     assert(!await run(advice+'?.includes("核对仍然开放的问题")'))
@@ -279,6 +288,8 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert.equal(unavailable.status,'limited')
     assert.equal(unavailable.latest.coverage,'unavailable')
     assert.equal(unavailable.latest.continuity.stalled,0)
+    assert.deepEqual(unavailable.latest.comparison,{ kind:'incomplete' })
+    await ready(panel+'?.innerText.includes("待取得完整回执后再比较")','来源撤走后停止比较')
     assert.equal(unavailable.latest.planReview,undefined)
     assert.equal(unavailable.lastSuccessAt,rebuilt.lastSuccessAt)
     assert(!await run(panel+'?.querySelector('+JSON.stringify('[aria-label="停滞核对"]')+')'))

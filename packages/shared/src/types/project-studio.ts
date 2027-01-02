@@ -161,6 +161,7 @@ export interface StudioWorkObservation {
 
 export interface StudioProjectObservation {
   observedAt: number
+  workspaceScopeKey: string
   checkedWorkspaceCount: number
   uncheckedWorkspaceCount: number
   incomplete: boolean
@@ -196,6 +197,22 @@ export type StudioOwnerPlanReview =
   | { kind: 'review'; trigger: 'gap' | 'uncovered' | 'stall'; planVersion: number; planRevision: number }
   | { kind: 'hold'; reason: 'no-current-confirmed-plan' | 'plan-unavailable' }
 
+export type StudioOwnerWatchComparison =
+  | { kind: 'baseline' | 'scope-changed' | 'incomplete' }
+  | {
+    kind: 'compared'
+    previousAt: number
+    interrupted: boolean
+    addedWork: number
+    removedWork: number
+    newIssues: number
+    clearedIssues: number
+    revisedIssues: number
+    goalChanged: boolean
+    criteriaChanged: number
+    criteriaRegressed: number
+  }
+
 export interface StudioOwnerWatchReceipt {
   scheduledAt: number
   checkedAt: number
@@ -211,6 +228,7 @@ export interface StudioOwnerWatchReceipt {
   goalRevision?: number
   nextStep?: 'sources' | 'register-work' | 'goal' | 'conflict' | 'gap' | 'stale' | 'uncovered' | 'evidence' | 'issue' | 'stall' | 'none'
   planReview?: StudioOwnerPlanReview
+  comparison?: StudioOwnerWatchComparison
   continuity?: {
     waiting: number
     unavailable: number

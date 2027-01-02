@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { atom, useAtom, useSetAtom } from 'jotai'
-import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot, ProjectOwnerPlanDraft, StudioHistoricalWork, StudioOwnerPlanReview, StudioOwnerWatch, StudioWorkObservation } from '@gravitas/shared'
+import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot, ProjectOwnerPlanDraft, StudioHistoricalWork, StudioOwnerPlanReview, StudioOwnerWatch, StudioOwnerWatchComparison, StudioWorkObservation } from '@gravitas/shared'
 import { activeViewAtom, resumeStudioWorkAtom } from '@/atoms/active-view'
 import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
@@ -200,6 +200,35 @@ function ConfirmedPlanReview({ projectId, review, goalRevision }: {
   </>
 }
 
+function WorkObservationComparison({ comparison }: { comparison: StudioOwnerWatchComparison }) {
+  if (comparison.kind !== 'compared') {
+    const reason = {
+      baseline:'已建立完整核对基线，下一次完整核对时可比较变化。',
+      'scope-changed':'执行环境范围已变化，已按当前范围建立基线。',
+      incomplete:'本轮来源覆盖不完整，待取得完整回执后再比较。',
+    }[comparison.kind]
+    return <p aria-label="项目观察变化">{reason}</p>
+  }
+  const { previousAt, interrupted, addedWork, removedWork, newIssues, clearedIssues, revisedIssues,
+    goalChanged, criteriaChanged, criteriaRegressed } = comparison
+  const items = [
+    addedWork ? `新纳入 Work ${addedWork} 项` : '',
+    removedWork ? `离开观察范围的 Work ${removedWork} 项` : '',
+    newIssues ? `新增待解决问题涉及 ${newIssues} 个 Work` : '',
+    clearedIssues ? `已清除待解决问题的 Work ${clearedIssues} 项` : '',
+    revisedIssues ? `待解决问题有更新的 Work ${revisedIssues} 项` : '',
+    goalChanged ? '项目目标或修订已变化，请核对当前验收标准。'
+      : criteriaChanged ? `验收状态变化 ${criteriaChanged} 项` + (criteriaRegressed ? `，其中 ${criteriaRegressed} 项原有支持需重新核对` : '') : '',
+  ].filter(Boolean)
+  return <div aria-label="项目观察变化" className="mt-2 grid gap-1">
+    <h3 className="font-medium">较上次完整核对的变化</h3>
+    <p className="text-muted-foreground">对照 {new Date(previousAt).toLocaleString()}</p>
+    {interrupted && <p>期间有观察空档，仅比较两次完整核对。</p>}
+    {items.length ? <ul className="list-disc pl-5">{items.map(item=><li key={item}>{item}</li>)}</ul>
+      : <p>这两次核对的 Work 范围、待解决问题和目标验收状态一致。</p>}
+  </div>
+}
+
 function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string; openSummary: () => void }) {
   const api = window.electronAPI.paa.project
   const [data, setData] = useState<StudioOwnerWatch>()
@@ -257,6 +286,7 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
           正常等待 {data.latest.continuity.waiting} · 来源不可核对 {data.latest.continuity.unavailable}
           {' · 停滞 ' + data.latest.continuity.stalled + ' · 停滞尚未确认 ' + data.latest.continuity.unconfirmed}
         </p>}
+        {showAdvice && data.latest.comparison && <WorkObservationComparison comparison={data.latest.comparison}/>}
         {showAdvice && data.latest.nextStep && <p aria-label="最近检查建议">
           {watchNextStep[data.latest.nextStep]}
           {data.latest.goalRevision != null && ' · 检查时目标修订 ' + data.latest.goalRevision}
