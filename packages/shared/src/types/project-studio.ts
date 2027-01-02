@@ -279,6 +279,7 @@ type StudioWorkMutation = { requestId: string } & (
 
 export type StudioWorkRequest = { projectId: string; workspaceId: string } & (
   | { kind: 'list' }
+  | { kind: 'linked-source'; sessionId: string }
   | { kind: 'source'; workId: string; sessionId: string }
   | StudioWorkMutation
 )

@@ -112,6 +112,7 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
     began=Date.now()
     await click('继续工作',card)
     await click('项目工作')
+    assert.equal((await call('linked-source',{ sessionId:scope.primary })).source,undefined)
     await click('查找历史候选')
     const row=id=>'document.querySelector('+JSON.stringify('[data-history-candidate="'+id+'"] input')+')'
     await ready(row(scope.primary),'B2 主候选')
@@ -196,6 +197,24 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
     await ensureRestored()
     restoreMs={ home:homeMs, project:Math.round(performance.now()-projectStart) }
     assert(restoreMs.home<30_000 && restoreMs.project<30_000,'从首页和项目卡片恢复均在 30 秒内')
+    web.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+    web.sendInputEvent({type:'keyUp',keyCode:'Escape'})
+    await ready('!document.querySelector("[role=dialog]")','从项目卡片恢复后关闭 Work')
+    await click('Gravitas 首页')
+    await click('会话与工具')
+    const filter='document.querySelector('+JSON.stringify('[aria-label="筛选项目与会话"]')+')'
+    await ready(filter,'会话与工具的筛选入口')
+    await fill(run,filter,'Atlas Ledger B2 隔离试点')
+    const sessionRow='document.querySelector('+JSON.stringify('[data-resume-session="'+scope.primary+'"]')+')'
+    await ready(sessionRow,'用历史来源会话进入 B2')
+    const sessionStart=performance.now()
+    await run(sessionRow+'.click()')
+    await ready('document.querySelector('+JSON.stringify('[data-studio-session="'+scope.primary+'"]')+')','会话与工具进入项目会话')
+    const projectChat='document.querySelector('+JSON.stringify('[aria-label="项目对话"]')+')'
+    await click('查看关联 Work',projectChat)
+    await ensureRestored()
+    restoreMs.session=Math.round(performance.now()-sessionStart)
+    assert(restoreMs.session<30_000,'从会话与工具恢复 Work 在 30 秒内')
     await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(workId),'重开同一 B2 Work')
     assert(await run(detail+'.querySelector("textarea").value==='+JSON.stringify(issue)))
     assert(await run(detail+'.innerText.includes("完成 B2 合成回款复算")'))

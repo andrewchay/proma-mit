@@ -140,6 +140,14 @@ export function recordHistoryVerification(scope: Scope, workId: string, input: S
 export function studioHistoryWork(request: StudioWorkRequest): StudioWorkResult {
   assertScope(request)
   const context = scopedSessions(request)
+  if (request.kind === 'linked-source') {
+    const { projectId,workspaceId,sessionId } = request
+    const session = context.get(sessionId)
+    const matches = session ? registry(request).works.filter(work=>work.status !== 'archived' && work.sessionIds.includes(sessionId)) : []
+    return { works:[],goals:[],rejected:[], source:session && matches.length===1
+      ? { projectId,workspaceId,sessionId,workId:matches[0]!.id,archived:!!session.archived }
+      : undefined }
+  }
   if (request.kind === 'source') {
     const { projectId, workspaceId, workId, sessionId } = request
     const row = context.get(sessionId)

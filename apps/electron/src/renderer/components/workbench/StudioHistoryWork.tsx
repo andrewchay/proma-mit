@@ -14,7 +14,7 @@ const reviewReasons: Record<StudioHistoryCandidate['review'][number], string> = 
 }
 
 type Scope = Pick<StudioWorkRequest, 'projectId' | 'workspaceId'>
-type Mutation = Exclude<StudioWorkRequest, { kind: 'list' | 'source' }>
+type Mutation = Exclude<StudioWorkRequest, { kind: 'list' | 'source' | 'linked-source' }>
 type WorkMutation = Mutation extends infer Command
   ? Command extends Mutation ? Omit<Command, keyof Scope | 'requestId'> : never
   : never

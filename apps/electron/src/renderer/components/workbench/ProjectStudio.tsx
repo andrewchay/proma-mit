@@ -20,7 +20,7 @@ import { boardData, DocumentPage, filename, StudioBoard, TabIcon } from './Studi
 import { SessionToolsButton, StudioBar, useOpenProjects } from './StudioFrame'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { atom, type PrimitiveAtom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
-import type { RoomEntry, StudioPassage } from '@gravitas/shared'
+import type { RoomEntry, StudioPassage, StudioWorkSourceTarget } from '@gravitas/shared'
 import { ArrowUpRight, CalendarDays, CalendarClock, ChartNoAxesCombined, ListChecks, BookOpen, Globe, LayoutDashboard, MessagesSquare, Settings2 } from 'lucide-react'
 import { settingsOpenAtom, settingsTabAtom, studioSettingsScopeAtom } from '@/atoms/settings-tab'
 import { activeViewAtom, studioProjectIdAtom, studioStartAtom } from '@/atoms/active-view'
@@ -285,8 +285,44 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
   const chat = workspace === entry?.workspaceId && pinned === current ? available.find(row => row.id === pinned) : undefined
   const [workOrigin, setWorkOrigin] = useAtom(studioWorkOriginAtom)
   const returnToWork = useSetAtom(resumeStudioWorkAtom)
+  const conversationId = (archive || chat)?.id
+  const workspaceId = entry?.workspaceId
   const returnOrigin = workOrigin?.projectId === projectId && workOrigin.workspaceId === entry?.workspaceId
-    && workOrigin.sessionId === (archive || chat)?.id ? workOrigin : null
+    && workOrigin.sessionId === conversationId ? workOrigin : null
+  const [linkedWork,setLinkedWork] = useAtom(useMemo(()=>atom<StudioWorkSourceTarget | undefined>(undefined),[]))
+  const workLookup = useRef(0)
+  const currentLink = linkedWork?.projectId===projectId && linkedWork.workspaceId===workspaceId
+    && linkedWork.sessionId===conversationId ? linkedWork : undefined
+  useEffect(() => {
+    const lookup = ++workLookup.current
+    setLinkedWork(undefined)
+    const api = window.electronAPI.paa.project
+    if (returnOrigin || team || !workspaceId || !conversationId || !api.studioHistoryWork) return
+    void api.studioHistoryWork({ projectId,workspaceId,sessionId:conversationId,kind:'linked-source' })
+      .then(({ source }) => { if (lookup===workLookup.current) setLinkedWork(source) })
+      .catch(() => { if (lookup===workLookup.current) setLinkedWork(undefined) })
+    return () => { workLookup.current++ }
+  }, [projectId,workspaceId,conversationId,returnOrigin,team,setLinkedWork])
+
+  async function openLinkedWork() {
+    if (!currentLink) return
+    const lookup = workLookup.current
+    const { projectId,workspaceId,sessionId,workId } = currentLink
+    try {
+      const { source } = await window.electronAPI.paa.project.studioHistoryWork({ projectId,workspaceId,sessionId,kind:'linked-source' })
+      if (lookup!==workLookup.current || store.get(activeViewAtom)!=='project-studio') return
+      if (source?.workId===workId) returnToWork(source)
+      else {
+        setLinkedWork(undefined)
+        setError('关联 Work 已变化，请从项目历史工作列表核对。')
+      }
+    } catch {
+      if (lookup===workLookup.current) {
+        setLinkedWork(undefined)
+        setError('暂时无法核对会话的 Work 归属。')
+      }
+    }
+  }
   const preview = chat && previews.get(chat.id)
   useEffect(() => () => { lifetime.current++ }, [])
   async function verifyProject() {
@@ -523,6 +559,7 @@ function Desk({ resume, insightTab, scope, entry, page, setPage, refresh, doc, s
       <header className="gv-chathead">
         <MessagesSquare size={16}/><strong className="mr-auto">项目对话</strong>
         {returnOrigin && !team && <button className="gv-button gv-link" onClick={() => returnToWork(returnOrigin)}><ArrowLeft size={15}/>返回来源工作</button>}
+        {!returnOrigin && !team && currentLink && <button className="gv-button gv-link" onClick={()=>void openLinkedWork()}>查看关联 Work</button>}
         {team ? <button className="gv-button gv-link" onClick={()=>showTeam(false)}><ArrowLeft size={15}/>返回项目对话</button> : <>
         {chat && <button className="gv-button gv-link" onClick={() => openSession('agent', chat.id, chat.title)}>完整对话</button>}
         <button className="gv-faces" aria-label="项目成员与复核" title="打开双人协同" onClick={members}>
