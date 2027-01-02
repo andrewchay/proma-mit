@@ -1,4 +1,5 @@
 import type { StudioOwnerWatch, StudioOwnerWatchReceipt, StudioOwnerWatchRequest, StudioProjectObservation } from '@gravitas/shared'
+import { z } from 'zod'
 import { studioMaterials } from './project-materials'
 import { getProjectOwnerPlanDraft } from './project-owner-plan-service'
 import { OWNER_PENDING_SWEEP_MS } from './project-owner-management-events'
@@ -15,6 +16,38 @@ type WatchRow = {
   last_success_at: number | null; receipt: string | null; last_gap: string | null
 }
 
+const count = z.number().int().nonnegative()
+const positive = count.positive()
+const reviewTrigger = z.enum(['gap','uncovered','stall'])
+const receiptSchema = z.object({
+  scheduledAt:positive, checkedAt:positive, activationRevision:positive.optional(),
+  previousReceiptUnavailable:z.boolean().optional(), missedChecks:count,
+  coverage:z.enum(['observed','partial','unavailable']),
+  workspaceCount:count, workCount:count, openIssues:count, unresolvedCriteria:count,
+  missingGoal:z.boolean(), goalRevision:positive.optional(),
+  nextStep:z.enum(['sources','register-work','goal','conflict','gap','stale','uncovered','evidence','issue','stall','none']).optional(),
+  planReview:z.discriminatedUnion('kind',[
+    z.object({ kind:z.literal('review'), trigger:reviewTrigger, planVersion:positive, planRevision:positive }),
+    z.object({ kind:z.literal('hold'), reason:z.enum(['no-current-confirmed-plan','plan-unavailable']) }),
+  ]).optional(),
+  continuity:z.object({
+    waiting:count, unavailable:count, unconfirmed:count, stalled:count,
+    overdue:z.array(z.object({ workId:z.string().min(1), progressKey:z.string().min(1), dueAt:positive, observedSince:positive })),
+  }).optional(),
+}) satisfies z.ZodType<StudioOwnerWatchReceipt>
+const gapSchema = z.object({ since:positive, missedChecks:positive })
+
+function readSaved<T>(raw: string | null, schema: z.ZodType<T>): T | undefined {
+  if (raw === null) return
+  try {
+    const result = schema.safeParse(JSON.parse(raw))
+    return result.success ? result.data : undefined
+  } catch {
+    // 此处只降级派生回执；下次成功观察会以原始事实重新取证。
+    return undefined
+  }
+}
+
 function watchRow(projectId: string): WatchRow | undefined {
   return getProjectDb().prepare('SELECT * FROM project_owner_work_watch WHERE project_id=?').get(projectId) as WatchRow | undefined
 }
@@ -22,19 +55,21 @@ function watchRow(projectId: string): WatchRow | undefined {
 function watchView(row?: WatchRow): StudioOwnerWatch {
   if (!row) return { enabled:false, status:'inactive' }
   const enabled = row.enabled === 1
-  const latest = row.receipt ? JSON.parse(row.receipt) as StudioOwnerWatchReceipt : undefined
+  const latest = readSaved(row.receipt,receiptSchema)
+  const lastGap = readSaved(row.last_gap,gapSchema)
   const now = Date.now()
   let status: StudioOwnerWatch['status'] = 'paused'
   if (enabled) {
     if (now >= row.next_at + overdueGraceMs) status = 'overdue'
-    else if (!latest || row.next_at <= now) status = 'checking'
-    else status = latest.coverage === 'observed' ? 'covered' : 'limited'
+    else if (row.receipt === null || row.next_at <= now) status = 'checking'
+    else status = latest?.coverage === 'observed' ? 'covered' : 'limited'
   }
   return {
     enabled, status, nextAt:enabled ? row.next_at : undefined,
     lastSuccessAt:row.last_success_at ?? undefined,
     latest,
-    lastGap:row.last_gap ? JSON.parse(row.last_gap) as StudioOwnerWatch['lastGap'] : undefined,
+    lastGap,
+    historyUnavailable:((row.receipt !== null && !latest) || (row.last_gap !== null && !lastGap)) || undefined,
   }
 }
 
@@ -107,13 +142,14 @@ async function inspect(row: WatchRow, now: number) {
     const checkedAt = Math.max(now,Date.now())
     const missedChecks = Math.floor((now-row.next_at)/intervalMs)
     const works = summary?.works.filter(item=>item.observation.workStatus !== 'archived') ?? []
-    const previousReceipt = watchView(row).latest
+    const previousReceipt = readSaved(row.receipt,receiptSchema)
     const prior = missedChecks === 0 && previousReceipt?.activationRevision === row.revision ? previousReceipt.continuity : undefined
     const continuity = recordContinuity(works,checkedAt,summary?.incomplete === true,prior)
     const coverage = !summary?.checkedWorkspaceCount ? 'unavailable' : summary.incomplete || continuity.unavailable ? 'partial' : 'observed'
     const criteria = summary?.goal?.criteria ?? []
     const receipt: StudioOwnerWatchReceipt = {
       scheduledAt:row.next_at, checkedAt, activationRevision:row.revision, missedChecks, coverage,
+      previousReceiptUnavailable:row.receipt !== null && !previousReceipt || undefined,
       workspaceCount:summary?.checkedWorkspaceCount ?? 0, workCount:works.length,
       openIssues:works.filter(item=>!!item.observation.issue).length,
       unresolvedCriteria:criteria.filter(criterion=>criterion.state !== 'supported').length,
@@ -139,9 +175,13 @@ export async function observeDueOwnerWork(now = Date.now()) {
     JOIN projects project ON project.id=watch.project_id AND project.archived_at IS NULL
     WHERE watch.enabled=1 AND watch.next_at<=? ORDER BY watch.next_at`).all(now) as WatchRow[]
   for (const row of rows) {
-    const current = watchRow(row.project_id)
-    if (current?.enabled !== 1 || current.revision !== row.revision || current.next_at !== row.next_at) continue
-    await inspect(current,now)
+    try {
+      const current = watchRow(row.project_id)
+      if (current?.enabled !== 1 || current.revision !== row.revision || current.next_at !== row.next_at) continue
+      await inspect(current,now)
+    } catch (cause) {
+      console.warn('[Owner 工作观察] 项目检查未写入回执，保留到期待补查',row.project_id,cause)
+    }
   }
 }
 

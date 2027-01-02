@@ -243,10 +243,12 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
       {data.enabled && <p>Owner 可观察并给出人工建议。计划和任务由人处理。</p>}
       {data.status === 'checking' && <p role="status">等待本轮检查回执。</p>}
       {data.status === 'overdue' && <p role="alert">周期检查已逾期。下面保留上次记录，待补查后再核对建议。</p>}
+      {data.historyUnavailable && <p role="status">部分历史检查记录无法核对。</p>}
       {nextAt != null && <p>{data.status === 'overdue' ? '逾期的检查机会' : '下次检查机会'} {new Date(nextAt).toLocaleString()}</p>}
       {data.latest && <div>
         <p>最近检查 {new Date(data.latest.checkedAt).toLocaleString()} · {
           data.latest.coverage === 'observed' ? '已核对' : data.latest.coverage === 'partial' ? '覆盖不完整' : '来源不可用'}</p>
+        {data.latest.previousReceiptUnavailable && <p>上一份观察回执不可用，本轮已重新核对来源。</p>}
         {data.latest.coverage !== 'unavailable' && <>
           <p>覆盖 {data.latest.workspaceCount} 个环境 · {data.latest.workCount} 个 Work · 待解决问题 {data.latest.openIssues}</p>
           <p>{data.latest.missingGoal ? '项目目标或验收标准待确认' : '待复核项目验收项 ' + data.latest.unresolvedCriteria}</p>

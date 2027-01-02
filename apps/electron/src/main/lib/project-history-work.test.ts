@@ -282,3 +282,44 @@ test('等待与来源缺失不会产生停滞，逾期事实无变化才跨两�
   expect(unavailable.lastSuccessAt).toBe(lastCovered)
   expect(listAgentExecutionsByProject(projectId).map(row=>[row.id,row.status])).toEqual([[execution.id,'failed']])
 })
+
+test('旧观察记录损坏或单项目落库失败时，保留缺口并继续其他项目', async () => {
+  const damagedId = createProject({ title:'损坏回执隔离',description:'' }).id
+  const healthyId = createProject({ title:'正常观察隔离',description:'' }).id
+  for (const projectId of [damagedId,healthyId]) {
+    expect(bindWorkspaceToProject(projectId,createAgentWorkspace(projectId).id)).toBeTruthy()
+    await studioOwnerWatch({ projectId,kind:'set',enabled:true })
+  }
+  const db = getProjectDb()
+  const read = (projectId: string) => studioOwnerWatch({ projectId,kind:'read' })
+  const due = (projectId: string, at: number) => db.prepare('UPDATE project_owner_work_watch SET next_at=? WHERE project_id=?').run(at,projectId)
+  const now = Date.now()
+  const previousSuccess = (await read(damagedId)).lastSuccessAt
+  db.prepare('UPDATE project_owner_work_watch SET receipt=?, last_gap=? WHERE project_id=?')
+    .run('{', '[]', damagedId)
+  due(damagedId,now-120_000)
+  due(healthyId,now-60_000)
+  expect(await read(damagedId)).toMatchObject({ historyUnavailable:true,status:'overdue',lastSuccessAt:previousSuccess })
+  expect((await read(damagedId)).latest).toBeUndefined()
+
+  db.exec(`CREATE TABLE failed_watch_project (id TEXT PRIMARY KEY);
+    CREATE TRIGGER fail_watch_write BEFORE UPDATE ON project_owner_work_watch
+    WHEN OLD.project_id IN (SELECT id FROM failed_watch_project)
+    BEGIN SELECT RAISE(ABORT,'isolated watch write failure'); END;`)
+  db.prepare('INSERT INTO failed_watch_project VALUES (?)').run(damagedId)
+  try {
+    await observeDueOwnerWork(now)
+    expect((await read(healthyId)).latest).toMatchObject({ scheduledAt:now-60_000,coverage:'observed' })
+    expect(await read(damagedId)).toMatchObject({ historyUnavailable:true, status:'overdue', lastSuccessAt:previousSuccess })
+  } finally {
+    db.exec('DROP TRIGGER fail_watch_write; DROP TABLE failed_watch_project')
+  }
+  await observeDueOwnerWork(now)
+  const recovered = await read(damagedId)
+  expect(recovered.latest).toMatchObject({ scheduledAt:now-120_000,coverage:'observed',previousReceiptUnavailable:true })
+  expect(recovered.latest?.continuity?.stalled).toBe(0)
+  expect(recovered.historyUnavailable).toBe(true)
+  expect(recovered.lastGap).toBeUndefined()
+  expect(listAgentExecutionsByProject(damagedId)).toHaveLength(0)
+  expect(listAgentExecutionsByProject(healthyId)).toHaveLength(0)
+})

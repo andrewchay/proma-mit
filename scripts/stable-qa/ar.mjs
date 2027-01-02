@@ -182,6 +182,7 @@ export async function checkDesktop(win, dir) {
   checks.push(restart ? 'b2-owner-plan-review-versioned-and-read-only' : 'b2-owner-plan-review-quiet-while-waiting')
   checks.push(restart ? 'b2-owner-watch-overdue-recovery-and-pause' : 'b2-owner-watch-never-activated-and-covered')
   checks.push(restart ? 'b2-owner-plan-review-rechecks-the-current-plan' : 'b2-owner-plan-evidence-requires-a-review')
+  checks.push(restart ? 'b2-owner-watch-rebuilds-unreadable-receipt' : 'b2-owner-watch-valid-receipt-is-readable')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation,b2,ownerWatchDelayMs})+'\n')

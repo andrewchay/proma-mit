@@ -200,6 +200,7 @@ export interface StudioOwnerWatchReceipt {
   scheduledAt: number
   checkedAt: number
   activationRevision?: number
+  previousReceiptUnavailable?: boolean
   missedChecks: number
   coverage: 'observed' | 'partial' | 'unavailable'
   workspaceCount: number
@@ -222,6 +223,7 @@ export interface StudioOwnerWatchReceipt {
 export interface StudioOwnerWatch {
   enabled: boolean
   status: 'inactive' | 'paused' | 'checking' | 'covered' | 'limited' | 'overdue'
+  historyUnavailable?: boolean
   nextAt?: number
   lastSuccessAt?: number
   lastGap?: { since: number; missedChecks: number }
