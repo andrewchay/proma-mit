@@ -36,6 +36,7 @@ beforeAll(async () => {
     import { StudioSurface } from '${renderer}/components/workbench/StudioSurface'
     import { homePageAtom, studioSessionAtom } from '${renderer}/atoms/active-view'
     import { WorkbenchView } from '${renderer}/components/workbench/WorkbenchView'
+    import { StudioHistoryWork } from '${renderer}/components/workbench/StudioHistoryWork'
     import { historicalWorkPositionKey, rememberHistoricalWorkScope } from '${renderer}/components/workbench/workbench-model'
     import { NewMediaModuleView } from '${renderer}/components/new-media/NewMediaModuleView'
     import { activeViewAtom, studioProjectIdAtom, studioStartAtom } from '${renderer}/atoms/active-view'
@@ -61,6 +62,7 @@ beforeAll(async () => {
     const ok = value => ({ok:true, value})
     const empty = async () => []
     const savedFollowUps = []
+    const openedWorkSources = []
     const browserCalls = {open:[],navigate:[],create:[],select:[],closeTab:[],capture:[],bounds:[],close:[]}
     let browserSession = null
     const agentQuestions = []
@@ -203,6 +205,17 @@ beforeAll(async () => {
           ? Promise.resolve({works:[{id:source.workId,title:'B2 合成 Work',status:'active',sources:[{...source,available:true}]}]})
           : new Promise(resolve=>{window.finishWorkLookup=()=>resolve({source})})
       },
+      workDetail:()=>{
+        window.workDetailFixture=true
+        const source = {projectId:'p0',workspaceId:'ws',workId:'w0',sessionId:'agent-1',archived:false}
+        project.studioHistoryWork=({kind})=>kind==='list'
+          ? Promise.resolve({works:[{id:source.workId,title:'B2 合成 Work',revision:1,status:'active',issue:'',goals:[],tasks:[],
+              sources:[{...source,title:'合成历史会话',available:true}]}],goals:[],tasks:[]})
+          : new Promise(resolve=>{window.finishWorkLookup=()=>resolve({source})})
+        project.studioMaterials=async()=>({rows:[],notices:[]})
+        store.set(activeViewAtom,'project-studio')
+      },
+      openedWorkSources:()=>openedWorkSources,
       history:()=>{
         store.set(draftSessionIdsAtom,new Set(['unsent']))
         store.set(conversationsAtom,[
@@ -220,6 +233,8 @@ beforeAll(async () => {
     function App() {
       const view=useAtomValue(activeViewAtom)
       const session=useAtomValue(currentAgentSessionIdAtom)
+      if(view==='project-studio' && window.workDetailFixture) return <StudioHistoryWork projectId="p0" workspaceId="ws"
+        openSource={id=>openedWorkSources.push(id)}/>
       if(view==='conversations' && session==='agent-project') return <StudioSurface>对话内容</StudioSurface>
       return <><ModeSwitcher/><button type="button" onClick={window.fixture.workbench}>打开工作台</button>
         {view==='workbench' ? <WorkbenchView/> : view==='new-media' ? <NewMediaModuleView/> : <p>当前视图：{view}</p>}</>
@@ -820,3 +835,19 @@ browserTest('晚到的 Work 恢复结果不会覆盖随后选择的页面', asyn
   await finish()
   expect(await page.evaluate('window.fixture.facts()')).toMatchObject({ view:'project-studio',project:'p0' })
 }, 20000)
+
+browserTest('离开 Work 详情后，迟到的来源回执不会打开会话', async () => {
+  await renderWorkbenchFixture(1,1280)
+  await page.evaluate('window.fixture.workDetail()')
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
+  const sources = () => page.evaluate('window.fixture.openedWorkSources()')
+  await click('B2 合成 Work')
+  await click('继续来源会话')
+  await click('返回历史工作列表')
+  await page.evaluate('window.finishWorkLookup()')
+  expect(await sources()).toEqual([])
+  await click('B2 合成 Work')
+  await click('继续来源会话')
+  await page.evaluate('window.finishWorkLookup()')
+  expect(await sources()).toEqual(['agent-1'])
+}, 16000)

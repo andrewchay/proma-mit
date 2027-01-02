@@ -303,6 +303,12 @@ Stable QA 0.14.322 首启及自动重开各 73 项通过，[演练回执](qa-ar/
 
 - macOS arm64 隔离 Stable QA 0.14.322 在新的隔离包重试，首启和自动重开各 95 项通过。[实机回执](qa-ar/AR-B2-Source-Freshness.jsonl)含重复绑定继续使用有效回执、下次到期前撤回立即提示、重绑后正常建基线。SQLite 回归复现撤回后显示旧覆盖，核对读取前后监督表及业务状态一致。
 
+### W05.04、W05.05 B2 离开 Work 详情后丢弃迟到的来源回执
+
+2027-01-02 · 基于 `9a76e3d41`。Work 详情中快速返回列表或卸载时，丢弃该页未完成的会话来源或文件预览回执，避免继续旧会话或改写预览位置。保留已有来源核对和正常续接。
+
+- 工作台 Chromium 25 项通过。新增反例让来源回执在离开详情之后返回，再次打开仍可继续同一来源。macOS arm64 隔离 Stable QA 0.14.322 首启与自动重开各 96 项通过。[实机回执](qa-ar/AR-B2-Detail-Navigation.jsonl)覆盖浏览归档前返回列表、随后仍可打开原 Work。
+
 ## 架构整改入口
 
 沿用 2026-12-28 确认的分工。[产品需求](Gravitas-2.0-PRD.md)和[正式架构](Gravitas-2.0-Architecture.md)分别维护用户承诺和系统契约。本表统一维护开发状态、验收和计分。[决策](Gravitas-Architecture-Decisions.md)解释取舍，[纪要](Gravitas-Architecture-Review-2026-12-28.md)保存审查时的发现，[整改专项](Gravitas-Architecture-Remediation.md#差距主责表)只跟踪原批未覆盖的差距。

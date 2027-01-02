@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { StudioHistoricalWork, StudioHistoryCandidate, StudioMaterial, StudioMaterialsResult, StudioWorkRequest, StudioWorkResult, StudioWorkSourceTarget, StudioWorkVerification, StudioWorkObservation, StudioWorkTask } from '@gravitas/shared'
 import { Button } from '@/components/ui/button'
 import { displayConversationTitle } from '../../../types/conversation-title'
@@ -168,6 +168,12 @@ function WorkDetails({ projectId, workspaceId, work, goals, tasks, busy, openSou
   const choices = [...goals, ...work.goals.filter(goal => !goal.available)]
   const workId = work.id
   const remembered = 'gravitas:work-material:' + workId
+  const open = useRef(false)
+
+  useLayoutEffect(() => {
+    open.current = true
+    return () => { open.current = false }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -201,10 +207,11 @@ function WorkDetails({ projectId, workspaceId, work, goals, tasks, busy, openSou
     const { id, resume } = material
     try {
       const read = await api.studioMaterials({ kind:'preview', projectId, id })
+      if (!open.current) return
       setPreview({ id, text:read.preview ?? read.notices.join(' ') })
       if (resume) localStorage.setItem(remembered, resume.key + ':' + resume.version)
-    } catch { setError('资料权限或版本已变化，请重新打开工作。') }
-    finally { setReading(false) }
+    } catch { if (open.current) setError('资料权限或版本已变化，请重新打开工作。') }
+    finally { if (open.current) setReading(false) }
   }
 
   async function openLinkedSource(sessionId: string) {
@@ -212,15 +219,15 @@ function WorkDetails({ projectId, workspaceId, work, goals, tasks, busy, openSou
     setError('')
     try {
       const { source } = await api.studioHistoryWork({ kind:'source', projectId, workspaceId, workId, sessionId })
-      if (source) openSource(source.sessionId, source.archived, source)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '来源会话暂不可用。') }
-    finally { setReading(false) }
+      if (source && open.current) openSource(source.sessionId, source.archived, source)
+    } catch (cause) { if (open.current) setError(cause instanceof Error ? cause.message : '来源会话暂不可用。') }
+    finally { if (open.current) setReading(false) }
   }
 
   return <article data-historical-work={work.id} aria-label="历史 Work" className="grid gap-3 rounded-lg border p-3 text-sm">
     <div className="flex items-center justify-between gap-2">
       <h3 className="font-semibold">{work.title}</h3>
-      <Button variant="ghost" disabled={busy} onClick={close}>返回历史工作列表</Button>
+      <Button variant="ghost" disabled={busy} onClick={() => { open.current = false; close() }}>返回历史工作列表</Button>
     </div>
     <section aria-label="来源会话" className="grid gap-1">
       <h4 className="font-medium">来源会话</h4>

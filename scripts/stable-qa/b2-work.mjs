@@ -252,6 +252,14 @@ export async function checkB2Work(win, dir, restart, { run, ready, click }) {
   assert(!await run('Boolean('+detail+')'))
   await click('打开上次 Work',destination)
   await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(readFileSync(dir+'/b2-work-id','utf8')),'再次发起时仍能正常恢复原 Work')
+  await ready(button('查看归档来源',detail)+'?.disabled===false','归档来源可打开')
+  await run(button('查看归档来源',detail)+'.click();'+button('返回历史工作列表',detail)+'.click()')
+  await ready('!'+detail,'离开详情后保留历史工作列表')
+  await call('list')
+  assert(!await run('Boolean(document.querySelector(\'[aria-label="归档预览"]\'))'))
+  const workList='document.querySelector(\'[aria-label="历史工作候选"]\')'
+  await click(title,workList)
+  await ready(detail+'?.getAttribute("data-historical-work")==='+JSON.stringify(readFileSync(dir+'/b2-work-id','utf8')),'新操作可重新打开同一 Work')
   const rehearsal=restart?reopenB2Rehearsal(dir,scope):finishB2Rehearsal(dir,scope)
   return { elapsedMs, restoreMs, originalResponses:1, recovered:restart, mode:'local-synthetic', rehearsal }
 }
