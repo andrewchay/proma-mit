@@ -1,10 +1,13 @@
 import type { StudioOwnerWatch, StudioOwnerWatchReceipt, StudioOwnerWatchRequest, StudioProjectObservation } from '@gravitas/shared'
 import { studioMaterials } from './project-materials'
 import { getProjectOwnerPlanDraft } from './project-owner-plan-service'
+import { OWNER_PENDING_SWEEP_MS } from './project-owner-management-events'
 import { getProject, getProjectDb } from './project-sqlite-store'
 
 // W00.08 活跃 Work 的默认审视周期。实际唤醒沿用 Owner 主进程恢复扫描。
 const intervalMs = 15 * 60_000
+// 允许正常排队，连续错过两个短扫描机会再标记逾期。
+const overdueGraceMs = 2 * OWNER_PENDING_SWEEP_MS
 const inFlight = new Set<string>()
 
 type WatchRow = {
@@ -17,11 +20,21 @@ function watchRow(projectId: string): WatchRow | undefined {
 }
 
 function watchView(row?: WatchRow): StudioOwnerWatch {
+  if (!row) return { enabled:false, status:'inactive' }
+  const enabled = row.enabled === 1
+  const latest = row.receipt ? JSON.parse(row.receipt) as StudioOwnerWatchReceipt : undefined
+  const now = Date.now()
+  let status: StudioOwnerWatch['status'] = 'paused'
+  if (enabled) {
+    if (now >= row.next_at + overdueGraceMs) status = 'overdue'
+    else if (!latest || row.next_at <= now) status = 'checking'
+    else status = latest.coverage === 'observed' ? 'covered' : 'limited'
+  }
   return {
-    enabled:row?.enabled === 1, nextAt:row?.enabled === 1 ? row.next_at : undefined,
-    lastSuccessAt:row?.last_success_at ?? undefined,
-    latest:row?.receipt ? JSON.parse(row.receipt) as StudioOwnerWatchReceipt : undefined,
-    lastGap:row?.last_gap ? JSON.parse(row.last_gap) as StudioOwnerWatch['lastGap'] : undefined,
+    enabled, status, nextAt:enabled ? row.next_at : undefined,
+    lastSuccessAt:row.last_success_at ?? undefined,
+    latest,
+    lastGap:row.last_gap ? JSON.parse(row.last_gap) as StudioOwnerWatch['lastGap'] : undefined,
   }
 }
 
@@ -94,12 +107,13 @@ async function inspect(row: WatchRow, now: number) {
     const checkedAt = Math.max(now,Date.now())
     const missedChecks = Math.floor((now-row.next_at)/intervalMs)
     const works = summary?.works.filter(item=>item.observation.workStatus !== 'archived') ?? []
-    const prior = missedChecks === 0 ? watchView(row).latest?.continuity : undefined
+    const previousReceipt = watchView(row).latest
+    const prior = missedChecks === 0 && previousReceipt?.activationRevision === row.revision ? previousReceipt.continuity : undefined
     const continuity = recordContinuity(works,checkedAt,summary?.incomplete === true,prior)
     const coverage = !summary?.checkedWorkspaceCount ? 'unavailable' : summary.incomplete || continuity.unavailable ? 'partial' : 'observed'
     const criteria = summary?.goal?.criteria ?? []
     const receipt: StudioOwnerWatchReceipt = {
-      scheduledAt:row.next_at, checkedAt, missedChecks, coverage,
+      scheduledAt:row.next_at, checkedAt, activationRevision:row.revision, missedChecks, coverage,
       workspaceCount:summary?.checkedWorkspaceCount ?? 0, workCount:works.length,
       openIssues:works.filter(item=>!!item.observation.issue).length,
       unresolvedCriteria:criteria.filter(criterion=>criterion.state !== 'supported').length,

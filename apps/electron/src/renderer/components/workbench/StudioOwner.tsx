@@ -163,14 +163,29 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   const [refresh, reload] = useState(0)
-  const planReview = data?.latest?.planReview
+  const nextAt = data?.nextAt
+  const showAdvice = !error && (data?.status === 'covered' || data?.status === 'limited')
+  const planReview = showAdvice ? data?.latest?.planReview : undefined
   useEffect(() => {
+    if (busy) return
     let active = true
     api.studioOwnerWatch({ projectId, kind:'read' })
       .then(next => { if (active) { setData(next); setError(false) } })
       .catch(() => { if (active) setError(true) })
     return () => { active = false }
-  }, [api,projectId,refresh])
+  }, [api,projectId,refresh,busy])
+  useEffect(() => {
+    if (nextAt == null || busy) return
+    const readVisible = () => { if (document.visibilityState === 'visible') reload(value=>value+1) }
+    const timer = window.setTimeout(readVisible,Math.max(nextAt-Date.now(),15_000))
+    document.addEventListener('visibilitychange',readVisible)
+    window.addEventListener('focus',readVisible)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange',readVisible)
+      window.removeEventListener('focus',readVisible)
+    }
+  }, [nextAt,refresh,busy])
   async function toggle() {
     setBusy(true)
     setError(false)
@@ -181,8 +196,11 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
   return <section aria-label="Owner 周期只读观察" className="gv-call my-3 grid gap-2">
     <h2 className="font-medium">周期只读观察</h2>
     {data && <>
-      <p>{data.enabled ? '已启用 · 应用在线时检查' : '未启用'} · 范围为项目已登记 Work</p>
-      {data.enabled && data.nextAt != null && <p>下次检查机会 {new Date(data.nextAt).toLocaleString()}</p>}
+      <p>{data.enabled ? '已启用 · 应用在线时检查' : data.status === 'paused' ? '未启用 · 已暂停' : '未启用'} · 范围为项目已登记 Work</p>
+      {data.enabled && <p>Owner 可观察并给出人工建议。计划和任务由人处理。</p>}
+      {data.status === 'checking' && <p role="status">等待本轮检查回执。</p>}
+      {data.status === 'overdue' && <p role="alert">周期检查已逾期。下面保留上次记录，待补查后再核对建议。</p>}
+      {nextAt != null && <p>{data.status === 'overdue' ? '逾期的检查机会' : '下次检查机会'} {new Date(nextAt).toLocaleString()}</p>}
       {data.latest && <div>
         <p>最近检查 {new Date(data.latest.checkedAt).toLocaleString()} · {
           data.latest.coverage === 'observed' ? '已核对' : data.latest.coverage === 'partial' ? '覆盖不完整' : '来源不可用'}</p>
@@ -194,7 +212,7 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
           正常等待 {data.latest.continuity.waiting} · 来源不可核对 {data.latest.continuity.unavailable}
           {' · 停滞 ' + data.latest.continuity.stalled + ' · 停滞尚未确认 ' + data.latest.continuity.unconfirmed}
         </p>}
-        {data.latest.nextStep && <p aria-label="最近检查建议">
+        {showAdvice && data.latest.nextStep && <p aria-label="最近检查建议">
           {watchNextStep[data.latest.nextStep]}
           {data.latest.goalRevision != null && ' · 检查时目标修订 ' + data.latest.goalRevision}
         </p>}

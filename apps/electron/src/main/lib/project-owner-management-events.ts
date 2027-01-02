@@ -1,3 +1,5 @@
+export const OWNER_PENDING_SWEEP_MS = 30_000
+
 /** 此总线仅提示后台重读持久事件；不能作为已提交事实或执行许可。 */
 const listeners = new Set<(projectId: string) => void>()
 export function onOwnerManagementWake(listener: (projectId: string) => void): () => void {

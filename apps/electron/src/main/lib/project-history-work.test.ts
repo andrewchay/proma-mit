@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -197,12 +197,18 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
 
   updateTaskWithoutOwnerScheduleWake(other.id,{ workspaceId:workspace.id })
   const watch = () => studioOwnerWatch({ projectId,kind:'read' })
-  expect(await watch()).toMatchObject({ enabled:false })
+  expect(await watch()).toMatchObject({ enabled:false, status:'inactive' })
   const enabled = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
   expect(enabled.latest).toMatchObject({ coverage:'observed', openIssues:0, unresolvedCriteria:1, nextStep:'stale', goalRevision:2 })
   const nextAt = enabled.nextAt!
   const period = nextAt-enabled.latest!.checkedAt
   const recovery = nextAt+2*period
+  const windowClock = spyOn(Date,'now').mockReturnValue(nextAt)
+  try {
+    expect(await watch()).toMatchObject({ status:'checking', latest:enabled.latest })
+    windowClock.mockReturnValue(recovery)
+    expect(await watch()).toMatchObject({ status:'overdue', latest:enabled.latest, lastSuccessAt:enabled.lastSuccessAt })
+  } finally { windowClock.mockRestore() }
   await Promise.all([observeDueOwnerWork(recovery),observeDueOwnerWork(recovery)])
   const recovered = await watch()
   expect(recovered.latest).toMatchObject({ scheduledAt:nextAt, checkedAt:recovery, missedChecks:2 })
@@ -212,7 +218,7 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   closeProjectDb()
   await initProjectDb()
   await observeDueOwnerWork(recovery+period*2)
-  expect(await watch()).toMatchObject({ enabled:false, latest:recovered.latest, lastGap:recovered.lastGap })
+  expect(await watch()).toMatchObject({ enabled:false, status:'paused', latest:recovered.latest, lastGap:recovered.lastGap })
   unbindWorkspaceFromProject(projectId,workspace.id)
   const withoutSources = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
   expect(withoutSources.latest).toMatchObject({ coverage:'unavailable', nextStep:'sources' })
@@ -262,9 +268,17 @@ test('等待与来源缺失不会产生停滞，逾期事实无变化才跨两�
   await observeDueOwnerWork(gap)
   const afterGap = await watch()
   expect(afterGap.latest).toMatchObject({ missedChecks:2, continuity:{ stalled:0, overdue:[{ observedSince:gap }] } })
+  const resumeAt = afterGap.nextAt!
+  const pausedClock = spyOn(Date,'now').mockReturnValue(resumeAt)
+  try {
+    await studioOwnerWatch({ projectId,kind:'set',enabled:false })
+    const resumed = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
+    expect(resumed.latest).toMatchObject({ coverage:'observed', continuity:{ stalled:0, overdue:[{ observedSince:resumeAt }] } })
+  } finally { pausedClock.mockRestore() }
+  const lastCovered = (await watch()).lastSuccessAt
   updateAgentSessionMeta(session.id,{ projectId:createProject({ title:'其他项目', description:'' }).id })
   const unavailable = await inspectAtNext()
   expect(unavailable.latest).toMatchObject({ coverage:'partial', nextStep:'sources', continuity:{ unavailable:1, stalled:0, overdue:[] } })
-  expect(unavailable.lastSuccessAt).toBe(afterGap.lastSuccessAt)
+  expect(unavailable.lastSuccessAt).toBe(lastCovered)
   expect(listAgentExecutionsByProject(projectId).map(row=>[row.id,row.status])).toEqual([[execution.id,'failed']])
 })

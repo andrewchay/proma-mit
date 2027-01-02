@@ -10,7 +10,7 @@ import { prepareOwnerUnchangedAnswer, projectOwnerManagementRunResult } from './
 import { getProjectOwnerGoalDraft } from './project-owner-goal-service'
 import { confirmProjectOwnerPlanDraftForOwner, getCurrentBoundRevisionRetrySource, getProjectOwnerPlanDraft, getProjectOwnerPlanningContext, isOwnerRevisionCurrentForAutomation, matchesCurrentBoundRevisionRetry, ownerPlanNeedsDeliveryScopeConfirmation, ownerPlanRequestsUserConfirmation } from './project-owner-plan-service'
 import { getOwnerRuntimeBinding, ownerConfigurationReason, prepareOwnerPlanning, resolveOwnerRuntimeBindingFromDefaults, OWNER_BOUND_REVISION_RETRY_PREFIX, OWNER_INITIAL_PLAN_RETRY_PREFIX, OWNER_QUALITY_RETRY_PREFIX, ownerInitialPlanRetryRequestId } from './project-owner-runtime-binding'
-import { onOwnerManagementChanged, onOwnerManagementWake, type OwnerManagementChanged } from './project-owner-management-events'
+import { onOwnerManagementChanged, onOwnerManagementWake, OWNER_PENDING_SWEEP_MS, type OwnerManagementChanged } from './project-owner-management-events'
 import { hasOwnerAssignmentResponse, ownerObservationNeedsReconciliation, appendOwnerManagementMessage, appendOwnerManagementTrace, consumeOwnerManagementEvent, getOwnerManagementMessage, getOwnerManager, listPendingOwnerManagementEvents, recordOwnerManagementAssignmentRecheck, recordOwnerManagementRenewalRecheck, recordStaleOwnerManagementTrace } from './project-owner-management-store'
 import * as store from './project-sqlite-store'
 import { nextOwnerExecutionObservationDeadline, scanOwnerExecutionObservations } from './project-owner-management-execution'
@@ -566,7 +566,7 @@ function queuedOwnerManagementExecutions(projectId?: string): { id: string; proj
   `).all(...(projectId === undefined ? [] : [projectId])) as { id: string; projectId: string; taskId: string }[]
 }
 
-export const OWNER_PENDING_SWEEP_MS = 30_000
+export { OWNER_PENDING_SWEEP_MS } from './project-owner-management-events'
 export const OWNER_RECOVERY_SWEEP_MS = 5 * 60_000
 
 /** 只取项目 ID。待处理扫描由部分索引覆盖，恢复扫描也排除从未启用或已归档项目。 */

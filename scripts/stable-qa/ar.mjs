@@ -180,6 +180,7 @@ export async function checkDesktop(win, dir) {
   checks.push(restart ? 'b2-overdue-reason-links-to-original-work' : 'b2-waiting-reason-visible-in-project-review')
   checks.push(restart ? 'b2-owner-watch-runs-on-short-sweep' : 'b2-owner-watch-keeps-check-interval')
   checks.push(restart ? 'b2-owner-plan-review-versioned-and-read-only' : 'b2-owner-plan-review-quiet-while-waiting')
+  checks.push(restart ? 'b2-owner-watch-overdue-recovery-and-pause' : 'b2-owner-watch-never-activated-and-covered')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation,b2,ownerWatchDelayMs})+'\n')
