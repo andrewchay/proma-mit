@@ -1,0 +1,10 @@
+{"scenario":"watch-health","event":"first-check","at":"2027-01-02T09:11:42.466Z","elapsedMs":340,"intervalMs":900000,"commit":"c18105b177ff0313eca1aa809492895e09a52339"}
+{"scenario":"watch-health","event":"no-change-check","at":"2027-01-02T09:26:42.874Z","elapsedMs":900748,"checkedAt":1798882002500,"dueDelayMs":43}
+{"scenario":"watch-health","event":"missed-while-loop-online","at":"2027-01-02T09:42:43.245Z","elapsedMs":1861119,"lastSuccessAt":1798882002500,"overdueAt":1798882902500}
+{"scenario":"watch-health","event":"scan-recovered","at":"2027-01-02T09:43:13.262Z","elapsedMs":1891136,"checkedAt":1798882992539,"dueDelayMs":90039}
+{"scenario":"watch-health","event":"closed-db","at":"2027-01-02T09:43:13.264Z","elapsedMs":1891138,"restartAfter":1798884795539}
+{"scenario":"watch-health","event":"reopen-recovered","at":"2027-01-02T10:13:20.766Z","elapsedMs":3698640,"missedChecks":1,"checkedAt":1798884795768}
+{"scenario":"watch-health","event":"passed","at":"2027-01-02T10:28:16.226Z","elapsedMs":4594100,"checkedAt":1798885695823,"dueDelayMs":55,"unchanged":["works","tasks","executions","plans","grants"]}
+{"scenario":"watch-comparison","event":"complete-baseline","at":"2027-01-02T10:15:06.243Z","elapsedMs":352,"commit":"369150e9f90ac97540ad4f1ed95ef47d0cc8c4b9","dueAt":1798885806239,"openIssues":1}
+{"scenario":"watch-comparison","event":"human-edits-recorded","at":"2027-01-02T10:15:06.254Z","elapsedMs":363,"cleared":1,"added":1}
+{"scenario":"watch-comparison","event":"passed","at":"2027-01-02T10:30:06.702Z","elapsedMs":900811,"dueDelayMs":105,"openIssues":1,"newIssues":1,"clearedIssues":1,"unchangedAfterHumanEdit":true}
