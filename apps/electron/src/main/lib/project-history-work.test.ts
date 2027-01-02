@@ -198,7 +198,7 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   const watch = () => studioOwnerWatch({ projectId,kind:'read' })
   expect(await watch()).toMatchObject({ enabled:false })
   const enabled = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
-  expect(enabled.latest).toMatchObject({ coverage:'observed', openIssues:0, unresolvedCriteria:1 })
+  expect(enabled.latest).toMatchObject({ coverage:'observed', openIssues:0, unresolvedCriteria:1, nextStep:'stale', goalRevision:2 })
   const nextAt = enabled.nextAt!
   const period = nextAt-enabled.latest!.checkedAt
   const recovery = nextAt+2*period
@@ -212,5 +212,9 @@ test('任务完成不代替核验，人的证据按文件和目标修订复核',
   await initProjectDb()
   await observeDueOwnerWork(recovery+period*2)
   expect(await watch()).toMatchObject({ enabled:false, latest:recovered.latest, lastGap:recovered.lastGap })
+  unbindWorkspaceFromProject(projectId,workspace.id)
+  const withoutSources = await studioOwnerWatch({ projectId,kind:'set',enabled:true })
+  expect(withoutSources.latest).toMatchObject({ coverage:'unavailable', nextStep:'sources' })
+  expect(withoutSources.lastSuccessAt).toBe(recovered.lastSuccessAt)
   expect(listAgentExecutionsByProject(projectId)).toHaveLength(1)
 })

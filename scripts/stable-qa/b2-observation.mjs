@@ -112,13 +112,16 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
   await ready('!document.querySelector("[role=dialog]")','关闭工作详情')
   await click('项目 Owner')
   const panel='document.querySelector('+JSON.stringify('[aria-label="Owner 周期只读观察"]')+')'
+  const advice=panel+'?.querySelector('+JSON.stringify('[aria-label="最近检查建议"]')+')?.textContent'
   await ready(panel,'周期观察入口')
   if (!restart) {
     await click('启用周期只读观察',panel)
     await ready(panel+'?.innerText.includes("待解决问题 1")','首次观察记录 B2 未决问题')
+    await ready(advice+'?.includes("核对仍然开放的问题")','当前依据已支持，建议先核对未决问题')
     const first=await run(read)
     assert(first.enabled && first.latest.coverage==='observed')
     assert.equal(first.latest.unresolvedCriteria,0)
+    assert.equal(first.latest.goalRevision,2)
     const interval=first.nextAt-first.latest.checkedAt
     assert.equal(interval,15*60_000)
     // 预置已经错过两个周期的到期点。应用自动重开后由实际管理循环补查。
@@ -133,10 +136,16 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     await ready(read+'.then(value=>value.latest?.scheduledAt==='+scheduledAt+')','无新任务事件时补查当前 Work')
     await click('更新周期观察记录',panel)
     await ready(panel+'?.innerText.includes("待解决问题 0")','人工关闭后不再显示旧问题')
+    await ready(advice+'?.includes("复核已换版的依据或目标")','换版后建议转为核对当前证据')
+    assert(!await run(advice+'?.includes("核对仍然开放的问题")'))
     assert(await run(panel+'.innerText.includes("待复核项目验收项 1")'))
     assert(await run(panel+'.innerText.includes("漏查 2 次")'))
     await click('暂停周期观察',panel)
     await ready(panel+'?.innerText.includes("未启用")','可暂停周期观察')
+    await click('查看项目状态来源',panel)
+    const summary='document.querySelector('+JSON.stringify('[aria-label="项目状态汇总"]')+')'
+    await click('核对项目状态',summary)
+    await ready(summary+'?.innerText.includes("依据需重验")','同一项目看板可查看建议依据')
   }
   assert.deepEqual(signature(),before)
 }

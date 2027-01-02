@@ -197,6 +197,8 @@ export interface StudioOwnerWatchReceipt {
   openIssues: number
   unresolvedCriteria: number
   missingGoal: boolean
+  goalRevision?: number
+  nextStep?: 'sources' | 'register-work' | 'goal' | 'conflict' | 'gap' | 'stale' | 'uncovered' | 'evidence' | 'issue' | 'none'
 }
 
 export interface StudioOwnerWatch {

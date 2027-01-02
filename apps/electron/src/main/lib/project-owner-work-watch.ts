@@ -24,6 +24,22 @@ function watchView(row?: WatchRow): StudioOwnerWatch {
   }
 }
 
+function suggestedNextStep(
+  receipt: StudioOwnerWatchReceipt,
+  criteria: NonNullable<StudioProjectObservation['goal']>['criteria'],
+): NonNullable<StudioOwnerWatchReceipt['nextStep']> {
+  if (receipt.coverage !== 'observed') return 'sources'
+  if (!receipt.workCount) return 'register-work'
+  if (receipt.missingGoal) return 'goal'
+  const states = new Set(criteria.map(criterion => criterion.state))
+  if (states.has('conflict')) return 'conflict'
+  if (states.has('gap')) return 'gap'
+  if (states.has('stale')) return 'stale'
+  if (states.has('uncovered')) return 'uncovered'
+  if (states.has('missing')) return 'evidence'
+  return receipt.openIssues ? 'issue' : 'none'
+}
+
 async function inspect(row: WatchRow, now: number) {
   const projectId = row.project_id
   if (inFlight.has(projectId)) return
@@ -39,13 +55,16 @@ async function inspect(row: WatchRow, now: number) {
     const missedChecks = Math.floor((now-row.next_at)/intervalMs)
     const coverage = !summary?.checkedWorkspaceCount ? 'unavailable' : summary.incomplete ? 'partial' : 'observed'
     const works = summary?.works.filter(item=>item.observation.workStatus !== 'archived') ?? []
+    const criteria = summary?.goal?.criteria ?? []
     const receipt: StudioOwnerWatchReceipt = {
       scheduledAt:row.next_at, checkedAt, missedChecks, coverage,
       workspaceCount:summary?.checkedWorkspaceCount ?? 0, workCount:works.length,
       openIssues:works.filter(item=>!!item.observation.issue).length,
-      unresolvedCriteria:summary?.goal?.criteria.filter(criterion=>criterion.state !== 'supported').length ?? 0,
-      missingGoal:!summary?.goal?.criteria.length,
+      unresolvedCriteria:criteria.filter(criterion=>criterion.state !== 'supported').length,
+      missingGoal:!criteria.length,
+      goalRevision:summary?.goal?.revision,
     }
+    receipt.nextStep = suggestedNextStep(receipt,criteria)
     // 暂停、重新启用、项目归档或同一到期时点已结算时，丢弃当前结果。
     getProjectDb().prepare(`UPDATE project_owner_work_watch SET next_at=?, receipt=?,
       last_success_at=COALESCE(?,last_success_at), last_gap=COALESCE(?,last_gap)

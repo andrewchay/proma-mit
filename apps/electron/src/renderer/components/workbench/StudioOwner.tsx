@@ -128,6 +128,19 @@ export function StudioOwner({ projectId, workspaceId, page, setPage, title, name
   </article>
 }
 
+const watchNextStep: Record<NonNullable<NonNullable<StudioOwnerWatch['latest']>['nextStep']>, string> = {
+  sources:'先核对不可用的执行环境或资料来源。',
+  'register-work':'核对是否有应登记的 Work，再检查项目目标的覆盖。',
+  goal:'确认当前项目目标与验收标准。',
+  conflict:'先核对互相冲突的验收依据。',
+  gap:'复核存在差距的验收项，确认需要补齐的条件。',
+  stale:'复核已换版的依据或目标。',
+  uncovered:'核对哪些验收项尚无 Work 覆盖。',
+  evidence:'为待核验项补充当前版本的依据。',
+  issue:'核对仍然开放的问题。',
+  none:'本次覆盖范围内无需追加核对。',
+}
+
 function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string; openSummary: () => void }) {
   const api = window.electronAPI.paa.project
   const [data, setData] = useState<StudioOwnerWatch>()
@@ -160,6 +173,10 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
           <p>覆盖 {data.latest.workspaceCount} 个环境 · {data.latest.workCount} 个 Work · 待解决问题 {data.latest.openIssues}</p>
           <p>{data.latest.missingGoal ? '项目目标或验收标准待确认' : '待复核项目验收项 ' + data.latest.unresolvedCriteria}</p>
         </>}
+        {data.latest.nextStep && <p aria-label="最近检查建议">
+          {watchNextStep[data.latest.nextStep]}
+          {data.latest.goalRevision != null && ' · 检查时目标修订 ' + data.latest.goalRevision}
+        </p>}
       </div>}
       {data.lastSuccessAt != null && <p>最近完整核对 {new Date(data.lastSuccessAt).toLocaleString()}</p>}
       {data.lastGap && <p>最近空档自 {new Date(data.lastGap.since).toLocaleString()} 起，漏查 {data.lastGap.missedChecks} 次</p>}

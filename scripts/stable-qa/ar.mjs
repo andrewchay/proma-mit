@@ -175,6 +175,7 @@ export async function checkDesktop(win, dir) {
   checks.push(restart ? 'b2-project-summary-shared-task-and-stale-evidence' : 'b2-project-summary-current-evidence-and-work-return')
   await checkB2PeriodicWatch(win,dir,restart,history)
   checks.push(restart ? 'b2-owner-periodic-recovery-resolved-issue-and-pause' : 'b2-owner-periodic-opt-in-and-observation-only')
+  checks.push(restart ? 'b2-owner-next-step-follows-current-evidence' : 'b2-owner-next-step-is-bound-to-review')
   checkOfficialDomains(dir)
   checks.push('official-role-scope-migration-68')
   appendFileSync(dir+'/events.jsonl',JSON.stringify({version:app.getVersion(),electron:process.versions.electron,hash,restart,checks,mediaChecks,firstQuestion,navigation,b2})+'\n')
