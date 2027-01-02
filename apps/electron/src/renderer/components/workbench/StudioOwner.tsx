@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { atom, useAtom, useSetAtom } from 'jotai'
-import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot, StudioHistoricalWork, StudioOwnerWatch, StudioWorkObservation } from '@gravitas/shared'
+import type { OwnerManagementDeliveryReference, OwnerScheduledFollowUp, OwnerWorkbenchDecision, OwnerWorkbenchSnapshot, ProjectOwnerPlanDraft, StudioHistoricalWork, StudioOwnerPlanReview, StudioOwnerWatch, StudioWorkObservation } from '@gravitas/shared'
 import { activeViewAtom, resumeStudioWorkAtom } from '@/atoms/active-view'
 import { ownerConversationNavigationAtom } from '@/atoms/project-owner-management-atoms'
 import { OwnerFollowUpEditor } from '../projects/OwnerFollowUpEditor'
@@ -157,6 +157,49 @@ const planReviewOptions = {
   },
 }
 
+function ConfirmedPlanReview({ projectId, review, goalRevision }: {
+  projectId: string
+  review: Extract<StudioOwnerPlanReview,{ kind: 'review' }>
+  goalRevision?: number
+}) {
+  const [verification, setVerification] = useState<
+    { state:'checking' | 'changed' | 'unavailable' } | { state:'matched'; plan:ProjectOwnerPlanDraft }
+  >()
+  async function verifyPlan() {
+    setVerification({ state:'checking' })
+    try {
+      const result = await window.electronAPI.paa.project.getOwnerPlanDraft({ projectId })
+      if (!result.ok || (result.value && (result.value.projectId !== projectId || result.value.taskId !== undefined))) {
+        setVerification({ state:'unavailable' })
+        return
+      }
+      const plan = result.value
+      setVerification(plan?.state === 'confirmed' && plan.goalRevision === goalRevision &&
+        plan.planVersion === review.planVersion && plan.revision === review.planRevision
+        ? { state:'matched',plan } : { state:'changed' })
+    } catch {
+      setVerification({ state:'unavailable' })
+    }
+  }
+  return <>
+    <p>检查时计划版本 {review.planVersion} · 修订 {review.planRevision}。决定前请核对当前版本。</p>
+    {!verification || verification.state === 'matched' ? <>
+      <p>{planReviewOptions[review.trigger].review}</p>
+      <p>{planReviewOptions[review.trigger].wait}</p>
+    </> : null}
+    <button className={link+' justify-self-start'} disabled={verification?.state === 'checking'} onClick={()=>void verifyPlan()}>核对当前计划</button>
+    {verification?.state === 'checking' && <p role="status">正在核对当前计划…</p>}
+    {verification?.state === 'changed' && <p role="status">当前计划或目标已变化，待下次观察后重新判断。</p>}
+    {verification?.state === 'unavailable' && <p role="alert">当前计划暂不可核对。</p>}
+    {verification?.state === 'matched' && <div aria-label="当前已确认计划">
+      <p>与检查时计划一致 · {verification.plan.proposal.summary}</p>
+      <ol className="list-decimal pl-5">
+        {verification.plan.proposal.steps.map(step => <li key={step.key}>{step.title}</li>)}
+      </ol>
+    </div>}
+  </>
+}
+
 function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string; openSummary: () => void }) {
   const api = window.electronAPI.paa.project
   const [data, setData] = useState<StudioOwnerWatch>()
@@ -218,11 +261,9 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
         </p>}
         {planReview && <div aria-label="计划调整核对" className="mt-2 grid gap-1">
           <h3 className="font-medium">计划调整核对 · 供人决定</h3>
-          {planReview.kind === 'review' ? <>
-            <p>检查时计划版本 {planReview.planVersion} · 修订 {planReview.planRevision}。决定前请核对当前版本。</p>
-            <p>{planReviewOptions[planReview.trigger].review}</p>
-            <p>{planReviewOptions[planReview.trigger].wait}</p>
-          </> : <p>{planReview.reason === 'plan-unavailable'
+          {planReview.kind === 'review'
+            ? <ConfirmedPlanReview key={data.latest.checkedAt} projectId={projectId} review={planReview} goalRevision={data.latest.goalRevision}/>
+            : <p>{planReview.reason === 'plan-unavailable'
             ? '暂时无法核对计划来源。请先在计划页核对记录。'
             : '当前目标缺少可核对的已确认计划。请先核对计划版本，再决定是否调整。'}</p>}
         </div>}

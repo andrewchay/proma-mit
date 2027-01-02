@@ -140,6 +140,7 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert.equal(first.status,'covered')
     assert.equal(first.latest.planReview,undefined)
     assert(!await run('Boolean('+planReview+')'))
+    assert(!await run(panel+'?.innerText.includes("核对当前计划")'))
     assert.equal(first.latest.unresolvedCriteria,0)
     assert.equal(first.latest.goalRevision,2)
     const interval=first.nextAt-first.latest.checkedAt
@@ -205,13 +206,14 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
 
     // 隔离夹具显式填入人工确认过的项目计划，核对观察只产出建议回执。
     const context=getProjectOwnerPlanningContext(projectId)
-    const draft=saveProjectOwnerPlanDraft(projectId,context.goal.revision,0,{
+    const planInput={
       expectedContextFingerprint:context.fingerprint, summary:'先核对贷项，再保存复算结果', assumptions:[], risks:[],
       changeReason:'Stable QA 人工计划基线', steps:[{
         key:'credit-review', title:'复核贷项与余额', outcome:'可追溯的余额复算', acceptanceCriteria:context.goal.goal.acceptanceCriteria,
         dependencies:[], roleKey:context.sources.roles[0].key,
       }],
-    })
+    }
+    const draft=saveProjectOwnerPlanDraft(projectId,context.goal.revision,0,planInput)
     const confirmed=confirmProjectOwnerPlanDraft(projectId,context.goal.revision,draft.revision)
     before=signature()
     await observeDueOwnerWork(receipt.nextAt)
@@ -220,6 +222,19 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert(await run(planReview+'?.innerText.includes("决定前请核对当前版本")'))
     receipt=await run(read)
     assert.deepEqual(receipt.latest.planReview,{ kind:'review',trigger:'stall',planVersion:confirmed.planVersion,planRevision:confirmed.revision })
+    await click('核对当前计划',planReview)
+    const actualPlan=planReview+'?.querySelector('+JSON.stringify('[aria-label="当前已确认计划"]')+')'
+    await ready(actualPlan+'?.innerText.includes("复核贷项与余额")','从 B2 建议原位核对已确认计划')
+    assert(await run(actualPlan+'?.innerText.includes("与检查时计划一致")'))
+    assert.deepEqual(signature(),before)
+    saveProjectOwnerPlanDraft(projectId,context.goal.revision,confirmed.revision,{
+      ...planInput, summary:'合成计划已换版', changeReason:'隔离验收的人工变更',
+    })
+    before=signature()
+    await click('核对当前计划',planReview)
+    await ready(planReview+'?.innerText.includes("当前计划或目标已变化")','计划换版后提示重新观察')
+    assert(!await run('Boolean('+actualPlan+')'))
+    assert(!await run(planReview+'?.innerText.includes("下游期限")'))
     assert.deepEqual(signature(),before)
     await click('暂停周期观察',panel)
     await ready(panel+'?.innerText.includes("未启用")','可暂停周期观察')
