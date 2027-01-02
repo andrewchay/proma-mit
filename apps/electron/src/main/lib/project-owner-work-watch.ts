@@ -45,7 +45,7 @@ const receiptSchema = z.object({
   ]).optional(),
   lastComplete:observationBasisSchema.optional(),
   continuity:z.object({
-    waiting:count, unavailable:count, unconfirmed:count, stalled:count,
+    waiting:count, inFlight:count.optional(), unavailable:count, unconfirmed:count, stalled:count,
     overdue:z.array(z.object({ workId:z.string().min(1), progressKey:z.string().min(1), dueAt:positive, observedSince:positive })),
   }).optional(),
 }) satisfies z.ZodType<StudioOwnerWatchReceipt>
@@ -172,10 +172,11 @@ function recordContinuity(
   prior?: StudioOwnerWatchReceipt['continuity'],
 ): NonNullable<StudioOwnerWatchReceipt['continuity']> {
   const previous = new Map(prior?.overdue.map(item => [item.workId,item]))
-  const status = { waiting:0, unavailable:0, unconfirmed:0, stalled:0, overdue:[] as NonNullable<StudioOwnerWatchReceipt['continuity']>['overdue'] }
+  const status = { waiting:0, inFlight:0, unavailable:0, unconfirmed:0, stalled:0, overdue:[] as NonNullable<StudioOwnerWatchReceipt['continuity']>['overdue'] }
   for (const { id, continuity } of works) {
     if (incomplete || continuity?.state === 'unavailable') { status.unavailable++; continue }
     if (continuity?.state === 'waiting') { status.waiting++; continue }
+    if (continuity?.state === 'in-flight') { status.inFlight++; continue }
     if (continuity?.state !== 'overdue') { status.unconfirmed++; continue }
     const { progressKey, dueAt } = continuity
     const old = previous.get(id)

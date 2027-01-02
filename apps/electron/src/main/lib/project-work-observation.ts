@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { StudioHistoricalWork, StudioMaterial, StudioProjectObservation, StudioWorkContinuity, StudioWorkObservation, StudioWorkVerification } from '@gravitas/shared'
+import type { StudioHistoricalWork, StudioMaterial, StudioProjectObservation, StudioWorkContinuity, StudioWorkObservation, StudioWorkVerification, StudioWorkWaitReason } from '@gravitas/shared'
 import type { AgentExecution, Task, TaskStateGroup } from './project-types'
 
 export type WorkEvidence = StudioWorkVerification & { workId: string; recordedAt: number }
@@ -14,20 +14,28 @@ export function observeWorkContinuity(
   executions: Map<string, AgentExecution>,
 ): StudioWorkContinuity {
   if (work.sources.some(source => !source.available) || observed.taskCounts.unknown) return { state:'unavailable' }
-  if (work.status === 'paused') return { state:'waiting' }
+  if (work.status === 'paused') return { state:'waiting',reasons:['work-paused'] }
   const now = observed.observedAt
   const open = [...taskStates].flatMap(([id, state]) => {
     const task = tasks.get(id)
     if (!task || state === 'completed' || state === 'cancelled') return []
     const execution = executions.get(id)
     const active = execution?.status === 'running' || execution?.status === 'queued'
-    const plannedWait = task.status === 'paused' || blockers.has(id) || (task.startDate ?? 0) > now
-    return [{ task, plannedWait, active }]
+    const planned: StudioWorkWaitReason[] = []
+    if (task.status === 'paused') planned.push('task-paused')
+    if (blockers.has(id)) planned.push('dependency')
+    if ((task.startDate ?? 0) > now) planned.push('scheduled-start')
+    return [{ task, planned, active, stale:execution?.status==='stale' }]
   })
-  const overdue = open.filter(({ task, plannedWait, active }) => task.dueDate && task.dueDate < now && !plannedWait && !active)
+  if (open.some(item=>item.stale)) return { state:'unavailable',reason:'execution-reconciliation' }
+  const overdue = open.filter(({ task, planned, active }) => task.dueDate && task.dueDate < now && !planned.length && !active)
   if (!overdue.length) {
-    const waiting = open.length > 0 && open.every(({ task, plannedWait }) => plannedWait || (task.dueDate ?? 0) >= now)
-    return { state:waiting ? 'waiting' : 'unconfirmed' }
+    const inFlight = open.filter(item=>item.active).length
+    if (inFlight) return { state:'in-flight',taskCount:inFlight }
+    if (!open.length || open.some(({ task,planned })=>!planned.length && (task.dueDate ?? 0) < now)) return { state:'unconfirmed' }
+    const reasons = [...new Set(open.flatMap(({ planned })=>planned.length ? planned : ['within-deadline' as const]))]
+    const futureStarts = open.flatMap(({ task })=>(task.startDate ?? 0) > now ? [task.startDate!] : [])
+    return { state:'waiting',reasons,nextStartAt:futureStarts.length ? Math.min(...futureStarts) : undefined }
   }
   // 仅从当前授权范围内可核对的修订、资料和执行回执计算观察指纹。
   const progress = [
@@ -39,8 +47,10 @@ export function observeWorkContinuity(
       return [id,task?.dueDate,task?.status,task?.updatedAt,blockers.has(id),last?.id,last?.status,last?.lastHeartbeatAt]
     }),
   ]
+  const first = overdue.map(item=>item.task).reduce((left,right)=>
+    left.dueDate! < right.dueDate! || (left.dueDate===right.dueDate && left.id < right.id) ? left : right)
   return {
-    state:'overdue', dueAt:Math.min(...overdue.map(({ task })=>task.dueDate!)),
+    state:'overdue', dueAt:first.dueDate!, taskTitle:first.title, taskCount:overdue.length,
     progressKey:createHash('sha256').update(JSON.stringify(progress)).digest('hex'),
   }
 }

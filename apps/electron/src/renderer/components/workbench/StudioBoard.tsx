@@ -107,16 +107,29 @@ const goalStates = {
   stale:'依据需重验', gap:'存在差距', conflict:'核验结论冲突',
 } as const
 
-const continuityLabels = {
-  waiting:'有明确等待条件',
-  unavailable:'来源不可核对',
-  unconfirmed:'当前无充分停滞判据',
-} as const
+const waitReasons = {
+  'work-paused':'Work 已暂缓',
+  'task-paused':'关联任务已暂停',
+  dependency:'等待前置任务或交接',
+  'scheduled-start':'尚未到计划开始时间',
+  'within-deadline':'仍在任务期限内',
+}
 
 function WorkContinuityFact({ continuity, incomplete }: { continuity: StudioWorkContinuity; incomplete: boolean }) {
-  const label = incomplete ? continuityLabels.unavailable
-    : continuity.state === 'overdue' ? '已超过任务期限 ' + new Date(continuity.dueAt).toLocaleString()
-    : continuityLabels[continuity.state]
+  let label = '当前无充分停滞判据'
+  if (incomplete) label = '来源不可核对'
+  else if (continuity.state === 'unavailable') {
+    label = continuity.reason === 'execution-reconciliation' ? '执行记录待核对' : '来源不可核对'
+  }
+  else if (continuity.state === 'waiting') {
+    label = '有明确等待条件 · ' + continuity.reasons.map(reason=>waitReasons[reason]).join('、')
+    if (continuity.nextStartAt != null) label += ' · 最早计划开始 ' + new Date(continuity.nextStartAt).toLocaleString()
+  } else if (continuity.state === 'in-flight') {
+    label = `${continuity.taskCount} 项任务排队或执行中`
+  } else if (continuity.state === 'overdue') {
+    label = `已超过任务期限 · ${continuity.taskTitle} · ` + new Date(continuity.dueAt).toLocaleString()
+    if (continuity.taskCount > 1) label += ' · 共 ' + continuity.taskCount + ' 项逾期'
+  }
   return <p aria-label="Work 期限依据" className="text-muted-foreground">{label}</p>
 }
 

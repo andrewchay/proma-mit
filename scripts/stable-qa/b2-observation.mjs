@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { app } from 'electron'
 import { setTimeout as delay } from 'node:timers/promises'
-import { getProjectDb, listTasks, updateTaskWithoutOwnerScheduleWake } from '../../apps/electron/src/main/lib/project-sqlite-store'
+import { createAgentExecution, getProjectDb, listTasks, updateAgentExecution, updateTaskWithoutOwnerScheduleWake } from '../../apps/electron/src/main/lib/project-sqlite-store'
 import { OWNER_PENDING_SWEEP_MS } from '../../apps/electron/src/main/lib/project-owner-management-loop'
 import { confirmProjectOwnerPlanDraft, getProjectOwnerPlanningContext, saveProjectOwnerPlanDraft } from '../../apps/electron/src/main/lib/project-owner-plan-service'
 import { observeDueOwnerWork } from '../../apps/electron/src/main/lib/project-owner-work-watch'
@@ -108,7 +108,10 @@ export async function checkB2ProjectStatus(win,dir,restart,{ run,ready,click }) 
   assert(await run(status+'.innerText.includes('+JSON.stringify(restart?'依据需重验':'已有支持依据')+')'))
   const row='[...'+status+'.querySelectorAll("li")].find(row=>row.querySelector("span").textContent==="B2 回款复算")'
   assert.equal(await run(row+'.textContent.includes("复核第二笔回款的证明")'),!restart)
-  if (!restart) assert(await run(row+'.textContent.includes("有明确等待条件")'))
+  if (!restart) {
+    assert(await run(row+'.textContent.includes("有明确等待条件")'))
+    assert(await run(row+'.textContent.includes("尚未到计划开始时间")'))
+  }
   const criterion=status+'?.querySelector('+JSON.stringify('[aria-label="项目验收来源"]')+')'
   await ready(criterion,'项目验收项有来源')
   await run(criterion+'.querySelector("summary").click()')
@@ -119,7 +122,7 @@ export async function checkB2ProjectStatus(win,dir,restart,{ run,ready,click }) 
 }
 
 export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) {
-  const { projectId,workspaceId }=JSON.parse(readFileSync(dir+'/b2-work.json','utf8'))
+  const { projectId,workspaceId,primary }=JSON.parse(readFileSync(dir+'/b2-work.json','utf8'))
   const read='window.electronAPI.paa.project.studioOwnerWatch('+JSON.stringify({ projectId,kind:'read' })+')'
   const database=getProjectDb()
   const signature=()=>[
@@ -210,6 +213,27 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     assert(await run(panel+'.innerText.includes("漏查 2 次")'))
     assert.deepEqual(signature(),before)
     updateTaskWithoutOwnerScheduleWake(task.id,{ startDate:Date.now()-3600_000, dueDate:Date.now()-60_000 })
+    const execution=createAgentExecution({ id:randomUUID(),projectId,entityType:'task',entityId:task.id,
+      agentId:'b2-fixture',sessionId:primary,prompt:'',status:'running' })
+    before=signature()
+    setDue(Date.now()-1)
+    await observeDueOwnerWork()
+    await click('更新周期观察记录',panel)
+    await ready(panel+'?.innerText.includes("有在途任务 1")','在途任务单独显示，暂不视为停滞')
+    assert.equal((await run(read)).latest.continuity.overdue.length,0)
+    assert.deepEqual(signature(),before)
+    updateAgentExecution(execution.id,{ status:'stale' })
+    before=signature()
+    setDue(Date.now()-1)
+    await observeDueOwnerWork()
+    await click('更新周期观察记录',panel)
+    await ready(advice+'?.includes("执行回执")','终态未核对的执行仍待核对')
+    const uncertain=await run(read)
+    assert.equal(uncertain.latest.coverage,'partial')
+    assert.equal(uncertain.latest.continuity.unavailable,1)
+    assert.equal(uncertain.latest.continuity.stalled,0)
+    assert.deepEqual(signature(),before)
+    updateAgentExecution(execution.id,{ status:'failed' })
     before=signature()
     setDue(Date.now()-1)
     await observeDueOwnerWork()
@@ -269,6 +293,7 @@ export async function checkB2PeriodicWatch(win,dir,restart,{ run,ready,click }) 
     const original='[...'+summary+'.querySelectorAll("li")].find(row=>row.querySelector("span").textContent==="B2 回款复算")'
     const split='[...'+summary+'.querySelectorAll("li")].find(row=>row.querySelector("span").textContent==="B2 前期资料复核")'
     await ready(original+'?.innerText.includes("已超过任务期限")','准确定位需要核对期限的 Work')
+    assert(await run(original+'?.innerText.includes("已超过任务期限 · 人工核对贷项")'))
     assert(!await run(split+'?.innerText.includes("已超过任务期限")'))
     const workId=readFileSync(dir+'/b2-work-id','utf8')
     await click('查看来源 Work','('+original+')')

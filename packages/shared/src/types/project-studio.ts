@@ -187,9 +187,14 @@ export interface StudioProjectObservation {
   }[]
 }
 
+export type StudioWorkWaitReason = 'work-paused' | 'task-paused' | 'dependency' | 'scheduled-start' | 'within-deadline'
+
 export type StudioWorkContinuity =
-  | { state: 'waiting' | 'unavailable' | 'unconfirmed' }
-  | { state: 'overdue'; progressKey: string; dueAt: number }
+  | { state: 'unconfirmed' }
+  | { state: 'unavailable'; reason?: 'execution-reconciliation' }
+  | { state: 'waiting'; reasons: StudioWorkWaitReason[]; nextStartAt?: number }
+  | { state: 'in-flight'; taskCount: number }
+  | { state: 'overdue'; progressKey: string; dueAt: number; taskTitle: string; taskCount: number }
 
 export type StudioOwnerWatchRequest = { projectId: string } & (
   | { kind: 'read' }
@@ -234,6 +239,7 @@ export interface StudioOwnerWatchReceipt {
   comparison?: StudioOwnerWatchComparison
   continuity?: {
     waiting: number
+    inFlight?: number
     unavailable: number
     unconfirmed: number
     stalled: number

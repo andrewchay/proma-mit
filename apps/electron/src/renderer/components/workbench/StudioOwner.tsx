@@ -129,7 +129,7 @@ export function StudioOwner({ projectId, workspaceId, page, setPage, title, name
 }
 
 const watchNextStep: Record<NonNullable<NonNullable<StudioOwnerWatch['latest']>['nextStep']>, string> = {
-  sources:'先核对不可用的执行环境或资料来源。',
+  sources:'先核对不可用的执行环境、资料来源或执行回执。',
   'register-work':'核对是否有应登记的 Work，再检查项目目标的覆盖。',
   goal:'确认当前项目目标与验收标准。',
   conflict:'先核对互相冲突的验收依据。',
@@ -284,6 +284,7 @@ function OwnerPeriodicWorkWatch({ projectId, openSummary }: { projectId: string;
         </>}
         {data.latest.coverage !== 'unavailable' && data.latest.continuity && <p aria-label="停滞核对">
           正常等待 {data.latest.continuity.waiting} · 来源不可核对 {data.latest.continuity.unavailable}
+          {data.latest.continuity.inFlight != null && ' · 有在途任务 ' + data.latest.continuity.inFlight}
           {' · 停滞 ' + data.latest.continuity.stalled + ' · 停滞尚未确认 ' + data.latest.continuity.unconfirmed}
         </p>}
         {showAdvice && data.latest.comparison && <WorkObservationComparison comparison={data.latest.comparison}/>}
